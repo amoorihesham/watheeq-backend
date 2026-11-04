@@ -1,0 +1,53 @@
+import type { FastifyInstance, preValidationHookHandler, RouteHandlerMethod } from 'fastify';
+
+/**
+ * Registers a route whose method, URL, and input schemas all come from the contract's `operationId`.
+ * Fastify validates params, querystring, and body against those schemas before the handler runs,
+ * and the app's error handler turns a failure into `validation_failed`.
+ */
+export function registerOperation(
+  app: FastifyInstance,
+  operationId: string,
+  handler: RouteHandlerMethod,
+): void {
+  const operation = app.contract.operation(operationId);
+  const coerce = queryCoercion(operation.input.querystring);
+  app.route({
+    method: operation.method,
+    url: operation.url,
+    schema: operation.input,
+    ...(coerce ? { preValidation: coerce } : {}),
+    handler,
+  });
+}
+
+type Schema = Record<string, unknown>;
+
+const PARSERS: Record<string, (raw: string) => unknown> = {
+  integer: (raw) => (/^-?\d+$/.test(raw) ? Number(raw) : raw),
+  number: (raw) => (/^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw),
+  boolean: (raw) => (raw === 'true' ? true : raw === 'false' ? false : raw),
+};
+
+/**
+ * A query string carries only text, so `?limit=25` must become the number 25 before validation.
+ * Ajv's own coercion is off because it would also turn a JSON body's `"25"` into 25 and hide an
+ * `invalid_type`; this converts only declared non-text query values, and leaves anything
+ * unparseable as text so Ajv reports it.
+ */
+function queryCoercion(schema: Schema | undefined): preValidationHookHandler | undefined {
+  const properties = (schema?.properties ?? {}) as Record<string, Schema>;
+  const typed = Object.entries(properties).flatMap(([name, prop]) => {
+    const parse = typeof prop.type === 'string' ? PARSERS[prop.type] : undefined;
+    return parse ? [[name, parse] as const] : [];
+  });
+  if (typed.length === 0) return undefined;
+  return (request, _reply, done) => {
+    const query = request.query as Record<string, unknown>;
+    for (const [name, parse] of typed) {
+      const raw = query[name];
+      if (typeof raw === 'string') query[name] = parse(raw);
+    }
+    done();
+  };
+}

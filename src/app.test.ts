@@ -1,3 +1,4 @@
+import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app.ts';
 import { fixedNow, systemNow } from './clock.ts';
@@ -87,5 +88,26 @@ describe('injected clock', () => {
     const res = await a.inject({ method: 'GET', url: '/time' });
 
     expect(res.json()).toEqual({ now: '2026-11-08T07:00:00.000Z' });
+  });
+});
+
+describe('request log', () => {
+  it('logs the method and URL but never the caller IP or port', async () => {
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, done) {
+        lines.push(String(chunk));
+        done();
+      },
+    });
+    const a = buildApp({ now: systemNow, logger: { level: 'info', stream } });
+    apps.push(a);
+    a.get('/ping', () => ({ ok: true }));
+
+    await a.inject({ method: 'GET', url: '/ping', remoteAddress: '203.0.113.9' });
+
+    const incoming = lines.map((l) => JSON.parse(l)).find((l) => l.msg === 'incoming request');
+    expect(incoming.req).toEqual({ method: 'GET', url: '/ping' });
+    expect(lines.join('')).not.toContain('203.0.113.9');
   });
 });
