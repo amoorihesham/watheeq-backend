@@ -75,6 +75,12 @@ New, approved by the owner:
 - [ ] T23 NFR-3 and contract coverage - done when: one test calls every phase 1 endpoint as tenant B with tenant A's IDs, and one test fails if a phase 1 `operationId` has no route or a test never validated its response / test: both tests pass, and each fails when one route skips the builder or one response test is removed / learn: no / owner: claude / needs: T22
 - [ ] T24 Phase demo - done when: a script runs both exit demos against a running server with the clock pinned to Sunday 2026-11-08 10:00 Riyadh and prints each step's result / test: the script exits 0 and you run it once yourself / learn: no / owner: claude / needs: T23
 
+## Notes carried into later tasks
+
+- T17: the app maps every Fastify-raised 4xx to 400 `bad_request` (contract v0.3), and `@fastify/multipart` raises its own 413 on its size limit.
+  T17 must catch the multipart limit error and throw `new HttpProblem(413, 'file_too_large')`, or the upload cap answers 400.
+- Contract v0.3 (`433936b`) lands on `dev` with slice A's PR; its frontend handoff issue is opened at that PR, per /ship step 5.
+
 ## Endpoints this phase delivers, in order
 
 The frontend can mock all of them, so the order is for its switch to the real API, starting with what every screen needs.
