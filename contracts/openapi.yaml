@@ -1632,7 +1632,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     NotFound:
-      description: 'The resource does not exist or the caller may not see it; the two are indistinguishable. A malformed path parameter is answered the same way. Code: `not_found`.'
+      description: 'The resource does not exist or the caller may not see it; the two are indistinguishable. A URL that cannot be an address is answered the same way: a malformed path parameter, a path parameter over 100 characters, or a URL that cannot be decoded (such as `%zz`). Code: `not_found`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1672,7 +1672,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     BadRequest:
-      description: 'The server cannot read the request, for example a malformed JSON body. Code: `bad_request`.'
+      description: 'The server cannot read the request: malformed JSON, a body over the size limit, a content type the operation does not accept (such as `text/plain` on a JSON operation), a `Content-Length` that does not match the body, or bytes that are not valid HTTP. Code: `bad_request`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

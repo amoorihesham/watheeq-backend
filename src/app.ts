@@ -1,5 +1,7 @@
+import type { Duplex } from 'node:stream';
 import Fastify, {
   type FastifyInstance,
+  type FastifyReply,
   type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
@@ -46,9 +48,60 @@ function isValidationError(error: unknown): error is ValidationError {
   );
 }
 
+/** Fastify's own 4xx errors (malformed JSON, body too large, unsupported or unreadable body). */
+function isClientError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'statusCode' in error &&
+    typeof error.statusCode === 'number' &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500
+  );
+}
+
+const URL_ERRORS = new Set(['FST_ERR_BAD_URL', 'FST_ERR_MAX_PARAM_LENGTH']);
+
+/**
+ * Errors Fastify raises before routing. A URL that cannot be decoded, or a path parameter past
+ * the length cap, cannot be an address, so it reads as a resource that does not exist.
+ */
+function frameworkErrors(
+  error: Error & { code?: string },
+  request: FastifyRequest,
+  reply: FastifyReply,
+): void {
+  const answer = URL_ERRORS.has(String(error.code))
+    ? problem(404, 'not_found')
+    : problem(500, 'internal_error');
+  if (answer.status === 500) request.log.error({ err: error }, 'framework error');
+  reply.code(answer.status).type('application/problem+json').send(answer);
+}
+
+/**
+ * Bytes Node's HTTP parser cannot read as a request (a broken request line, oversized headers,
+ * a read timeout) never reach Fastify's routing; the socket gets a raw 400 `bad_request` problem.
+ */
+function clientErrorHandler(error: Error & { code?: string }, socket: Duplex): void {
+  if (error.code === 'ECONNRESET' || socket.destroyed) return;
+  if (socket.writable) {
+    const body = JSON.stringify(problem(400, 'bad_request'));
+    socket.write(
+      'HTTP/1.1 400 Bad Request\r\n' +
+        'Content-Type: application/problem+json; charset=utf-8\r\n' +
+        `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+        'Connection: close\r\n\r\n' +
+        body,
+    );
+  }
+  socket.destroy(error);
+}
+
 export function buildApp({ now, logger = false }: AppOptions): FastifyInstance {
   const app = Fastify({
     logger: withLogRules(logger),
+    frameworkErrors,
+    clientErrorHandler,
     ajv: {
       customOptions: {
         // Report every bad field at once, as the contract's `errors` list promises.
@@ -65,6 +118,8 @@ export function buildApp({ now, logger = false }: AppOptions): FastifyInstance {
 
   app.decorate('now', now);
   app.decorate('contract', loadContract());
+  // Every JSON operation reads only application/json; a text body is unreadable, not a string to validate.
+  app.removeContentTypeParser('text/plain');
 
   app.setNotFoundHandler((_request, reply) => {
     reply.code(404).type('application/problem+json').send(problem(404, 'not_found'));
@@ -85,19 +140,13 @@ export function buildApp({ now, logger = false }: AppOptions): FastifyInstance {
         request.log.error({ err: mapError }, 'unmapped validation error');
         answer = problem(500, 'internal_error');
       }
+    } else if (isClientError(error)) {
+      // The server cannot read the request; one answer whatever Fastify's own status was.
+      // A route that owns a 4xx of its own (the upload's 413 `file_too_large`) throws HttpProblem.
+      answer = problem(400, 'bad_request');
     } else {
-      // Fastify's own client errors (malformed JSON, body too large) keep their status.
-      const status =
-        typeof error === 'object' &&
-        error !== null &&
-        'statusCode' in error &&
-        typeof error.statusCode === 'number' &&
-        error.statusCode >= 400 &&
-        error.statusCode < 500
-          ? error.statusCode
-          : 500;
-      if (status === 500) request.log.error({ err: error }, 'unhandled error');
-      answer = problem(status, status === 500 ? 'internal_error' : 'bad_request');
+      request.log.error({ err: error }, 'unhandled error');
+      answer = problem(500, 'internal_error');
     }
     reply.code(answer.status).type('application/problem+json').send(answer);
   });

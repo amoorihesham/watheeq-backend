@@ -1,6 +1,8 @@
+import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.ts';
 import { systemNow } from '../clock.ts';
+import { HttpProblem } from '../problem.ts';
 import { assertMatchesContract } from '../test/contract-response.ts';
 import { loadContract } from './contract.ts';
 import { registerOperation } from './route.ts';
@@ -187,5 +189,111 @@ describe('input validation from the contract', () => {
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ code: 'bad_request', errors: [] });
     assertMatchesContract('signup', res);
+  });
+});
+
+describe('requests the server cannot read or route', () => {
+  function expectProblem(
+    operationId: string,
+    res: { statusCode: number; headers: Record<string, unknown>; body: string },
+    status: number,
+    code: string,
+  ) {
+    expect(res.statusCode).toBe(status);
+    expect(JSON.parse(res.body)).toMatchObject({ status, code, errors: [] });
+    assertMatchesContract(operationId, res);
+  }
+
+  it('answers a JSON body over the size limit with 400 bad_request', async () => {
+    const res = await appWith('signup').inject({
+      method: 'POST',
+      url: '/auth/signup',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ ...goodSignup, name: 'x'.repeat(2_000_000) }),
+    });
+
+    expectProblem('signup', res, 400, 'bad_request');
+  });
+
+  it('answers a text body on a JSON operation with 400 bad_request', async () => {
+    const res = await appWith('signup').inject({
+      method: 'POST',
+      url: '/auth/signup',
+      headers: { 'content-type': 'text/plain' },
+      payload: 'hello',
+    });
+
+    expectProblem('signup', res, 400, 'bad_request');
+  });
+
+  it('answers a content-length that does not match the body with 400 bad_request', async () => {
+    const res = await appWith('signup').inject({
+      method: 'POST',
+      url: '/auth/signup',
+      headers: { 'content-type': 'application/json', 'content-length': '3' },
+      payload: JSON.stringify(goodSignup),
+    });
+
+    expectProblem('signup', res, 400, 'bad_request');
+  });
+
+  it('answers a URL that cannot be decoded with 404 not_found', async () => {
+    const res = await appWith('getRequest').inject({ method: 'GET', url: '/requests/%zz' });
+
+    expectProblem('getRequest', res, 404, 'not_found');
+  });
+
+  it('answers a path parameter past the length cap with 404 not_found', async () => {
+    const res = await appWith('getRequest').inject({
+      method: 'GET',
+      url: `/requests/${'a'.repeat(101)}`,
+    });
+
+    expectProblem('getRequest', res, 404, 'not_found');
+  });
+
+  it('answers bytes that are not HTTP with a raw 400 bad_request problem', async () => {
+    const app = appWith('signup');
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+
+    const raw = await new Promise<string>((resolve, reject) => {
+      let data = '';
+      const socket = connect(address.port, '127.0.0.1', () => socket.write('NOT HTTP\r\n\r\n'));
+      socket.on('data', (chunk) => {
+        data += String(chunk);
+      });
+      socket.on('end', () => resolve(data));
+      socket.on('error', reject);
+    });
+    const [head = '', body = ''] = raw.split('\r\n\r\n');
+    const [statusLine = '', ...headerLines] = head.split('\r\n');
+    const headers = Object.fromEntries(
+      headerLines.map((line) => {
+        const at = line.indexOf(':');
+        return [line.slice(0, at).toLowerCase(), line.slice(at + 1).trim()];
+      }),
+    );
+
+    expectProblem(
+      'signup',
+      { statusCode: Number(statusLine.split(' ')[1]), headers, body },
+      400,
+      'bad_request',
+    );
+  });
+
+  it('keeps a 413 a route throws itself, as the upload size cap will', async () => {
+    const app = buildApp({ now: systemNow });
+    apps.push(app);
+    registerOperation(app, 'uploadAttachment', () => {
+      throw new HttpProblem(413, 'file_too_large');
+    });
+
+    // No multipart parser yet (T17), so the request carries no body.
+    const res = await app.inject({ method: 'POST', url: '/attachments' });
+
+    expectProblem('uploadAttachment', res, 413, 'file_too_large');
   });
 });
