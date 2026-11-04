@@ -1,0 +1,129 @@
+# Watheeq API - Design
+
+Side: backend.
+Inputs: [prd.md](prd.md), decisions in [decisions/](decisions/).
+Status: design complete for the first version, 2026-11-04.
+
+## 1. Overview
+
+```
+ Browser (frontend, separate repo)
+        │  JSON over HTTPS
+        ▼
+ ┌─────────────────────────────── one process (ADR 0002) ───┐
+ │  API (HTTP handlers)                                      │
+ │    └─ visibility builder: tenant filter + need-to-know    │
+ │  Domain: requests, stages, clocks, roles, calendar        │
+ │  Sweep loop (every minute): escalations, outbox emails    │
+ └───────────┬──────────────────────┬───────────────┬────────┘
+             ▼                      ▼               ▼
+        Postgres            S3-compatible       SMTP provider
+   (all state, 25-day       storage             (addresses only,
+    backups, ADR 0001)      (attachments)        no content, NFR-2)
+```
+
+All of it runs in Saudi Arabia, on portable building blocks only (ADR 0001).
+Local development runs the same four pieces on one machine.
+
+## 2. Components and what each owns
+
+- **API**: authentication, input validation, and the HTTP contract in `contracts/openapi.yaml`.
+- **Visibility builder**: the only way to read tenant data; applies the tenant filter, then the need-to-know rules of FR-R9 to FR-R11 and FR-7.2 (ADR 0003).
+- **Request domain**: triage, assignment, stage moves, approvals, closing, using service type definitions from code (ADR 0004).
+- **Clock engine**: computes notice and SLA deadlines, elapsed fractions, and pauses from stored facts and the live working calendar; it stores no deadlines.
+- **Sweep loop**: every minute finds thresholds crossed and not yet fired, records them, creates notifications, and sends pending outbox emails with retries.
+- **Audit**: appends an event for every role change, setting change, stage move, and triage action (ADR 0005).
+
+## 3. Data model
+
+```
+Tenant ─┬─< EmailDomain              (domain unique system-wide)
+        ├── WorkingCalendar ─< CalendarDay   (holiday | ramadan hours, by date range)
+        ├─< SlaPolicy                (service_type × priority: sla_days, notice_hours)
+        ├─< Section ── manager → User
+        ├─< User ─┬─< RoleGrant      (role, granted_by, ends_at for outgoing GC)
+        │         └── section_id?    (at most one section, FR-1.9)
+        │
+        ├─< Request ──── requester → User
+        │     │    ──── handler   → User?        (null until accepted)
+        │     │    ──── logged_by → User?, channel
+        │     │    stage: (service_type, definition_version, stage_key)
+        │     │    snapshots: notice_minutes (at submit), sla_minutes (at accept)
+        │     │    requested_* and confirmed_* (priority, type, subject, description)
+        │     ├─< ClockPause         (requester | court, started_at, ended_at, hearing_date)
+        │     ├─< Message            (thread | internal_note | question | answer)
+        │     │     └─< Attachment   (object key in S3 storage)
+        │     └─< EscalationFired    (unique: request × level)
+        │
+        ├─< Notification             (in-app, per user)
+        ├─< OutboxEmail              (template, recipient id, status, attempts)
+        └─< AuditEvent               (actor id, action, target id, at; append-only)
+```
+
+- Every table carries `tenant_id`, and every link is a composite `(tenant_id, id)` foreign key (ADR 0003).
+- Each user belongs to one tenant; email is unique system-wide.
+- The tenant owns every request; requester and handler are links, which is why the requester on record can change (FR-8.8) and requests survive a person's erasure (FR-8.13).
+- Settings that apply "from now on" are copied onto the request (SLA and notice durations, FR-1.5); settings that apply "everywhere" are read live (the calendar, FR-1.6).
+- Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
+- Fire-once escalation is a unique rule on `EscalationFired (request, level)`, so a repeated sweep cannot double-alert (FR-6.5).
+- Emails are written to `OutboxEmail` in the same transaction as the change that causes them.
+
+## 4. Contract
+
+The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and edited by this repo (ADR 0006).
+- Endpoints follow the journeys: auth, requests, triage and work commands, messages, attachments, notifications, oversight, organization, legal team, users, privacy.
+- Every state change is its own `POST` command with its own schema, permission, and audit code.
+- A resource the caller may not see is `404`, so an investigation's existence never leaks; `403` means visible but not allowed; `409` means a state rule was broken.
+- Each request response carries `allowedActions`, computed by the server, so stage and permission rules live only here.
+- `clock` is derived on every read and is `null` for requesters.
+- The tenant export at subscription end (FR-8.12b) is an operator action and is not in the tenant contract.
+
+## 5. Cross-cutting
+
+- **Sessions** (ADR 0007): a Postgres session row, its random ID in an `HttpOnly`, `SameSite=Lax` cookie; 30 minutes idle, 12 hours total; deleted on deactivation and password reset.
+  Cross-site forgery is blocked by `SameSite` plus an `Origin` check on state-changing calls.
+- **Login protection** (ADR 0007): passwords 12 to 128 characters, no composition rules, common-password list; 5 failures per account in 15 minutes lock login for 15 minutes, plus a per-IP limit.
+- **Errors** (ADR 0006): RFC 9457 problem details with a stable `code`; `404` for anything the caller may not see.
+- **Logging** (ADR 0001): standard output, IDs only, never names, emails, or request content.
+- **Authorization** (ADR 0008): a fixed role-to-permission map plus one policy function per action that checks the permission, then the caller's relationship to the record; the same functions produce `allowedActions`.
+- **Validation** (ADR 0009): input is validated against `openapi.yaml` at runtime and responses against it in tests; business rules return their own `409` or `422` codes.
+- **Background loop**: every 60 seconds, holding a Postgres advisory lock so only one loop runs at a time.
+  Each pass fires escalations (unique per request and level), sends outbox emails (growing retry delays, failed after 8 attempts), and cleans expired sessions, login counters, and unlinked uploads.
+- **Expiry is derived, not scheduled**: time-bound access (outgoing GC, sessions) is checked against `ends_at` and the current time on every use.
+- **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
+- **Attachments**: at most 25 MB; PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
+  No virus scanning yet; add a self-hosted scanner when a customer security review asks for it.
+
+## 6. Stack
+
+Details and rejected options in ADR 0010.
+
+| Piece | Choice | Why |
+|---|---|---|
+| Runtime | Node 24 LTS, TypeScript, pnpm | What the owner knows; nothing requires otherwise. |
+| HTTP | Fastify | Native JSON Schema validation fits the contract-as-validator rule (ADR 0009); logging built in. |
+| Database | Postgres 18 | Portable (ADR 0001); built-in `uuidv7()` (ADR 0006). |
+| Data access | Kysely, `pg`, plain SQL migrations | Composite keys, partial unique index, audit trigger, advisory lock, and medians are SQL-shaped. |
+| Passwords | `node:crypto` scrypt | Memory-hard and built in; no dependency. |
+| Dates | `Intl` | Riyadh has no daylight saving time; Hijri display is the frontend's job. |
+| Email | `nodemailer` over SMTP | Portable; one module. |
+| Files | `@aws-sdk/client-s3` and presigner | Speaks to any S3-compatible store; one module. |
+| Tests, lint | `vitest` on a real Postgres, Biome | Database rules only exist in a real database. |
+| Local | Docker Compose: Postgres 18, Mailpit, S3-compatible server | Mirrors production one to one. |
+
+## 7. Known risks and growth paths
+
+- **Clock engine correctness** will hurt first: every deadline, alert, and oversight figure depends on it, and Ramadan hours, holidays added mid-request, and pauses interact (NFR-7).
+  Fix: build it as a pure function over facts with a fixed table of expected deadlines to the minute, before any endpoint uses it.
+- **Sweep cost** grows with open requests, since each sweep recomputes every clock.
+  Fix: store a `next_check_at` per request, recompute it on every change, and sweep only due rows; move the loop to its own process when a sweep exceeds about 1 second (ADR 0002).
+- **Postgres 18 on the Saudi provider**: managed databases lag new major versions.
+  Fix: generate UUIDv7 in the app; nothing else needs version 18.
+- **No virus scanning on uploads** will be the first question in a customer IT security review.
+  Fix: a self-hosted scanner in the upload path when a review asks.
+- **A query bypassing the visibility builder** would leak across tenants or past need-to-know.
+  Fix: NFR-3 tests on every endpoint now; row-level security when a second developer joins (ADR 0003).
+
+## 8. Pending sync
+
+- Frontend repo: `amoorihesham/watheeq-front`; the contract `handoff` issue is sent once the contract is pushed to `amoorihesham/watheeq-backend`.

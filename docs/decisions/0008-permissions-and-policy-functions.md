@@ -1,0 +1,44 @@
+# 0008 - Fixed permission map plus one policy function per action
+
+Status: accepted, 2026-11-04
+
+## Context
+Roles are fixed, and access is checked by permission, never by role name (FR-R1, FR-R2).
+Most access rules depend on the caller's relationship to a record, not only on their role: the assigned handler (FR-R10), the section manager of the handler's section (FR-R10a, FR-5.9), no self-approval (FR-5.11), and investigations limited to the requester, assigned handler, and GC (FR-R11, FR-5.10, FR-6.8).
+The server sends `allowedActions` with each request (ADR 0006), which must match what the server then accepts.
+
+## Options
+- A. A static role-to-permission map, plus one policy function per action that checks the permission and then the relationship, in our own code.
+- B. An authorization library such as CASL.
+- C. An external policy engine such as OPA or Cedar.
+
+## Decision
+A.
+- `roles` maps each fixed role to permission codes; a user's permissions are the union over their active role grants.
+- `policies` holds one function per action (`canAccept`, `canApprove`, ...) taking the user and the record; each checks a permission first, then the relationship.
+- The same policy functions compute `allowedActions`, and every command endpoint calls its policy before acting.
+- The visibility builder (ADR 0003) answers "which records may this user see"; policies answer "may this user do this to this record".
+- Permission catalog:
+
+| Permission | Roles |
+|---|---|
+| `request.submit`, `request.withdraw_own` | requester, handler, section_manager, gc |
+| `request.log_on_behalf` | handler, section_manager, gc |
+| `request.work` (move, pause, ask, internal notes, close) | handler, section_manager, gc |
+| `request.approve` | section_manager, gc |
+| `request.triage` (accept, reject, edit, reassign, change requester, delete, log investigations) | gc |
+| `request.read_all` | gc, outgoing_gc |
+| `oversight.section` | section_manager |
+| `oversight.tenant` | gc |
+| `team.manage` (sections, SLA policies, handler and section manager roles) | gc, tenant_admin |
+| `org.manage` (email domains, calendar, invitations outside domains) | it_admin, tenant_admin |
+| `users.status` (deactivate, reactivate) | it_admin, tenant_admin |
+| `roles.manage_admin` (IT-Admin and Tenant-Admin roles, GC appointment, ending outgoing GC) | tenant_admin |
+| `privacy.erasure` | gc |
+| `audit.read` | gc, tenant_admin |
+
+## Consequences
+- One file answers "who may do X", and a table-driven test covers every action against every role and relationship.
+- The button the frontend shows and the check the server runs come from the same function, so they cannot drift.
+- Tenant-defined roles (PRD Later list) become rows mapping to the same permission codes; relationships stay in code.
+- B and C were rejected as a new syntax or service for rules that fit in plain functions.

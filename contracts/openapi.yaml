@@ -1,0 +1,2297 @@
+openapi: 3.1.0
+info:
+  title: Watheeq API
+  version: 0.1.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  description: |
+    Legal front door for in-house legal departments.
+    Design: docs/design.md. Conventions: docs/decisions/0006-command-endpoints-and-uuid-ids.md.
+
+    Conventions:
+    - A resource the caller may not see returns 404, never 403 (FR-R11).
+    - 403 means the caller can see the resource but may not perform the action.
+    - 409 means the action breaks a state rule.
+    - Errors are RFC 9457 problem details with a stable `code`; the API never sends display text.
+    - Every response key is always present; no value is `null`.
+    - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
+    - Requester responses never contain deadlines (`clock` is null).
+servers:
+  - url: http://localhost:3000
+    description: Local development
+
+security:
+  - session: []
+
+tags:
+  - name: auth
+    description: Sign-up, login, email verification, and password reset (J2, J8).
+  - name: me
+    description: The current user.
+  - name: service-types
+    description: Built-in service types and their stages.
+  - name: requests
+    description: Submitting, logging on behalf, listing, and reading requests (J2, J3).
+  - name: triage
+    description: GC accepts, rejects, edits, and reassigns (J4).
+  - name: work
+    description: Handlers move requests through stages, pause, approve, and close (J5).
+  - name: messages
+    description: Thread, internal notes, questions, and answers (J5).
+  - name: attachments
+    description: File upload and download.
+  - name: notifications
+    description: In-app alerts (J6).
+  - name: oversight
+    description: GC and section manager figures (J7).
+  - name: organization
+    description: Email domains and working calendar (IT-Admin).
+  - name: legal-team
+    description: Sections and SLA policies (GC).
+  - name: users
+    description: Invitations, roles, deactivation, GC handover, and the record of changes (J1, J8).
+  - name: privacy
+    description: Personal-data deletion requests (J8).
+
+paths:
+  # ---------------------------------------------------------------- auth
+  /auth/signup:
+    post:
+      tags: [auth]
+      operationId: signup
+      summary: Sign up as a requester with a work email (FR-2.1)
+      description: |
+        Returns 202 whether or not the email already has an account, so the response never reveals who is registered.
+        An existing account receives a "you already have an account" email instead of a verification email.
+        A prepared account (FR-3.4) is completed by this call.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignupInput' }
+            example: { email: sara@acme.sa, name: Sara Al-Qahtani, password: correct-horse-battery, locale: ar }
+      responses:
+        '202': { description: Verification email queued. }
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /auth/accept-invite:
+    post:
+      tags: [auth]
+      operationId: acceptInvite
+      summary: Complete an invited account (FR-2.2, J3)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcceptInviteInput' }
+            example: { token: inv_5b1c0e7f, name: Omar Haddad, password: correct-horse-battery, locale: en }
+      responses:
+        '204': { description: Account active and email verified; the user can log in. }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /auth/verify-email:
+    post:
+      tags: [auth]
+      operationId: verifyEmail
+      summary: Verify an email with the emailed token (FR-2.3)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenInput' }
+            example: { token: ver_8d2f41aa }
+      responses:
+        '204': { description: Email verified. }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
+  /auth/resend-verification:
+    post:
+      tags: [auth]
+      operationId: resendVerification
+      summary: Send a new verification email (FR-2.3)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailInput' }
+            example: { email: sara@acme.sa }
+      responses:
+        '202': { description: Same response whether or not the email has an unverified account. }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with email and password (FR-2.4)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginInput' }
+            example: { email: sara@acme.sa, password: correct-horse-battery }
+      responses:
+        '200':
+          description: Logged in.
+          headers:
+            Set-Cookie:
+              description: The session cookie (see the `session` security scheme).
+              schema: { type: string, example: watheeq_session=s_9f2c...; Path=/; HttpOnly; Secure; SameSite=Lax }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+              examples:
+                requester: { $ref: '#/components/examples/MeRequester' }
+        '401':
+          description: 'Wrong email or password, or a deactivated account. Code: `invalid_credentials`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: about:blank
+                title: Unauthorized
+                status: 401
+                detail: null
+                code: invalid_credentials
+                errors: []
+        '403':
+          description: 'Correct password but email not verified. Code: `email_not_verified`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      responses:
+        '204':
+          description: Logged out; the session row is deleted.
+          headers:
+            Set-Cookie:
+              description: Clears the session cookie.
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /auth/password-reset/request:
+    post:
+      tags: [auth]
+      operationId: requestPasswordReset
+      summary: Email a single-use reset link valid for 60 minutes (FR-8.1, FR-8.2)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailInput' }
+            example: { email: sara@acme.sa }
+      responses:
+        '202': { description: Identical response whether or not the email has an account. }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+  /auth/password-reset/confirm:
+    post:
+      tags: [auth]
+      operationId: confirmPasswordReset
+      summary: Set a new password and end all other sessions (FR-8.1, FR-8.3)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetConfirmInput' }
+            example: { token: rst_3c9a77d0, password: another-long-passphrase }
+      responses:
+        '204': { description: Password changed; every session of the user has ended. }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # ---------------------------------------------------------------- me
+  /me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: The current user, tenant, roles, and permissions
+      responses:
+        '200':
+          description: Current user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+              examples:
+                requester: { $ref: '#/components/examples/MeRequester' }
+                gc: { $ref: '#/components/examples/MeGc' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    patch:
+      tags: [me]
+      operationId: updateMe
+      summary: Change own name or language (NFR-5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMeInput' }
+            example: { name: Sara Al-Qahtani, locale: en }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # ---------------------------------------------------------------- service types
+  /service-types:
+    get:
+      tags: [service-types]
+      operationId: listServiceTypes
+      summary: Service type definitions the caller may use, with their stages (FR-2.5, FR-4.12)
+      description: Requesters do not receive `investigation`.
+      responses:
+        '200':
+          description: Definitions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ServiceTypeDefinition' }
+              example:
+                items:
+                  - key: contract_review
+                    version: 1
+                    attachmentRequired: true
+                    requesterCanSubmit: true
+                    stages:
+                      - { key: new, optional: false }
+                      - { key: assigned, optional: false }
+                      - { key: in_review, optional: false }
+                      - { key: negotiation, optional: false }
+                      - { key: approval, optional: false }
+                      - { key: closed, optional: false }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  # ---------------------------------------------------------------- requests
+  /requests:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      summary: Requests the caller may see, filtered by queue
+      description: |
+        Every list is limited by the visibility rules (FR-R9 to FR-R11).
+        `queue` values for legal roles: `triage`, `open`, `at_risk`, `overdue`, `paused_requester`, `paused_court`, `assigned_to_me`, `closed`, `rejected`.
+        Requesters may only use `mine` (the default for them).
+      parameters:
+        - name: queue
+          in: query
+          schema: { $ref: '#/components/schemas/RequestQueue' }
+        - name: serviceType
+          in: query
+          schema: { $ref: '#/components/schemas/ServiceTypeKey' }
+        - name: handlerId
+          in: query
+          schema: { $ref: '#/components/schemas/Id' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of requests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestPage' }
+              examples:
+                triageQueue: { $ref: '#/components/examples/TriageQueuePage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [requests]
+      operationId: createRequest
+      summary: Submit a request, or log one on behalf of a requester (FR-2.6 to FR-2.8, FR-3.x)
+      description: |
+        A requester submits for themselves: `onBehalfOf` and `acceptNow` are null.
+        A handler or the GC logs on behalf: `onBehalfOf` is set with the channel (FR-3.2).
+        Only the GC may log an investigation (FR-3.3) or set `acceptNow` to create it already assigned (FR-3.7).
+        `attachmentIds` come from `POST /attachments`; contract_review needs at least one (FR-2.6).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRequestInput' }
+            examples:
+              requesterSubmits:
+                value:
+                  serviceType: contract_review
+                  priority: urgent
+                  urgentReason: Supplier signs on Thursday.
+                  subject: NDA with Gulf Logistics
+                  description: Please review the attached NDA before signing.
+                  attachmentIds: [01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e80]
+                  onBehalfOf: null
+                  acceptNow: null
+              handlerLogsFromWhatsapp:
+                value:
+                  serviceType: legal_opinion
+                  priority: normal
+                  urgentReason: null
+                  subject: Overtime policy for Ramadan
+                  description: HR asks whether the new overtime policy complies with the labour law.
+                  attachmentIds: []
+                  onBehalfOf: { email: khalid@acme.sa, name: Khalid Al-Harbi, channel: whatsapp }
+                  acceptNow: null
+      responses:
+        '201':
+          description: Created; the response includes the reference number.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+              examples:
+                asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [requests]
+      operationId: getRequest
+      summary: One request, shaped by the caller's role
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+              examples:
+                asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
+                asHandler: { $ref: '#/components/examples/RequestDetailHandler' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [requests]
+      operationId: deleteRequest
+      summary: GC deletes a closed request; only the deletion event is kept (FR-8.12a)
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [requests]
+      operationId: getRequestHistory
+      summary: The record of changes for one request (FR-5.3, FR-4.9), for legal roles
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Events, oldest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEventPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- triage
+  /requests/{id}/accept:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [triage]
+      operationId: acceptRequest
+      summary: GC accepts and assigns in one step; the SLA clock starts (FR-4.5, FR-4.6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HandlerInput' }
+            example: { handlerId: 01933b6e-0000-7000-8000-00000000a002 }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /requests/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [triage]
+      operationId: rejectRequest
+      summary: GC rejects with a reason shown to the requester (FR-4.4)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonInput' }
+            example: { reason: This is an HR policy question; please contact HR directly. }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /requests/{id}/edit:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [triage]
+      operationId: editRequestInTriage
+      summary: GC corrects the request while triaging; the requester's values are kept (FR-4.3)
+      description: Every field is sent; the values become the confirmed values.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TriageEditInput' }
+            example:
+              serviceType: contract_review
+              priority: normal
+              urgentReason: null
+              subject: NDA with Gulf Logistics
+              description: Please review the attached NDA before signing.
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /requests/{id}/reassign:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [triage]
+      operationId: reassignRequest
+      summary: GC moves the request to another handler; the clock is unchanged (FR-4.9, FR-4.10, FR-6.6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HandlerInput' }
+            example: { handlerId: 01933b6e-0000-7000-8000-00000000a003 }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # ---------------------------------------------------------------- work
+  /requests/{id}/move:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: moveRequestStage
+      summary: Handler moves one stage forward (skipping only optional stages) or back to any stage after New (FR-5.1, FR-5.2)
+      description: Approval is left by `approve` or `send-back`; Closed is reached by `approve`, `close`, or `withdraw`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MoveInput' }
+            example: { toStageKey: negotiation }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: approveRequest
+      summary: Approver approves a request in Approval; it closes as completed (FR-5.9 to FR-5.11)
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/send-back:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: sendBackRequest
+      summary: Approver returns a request in Approval to the previous stage (FR-5.9)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OptionalReasonInput' }
+            example: { reason: The liability clause still needs a cap. }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/close:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: closeRequest
+      summary: Handler closes a request (FR-5.12)
+      description: |
+        `completed` is allowed only from the last stage before Closed when that stage is not Approval (litigation_case from Enforcement).
+        `withdrawn` is allowed from any open stage, for when the requester withdraws through another channel.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseInput' }
+            example: { outcome: completed }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: withdrawRequest
+      summary: Requester withdraws their own request before it is closed (FR-2.10)
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/court-wait:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: startCourtWait
+      summary: Handler pauses a litigation_case clock until the next hearing (FR-5.7)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CourtWaitInput' }
+            example: { nextHearingDate: '2026-12-14' }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /requests/{id}/court-resume:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: endCourtWait
+      summary: Handler resumes a litigation_case clock (FR-5.7)
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /requests/{id}/change-requester:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [work]
+      operationId: changeRequester
+      summary: GC moves a departed requester's request to another employee (FR-8.8)
+      description: A new address on a registered domain gets a prepared account, as in FR-3.4.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PersonByEmailInput' }
+            example: { email: noura@acme.sa, name: Noura Al-Saud }
+      responses:
+        '200': { $ref: '#/components/responses/RequestUpdated' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # ---------------------------------------------------------------- messages
+  /requests/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [messages]
+      operationId: listMessages
+      summary: Thread and internal notes; requesters never receive internal notes (FR-5.8)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Messages, oldest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessagePage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [messages]
+      operationId: postMessage
+      summary: Post a thread message, internal note, question, or answer (FR-5.4, FR-5.5, FR-5.8)
+      description: |
+        `question` is for the assigned handler only; it pauses the SLA clock and emails the requester.
+        `answer` is for the requester only, needs `answersMessageId` of the open question, and resumes the clock.
+        `internal_note` is for legal roles only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostMessageInput' }
+            examples:
+              question:
+                value:
+                  kind: question
+                  body: Please send the signed commercial offer this NDA belongs to.
+                  attachmentIds: []
+                  answersMessageId: null
+              answer:
+                value:
+                  kind: answer
+                  body: Attached.
+                  attachmentIds: [01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e81]
+                  answersMessageId: 01933b6f-1111-7000-8000-0000000000e1
+      responses:
+        '201':
+          description: Posted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  # ---------------------------------------------------------------- attachments
+  /attachments:
+    post:
+      tags: [attachments]
+      operationId: uploadAttachment
+      summary: Upload a file before linking it to a request or message
+      description: |
+        At most 25 MB per file.
+        Allowed types: PDF, Word (.doc, .docx), Excel (.xls, .xlsx), JPEG, PNG; others are refused with `file_type_not_allowed`.
+        Unlinked uploads are removed after 24 hours.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  contentMediaType: application/octet-stream
+      responses:
+        '201':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '413':
+          description: 'File too large. Code: `file_too_large`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /attachments/{id}/download-link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      tags: [attachments]
+      operationId: downloadAttachment
+      summary: A short-lived download link, if the caller may see the request the file belongs to
+      responses:
+        '200':
+          description: Signed link to the file in storage.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expiresAt]
+                properties:
+                  url: { type: string, format: uri }
+                  expiresAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- notifications
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: In-app alerts for the current user, newest first
+      parameters:
+        - name: unreadOnly
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPage' }
+              example:
+                items:
+                  - id: 01933b70-0000-7000-8000-0000000000f1
+                    kind: sla_at_risk
+                    requestId: 01933b6e-5555-7000-8000-000000000b01
+                    reference: 2026-0042
+                    createdAt: '2026-11-04T09:15:00Z'
+                    readAt: null
+                unreadCount: 1
+                nextCursor: null
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /notifications/{id}/read:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      tags: [notifications]
+      operationId: markNotificationRead
+      summary: Mark one notification as read
+      responses:
+        '204': { description: Marked. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- oversight
+  /oversight:
+    get:
+      tags: [oversight]
+      operationId: getOversight
+      summary: GC view of the tenant, or a section manager's view of their section (FR-7.1 to FR-7.3)
+      description: |
+        A section manager's view excludes investigations from every figure (FR-7.2).
+        Lists behind each figure come from `GET /requests` with the matching `queue`.
+        Withdrawn requests are counted but excluded from SLA performance (FR-5.13).
+      parameters:
+        - name: from
+          in: query
+          description: Start of the period for time-based figures. Defaults to 90 days ago.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: End of the period. Defaults to today.
+          schema: { type: string, format: date }
+        - name: bucket
+          in: query
+          schema: { type: string, enum: [week, month], default: week }
+      responses:
+        '200':
+          description: Oversight figures.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Oversight' }
+              example:
+                scope: tenant
+                sectionId: null
+                counts:
+                  waitingTriage: 3
+                  triageOverdue: 1
+                  open: 27
+                  atRisk: 4
+                  overdue: 2
+                  pausedOnRequester: 5
+                  pausedOnCourt: 2
+                  closedCompleted: 61
+                  closedWithdrawn: 4
+                workload:
+                  - handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+                    openNormal: 8
+                    openUrgent: 2
+                    atRisk: 1
+                    overdue: 1
+                timeToAccept:
+                  - { periodStart: '2026-10-26', medianMinutes: 410, count: 9 }
+                  - { periodStart: '2026-11-02', medianMinutes: 95, count: 6 }
+                loggedOnBehalf:
+                  total: 12
+                  fromActiveAccounts: 4
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- organization
+  /email-domains:
+    get:
+      tags: [organization]
+      operationId: listEmailDomains
+      summary: Registered email domains (FR-1.1)
+      responses:
+        '200':
+          description: Domains.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [organization]
+      operationId: addEmailDomain
+      summary: Register an email domain (FR-1.1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain: { type: string, example: acme.sa }
+      responses:
+        '201':
+          description: Registered.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 'The domain belongs to another tenant or is already registered. Code: `domain_taken`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /email-domains/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    delete:
+      tags: [organization]
+      operationId: removeEmailDomain
+      summary: Remove a domain; existing accounts stay
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /calendar:
+    get:
+      tags: [organization]
+      operationId: getCalendar
+      summary: Working week and hours (FR-1.2)
+      responses:
+        '200':
+          description: Calendar.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calendar' }
+              example:
+                timezone: Asia/Riyadh
+                workDays: [sunday, monday, tuesday, wednesday, thursday]
+                workingHours: { start: '08:00', end: '17:00' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [organization]
+      operationId: updateCalendar
+      summary: Change the working week and hours; applies to every running clock (FR-1.6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Calendar' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calendar' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /calendar/days:
+    get:
+      tags: [organization]
+      operationId: listCalendarDays
+      summary: Holidays and Ramadan hours (FR-1.2, FR-1.3)
+      parameters:
+        - name: year
+          in: query
+          description: Gregorian year; defaults to the current year.
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Special days.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CalendarDay' }
+              example:
+                items:
+                  - id: 01933b71-0000-7000-8000-0000000000c1
+                    kind: ramadan
+                    label: ramadan
+                    startDate: '2027-02-08'
+                    endDate: '2027-03-09'
+                    hours: { start: '10:00', end: '16:00' }
+                  - id: 01933b71-0000-7000-8000-0000000000c2
+                    kind: holiday
+                    label: eid_al_fitr
+                    startDate: '2027-03-10'
+                    endDate: '2027-03-13'
+                    hours: null
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [organization]
+      operationId: addCalendarDay
+      summary: Add a holiday or Ramadan range (FR-1.3)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CalendarDayInput' }
+            example: { kind: holiday, label: company_day, startDate: '2026-11-19', endDate: '2026-11-19', hours: null }
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarDay' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /calendar/days/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    put:
+      tags: [organization]
+      operationId: updateCalendarDay
+      summary: Change a holiday or Ramadan range (FR-1.3)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CalendarDayInput' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarDay' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [organization]
+      operationId: removeCalendarDay
+      summary: Remove a holiday or Ramadan range (FR-1.3)
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- legal team
+  /sla-policies:
+    get:
+      tags: [legal-team]
+      operationId: listSlaPolicies
+      summary: Deadlines per service type and priority (FR-1.4)
+      responses:
+        '200':
+          description: Policies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SlaPolicy' }
+              example:
+                items:
+                  - { serviceType: contract_review, priority: normal, slaWorkingDays: 5, noticeWorkingHours: 8, updatedAt: '2026-11-01T08:00:00Z' }
+                  - { serviceType: contract_review, priority: urgent, slaWorkingDays: 2, noticeWorkingHours: 2, updatedAt: '2026-11-01T08:00:00Z' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /sla-policies/{serviceType}/{priority}:
+    parameters:
+      - name: serviceType
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/ServiceTypeKey' }
+      - name: priority
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Priority' }
+    put:
+      tags: [legal-team]
+      operationId: updateSlaPolicy
+      summary: GC changes a deadline; applies to requests accepted or submitted afterwards (FR-1.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slaWorkingDays, noticeWorkingHours]
+              properties:
+                slaWorkingDays: { type: integer, minimum: 1 }
+                noticeWorkingHours: { type: integer, minimum: 1 }
+            example: { slaWorkingDays: 3, noticeWorkingHours: 8 }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlaPolicy' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /sections:
+    get:
+      tags: [legal-team]
+      operationId: listSections
+      summary: Sections of the legal team (FR-1.8)
+      responses:
+        '200':
+          description: Sections.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Section' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [legal-team]
+      operationId: createSection
+      summary: GC creates a section with a manager and handlers (FR-1.8, FR-1.9)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SectionInput' }
+            example:
+              name: Commercial
+              managerId: 01933b6e-0000-7000-8000-00000000a004
+              handlerIds: [01933b6e-0000-7000-8000-00000000a002]
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Section' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 'A handler already belongs to another section. Code: `handler_in_other_section`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /sections/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    put:
+      tags: [legal-team]
+      operationId: updateSection
+      summary: GC changes a section's name, manager, or handlers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SectionInput' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Section' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'A handler already belongs to another section. Code: `handler_in_other_section`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [legal-team]
+      operationId: deleteSection
+      summary: GC removes a section; its handlers become section-less
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- users
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: Users of the tenant, for admins and the GC
+      parameters:
+        - name: role
+          in: query
+          schema: { $ref: '#/components/schemas/Role' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/UserStatus' }
+        - name: q
+          in: query
+          description: Matches name or email.
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /users/invitations:
+    post:
+      tags: [users]
+      operationId: inviteUser
+      summary: Invite a person, optionally with roles (FR-2.2, FR-R6)
+      description: |
+        The IT-Admin may invite a requester outside the registered domains (FR-2.2).
+        Granting roles needs the matching permission: handler and section manager need the GC or Tenant-Admin; IT-Admin and Tenant-Admin need the Tenant-Admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteInput' }
+            example: { email: omar@lawpartners.sa, name: Omar Haddad, roles: [] }
+      responses:
+        '201':
+          description: Invited; an invitation email is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 'The email already has an account, in this or another tenant. Code: `email_taken`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: One user
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /users/{id}/deactivate:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [users]
+      operationId: deactivateUser
+      summary: End a user's access immediately; a handler's open work moves to the GC (FR-8.4, FR-8.5, FR-8.7)
+      responses:
+        '200':
+          description: Deactivated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'The user is the active GC or the last Tenant-Admin. Codes: `is_active_gc`, `is_last_tenant_admin`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /users/{id}/reactivate:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [users]
+      operationId: reactivateUser
+      summary: Restore a deactivated user's access (FR-8.6)
+      responses:
+        '200':
+          description: Reactivated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /users/{id}/roles:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [users]
+      operationId: grantRole
+      summary: Grant a role (FR-R3, FR-R5 to FR-R7)
+      description: The GC role is given only through `POST /gc-appointment`; outgoing GC is never granted directly.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/GrantableRole' }
+            example: { role: handler }
+      responses:
+        '200':
+          description: Granted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /users/{id}/roles/{role}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - name: role
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/GrantableRole' }
+    delete:
+      tags: [users]
+      operationId: removeRole
+      summary: Remove a role (FR-R12); removing a handler role moves their open work to the GC
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'Removing the last Tenant-Admin is refused. Code: `is_last_tenant_admin`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /gc-appointment:
+    post:
+      tags: [users]
+      operationId: appointGc
+      summary: Tenant-Admin appoints a new GC; the previous one becomes outgoing GC for one month (FR-8.9, FR-8.11)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { $ref: '#/components/schemas/Id' }
+            example: { userId: 01933b6e-0000-7000-8000-00000000a005 }
+      responses:
+        '200':
+          description: Appointed; returns the new GC.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /outgoing-gc/end:
+    post:
+      tags: [users]
+      operationId: endOutgoingGc
+      summary: Tenant-Admin ends the outgoing GC's read-only access early (FR-8.10)
+      responses:
+        '204': { description: Access ended. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+  /audit-events:
+    get:
+      tags: [users]
+      operationId: listAuditEvents
+      summary: Tenant-level record of changes (roles, settings, deletions), for the GC and Tenant-Admin (FR-R12)
+      description: Request-level events are read through `GET /requests/{id}/history`.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Events, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEventPage' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- privacy
+  /erasure-requests:
+    get:
+      tags: [privacy]
+      operationId: listErasureRequests
+      summary: Personal-data deletion decisions (FR-8.15)
+      responses:
+        '200':
+          description: Decisions, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ErasureDecision' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [privacy]
+      operationId: decideErasureRequest
+      summary: GC carries out or refuses a person's deletion request (FR-8.13 to FR-8.15)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErasureInput' }
+            examples:
+              carryOut:
+                value: { userId: 01933b6e-0000-7000-8000-00000000a009, decision: carry_out, reason: null }
+              refuse:
+                value: { userId: 01933b6e-0000-7000-8000-00000000a009, decision: refuse, reason: Part of an open investigation. }
+      responses:
+        '201':
+          description: Recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErasureDecision' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: watheeq_session
+      description: |
+        Server-side session (ADR 0007).
+        `HttpOnly`, `Secure`, `SameSite=Lax` cookie set by `POST /auth/login` and cleared by `POST /auth/logout`.
+        The session ends after 30 minutes idle or 12 hours in total, on deactivation, and on password reset.
+        State-changing calls (POST, PUT, PATCH, DELETE) must carry an `Origin` header equal to the frontend origin, or they are refused with 403 `origin_not_allowed`.
+        The frontend sends credentials with every call and never reads the cookie.
+
+  parameters:
+    RequestId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    UserId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+    Cursor:
+      name: cursor
+      in: query
+      description: The `nextCursor` of the previous page.
+      schema: { type: string }
+
+  responses:
+    RequestUpdated:
+      description: The request after the action.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RequestDetail' }
+    Unauthenticated:
+      description: 'No valid session. Code: `unauthenticated`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: 'The caller can see the resource but may not perform this action. Code: `forbidden`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: 'The resource does not exist or the caller may not see it; the two are indistinguishable. Code: `not_found`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidTransition:
+      description: 'The action breaks a state rule. Codes include `invalid_transition`, `not_in_triage`, `not_in_approval`, `self_approval`, `question_already_open`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Conflict
+            status: 409
+            detail: null
+            code: invalid_transition
+            errors: []
+    ValidationFailed:
+      description: 'The input is invalid; `errors` lists each field with its own code (for example `required`, `too_short`, `password_too_common`, `required_when_urgent`). Code: `validation_failed`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Unprocessable Content
+            status: 422
+            detail: null
+            code: validation_failed
+            errors:
+              - { field: urgentReason, code: required_when_urgent }
+              - { field: attachmentIds, code: attachment_required }
+    TokenInvalid:
+      description: 'The token is unknown, used, or expired. Code: `token_invalid`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyAttempts:
+      description: 'Too many failed attempts; try later. Code: `too_many_attempts`.'
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # -------------------------------------------------------------- primitives
+    Id:
+      type: string
+      format: uuid
+      description: UUIDv7.
+    ServiceTypeKey:
+      type: string
+      enum: [contract_review, draft_contract, legal_opinion, investigation, litigation_case]
+    Priority:
+      type: string
+      enum: [normal, urgent]
+    Channel:
+      type: string
+      enum: [email, whatsapp, call, internal_correspondence]
+    Locale:
+      type: string
+      enum: [ar, en]
+    Role:
+      type: string
+      enum: [requester, handler, section_manager, gc, it_admin, tenant_admin, outgoing_gc]
+    GrantableRole:
+      type: string
+      enum: [requester, handler, section_manager, it_admin, tenant_admin]
+    UserStatus:
+      type: string
+      enum: [prepared, invited, pending_verification, active, deactivated]
+      description: '`prepared` is an account created by logging on behalf (FR-3.4); `invited` by an invitation.'
+    RequestState:
+      type: string
+      enum: [waiting_triage, open, closed, rejected]
+    Outcome:
+      type: [string, 'null']
+      enum: [completed, withdrawn, null]
+    RequestQueue:
+      type: string
+      enum: [mine, triage, open, at_risk, overdue, paused_requester, paused_court, assigned_to_me, closed, rejected]
+    RequestAction:
+      type: string
+      enum:
+        - accept
+        - reject
+        - edit
+        - reassign
+        - move
+        - approve
+        - send_back
+        - close
+        - withdraw
+        - court_wait
+        - court_resume
+        - change_requester
+        - ask_question
+        - answer
+        - post_message
+        - post_internal_note
+        - delete
+    StageKey:
+      type: string
+      description: Stable key within a service type definition version, for example `in_review` (ADR 0004).
+      example: in_review
+    TimeOfDay:
+      type: string
+      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+      example: '08:00'
+    Permission:
+      type: string
+      enum:
+        - request.submit
+        - request.withdraw_own
+        - request.log_on_behalf
+        - request.work
+        - request.approve
+        - request.triage
+        - request.read_all
+        - oversight.section
+        - oversight.tenant
+        - team.manage
+        - org.manage
+        - users.status
+        - roles.manage_admin
+        - privacy.erasure
+        - audit.read
+    Weekday:
+      type: string
+      enum: [sunday, monday, tuesday, wednesday, thursday, friday, saturday]
+
+    # -------------------------------------------------------------- errors
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a stable code.
+      required: [type, title, status, detail, code, errors]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: [string, 'null'] }
+        code: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+
+    # -------------------------------------------------------------- people
+    PersonRef:
+      type: object
+      required: [id, name, erased]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: [string, 'null'], description: Null when erased. }
+        erased: { type: boolean, description: 'True after a deletion request was carried out; show a translated "deleted user".' }
+    Me:
+      type: object
+      required: [user, tenant, roles, permissions, sectionId]
+      properties:
+        user:
+          type: object
+          required: [id, name, email, locale]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            name: { type: string }
+            email: { type: string, format: email }
+            locale: { $ref: '#/components/schemas/Locale' }
+        tenant:
+          type: object
+          required: [id, name]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            name: { type: string }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+        permissions:
+          type: array
+          description: Union of the permissions of the user's active roles (ADR 0008).
+          items: { $ref: '#/components/schemas/Permission' }
+        sectionId: { type: [string, 'null'], format: uuid }
+    User:
+      type: object
+      required: [id, name, email, status, roles, sectionId, outsideDomains, erased, createdAt, deactivatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: [string, 'null'] }
+        email: { type: [string, 'null'], format: email }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/RoleGrant' }
+        sectionId: { type: [string, 'null'], format: uuid }
+        outsideDomains: { type: boolean, description: An IT-Admin exception (FR-2.2). }
+        erased: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        deactivatedAt: { type: [string, 'null'], format: date-time }
+    RoleGrant:
+      type: object
+      required: [role, grantedAt, grantedBy, endsAt]
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+        grantedAt: { type: string, format: date-time }
+        grantedBy: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }] }
+        endsAt: { type: [string, 'null'], format: date-time, description: Set for outgoing GC. }
+    UserPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        nextCursor: { type: [string, 'null'] }
+
+    # -------------------------------------------------------------- inputs: auth and users
+    SignupInput:
+      type: object
+      required: [email, name, password, locale]
+      properties:
+        email: { type: string, format: email }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        password: { $ref: '#/components/schemas/NewPassword' }
+        locale: { $ref: '#/components/schemas/Locale' }
+    AcceptInviteInput:
+      type: object
+      required: [token, name, password, locale]
+      properties:
+        token: { type: string }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        password: { $ref: '#/components/schemas/NewPassword' }
+        locale: { $ref: '#/components/schemas/Locale' }
+    NewPassword:
+      type: string
+      minLength: 12
+      maxLength: 128
+      description: No composition rules; a password on the common-password list is refused with `password_too_common` (ADR 0007).
+    TokenInput:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+    EmailInput:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    PasswordResetConfirmInput:
+      type: object
+      required: [token, password]
+      properties:
+        token: { type: string }
+        password: { $ref: '#/components/schemas/NewPassword' }
+    UpdateMeInput:
+      type: object
+      required: [name, locale]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        locale: { $ref: '#/components/schemas/Locale' }
+    InviteInput:
+      type: object
+      required: [email, name, roles]
+      properties:
+        email: { type: string, format: email }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        roles:
+          type: array
+          description: Empty for a requester.
+          items: { $ref: '#/components/schemas/GrantableRole' }
+    PersonByEmailInput:
+      type: object
+      required: [email, name]
+      properties:
+        email: { type: string, format: email }
+        name: { type: [string, 'null'], description: Used only when a prepared account is created. }
+
+    # -------------------------------------------------------------- service types
+    ServiceTypeDefinition:
+      type: object
+      required: [key, version, attachmentRequired, requesterCanSubmit, stages]
+      properties:
+        key: { $ref: '#/components/schemas/ServiceTypeKey' }
+        version: { type: integer, minimum: 1 }
+        attachmentRequired: { type: boolean }
+        requesterCanSubmit: { type: boolean }
+        stages:
+          type: array
+          description: In order. The frontend owns stage labels.
+          items:
+            type: object
+            required: [key, optional]
+            properties:
+              key: { $ref: '#/components/schemas/StageKey' }
+              optional: { type: boolean }
+
+    # -------------------------------------------------------------- requests
+    RequestFields:
+      type: object
+      required: [serviceType, priority, urgentReason, subject, description]
+      properties:
+        serviceType: { $ref: '#/components/schemas/ServiceTypeKey' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        urgentReason: { type: [string, 'null'], maxLength: 1000, description: Required when priority is urgent (FR-2.7). }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+    CreateRequestInput:
+      allOf:
+        - $ref: '#/components/schemas/RequestFields'
+        - type: object
+          required: [attachmentIds, onBehalfOf, acceptNow]
+          properties:
+            attachmentIds:
+              type: array
+              items: { $ref: '#/components/schemas/Id' }
+            onBehalfOf:
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [email, name, channel]
+                  properties:
+                    email: { type: string, format: email }
+                    name: { type: [string, 'null'] }
+                    channel: { $ref: '#/components/schemas/Channel' }
+            acceptNow:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/HandlerInput'
+    TriageEditInput:
+      $ref: '#/components/schemas/RequestFields'
+    HandlerInput:
+      type: object
+      required: [handlerId]
+      properties:
+        handlerId: { $ref: '#/components/schemas/Id' }
+    ReasonInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    OptionalReasonInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: [string, 'null'], maxLength: 2000 }
+    MoveInput:
+      type: object
+      required: [toStageKey]
+      properties:
+        toStageKey: { $ref: '#/components/schemas/StageKey' }
+    CloseInput:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [completed, withdrawn] }
+    CourtWaitInput:
+      type: object
+      required: [nextHearingDate]
+      properties:
+        nextHearingDate: { type: string, format: date }
+
+    Clock:
+      type: object
+      description: |
+        Derived on every read from stored facts and the live calendar (design.md section 3).
+        Null in every requester response (FR-2.9).
+      required: [kind, deadlineAt, remainingWorkingMinutes, elapsedFraction, status, pause]
+      properties:
+        kind: { type: string, enum: [notice, sla], description: 'notice while waiting for triage, sla once accepted.' }
+        deadlineAt:
+          type: [string, 'null']
+          format: date-time
+          description: Null while paused, because the deadline moves with the pause.
+        remainingWorkingMinutes: { type: integer, description: Negative when overdue. }
+        elapsedFraction: { type: number, description: '0.7 is the at-risk threshold, 1.0 is breach.' }
+        status: { type: string, enum: [on_track, at_risk, overdue] }
+        pause:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [kind, since, nextHearingDate]
+              properties:
+                kind: { type: string, enum: [requester, court] }
+                since: { type: string, format: date-time }
+                nextHearingDate: { type: [string, 'null'], format: date }
+    RequestSummary:
+      type: object
+      required: [id, reference, serviceType, stageKey, state, priority, subject, requester, handler, submittedAt, clock]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        reference: { type: string, example: 2026-0042 }
+        serviceType: { $ref: '#/components/schemas/ServiceTypeKey' }
+        stageKey: { $ref: '#/components/schemas/StageKey' }
+        state: { $ref: '#/components/schemas/RequestState' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        subject: { type: string }
+        requester: { $ref: '#/components/schemas/PersonRef' }
+        handler: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }] }
+        submittedAt: { type: string, format: date-time }
+        clock: { oneOf: [{ $ref: '#/components/schemas/Clock' }, { type: 'null' }] }
+    RequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/RequestSummary'
+        - type: object
+          required:
+            - definitionVersion
+            - urgentReason
+            - description
+            - requested
+            - channel
+            - loggedBy
+            - acceptedAt
+            - closedAt
+            - outcome
+            - rejectionReason
+            - attachments
+            - allowedActions
+          properties:
+            definitionVersion: { type: integer }
+            urgentReason: { type: [string, 'null'] }
+            description: { type: string }
+            requested:
+              description: The requester's original values, kept after triage edits (FR-4.3).
+              $ref: '#/components/schemas/RequestFields'
+            channel:
+              oneOf:
+                - $ref: '#/components/schemas/Channel'
+                - type: 'null'
+              description: Null when the requester submitted it themselves.
+            loggedBy: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }] }
+            acceptedAt: { type: [string, 'null'], format: date-time }
+            closedAt: { type: [string, 'null'], format: date-time }
+            outcome: { $ref: '#/components/schemas/Outcome' }
+            rejectionReason: { type: [string, 'null'] }
+            attachments:
+              type: array
+              items: { $ref: '#/components/schemas/Attachment' }
+            allowedActions:
+              type: array
+              description: What the caller may do now; the frontend shows buttons from this list only.
+              items: { $ref: '#/components/schemas/RequestAction' }
+    RequestPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RequestSummary' }
+        nextCursor: { type: [string, 'null'] }
+
+    # -------------------------------------------------------------- messages and files
+    Attachment:
+      type: object
+      required: [id, filename, contentType, sizeBytes, uploadedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        filename: { type: string }
+        contentType: { type: string }
+        sizeBytes: { type: integer }
+        uploadedAt: { type: string, format: date-time }
+    Message:
+      type: object
+      required: [id, kind, author, body, attachments, answersMessageId, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [thread, internal_note, question, answer] }
+        author: { $ref: '#/components/schemas/PersonRef' }
+        body: { type: [string, 'null'], description: Null when the author was erased (FR-8.13). }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/Attachment' }
+        answersMessageId: { type: [string, 'null'], format: uuid }
+        createdAt: { type: string, format: date-time }
+    PostMessageInput:
+      type: object
+      required: [kind, body, attachmentIds, answersMessageId]
+      properties:
+        kind: { type: string, enum: [thread, internal_note, question, answer] }
+        body: { type: string, minLength: 1, maxLength: 10000 }
+        attachmentIds:
+          type: array
+          items: { $ref: '#/components/schemas/Id' }
+        answersMessageId: { type: [string, 'null'], format: uuid }
+    MessagePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Message' }
+        nextCursor: { type: [string, 'null'] }
+
+    # -------------------------------------------------------------- notifications and oversight
+    Notification:
+      type: object
+      required: [id, kind, requestId, reference, createdAt, readAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind:
+          type: string
+          enum:
+            - assigned
+            - sla_at_risk
+            - sla_breached
+            - sla_breached_escalated
+            - notice_at_risk
+            - notice_breached
+            - work_reassigned_to_gc
+            - role_granted_by_other
+            - gc_replaced
+        requestId: { type: [string, 'null'], format: uuid }
+        reference: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        readAt: { type: [string, 'null'], format: date-time }
+    NotificationPage:
+      type: object
+      required: [items, unreadCount, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Notification' }
+        unreadCount: { type: integer }
+        nextCursor: { type: [string, 'null'] }
+    Oversight:
+      type: object
+      required: [scope, sectionId, counts, workload, timeToAccept, loggedOnBehalf]
+      properties:
+        scope: { type: string, enum: [tenant, section] }
+        sectionId: { type: [string, 'null'], format: uuid }
+        counts:
+          type: object
+          required: [waitingTriage, triageOverdue, open, atRisk, overdue, pausedOnRequester, pausedOnCourt, closedCompleted, closedWithdrawn]
+          properties:
+            waitingTriage: { type: integer }
+            triageOverdue: { type: integer }
+            open: { type: integer }
+            atRisk: { type: integer }
+            overdue: { type: integer }
+            pausedOnRequester: { type: integer }
+            pausedOnCourt: { type: integer }
+            closedCompleted: { type: integer, description: In the period. }
+            closedWithdrawn: { type: integer, description: In the period. }
+        workload:
+          type: array
+          items:
+            type: object
+            required: [handler, openNormal, openUrgent, atRisk, overdue]
+            properties:
+              handler: { $ref: '#/components/schemas/PersonRef' }
+              openNormal: { type: integer }
+              openUrgent: { type: integer }
+              atRisk: { type: integer }
+              overdue: { type: integer }
+        timeToAccept:
+          type: array
+          description: Median wall-clock minutes from submission to acceptance, per bucket.
+          items:
+            type: object
+            required: [periodStart, medianMinutes, count]
+            properties:
+              periodStart: { type: string, format: date }
+              medianMinutes: { type: [integer, 'null'] }
+              count: { type: integer }
+        loggedOnBehalf:
+          type: object
+          description: Requests logged on behalf in the period, and how many came from requesters who already had an active account (FR-7.3).
+          required: [total, fromActiveAccounts]
+          properties:
+            total: { type: integer }
+            fromActiveAccounts: { type: integer }
+
+    # -------------------------------------------------------------- organization and team
+    EmailDomain:
+      type: object
+      required: [id, domain, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        domain: { type: string }
+        createdAt: { type: string, format: date-time }
+    Calendar:
+      type: object
+      required: [timezone, workDays, workingHours]
+      properties:
+        timezone: { type: string, example: Asia/Riyadh }
+        workDays:
+          type: array
+          items: { $ref: '#/components/schemas/Weekday' }
+        workingHours:
+          $ref: '#/components/schemas/HoursRange'
+    HoursRange:
+      type: object
+      required: [start, end]
+      properties:
+        start: { $ref: '#/components/schemas/TimeOfDay' }
+        end: { $ref: '#/components/schemas/TimeOfDay' }
+    CalendarDayInput:
+      type: object
+      required: [kind, label, startDate, endDate, hours]
+      properties:
+        kind: { type: string, enum: [holiday, ramadan] }
+        label:
+          type: string
+          description: A code the frontend translates (`eid_al_fitr`, `eid_al_adha`, `founding_day`, `national_day`, `ramadan`) or a custom code.
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date, description: Inclusive. }
+        hours:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/HoursRange'
+          description: Required for ramadan, null for holiday.
+    CalendarDay:
+      allOf:
+        - type: object
+          required: [id]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+        - $ref: '#/components/schemas/CalendarDayInput'
+    SlaPolicy:
+      type: object
+      required: [serviceType, priority, slaWorkingDays, noticeWorkingHours, updatedAt]
+      properties:
+        serviceType: { $ref: '#/components/schemas/ServiceTypeKey' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        slaWorkingDays: { type: integer }
+        noticeWorkingHours: { type: integer }
+        updatedAt: { type: string, format: date-time }
+    Section:
+      type: object
+      required: [id, name, manager, handlers]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        manager: { $ref: '#/components/schemas/PersonRef' }
+        handlers:
+          type: array
+          items: { $ref: '#/components/schemas/PersonRef' }
+    SectionInput:
+      type: object
+      required: [name, managerId, handlerIds]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        managerId: { $ref: '#/components/schemas/Id' }
+        handlerIds:
+          type: array
+          items: { $ref: '#/components/schemas/Id' }
+
+    # -------------------------------------------------------------- audit and privacy
+    AuditEvent:
+      type: object
+      description: IDs and codes only, never names or free text (ADR 0005).
+      required: [id, action, actor, targetType, targetId, data, at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        action: { type: string, example: request.reassigned }
+        actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: Null for system actions such as the sweep. }
+        targetType: { type: string, example: request }
+        targetId: { $ref: '#/components/schemas/Id' }
+        data:
+          type: object
+          description: IDs, enums, numbers, and dates only.
+          additionalProperties: true
+          example: { fromHandlerId: 01933b6e-0000-7000-8000-00000000a002, toHandlerId: 01933b6e-0000-7000-8000-00000000a003 }
+        at: { type: string, format: date-time }
+    AuditEventPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEvent' }
+        nextCursor: { type: [string, 'null'] }
+    ErasureInput:
+      type: object
+      required: [userId, decision, reason]
+      properties:
+        userId: { $ref: '#/components/schemas/Id' }
+        decision: { type: string, enum: [carry_out, refuse] }
+        reason: { type: [string, 'null'], maxLength: 2000, description: Required when refusing (FR-8.14). }
+    ErasureDecision:
+      type: object
+      required: [id, subject, decision, reason, decidedBy, decidedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        subject: { $ref: '#/components/schemas/PersonRef' }
+        decision: { type: string, enum: [carry_out, refuse] }
+        reason: { type: [string, 'null'] }
+        decidedBy: { $ref: '#/components/schemas/PersonRef' }
+        decidedAt: { type: string, format: date-time }
+
+  examples:
+    MeRequester:
+      value:
+        user: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, email: sara@acme.sa, locale: ar }
+        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
+        roles: [requester]
+        permissions: [request.submit, request.withdraw_own]
+        sectionId: null
+    MeGc:
+      value:
+        user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
+        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
+        roles: [gc, tenant_admin, handler]
+        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.triage, request.read_all, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read]
+        sectionId: null
+    TriageQueuePage:
+      value:
+        items:
+          - id: 01933b6e-5555-7000-8000-000000000b01
+            reference: 2026-0042
+            serviceType: contract_review
+            stageKey: new
+            state: waiting_triage
+            priority: urgent
+            subject: NDA with Gulf Logistics
+            requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            handler: null
+            submittedAt: '2026-11-04T07:10:00Z'
+            clock:
+              kind: notice
+              deadlineAt: '2026-11-04T09:10:00Z'
+              remainingWorkingMinutes: 45
+              elapsedFraction: 0.625
+              status: on_track
+              pause: null
+        nextCursor: null
+    RequestDetailRequester:
+      summary: What the requester sees right after submitting; no clock (FR-2.9)
+      value:
+        id: 01933b6e-5555-7000-8000-000000000b01
+        reference: 2026-0042
+        serviceType: contract_review
+        stageKey: new
+        state: waiting_triage
+        priority: urgent
+        subject: NDA with Gulf Logistics
+        requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+        handler: null
+        submittedAt: '2026-11-04T07:10:00Z'
+        clock: null
+        definitionVersion: 1
+        urgentReason: Supplier signs on Thursday.
+        description: Please review the attached NDA before signing.
+        requested:
+          serviceType: contract_review
+          priority: urgent
+          urgentReason: Supplier signs on Thursday.
+          subject: NDA with Gulf Logistics
+          description: Please review the attached NDA before signing.
+        channel: null
+        loggedBy: null
+        acceptedAt: null
+        closedAt: null
+        outcome: null
+        rejectionReason: null
+        attachments:
+          - id: 01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e80
+            filename: nda-gulf-logistics.pdf
+            contentType: application/pdf
+            sizeBytes: 284113
+            uploadedAt: '2026-11-04T07:09:30Z'
+        allowedActions: [withdraw, post_message]
+    RequestDetailHandler:
+      summary: The assigned handler's view while waiting on the requester
+      value:
+        id: 01933b6e-5555-7000-8000-000000000b01
+        reference: 2026-0042
+        serviceType: contract_review
+        stageKey: in_review
+        state: open
+        priority: normal
+        subject: NDA with Gulf Logistics
+        requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+        handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+        submittedAt: '2026-11-04T07:10:00Z'
+        clock:
+          kind: sla
+          deadlineAt: null
+          remainingWorkingMinutes: 1980
+          elapsedFraction: 0.27
+          status: on_track
+          pause: { kind: requester, since: '2026-11-05T11:00:00Z', nextHearingDate: null }
+        definitionVersion: 1
+        urgentReason: Supplier signs on Thursday.
+        description: Please review the attached NDA before signing.
+        requested:
+          serviceType: contract_review
+          priority: urgent
+          urgentReason: Supplier signs on Thursday.
+          subject: NDA with Gulf Logistics
+          description: Please review the attached NDA before signing.
+        channel: null
+        loggedBy: null
+        acceptedAt: '2026-11-04T08:30:00Z'
+        closedAt: null
+        outcome: null
+        rejectionReason: null
+        attachments: []
+        allowedActions: [move, post_message, post_internal_note]
