@@ -1,0 +1,233 @@
+# Watheeq - Roadmap
+
+Inputs: [prd.md](prd.md), [design.md](design.md), [decisions/](decisions/), and the contract [openapi.yaml](../contracts/openapi.yaml) v0.1.
+Status: agreed 2026-11-04.
+
+## 1. Riskiest unknown and how phase 1 proves it
+
+The riskiest unknown is the clock engine, the code that turns stored facts and the working calendar into notice and SLA deadlines.
+Every deadline, every escalation, and every oversight figure depends on it, so a wrong model would force rework under every later phase.
+Its inputs pull against each other: Ramadan hours, holidays added mid-request, pauses, and the rule that reduced hours never shorten real working time (FR-1.7).
+Phase 1 proves the engine against the full NFR-7 set of expected deadlines before any feature depends on it.
+Phase 1 then puts it under a real request: a submitted request shows its notice deadline, computed from the seeded calendar, in the GC's triage queue.
+Phase 2 adds the SLA clock, and phase 4 adds pauses to the running engine, which is its second hardest part.
+
+The second risk is the visibility builder, because one query that skips it leaks across tenants or past need-to-know.
+It is not a phase of its own: phase 1 builds it because every read goes through it, and every phase adds NFR-3 tests for its endpoints.
+
+## 2. Phases
+
+| # | Goal | Journeys | Endpoints finalised | Size |
+|---|---|---|---|---|
+| 1 | A requester signs up and submits, and the GC sees it in triage with a live notice deadline | J2 full, J4 step 1, J1 as a seeded tenant | auth signup, verify, resend, login, logout; `/me`; `/service-types`; `/requests` list and create (requester only); `/requests/{id}` read; `/attachments` | M |
+| 2 | The GC accepts with a handler, edits, or rejects, and the request gets its SLA deadline | J4 steps 2-5, J8 password reset | accept, reject, edit; password reset; `/users` list; `/notifications` | S |
+| 3 | The handler works a request through its stages and GC approval to closure | J5 steps 1, 4, 5 | move, approve, send-back, close, withdraw; `/requests/{id}/history`; messages (thread and internal note); attachment download link | M |
+| 4 | Questions to the requester and waits on the court pause the clock, and answers resume it | J5 steps 2-3 | messages (question and answer); court-wait, court-resume | M |
+| 5 | Legal logs requests that came in another way, and the GC reassigns work | J3 full, J4 reassignment | `/requests` create (on behalf, `acceptNow`); accept-invite; reassign | S |
+| 6 | Late work alerts the right person, and the GC sees the whole department at a glance | J6 without sections, J7 GC view | `/oversight` (GC scope); `/notifications` read | M |
+| 7 | A tenant configures itself without the operator | J1 full except sections | email domains, calendar, calendar days, SLA policies, users read and invite, roles, `/audit-events` | M |
+| 8 | Sections and their managers work through visibility, approval, escalation, and oversight | J1 sections, section manager parts of J5-J7 | `/sections`; `/oversight` (section scope) | M |
+| 9 | People come and go without losing work or leaking data | J8 steps 2-6 | deactivate, reactivate, change-requester, `/gc-appointment`, `/outgoing-gc/end`, `/erasure-requests`, `/requests/{id}` delete | M |
+
+Every phase runs locally; the first deployment to the Saudi provider comes with the first version, after phase 9.
+
+## 3. Phase details
+
+### Phase 1. Submit to triage
+
+**Goal.**
+A requester signs up and submits, and the GC sees the request in the triage queue with a live notice deadline.
+
+**Journeys.**
+J2 fully.
+J4 step 1 only: the request appears in the GC's queue.
+J1 is replaced by an operator seed: one tenant with an email domain, a Tenant-Admin, a GC, two handlers, the default calendar of FR-1.2, and the default SLA table of FR-1.4.
+
+**Endpoints finalised.**
+`POST /auth/signup`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/login`, `/auth/logout`.
+`GET /me`, `PATCH /me` (language).
+`GET /service-types`.
+`GET /requests`, `POST /requests` for a requester submitting for themselves.
+`GET /requests/{id}` with `clock` for legal and `null` for requesters, and `allowedActions`.
+`POST /attachments`.
+
+**Exit criteria.**
+- Demo: a new requester on the seeded domain signs up, verifies through the emailed link, submits an urgent contract_review with a PDF at 10:00 on a Sunday, and the GC sees it marked urgent with a notice deadline of 12:00 the same day.
+- Demo: a sign-up on `gmail.com` is refused with the contact legal or IT message.
+- Rules: every NFR-7 deadline is exact to the minute; another tenant's IDs are never visible or usable.
+
+### Phase 2. Triage decision
+
+**Goal.**
+The GC accepts a request with a handler, edits it, or rejects it, and an accepted request gets its SLA deadline.
+
+**Journeys.**
+J4 steps 2 to 5.
+J8 step 1 (password reset), placed here because a requester who cannot reset goes back to WhatsApp (NFR-9).
+
+**Endpoints finalised.**
+`POST /requests/{id}/accept`, `/reject`, `/edit`.
+`POST /auth/password-reset/request`, `/auth/password-reset/confirm`.
+`GET /users` filtered by role, for the GC's handler picker.
+`GET /notifications` for the handler's assignment alert.
+
+**Exit criteria.**
+- Demo: the GC downgrades the phase 1 request to normal, accepts it for a handler, and the handler sees it with a 5-working-day deadline while the requester sees the handler's name and no deadline.
+- Demo: the reset email link works once and fails the second time.
+- Rules: a handler is refused accept, edit, and reject; acceptance without a handler is refused; changing the SLA policy does not move an already accepted deadline.
+
+### Phase 3. Work to closure
+
+**Goal.**
+The assigned handler moves a request through its stages and GC approval to closure, with a thread and internal notes.
+
+**Journeys.**
+J5 steps 1, 4, and 5.
+Approval is by the GC only, the no-section path of FR-5.9; section managers come in phase 8.
+
+**Endpoints finalised.**
+`POST /requests/{id}/move`, `/approve`, `/send-back`, `/close`, `/withdraw`.
+`GET /requests/{id}/history`.
+`GET` and `POST /requests/{id}/messages` for `thread` and `internal_note`.
+`GET /attachments/{id}/download-link`.
+
+**Exit criteria.**
+- Demo: a litigation_case goes from Assigned to Closed through Judgment straight to Enforcement, with a send-back from Approval on the way.
+- Demo: the requester withdraws a draft_contract and sees it closed as withdrawn.
+- Rules: every allowed and refused move for all five service types; the requester never receives an internal note from any endpoint.
+
+### Phase 4. Pauses
+
+**Goal.**
+A question to the requester or a wait on the court pauses the SLA clock, and an answer or a manual resume restarts it.
+
+**Journeys.**
+J5 steps 2 and 3.
+
+**Endpoints finalised.**
+`POST /requests/{id}/messages` for `question` and `answer`.
+`POST /requests/{id}/court-wait`, `/court-resume`.
+
+**Exit criteria.**
+- Demo: with the clock pinned, a handler asks a question on day 2, the requester answers on day 5, and the deadline moves by exactly the paused working time.
+- Demo: court wait is offered on a litigation_case and not on a legal_opinion.
+- Rules: the NFR-7 pause cases hold on real requests; pausing without a question is impossible.
+
+### Phase 5. Log on behalf and reassign
+
+**Goal.**
+Legal logs a request that arrived by email, WhatsApp, call, or correspondence, and the GC reassigns work without touching the clock.
+
+**Journeys.**
+J3 fully.
+J4 reassignment (FR-4.9, FR-4.10).
+
+**Endpoints finalised.**
+`POST /requests` with `onBehalfOf`, channel, and `acceptNow`.
+`POST /auth/accept-invite` for prepared requester accounts.
+`POST /requests/{id}/reassign`.
+
+**Exit criteria.**
+- Demo: a handler logs a contract_review for a new address on the seeded domain; that person accepts the invite and finds the request in their list.
+- Demo: the GC logs an investigation; a handler who is not assigned gets `404` for it and does not see it in any list.
+- Rules: a handler logging an investigation is refused; after reassignment the old handler gets `404` and the deadline is unchanged.
+
+### Phase 6. Alerts and oversight
+
+**Goal.**
+Late work alerts the right person on time, and the GC sees open, at-risk, overdue, and paused work and the workload per handler.
+
+**Journeys.**
+J6 for tenants without sections: handler at 70%, GC at breach, GC one working day later, and the two triage alerts.
+J7 for the GC.
+
+**Endpoints finalised.**
+`GET /oversight` with GC scope.
+`POST /notifications/{id}/read`.
+
+**Exit criteria.**
+- Demo: with the clock pinned and moved forward, one request alerts its handler at 70%, the GC at breach, and the GC again one working day later, each once.
+- Demo: the oversight screen over a fixed seed of 20 requests shows the counts written in that seed's description.
+- Rules: every alert fires within 5 minutes of its threshold (NFR-8), checked by pinning the time past the threshold; a paused request at 69% does not alert.
+
+### Phase 7. Tenant self-setup
+
+**Goal.**
+A tenant configures itself without the operator: email domains, calendar, SLA defaults, users, and roles.
+
+**Journeys.**
+J1 fully, except sections.
+
+**Endpoints finalised.**
+`/email-domains`, `/calendar`, `/calendar/days`, `/sla-policies`.
+`GET /users/{id}`, `POST /users/invitations`, `POST /users/{id}/roles`, `DELETE /users/{id}/roles/{role}`.
+`GET /audit-events`.
+
+**Exit criteria.**
+- Demo: from a tenant with only a Tenant-Admin, appoint a GC, add a domain, and a requester can submit (FR-1.10).
+- Demo: the IT-Admin adds a holiday next week, and the deadline of an open request crossing it moves by one working day.
+- Rules: an IT-Admin and a Tenant-Admin with no other role get `404` on every request; no tenant role can change or delete an entry in the record of changes (NFR-4).
+
+### Phase 8. Sections
+
+**Goal.**
+Sections and their managers work everywhere they matter: visibility, approval, escalation, and a scoped oversight view.
+
+**Journeys.**
+J1 sections.
+The section manager parts of J5 (approval), J6 (breach alert), and J7 (section oversight).
+
+**Endpoints finalised.**
+`/sections` and `/sections/{id}`.
+`GET /oversight` with section scope.
+
+**Exit criteria.**
+- Demo: a section manager approves a contract_review in their section, is refused one in another section, and gets `404` for an investigation of their own handler.
+- Demo: a breach in a section alerts its manager; the same breach on an investigation alerts the GC.
+- Rules: nothing a section manager sees includes or counts an investigation; a handler in a second section is refused.
+
+### Phase 9. Account lifecycle and privacy
+
+**Goal.**
+People leave, change, and ask for their data to be erased without losing work or leaking data.
+
+**Journeys.**
+J8 steps 2 to 6.
+
+**Endpoints finalised.**
+`POST /users/{id}/deactivate`, `/reactivate`.
+`POST /requests/{id}/change-requester`.
+`POST /gc-appointment`, `/outgoing-gc/end`.
+`/erasure-requests`.
+`DELETE /requests/{id}`.
+The tenant export and deletion at subscription end are operator actions, outside the contract (design.md section 4).
+
+**Exit criteria.**
+- Demo: deactivating a handler logs out their open session and their two open requests appear under the GC with the GC alerted.
+- Demo: after an erasure, searching the database dump for the person's name and email returns nothing, and their requests still exist.
+- Rules: deactivating the active GC or last Tenant-Admin is refused; the outgoing GC is refused every command; the export of a seeded tenant contains every request with its history.
+
+## 4. Dependencies between phases
+
+- Phase 1 comes first because it holds the clock engine, sessions, and the visibility builder that every phase uses.
+- Phase 2 needs phase 1's requests; phases 3 to 6 need accepted requests from phase 2.
+- Phase 4 needs phase 3's messages and stage rules.
+- Phase 5 needs phase 2's accept; it can run in parallel with phase 4 if needed.
+- Phase 6 needs phase 4, because escalation and oversight must count pauses correctly.
+- Phase 7 needs phase 6, because calendar edits must move deadlines that are already being escalated.
+- Phase 8 needs phases 3, 6, and 7: it extends approval, escalation, oversight, and role management.
+- Phase 9 needs phases 7 and 8: deactivation and handover touch roles, sections, and open work.
+
+## 5. Assumptions that would change the order
+
+- **No deployment before the first version.**
+  If the Saudi provider lacks managed Postgres 18, has a different S3-compatible store, or cannot deliver emails within 2 minutes (NFR-9), it surfaces after phase 9 with no slack.
+  If that risk becomes real, a deployment phase moves to right after phase 2.
+- **The pilot customer runs without sections.**
+  If the pilot department has sections, phase 8 moves before phase 7, because escalation and approval would be wrong for them until it lands.
+- **The operator seed is acceptable for setup until phase 7.**
+  If a pilot must configure itself earlier, phase 7 moves to right after phase 2.
+- **The requester password friction is measured in the pilot, not built around.**
+  If early testing shows requesters abandon sign-up, passwordless login (PRD Later list) comes before phase 6.
+- **The clock engine passes the NFR-7 set in phase 1.**
+  If it does not, phase 1 does not end, and no later phase starts.
