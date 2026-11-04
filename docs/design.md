@@ -126,4 +126,4 @@ Details and rejected options in ADR 0010.
 
 ## 8. Pending sync
 
-- Frontend repo: `amoorihesham/watheeq-front`; the contract `handoff` issue is sent once the contract is pushed to `amoorihesham/watheeq-backend`.
+- Contract v0.1 handed off to `amoorihesham/watheeq-front` in issue #1; it is closed by the frontend once acted on.
