@@ -17,6 +17,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1161.0",
     "fastify": "^5.12.8",
     "pg": "^8.23.1",
     "yaml": "^2.9.1"
