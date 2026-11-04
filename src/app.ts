@@ -35,7 +35,9 @@ function withLogRules(logger: FastifyServerOptions['logger']): LoggerOption {
   return { ...options, serializers: { ...options.serializers, req: serializeRequest } };
 }
 
-function isValidationError(error: unknown): error is { validation: SchemaError[] } {
+type ValidationError = { validation: SchemaError[]; validationContext?: unknown };
+
+function isValidationError(error: unknown): error is ValidationError {
   return (
     typeof error === 'object' &&
     error !== null &&
@@ -72,6 +74,9 @@ export function buildApp({ now, logger = false }: AppOptions): FastifyInstance {
     let answer: Problem;
     if (error instanceof HttpProblem) {
       answer = problem(error.status, error.code, error.errors);
+    } else if (isValidationError(error) && error.validationContext === 'params') {
+      // A malformed path parameter names nothing that exists, so it reads as any unseen resource.
+      answer = problem(404, 'not_found');
     } else if (isValidationError(error)) {
       try {
         answer = problem(422, 'validation_failed', toFieldErrors(error.validation));

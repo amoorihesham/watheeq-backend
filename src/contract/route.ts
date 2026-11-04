@@ -3,7 +3,8 @@ import type { FastifyInstance, preValidationHookHandler, RouteHandlerMethod } fr
 /**
  * Registers a route whose method, URL, and input schemas all come from the contract's `operationId`.
  * Fastify validates params, querystring, and body against those schemas before the handler runs,
- * and the app's error handler turns a failure into `validation_failed`.
+ * and the app's error handler turns a body or query failure into `validation_failed`
+ * and a malformed path parameter into `not_found`.
  */
 export function registerOperation(
   app: FastifyInstance,

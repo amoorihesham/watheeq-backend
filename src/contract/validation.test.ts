@@ -127,6 +127,18 @@ describe('input validation from the contract', () => {
     ]);
   });
 
+  it('reports an error about the body as a whole on the field ""', async () => {
+    const res = await appWith('signup').inject({
+      method: 'POST',
+      url: '/auth/signup',
+      payload: [goodSignup],
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: '', code: 'invalid_type' }]);
+    assertMatchesContract('signup', res);
+  });
+
   it('converts declared query numbers, applies defaults, and refuses bad or unknown query keys', async () => {
     const seen: { query: unknown }[] = [];
     const app = appWith('listRequests', seen);
@@ -144,9 +156,36 @@ describe('input validation from the contract', () => {
   });
 
   it('takes method and path parameters from the contract', async () => {
-    const res = await appWith('getRequest').inject({ method: 'GET', url: '/requests/not-a-uuid' });
+    const res = await appWith('getRequest').inject({
+      method: 'GET',
+      url: '/requests/01933b6e-0000-7000-8000-00000000a001',
+    });
 
-    expect(res.statusCode).toBe(422);
-    expect(res.json().errors).toEqual([{ field: 'id', code: 'invalid_format' }]);
+    expect(res.statusCode).toBe(202);
+  });
+
+  it('answers a malformed path parameter with 404 not_found, as for any unseen resource', async () => {
+    const res = await appWith('approveRequest').inject({
+      method: 'POST',
+      url: '/requests/not-a-uuid/approve',
+      payload: { unknown: 1 },
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ code: 'not_found', errors: [] });
+    assertMatchesContract('approveRequest', res);
+  });
+
+  it('answers a malformed JSON body with 400 bad_request, as the contract declares', async () => {
+    const res = await appWith('signup').inject({
+      method: 'POST',
+      url: '/auth/signup',
+      headers: { 'content-type': 'application/json' },
+      payload: '{not json',
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'bad_request', errors: [] });
+    assertMatchesContract('signup', res);
   });
 });
