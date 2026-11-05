@@ -1,17 +1,20 @@
 # Phase 1 - Notes for the retro
 
-## Flaky: the first S3 write after the stack starts times out
+## Fixed: the first S3 write after the stack starts timed out
 
-- Seen during T4a: right after `docker compose up -d --wait` (or `docker compose restart s3`), the first `PutObject` in `src/platform/storage/s3.test.ts` hangs past vitest's 5 second timeout; a run about 10 seconds later passes.
-- Reproduced twice with a restart followed by an immediate test run.
-- The compose healthcheck checks the gateway and the bucket folder, so it reports healthy before SeaweedFS can accept a write.
-- A write-based probe through the filer (`wget --post-data`) answered 500 for 20 seconds in a row, so the fix is not a one-liner.
-- Fix to decide: a healthcheck that performs a real write, or a warm-up write in the test global setup.
-  Either one must make `pnpm check` pass right after `compose up`, since T24 runs the demo that way.
+- Seen during T4a: right after `docker compose up -d --wait` (or a restart of `s3`), the first `PutObject` in `src/platform/storage/s3.test.ts` hung past vitest's 5 second timeout; every later write took 2 to 3 ms.
+- Measured: the first write took 13.2 seconds, the next three 3, 2, and 2 ms.
+- Cause: for about 13 seconds after it starts, the SeaweedFS master answers `/dir/assign` with 503 `master is warming up, topology is still loading`, even though it is already the leader and its volumes are listed.
+  Every S3 write first asks the master for a file ID, so the gateway holds the write until the warm-up ends.
+  The old healthcheck only checked that the gateway answers and the bucket folder exists, so compose called the store healthy before it could accept a write.
+- Fix (`compose.yaml`): the healthcheck also calls `/dir/assign`, so `--wait` returns only once writes can succeed.
+  An assign only reserves a file ID and writes no data.
+- Verified: after a restart, compose waits about 17 seconds and the first write takes 26 to 28 ms; after `compose down` and `up`, `pnpm check` passes on the first run.
+- Lesson: a healthcheck should prove the operation the tests depend on (a write), not just that the process is up.
 
-## Docs and contract disagree on two refusal codes (found in T4a, matters for T11 and T13)
+## Resolved: docs and contract disagreed on two refusal codes
 
-- `codebase.md` section 5 gives `unauthenticated` as the 401 code for a wrong email or password at login; the contract's login 401 says `invalid_credentials`.
-  The contract wins on the wire, so section 5's example should change before T13.
-- The contract answers an unknown, used, or expired verification token with 400 `token_invalid`, but section 5's kind table has no kind for 400.
-  T11 needs either a new kind (for example `bad_token` mapped to 400) or a contract change to 422 or 404; this is a decision for the owner.
+- `codebase.md` section 5 gave `unauthenticated` as the code for a wrong password at login; the contract says `invalid_credentials`.
+  The section now follows the contract.
+- The contract answers a bad verification token with 400 `token_invalid`, but section 5 had no kind for 400.
+  The owner decided the contract is the truth: the kind `bad_request` (400) was added, and the error handler answers Fastify's unreadable-body errors from the same table.

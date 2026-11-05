@@ -42,15 +42,20 @@ services:
     volumes:
       - ./compose/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
       - s3data:/data
-    # Healthy only once the S3 gateway answers and the bucket exists: the gateway comes up
-    # a moment before mini creates the bucket, so checking the gateway alone would race.
-    # The bucket check asks the internal filer, which keeps each bucket as a /buckets folder.
+    # Healthy only once a write can succeed, checked in three steps:
+    # - the S3 gateway answers;
+    # - the bucket exists: mini creates it a moment after the gateway is up, and the internal
+    #   filer keeps each bucket as a /buckets folder;
+    # - the master hands out file IDs: for about 13 seconds after start it answers
+    #   /dir/assign with 503 "master is warming up, topology is still loading", and every S3
+    #   write waits on that assign. An assign only reserves an ID; it writes no data.
     healthcheck:
       test:
         - CMD-SHELL
         - >-
           wget -q -O /dev/null http://127.0.0.1:8333/healthz &&
-          wget -q -O /dev/null http://127.0.0.1:8888/buckets/watheeq-attachments/
+          wget -q -O /dev/null http://127.0.0.1:8888/buckets/watheeq-attachments/ &&
+          wget -q -O /dev/null http://127.0.0.1:9333/dir/assign
       interval: 2s
       timeout: 3s
       retries: 30

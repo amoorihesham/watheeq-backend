@@ -15,9 +15,7 @@ const FILE_DATABASE_PREFIX = 'watheeq_test_f_';
 export function adminUrl() {
   const url = process.env.TEST_DATABASE_URL;
   if (!url) {
-    throw new Error(
-      'TEST_DATABASE_URL is not set; see .env.example and run `docker compose up -d`',
-    );
+    throw new Error('TEST_DATABASE_URL is not set; see .env.example and run `pnpm infra:up`');
   }
   return url;
 }
