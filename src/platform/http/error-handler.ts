@@ -6,6 +6,7 @@ import { type Problem, problem } from './problem.ts';
 
 /** The one place a refusal's kind becomes an HTTP status (codebase.md section 5). */
 export const STATUS_BY_KIND: Readonly<Record<RefusalKind, number>> = {
+  bad_request: 400,
   unauthenticated: 401,
   forbidden: 403,
   not_found: 404,
@@ -69,7 +70,7 @@ function handleError(error: FastifyError, request: FastifyRequest, reply: Fastif
   } else if (isClientError(error)) {
     // The server cannot read the request; one answer whatever Fastify's own status was.
     // A route that owns a 4xx of its own (the upload's 413 `file_too_large`) throws a Refusal.
-    send(reply, problem(400, 'bad_request'));
+    send(reply, problem(STATUS_BY_KIND.bad_request, 'bad_request'));
   } else {
     request.log.error({ err: error }, 'unhandled error');
     send(reply, problem(500, 'internal_error'));

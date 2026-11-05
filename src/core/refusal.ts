@@ -6,6 +6,7 @@ export type FieldError = { field: string; code: string };
  * so commands and core rules say why they refuse without knowing HTTP.
  */
 export type RefusalKind =
+  | 'bad_request'
   | 'unauthenticated'
   | 'forbidden'
   | 'not_found'

@@ -23,7 +23,8 @@ async function answerTo(refusal: Refusal) {
 
 describe('refusals', () => {
   it.each([
-    [new Refusal('unauthenticated', 'unauthenticated'), 401, 'Unauthorized'],
+    [new Refusal('bad_request', 'token_invalid'), 400, 'Bad Request'],
+    [new Refusal('unauthenticated', 'invalid_credentials'), 401, 'Unauthorized'],
     [new Refusal('forbidden', 'email_not_verified'), 403, 'Forbidden'],
     [new Refusal('not_found', 'not_found'), 404, 'Not Found'],
     [new Refusal('conflict', 'invalid_transition'), 409, 'Conflict'],
