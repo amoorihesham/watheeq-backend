@@ -25,7 +25,7 @@ export type Contract = {
 };
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch'] as const;
-const CONTRACT_URL = new URL('../../contracts/openapi.yaml', import.meta.url);
+const CONTRACT_URL = new URL('../../../contracts/openapi.yaml', import.meta.url);
 
 function isObject(value: unknown): value is Schema {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -6,7 +6,8 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.ts'],
-    globalSetup: ['src/test/global-setup.ts'],
+    // Unit and integration tests sit beside their file in src/; tests spanning features live in test/.
+    include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
+    globalSetup: ['test/support/global-setup.ts'],
   },
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nowFromEnv, systemNow } from './clock.ts';
+import { nowFromEnv, systemNow } from './now.ts';
 
 describe('nowFromEnv', () => {
   it('uses the system clock when WATHEEQ_NOW is unset', () => {

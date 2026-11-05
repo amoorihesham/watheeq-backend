@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pg from 'pg';
 
-export const MIGRATIONS_DIR = join(import.meta.dirname, '..', '..', 'migrations');
+export const MIGRATIONS_DIR = join(import.meta.dirname, '..', '..', '..', 'migrations');
 
 // File names must sort into apply order, so a fixed-width number prefix is required.
 const FILE_NAME = /^\d{4}_[a-z0-9_]+\.sql$/;

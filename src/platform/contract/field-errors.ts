@@ -1,4 +1,4 @@
-import type { FieldError } from '../problem.ts';
+import type { FieldError } from '../../core/refusal.ts';
 
 /** The parts of an Ajv error this module reads; Fastify hands these over as `error.validation`. */
 export type SchemaError = {

@@ -1,4 +1,23 @@
-import type { FastifyInstance, preValidationHookHandler, RouteHandlerMethod } from 'fastify';
+import type {
+  FastifyInstance,
+  FastifyServerOptions,
+  preValidationHookHandler,
+  RouteHandlerMethod,
+} from 'fastify';
+
+/** Fastify's validator settings, so input is checked exactly as the contract states it. */
+export const inputValidatorOptions: NonNullable<FastifyServerOptions['ajv']> = {
+  customOptions: {
+    // Report every bad field at once, as the contract's `errors` list promises.
+    allErrors: true,
+    // Never fix up input silently: a wrong type is `invalid_type`, an extra key is `unknown_field`.
+    coerceTypes: false,
+    removeAdditional: false,
+    allowUnionTypes: true,
+    // OpenAPI's `example` is documentation, not a validation rule.
+    keywords: ['example'],
+  },
+};
 
 /**
  * Registers a route whose method, URL, and input schemas all come from the contract's `operationId`.

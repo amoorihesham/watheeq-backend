@@ -1,5 +1,5 @@
 import type { TestProject } from 'vitest/node';
-import { migrate } from '../db/migrate.ts';
+import { migrate } from '../../src/platform/db/migrate.ts';
 import {
   dropDatabase,
   dropLeftoverFileDatabases,

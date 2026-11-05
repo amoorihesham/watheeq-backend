@@ -1,4 +1,4 @@
-import { migrate } from './migrate.ts';
+import { migrate } from '../platform/db/migrate.ts';
 
 const url = process.env.DATABASE_URL;
 if (!url) {

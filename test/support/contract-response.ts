@@ -1,5 +1,5 @@
 import { Ajv, type ValidateFunction } from 'ajv';
-import { loadContract } from '../contract/contract.ts';
+import { loadContract } from '../../src/platform/contract/contract.ts';
 
 type Schema = Record<string, unknown>;
 

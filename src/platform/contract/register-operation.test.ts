@@ -1,11 +1,11 @@
 import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../app.ts';
-import { systemNow } from '../clock.ts';
-import { HttpProblem } from '../problem.ts';
-import { assertMatchesContract } from '../test/contract-response.ts';
+import { assertMatchesContract } from '../../../test/support/contract-response.ts';
+import { buildApp } from '../../app.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { systemNow } from '../time/now.ts';
 import { loadContract } from './contract.ts';
-import { registerOperation } from './route.ts';
+import { registerOperation } from './register-operation.ts';
 
 // Test-only routes: the real handlers arrive with their own tasks (signup is T11).
 const apps: ReturnType<typeof buildApp>[] = [];
@@ -288,7 +288,7 @@ describe('requests the server cannot read or route', () => {
     const app = buildApp({ now: systemNow });
     apps.push(app);
     registerOperation(app, 'uploadAttachment', () => {
-      throw new HttpProblem(413, 'file_too_large');
+      throw new Refusal('too_large', 'file_too_large');
     });
 
     // No multipart parser yet (T17), so the request carries no body.

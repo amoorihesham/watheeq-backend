@@ -1,5 +1,5 @@
 import { buildApp } from './app.ts';
-import { nowFromEnv } from './clock.ts';
+import { nowFromEnv } from './platform/time/now.ts';
 
 const now = nowFromEnv(process.env);
 const app = buildApp({ now, logger: true });
