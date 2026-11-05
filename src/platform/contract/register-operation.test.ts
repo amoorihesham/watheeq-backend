@@ -1,16 +1,16 @@
 import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../../test/support/contract-response.ts';
+import { testDeps } from '../../../test/support/deps.ts';
 import { buildApp } from '../../app.ts';
 import { Refusal } from '../../core/refusal.ts';
-import { systemNow } from '../time/now.ts';
 import { loadContract } from './contract.ts';
 import { registerOperation } from './register-operation.ts';
 
 // Test-only routes: the real handlers arrive with their own tasks (signup is T11).
 const apps: ReturnType<typeof buildApp>[] = [];
 function appWith(operationId: string, seen: unknown[] = []) {
-  const app = buildApp({ now: systemNow });
+  const app = buildApp(testDeps());
   apps.push(app);
   registerOperation(app, operationId, (request, reply) => {
     seen.push({ body: request.body, query: request.query });
@@ -285,7 +285,7 @@ describe('requests the server cannot read or route', () => {
   });
 
   it('keeps a 413 a route throws itself, as the upload size cap will', async () => {
-    const app = buildApp({ now: systemNow });
+    const app = buildApp(testDeps());
     apps.push(app);
     registerOperation(app, 'uploadAttachment', () => {
       throw new Refusal('too_large', 'file_too_large');

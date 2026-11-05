@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type { Deps } from './deps.ts';
 import { type Contract, loadContract } from './platform/contract/contract.ts';
 import { inputValidatorOptions } from './platform/contract/register-operation.ts';
 import {
@@ -18,13 +19,13 @@ declare module 'fastify' {
   }
 }
 
+/** How this app runs, as opposed to the parts it runs with; the sweep and scripts have no logger rule. */
 export type AppOptions = {
-  now: Now;
   logger?: FastifyServerOptions['logger'];
 };
 
 /** Builds the Fastify app from the parts it is given; every behavior lives in the parts. */
-export function buildApp({ now, logger = false }: AppOptions): FastifyInstance {
+export function buildApp({ now }: Deps, { logger = false }: AppOptions = {}): FastifyInstance {
   const app = Fastify({
     logger: withLogRules(logger),
     frameworkErrors,

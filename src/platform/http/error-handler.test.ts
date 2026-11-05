@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { testDeps } from '../../../test/support/deps.ts';
 import { buildApp } from '../../app.ts';
 import { Refusal } from '../../core/refusal.ts';
-import { systemNow } from '../time/now.ts';
 
 const apps: ReturnType<typeof buildApp>[] = [];
 function app() {
-  const instance = buildApp({ now: systemNow });
+  const instance = buildApp(testDeps());
   apps.push(instance);
   return instance;
 }

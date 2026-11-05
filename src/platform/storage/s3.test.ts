@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { afterAll, describe, expect, it } from 'vitest';
-import { s3FromEnv } from './s3.ts';
+import { loadConfig } from '../config/config.ts';
+import { s3 } from './s3.ts';
+
+// The real local stack, read from .env through config exactly as the server reads it.
+const config = loadConfig();
 
 describe('S3 storage (local compose stack)', () => {
-  const { client, bucket } = s3FromEnv(process.env);
+  const { client, bucket } = s3(config);
   const key = `test/${randomUUID()}.txt`;
 
   afterAll(async () => {

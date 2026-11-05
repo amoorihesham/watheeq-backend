@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { localEnv } from '../../../test/support/deps.ts';
+import { loadConfig } from './config.ts';
+
+/** Each test changes only what it is about. */
+const valid = localEnv;
+
+function problemsOf(env: Record<string, string | undefined>): string[] {
+  try {
+    loadConfig(env);
+  } catch (error) {
+    return (error as Error).message.split('\n- ').slice(1);
+  }
+  throw new Error('expected loadConfig to refuse');
+}
+
+describe('loadConfig', () => {
+  it('returns every value as written, with the port as a number', () => {
+    expect(loadConfig(valid)).toEqual({ ...valid, PORT: 3000, WATHEEQ_NOW: null });
+  });
+
+  it('defaults HOST and PORT, and treats an empty value as missing', () => {
+    const config = loadConfig({ ...valid, HOST: undefined, PORT: '' });
+
+    expect(config).toMatchObject({ HOST: '127.0.0.1', PORT: 3000 });
+  });
+
+  it('reports two missing and one malformed variable together in one error', () => {
+    const problems = problemsOf({
+      ...valid,
+      S3_BUCKET: undefined,
+      S3_ACCESS_KEY_ID: '',
+      PORT: 'abc',
+    });
+
+    expect(problems).toEqual([
+      'PORT must be a whole number from 1 to 65535, got "abc"',
+      'S3_BUCKET is required',
+      'S3_ACCESS_KEY_ID is required',
+    ]);
+  });
+
+  it('starts each call with no problems from an earlier call', () => {
+    problemsOf({ ...valid, S3_BUCKET: undefined });
+
+    expect(() => loadConfig(valid)).not.toThrow();
+  });
+
+  it.each(['0', '65536', '3000.5', '-1', ' 3000'])('refuses PORT "%s"', (port) => {
+    expect(problemsOf({ ...valid, PORT: port })).toEqual([
+      `PORT must be a whole number from 1 to 65535, got "${port}"`,
+    ]);
+  });
+
+  it('refuses a value that is not a URL without stopping the other checks', () => {
+    const problems = problemsOf({ ...valid, DATABASE_URL: 'not a url', S3_REGION: undefined });
+
+    expect(problems).toEqual(['DATABASE_URL must be a URL', 'S3_REGION is required']);
+  });
+
+  it('refuses a URL with the wrong protocol for its use', () => {
+    expect(problemsOf({ ...valid, S3_ENDPOINT: 'ftp://127.0.0.1:58333' })).toEqual([
+      'S3_ENDPOINT must start with http: or https:, got "ftp:"',
+    ]);
+    expect(problemsOf({ ...valid, DATABASE_URL: 'http://127.0.0.1:55432/watheeq' })).toEqual([
+      'DATABASE_URL must start with postgres: or postgresql:, got "http:"',
+    ]);
+  });
+
+  it('never puts a secret value in the error, even from a URL that does not parse', () => {
+    // A space in the host makes the URL unparseable while it still carries the password.
+    const broken = 'postgres://watheeq:s3cret-password@db host/watheeq';
+    const message = problemsOf({ ...valid, DATABASE_URL: broken, S3_REGION: undefined }).join();
+
+    expect(message).toContain('DATABASE_URL must be a URL');
+    expect(message).not.toContain('s3cret-password');
+    expect(message).not.toContain(valid.S3_SECRET_ACCESS_KEY);
+  });
+});
+
+describe('the WATHEEQ_NOW clock pin', () => {
+  it('pins time outside production', () => {
+    const config = loadConfig({
+      ...valid,
+      NODE_ENV: 'development',
+      WATHEEQ_NOW: '2026-11-08T10:00:00+03:00',
+    });
+
+    expect(config.WATHEEQ_NOW?.toISOString()).toBe('2026-11-08T07:00:00.000Z');
+  });
+
+  it('refuses to start in production when it is set', () => {
+    expect(
+      problemsOf({ ...valid, NODE_ENV: 'production', WATHEEQ_NOW: '2026-11-08T07:00:00Z' }),
+    ).toEqual(['WATHEEQ_NOW must not be set when NODE_ENV=production']);
+  });
+
+  it.each(['tomorrow', '2026-11-08', '2026-11-08T10:00:00', '2026-13-08T10:00:00Z'])(
+    'refuses %s, which is not an ISO instant with an offset',
+    (pin) => {
+      expect(problemsOf({ ...valid, WATHEEQ_NOW: pin })).toEqual([
+        `WATHEEQ_NOW must be an ISO 8601 instant with an offset, got "${pin}"`,
+      ]);
+    },
+  );
+});

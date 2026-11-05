@@ -1,8 +1,8 @@
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
+import { testDeps } from '../../../test/support/deps.ts';
 import { buildApp } from '../../app.ts';
 import { Refusal } from '../../core/refusal.ts';
-import { systemNow } from '../time/now.ts';
 
 const apps: ReturnType<typeof buildApp>[] = [];
 afterEach(async () => {
@@ -17,7 +17,7 @@ function loggedApp() {
       done();
     },
   });
-  const app = buildApp({ now: systemNow, logger: { level: 'info', stream } });
+  const app = buildApp(testDeps(), { logger: { level: 'info', stream } });
   apps.push(app);
   return { app, lines, entries: () => lines.map((l) => JSON.parse(l)) };
 }

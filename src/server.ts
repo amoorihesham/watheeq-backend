@@ -1,14 +1,30 @@
 import { buildApp } from './app.ts';
-import { nowFromEnv } from './platform/time/now.ts';
+import type { Deps } from './deps.ts';
+import { loadConfig } from './platform/config/config.ts';
+import { s3 } from './platform/storage/s3.ts';
+import { clockFor } from './platform/time/now.ts';
 
-const now = nowFromEnv(process.env);
-const app = buildApp({ now, logger: true });
+// The composition root: the one place that builds the real parts and hands them down.
+const config = loadConfig();
+const deps: Deps = { config, now: clockFor(config.WATHEEQ_NOW), storage: s3(config) };
 
-const port = Number(process.env.PORT ?? 3000);
-const host = process.env.HOST ?? '127.0.0.1';
+const app = buildApp(deps, { logger: true });
 
-if (process.env.WATHEEQ_NOW) {
-  app.log.warn({ pinnedNow: now().toISOString() }, 'clock pinned by WATHEEQ_NOW');
+if (config.WATHEEQ_NOW) {
+  app.log.warn({ pinnedNow: deps.now().toISOString() }, 'clock pinned by WATHEEQ_NOW');
 }
 
-await app.listen({ port, host });
+/**
+ * The host sends SIGTERM before it stops the process (a deploy, a scale-down); Ctrl+C sends
+ * SIGINT. `app.close()` stops accepting connections first and lets in-flight requests finish,
+ * then the remaining parts are released so the process exits on its own.
+ */
+async function shutdown(signal: NodeJS.Signals) {
+  app.log.info({ signal }, 'shutting down');
+  await app.close();
+  deps.storage.client.destroy();
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
+
+await app.listen({ port: config.PORT, host: config.HOST });
