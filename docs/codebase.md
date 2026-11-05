@@ -1,0 +1,225 @@
+# Watheeq API - Codebase
+
+Side: backend.
+Inputs: [design.md](design.md), [decisions/](decisions/).
+Status: agreed 2026-11-05.
+
+## 1. Layers and import rules
+
+Decision: [ADR 0011](decisions/0011-layering.md).
+Code is grouped by feature, and each feature has the same three roles around a shared pure core.
+
+```
+ HTTP (Fastify)        sweep loop        operator scripts
+       │                    │                    │
+       ▼                    │                    │
+   routes ─────────────────►├◄───────────────────┘
+       │                    ▼
+       └──────────────► commands ──────► queries ──► Postgres (Kysely)
+                            │
+                            ▼
+                          core   (stages, clock engine, permissions, policies)
+                            ╳    imports nothing from Fastify, Kysely, I/O, or real time
+```
+
+- `routes` turn HTTP into plain input, call one command or read, and shape the reply; no SQL, no rules.
+- `commands` are one function per action; each owns its transaction and knows no HTTP.
+- `queries` are plain Kysely functions that take a `db` or transaction; no interfaces over them.
+- `core` holds the business rules as pure functions over plain data.
+- A feature never imports another feature's `queries`.
+- These rules are enforced by a lint rule on imports.
+
+## 2. Request flow
+
+`POST /requests/{id}/accept`, from the HTTP edge to the database and back.
+File names are fixed in section 3.
+
+1. Hooks registered by `app.ts`: the session hook (`auth/session-hook.ts`) turns the cookie into an `actor` (user, tenant, permissions), or `401`; a state-changing call with a foreign `Origin` is refused.
+2. Fastify validates `id` and `{ handlerId }` against `acceptRequest` in `openapi.yaml` (ADR 0009) before our code runs.
+3. The route calls `acceptRequest({ db, now }, actor, { requestId, handlerId })` and nothing else that decides.
+4. The command, in one transaction: finds the request through the visibility builder, checks `canAccept`, checks the stage rule, checks the handler, snapshots `sla_minutes`, updates the request, appends the audit event, the notification, and the outbox email, then commits.
+5. The route calls `getRequestDetail(actor, id)`, the same read `GET /requests/{id}` uses, and returns it.
+
+- Commands change state and return nothing or an ID; reads answer and change nothing (command-query separation).
+  Why: `clock`, its `null` for requesters, and `allowedActions` are built in one function for all thirteen endpoints that return `RequestDetail`.
+- A command never sees `reply`, a status code, or a Fastify type.
+  Why: the sweep loop and operator scripts call the same commands.
+
+## 3. Folder structure
+
+```
+src/
+  server.ts               process entry: config, composition, listen, start sweep
+  app.ts                  builds the Fastify app from the parts it is given
+  platform/               plumbing with no business words
+    config/ db/ http/ contract/ mail/ storage/ time/
+  core/                   business rules used by two or more features
+    clock-engine/ calendar/ permissions.ts refusal.ts
+  sweep/                  the every-minute loop; calls feature commands
+  scripts/                operator entry points (migrate, seed), each building its own deps
+  auth/ requests/ attachments/ notifications/ oversight/
+  organization/ legal-team/ users/ privacy/ audit/
+test/                     tests that belong to no single file (tenant isolation, contract replies, demos)
+migrations/               plain SQL, applied in order
+contracts/openapi.yaml    the contract
+```
+
+A feature, using `requests` as the example:
+
+```
+requests/
+  routes.ts               HTTP edge for every requests operation
+  commands/
+    accept-request.ts     acceptRequest, named after the operationId
+    accept-request.test.ts
+  queries.ts              Kysely functions; private to this feature
+  request-detail.ts       the shared read behind every RequestDetail reply
+  visibility.ts           the visibility builder: tenant filter, then need-to-know (ADR 0003)
+  core/                   pure rules only requests use: stages, service types, policies
+```
+
+Why: `platform` holds plumbing and `core` holds rules shared by two or more features, so a lint rule can check that `core` imports nothing and `platform` imports no feature.
+
+## 4. Naming and module conventions
+
+- Files are kebab-case; a command file is its `operationId` in kebab-case and exports the camelCase function.
+  Why: any contract operation is found without searching.
+- No `utils`, `helpers`, `common`, or `shared`; a file or folder is named for what it does.
+  Why: a name that admits anything ends up holding everything.
+- A rule starts in its feature's `core/` and moves to `src/core/` when a second feature needs it.
+- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `visibility.ts`); `queries.ts` and `routes.ts` are private.
+- Only the owning feature writes its tables; any feature may read through the visibility builder.
+- Messages, pauses, and escalations belong to `requests`, because they change a request's clock and state.
+- A unit or integration test sits next to the file it tests, as `<name>.test.ts`; tests spanning features live in `test/`.
+  Why: a missing test shows in the folder listing, and a moved file takes its test with it.
+
+## 5. Errors
+
+Why this shape: commands stay free of HTTP, and a refusal halfway through a command rolls back its whole transaction.
+
+- An expected failure is a `Refusal`, thrown by commands and `core`, with a kind, a stable code from the contract, and optional field errors.
+- The kind maps to the status in one table in `platform/http`:
+
+| Kind | Status | Example codes |
+|---|---|---|
+| `unauthenticated` | 401 | `unauthenticated` (no session, or wrong email or password at login) |
+| `forbidden` | 403 | `forbidden`, `email_not_verified`, `origin_not_allowed` |
+| `not_found` | 404 | `not_found` (also for anything the caller may not see) |
+| `conflict` | 409 | `invalid_transition`, `not_in_triage`, `self_approval` |
+| `too_large` | 413 | `file_too_large` |
+| `invalid` | 422 | `validation_failed` with field errors, `domain_not_registered` |
+| `rate_limited` | 429 | `too_many_attempts`, with the wait in `Retry-After` |
+
+- Anything else thrown is a defect: the reply is `500 internal_error` with no detail, and the log holds the stack.
+- Errors are caught in exactly two places: the Fastify error handler, and the sweep loop around each item.
+- Nothing else catches unless it can handle the failure; an expected repeat is handled in SQL (`ON CONFLICT DO NOTHING`), not caught.
+- A `Refusal` is logged at `info` with its code and IDs; a defect at `error` with its stack.
+- Logs never hold names, emails, or text; a Postgres error's `detail`, which contains row values, is stripped before logging.
+
+## 6. Config and startup
+
+Why this shape: every dependency is a visible parameter, so a test hands in a cloned database and a pinned clock.
+
+- `platform/config` reads `process.env` once, checks every variable, and refuses to start listing all problems together.
+- Nothing else reads `process.env`; Biome's `noProcessEnv` rule enforces it.
+- `server.ts` is the composition root: it builds `deps = { config, db, now, mail, storage }` and passes it down.
+- Routes receive `deps` when registered; commands take the part of `deps` they use as their first argument; the sweep and scripts get the same `deps`.
+- Startup order: config, then pool, mailer, storage, and clock, then the app, then listen, then the sweep.
+- Migrations never run at boot; they are a deploy step (section 7).
+- On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
+- Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
+- `NODE_ENV` is a safety guard only (refuse a pinned clock in production), never a switch for behavior; each behavior that differs gets its own named variable.
+
+## 7. Data access and migrations
+
+Why this shape: the transaction boundary is the action, and it is written where the action is.
+
+- A command opens one transaction with `db.transaction().execute(async (tx) => ...)` and passes `tx` to every query it calls.
+- Query functions take one `db` parameter that is either the pool or a transaction; they never open a transaction themselves.
+- Reads such as `getRequestDetail` use `db` directly.
+- A command that changes a request loads it with `SELECT ... FOR UPDATE` (`findVisibleRequestForUpdate`), so two people acting at once cannot overwrite each other (lost update).
+- Every query function takes `tenantId` as a required parameter; request reads go through `requests/visibility.ts`; composite foreign keys refuse cross-tenant links.
+- Queries return plain typed rows; table types are generated into `platform/db/schema.ts` by `kysely-codegen` from the migrated database, and the file is committed.
+- Migrations are plain `migrations/NNNN_name.sql`, forward only, each in its own transaction, with a checksum that refuses an applied file that changed, under an advisory lock.
+- `pnpm db:migrate` runs as a deploy step before new code starts; a change that removes or renames is split into expand, then contract, across deploys.
+
+## 8. Testing
+
+Why this shape: each layer is proven where it lives, so a failing test points at the layer that broke.
+
+| Level | What | Where | Runs against |
+|---|---|---|---|
+| Unit | `core` rules: NFR-7 deadline table, policy table (action × role × relationship), stage rules | next to the file | nothing; pure functions |
+| Integration | each command: one test per outcome; success writes every row, each refusal leaves none | next to the command | a cloned Postgres, pinned clock |
+| Route | happy path validated against the contract, status and code mapping | next to `routes.ts` | `app.inject()`, cloned Postgres |
+| Cross-feature | NFR-3 cross-tenant sweep over every operation; phase demos end to end | `test/` | a listening server, Postgres, Mailpit, S3 |
+
+- No mocks: Postgres, Mailpit, and the S3 store all run locally, and the database rules only exist in a real database.
+- Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
+- Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
+- Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
+- One command: `pnpm check` runs typecheck, lint, and every test, with `docker compose up -d --wait` first.
+
+## 9. Adding a new endpoint
+
+- [ ] Contract: the operation in `openapi.yaml` with `operationId`, input, responses, and refusal codes; a `handoff` issue if the frontend is affected.
+- [ ] Migration, only if data changes: `migrations/NNNN_*.sql`, `pnpm db:migrate`, `pnpm db:types`.
+- [ ] Rule: the policy (`can<Action>`) and any stage rule in the feature's `core/`, with a row in the policy table test.
+- [ ] Queries: new SQL in the feature's `queries.ts`, `tenantId` required.
+- [ ] Command: `commands/<operation-id>.ts` with one integration test per outcome.
+- [ ] Route: one entry in `routes.ts` registered by `operationId`, with its route test.
+- [ ] `pnpm check` passes.
+
+Three steps are enforced by tests instead of memory:
+- the NFR-3 sweep fails if any contract operation lacks a cross-tenant case;
+- a coverage test fails if a contract operation has no route, except those listed as not built yet;
+- a test fails if `allowedActions` names an action without a live route, or a request command has no entry in the action map.
+
+## 10. Scaffold list
+
+Moves of the existing code:
+- [ ] `src/clock.ts` → `src/platform/time/now.ts` (`Now`, `systemNow`, `fixedNow`); reading `WATHEEQ_NOW` moves into config.
+- [ ] `src/problem.ts` → `src/platform/http/problem.ts`; `HttpProblem` is replaced by `Refusal`.
+- [ ] Error handling and the log serializer in `src/app.ts` → `src/platform/http/error-handler.ts` and `logging.ts`; `app.ts` only assembles.
+- [ ] `src/contract/*` → `src/platform/contract/` (loader, field errors, `registerOperation`).
+- [ ] `src/db/migrate.ts` → `src/platform/db/migrate.ts`; `migrate-cli.ts` → `src/scripts/migrate.ts`.
+- [ ] `src/storage/s3.ts` → `src/platform/storage/s3.ts`.
+- [ ] `src/test/*` → `test/support/`, each test moving with its file.
+
+New starter files:
+- [ ] `src/platform/config/config.ts`: reads and checks every variable once; the only reader of `process.env`.
+- [ ] `src/platform/db/db.ts`: builds Kysely from config; `schema.ts` generated by `kysely-codegen` (`pnpm db:types`).
+- [ ] `src/core/refusal.ts`: `Refusal` with kind, code, and field errors; pure, so `core` may throw it.
+- [ ] `src/core/permissions.ts`: the role-to-permission map of ADR 0008.
+- [ ] `src/sweep/sweep.ts`: start and stop, one pass under an advisory lock; empty passes until features add work.
+- [ ] `src/scripts/`: operator entry points (migrate, seed), each building its own `deps`.
+- [ ] `biome.json`: import rules for `core`, `platform`, and private feature files, plus `noProcessEnv` outside config; if Biome cannot express a rule, an import-scanning test does.
+- [ ] `test/contract-coverage.test.ts` and `test/tenant-isolation.test.ts`, empty-safe until the first feature.
+- [ ] `CLAUDE.md` links this file.
+
+## 11. Glossary
+
+- Layering: grouping code by what it may know, with rules on who imports whom.
+- Dependencies point inward: business rules import nothing; HTTP and storage call into them.
+- Functional core, imperative shell: pure rules in the middle, code with side effects around them.
+- Use case: one action from start to finish; here a command.
+- Repository: named functions that fetch and save rows; here `queries.ts`, with no interface.
+- Boundary leak: knowledge of one layer showing up in another, such as a status code in a command.
+- Ports and adapters (hexagonal): interfaces in the core for every outside system; rejected as protection against swaps we ruled out.
+- Command-query separation: a function either changes state or answers, never both.
+- CQRS: separate read and write models; rejected, built for very uneven read and write loads.
+- Cohesion: things in one folder change for the same reason.
+- Coupling: how many other folders change when one does.
+- Naming by intent: a name that says what the code does, so it admits only code that does that.
+- Expected failure versus defect: the system correctly saying no, versus the code being wrong.
+- Dependency injection: handing a function what it needs as parameters instead of letting it grab globals.
+- Composition root: the one place that builds the real parts and hands them down; here `server.ts`.
+- Build once, configure per environment: the tested build runs everywhere, and only config values differ.
+- Transaction boundary: where a group of writes that succeed or fail together begins and ends; here the command.
+- Lost update: two transactions read the same row and the second write silently replaces the first; prevented with `SELECT ... FOR UPDATE`.
+- Forward-only migrations: a mistake is fixed by a new migration, never by running one backwards.
+- Expand and contract: add the new shape, move the code, remove the old shape in a later deploy.
+- Test pyramid: many fast precise tests, fewer real-infrastructure tests, a handful end to end.
+- Mock: a stand-in that answers what you told it; safe only at boundaries you do not own and cannot run.
+- Deterministic test: the same result on every run and machine.
+- Shotgun surgery: one change forcing small edits across many files.
