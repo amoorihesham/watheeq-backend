@@ -28,5 +28,8 @@ type LoggerOption = NonNullable<FastifyServerOptions['logger']>;
 export function withLogRules(logger: FastifyServerOptions['logger']): LoggerOption {
   if (logger === undefined || logger === false) return false;
   const options = logger === true ? {} : logger;
-  return { ...options, serializers: { ...options.serializers, req: serializeRequest, err: serializeError } };
+  return {
+    ...options,
+    serializers: { ...options.serializers, req: serializeRequest, err: serializeError },
+  };
 }
