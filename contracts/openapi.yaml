@@ -23,10 +23,11 @@ info:
     - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`, like any resource the caller may not see.
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
 
-    Links in emails point at these frontend pages, each carrying a single-use token:
+    Links in emails point at these frontend pages; all but `/login` carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email (FR-2.3); the page calls `POST /auth/verify-email`.
     - `/accept-invite?token=<token>`: complete an invited account (FR-2.2); the page calls `POST /auth/accept-invite`.
     - `/reset-password?token=<token>`: set a new password; the page calls `POST /auth/password-reset/confirm`.
+    - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
 servers:
   - url: /
     description: Paths are relative to the API's own origin; locally that is http://localhost:3000, and each client reads the base URL from its own config.
