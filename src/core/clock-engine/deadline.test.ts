@@ -1,44 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { fr12, fromAnswerKey, pausesOf } from '../../../test/support/answer-key.ts';
 import type { WorkingCalendar } from '../calendar/working-calendar.ts';
 import { addWorkingMinutes, workingDaysToMinutes } from './deadline.ts';
-import { type Calendar, nfr7Cases } from './nfr7-cases.ts';
-
-/** The FR-1.2 calendar with the answer key's holidays and Ramadan ranges (its rules 1 and 2). */
-function fromAnswerKey(calendar: Calendar): WorkingCalendar {
-  return {
-    timeZone: 'Asia/Riyadh',
-    workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
-    workingHours: { start: '08:00', end: '17:00' },
-    days: [
-      ...calendar.holidays.map((date) => ({
-        kind: 'holiday' as const,
-        startDate: date,
-        endDate: date,
-      })),
-      ...calendar.ramadan.map((r) => ({
-        kind: 'ramadan' as const,
-        startDate: r.from,
-        endDate: r.to,
-        hours: { start: '10:00', end: '16:00' },
-      })),
-    ],
-  };
-}
-
-const fr12 = fromAnswerKey({ holidays: [], ramadan: [] });
+import { nfr7Cases } from './nfr7-cases.ts';
 
 describe('addWorkingMinutes against the NFR-7 answer key', () => {
-  const casesWithoutPauses = nfr7Cases.filter((c) => c.pauses.length === 0);
-
-  it('covers at least 20 cases', () => {
-    expect(casesWithoutPauses.length).toBeGreaterThanOrEqual(20);
+  it('covers at least 20 cases, some with pauses', () => {
+    expect(nfr7Cases.length).toBeGreaterThanOrEqual(20);
+    expect(nfr7Cases.some((c) => c.pauses.length > 0)).toBe(true);
   });
 
-  it.each(casesWithoutPauses)('$id: $covers', (c) => {
+  it.each(nfr7Cases)('$id: $covers', (c) => {
     const deadline = addWorkingMinutes(
       new Date(c.start),
       c.durationMinutes,
       fromAnswerKey(c.calendar),
+      pausesOf(c),
     );
     expect(deadline.toISOString()).toBe(new Date(c.expectedDeadline).toISOString());
   });
