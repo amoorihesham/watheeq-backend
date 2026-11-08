@@ -7,6 +7,8 @@ import type { ColumnType } from "kysely";
 
 export type CalendarDayKind = "holiday" | "ramadan";
 
+export type EmailTemplate = "account_exists" | "verify_email";
+
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
   : ColumnType<T, T | undefined, T>;
@@ -24,6 +26,8 @@ export type JsonPrimitive = boolean | number | string | null;
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Locale = "ar" | "en";
+
+export type OutboxStatus = "failed" | "pending" | "sent";
 
 export type Priority = "normal" | "urgent";
 
@@ -62,6 +66,20 @@ export interface EmailDomains {
   domain: string;
   id: Generated<string>;
   tenant_id: string;
+}
+
+export interface OutboxEmails {
+  attempts: Generated<number>;
+  created_at: Timestamp;
+  id: Generated<string>;
+  last_error_code: string | null;
+  link_path: string | null;
+  next_attempt_at: Timestamp;
+  sent_at: Timestamp | null;
+  status: Generated<OutboxStatus>;
+  template: EmailTemplate;
+  tenant_id: string;
+  user_id: string;
 }
 
 export interface RoleGrants {
@@ -115,6 +133,7 @@ export interface DB {
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
   email_domains: EmailDomains;
+  outbox_emails: OutboxEmails;
   role_grants: RoleGrants;
   sla_policies: SlaPolicies;
   tenants: Tenants;

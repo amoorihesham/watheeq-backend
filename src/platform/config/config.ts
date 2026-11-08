@@ -11,6 +11,12 @@ export type Config = {
   S3_BUCKET: string;
   S3_ACCESS_KEY_ID: string;
   S3_SECRET_ACCESS_KEY: string;
+  SMTP_HOST: string;
+  SMTP_PORT: number;
+  /** The sender address on every email, such as `Watheeq <no-reply@watheeq.example>`. */
+  MAIL_FROM: string;
+  /** The frontend's origin; every link in an email is built on it. */
+  APP_BASE_URL: string;
   /** The dev-only clock pin, or null for the real clock; refused in production. */
   WATHEEQ_NOW: Date | null;
 };
@@ -98,6 +104,10 @@ export function loadConfig(env: Env = process.env): Config {
     S3_BUCKET: check.text('S3_BUCKET'),
     S3_ACCESS_KEY_ID: check.text('S3_ACCESS_KEY_ID'),
     S3_SECRET_ACCESS_KEY: check.text('S3_SECRET_ACCESS_KEY'),
+    SMTP_HOST: check.text('SMTP_HOST'),
+    SMTP_PORT: check.port('SMTP_PORT', 587),
+    MAIL_FROM: check.text('MAIL_FROM'),
+    APP_BASE_URL: check.url('APP_BASE_URL', ['http:', 'https:']),
     WATHEEQ_NOW: check.pin('WATHEEQ_NOW', env.NODE_ENV),
   };
 

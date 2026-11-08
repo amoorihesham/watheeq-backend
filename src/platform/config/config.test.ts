@@ -16,7 +16,12 @@ function problemsOf(env: Record<string, string | undefined>): string[] {
 
 describe('loadConfig', () => {
   it('returns every value as written, with the port as a number', () => {
-    expect(loadConfig(valid)).toEqual({ ...valid, PORT: 3000, WATHEEQ_NOW: null });
+    expect(loadConfig(valid)).toEqual({
+      ...valid,
+      PORT: 3000,
+      SMTP_PORT: 51025,
+      WATHEEQ_NOW: null,
+    });
   });
 
   it('defaults HOST and PORT, and treats an empty value as missing', () => {

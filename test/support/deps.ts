@@ -2,6 +2,7 @@ import { afterAll, beforeAll } from 'vitest';
 import type { Deps } from '../../src/deps.ts';
 import { loadConfig } from '../../src/platform/config/config.ts';
 import { createDb } from '../../src/platform/db/db.ts';
+import { createMail } from '../../src/platform/mail/mail.ts';
 import { s3 } from '../../src/platform/storage/s3.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
 import { useTestDatabase } from './database.ts';
@@ -20,6 +21,10 @@ export const localEnv = {
   S3_BUCKET: 'watheeq-attachments',
   S3_ACCESS_KEY_ID: 'watheeq-dev-access',
   S3_SECRET_ACCESS_KEY: 'watheeq-dev-secret-not-for-production',
+  SMTP_HOST: '127.0.0.1',
+  SMTP_PORT: '51025',
+  MAIL_FROM: 'Watheeq <no-reply@watheeq.test>',
+  APP_BASE_URL: 'http://localhost:5173',
 } as const;
 
 /** The phase 1 demo instant, Sunday 2026-11-08 10:00 Riyadh; tests never read the real clock. */
@@ -36,6 +41,7 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
   return {
     config,
     db: overrides.db ?? createDb(config),
+    mail: createMail(config),
     now: fixedNow(DEMO_INSTANT),
     storage: s3(config),
     ...overrides,
