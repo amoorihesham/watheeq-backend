@@ -1,12 +1,18 @@
 import { buildApp } from './app.ts';
 import type { Deps } from './deps.ts';
 import { loadConfig } from './platform/config/config.ts';
+import { createDb } from './platform/db/db.ts';
 import { s3 } from './platform/storage/s3.ts';
 import { clockFor } from './platform/time/now.ts';
 
 // The composition root: the one place that builds the real parts and hands them down.
 const config = loadConfig();
-const deps: Deps = { config, now: clockFor(config.WATHEEQ_NOW), storage: s3(config) };
+const deps: Deps = {
+  config,
+  db: createDb(config),
+  now: clockFor(config.WATHEEQ_NOW),
+  storage: s3(config),
+};
 
 const app = buildApp(deps, { logger: true });
 
@@ -22,6 +28,7 @@ if (config.WATHEEQ_NOW) {
 async function shutdown(signal: NodeJS.Signals) {
   app.log.info({ signal }, 'shutting down');
   await app.close();
+  await deps.db.destroy();
   deps.storage.client.destroy();
 }
 process.once('SIGTERM', shutdown);

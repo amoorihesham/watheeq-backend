@@ -1,13 +1,20 @@
+import { afterAll, beforeAll } from 'vitest';
 import type { Deps } from '../../src/deps.ts';
 import { loadConfig } from '../../src/platform/config/config.ts';
+import { createDb } from '../../src/platform/db/db.ts';
 import { s3 } from '../../src/platform/storage/s3.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
+import { useTestDatabase } from './database.ts';
 
-/** The local values of `.env.example`, fixed here so a test never depends on the machine's env. */
+/**
+ * The local values of `.env.example`, fixed here so a test never depends on the machine's env,
+ * except `DATABASE_URL`, which names a database that does not exist: a test that queries without
+ * asking for its own database (`useTestDeps`) fails loudly instead of writing to the dev database.
+ */
 export const localEnv = {
   HOST: '127.0.0.1',
   PORT: '3000',
-  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55432/watheeq',
+  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55432/watheeq_test_no_database',
   S3_ENDPOINT: 'http://127.0.0.1:58333',
   S3_REGION: 'us-east-1',
   S3_BUCKET: 'watheeq-attachments',
@@ -21,9 +28,43 @@ export const DEMO_INSTANT = new Date('2026-11-08T07:00:00Z');
 /**
  * The test version of the composition root: the same parts `server.ts` builds, from fixed values,
  * with the clock pinned. A test replaces only the part it is about, as in `testDeps({ now })`.
- * When a part joins `Deps` (the database in T8), it is added here once, not in every test.
+ * Its `db` has no database behind it (see `localEnv`); its pool connects only on a query, so
+ * a test that never queries opens nothing. Tests that touch the database use `useTestDeps`.
  */
 export function testDeps(overrides: Partial<Deps> = {}): Deps {
   const config = loadConfig(localEnv);
-  return { config, now: fixedNow(DEMO_INSTANT), storage: s3(config), ...overrides };
+  return {
+    config,
+    db: overrides.db ?? createDb(config),
+    now: fixedNow(DEMO_INSTANT),
+    storage: s3(config),
+    ...overrides,
+  };
+}
+
+/**
+ * `testDeps` with `db` on the calling file's own copy of the migrated template, closed and
+ * dropped after the file. Read `deps` inside tests or hooks: the database exists only from beforeAll.
+ */
+export function useTestDeps(overrides: Partial<Omit<Deps, 'db'>> = {}) {
+  const database = useTestDatabase();
+  let deps: Deps | undefined;
+
+  beforeAll(() => {
+    deps = testDeps({ ...overrides, db: createDb({ DATABASE_URL: database.url }) });
+  });
+  // Registered after useTestDatabase's afterAll, so it runs first: close the pool, then drop.
+  afterAll(async () => {
+    await deps?.db.destroy();
+  });
+
+  return {
+    get deps(): Deps {
+      if (!deps) throw new Error('The test database exists only inside tests and hooks');
+      return deps;
+    },
+    get url() {
+      return database.url;
+    },
+  };
 }

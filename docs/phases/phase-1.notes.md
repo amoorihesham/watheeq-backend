@@ -21,3 +21,10 @@
 
 - T5: `pnpm vitest run src/core/...` fails with `ECONNREFUSED` when the local stack is down, because the global setup always builds the template database, even for pure `core` unit tests with no database.
   The engine's tests (T6, T7) should run without Docker; a separate vitest project for `core`, or a lazy template build, would fix it. Needs a decision, so left for the retro.
+
+## Open: `kysely-codegen` column overrides crash under TypeScript 7
+
+- Seen during T8: any `overrides.columns` entry makes `kysely-codegen` 0.20.0 throw `Cannot read properties of undefined (reading 'Latest')` while parsing the type, and it then writes the raw text unchecked.
+- Cause: its type-expression parser calls the TypeScript compiler API, which the native TypeScript 7 package does not expose the same way.
+- Worked around by not using overrides (the one place that wanted one, `work_days`, is narrowed in code).
+  Revisit if a later table needs an override: pin a TypeScript 5 dev copy for codegen, or wait for a codegen release that supports 7.
