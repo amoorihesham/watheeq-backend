@@ -70,9 +70,10 @@ function reader(env: Env, problems: string[]) {
     pin(name: string, nodeEnv: string | undefined): Date | null {
       const value = env[name];
       if (value === undefined || value === '') return null;
-      if (nodeEnv === 'production') {
-        // A pinned clock in production would silently corrupt every deadline.
-        problems.push(`${name} must not be set when NODE_ENV=production`);
+      if (nodeEnv !== 'development' && nodeEnv !== 'test') {
+        // A pinned clock anywhere real (production, prod, or NODE_ENV forgotten) would silently
+        // corrupt every deadline, so the pin is an opt-in for development and test only.
+        problems.push(`${name} must not be set unless NODE_ENV is development or test`);
         return null;
       }
       const instant = new Date(value);

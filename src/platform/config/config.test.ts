@@ -94,16 +94,16 @@ describe('the WATHEEQ_NOW clock pin', () => {
     expect(config.WATHEEQ_NOW?.toISOString()).toBe('2026-11-08T07:00:00.000Z');
   });
 
-  it('refuses to start in production when it is set', () => {
+  it.each(['production', 'prod', undefined])('refuses to start when NODE_ENV is %s', (nodeEnv) => {
     expect(
-      problemsOf({ ...valid, NODE_ENV: 'production', WATHEEQ_NOW: '2026-11-08T07:00:00Z' }),
-    ).toEqual(['WATHEEQ_NOW must not be set when NODE_ENV=production']);
+      problemsOf({ ...valid, NODE_ENV: nodeEnv, WATHEEQ_NOW: '2026-11-08T07:00:00Z' }),
+    ).toEqual(['WATHEEQ_NOW must not be set unless NODE_ENV is development or test']);
   });
 
   it.each(['tomorrow', '2026-11-08', '2026-11-08T10:00:00', '2026-13-08T10:00:00Z'])(
     'refuses %s, which is not an ISO instant with an offset',
     (pin) => {
-      expect(problemsOf({ ...valid, WATHEEQ_NOW: pin })).toEqual([
+      expect(problemsOf({ ...valid, NODE_ENV: 'development', WATHEEQ_NOW: pin })).toEqual([
         `WATHEEQ_NOW must be an ISO 8601 instant with an offset, got "${pin}"`,
       ]);
     },

@@ -130,7 +130,7 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - Migrations never run at boot; they are a deploy step (section 7).
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
 - Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
-- `NODE_ENV` is a safety guard only (refuse a pinned clock in production), never a switch for behavior; each behavior that differs gets its own named variable.
+- `NODE_ENV` is a safety guard only (a pinned clock is allowed only when it is `development` or `test`), never a switch for behavior; each behavior that differs gets its own named variable.
 
 ## 7. Data access and migrations
 
