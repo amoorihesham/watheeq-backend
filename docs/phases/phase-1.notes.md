@@ -38,3 +38,19 @@
   That is loud on purpose, but a poison row never ends; a counter for defects is the fix if it becomes noise.
 - A pass sends at most 100 due emails; a larger backlog drains over the next passes.
 - `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, and `APP_BASE_URL` joined the config and `.env.example`; no SMTP login yet, so a production relay that needs credentials adds variables then.
+
+## Deferred: the sweep claims rows only through its advisory lock (owner, 2026-11-08)
+
+- The send-once guarantee rests on one session-level advisory lock held on its own connection, while sends run on other pool connections.
+- If that connection drops mid-pass, Postgres releases the lock but the pass keeps sending; a second instance could take the lock and send the same rows again.
+- Worst case is a duplicate email, not lost or wrong data, and only with two or more app instances.
+- Fix when needed: claim each row before sending (`FOR UPDATE SKIP LOCKED` in a short transaction, or an `UPDATE ... SET next_attempt_at = now + lease ... RETURNING`), so the lock only saves work.
+- Trigger: before running more than one app instance.
+
+## Retro: slice A (T2 to T10), 2026-11-08
+
+- Built: skeleton, local stack, contract validation, codebase layout, config and composition root, NFR-7 answer key, clock engine, tenancy schema, seed, outbox and sweep. `pnpm check`: 288 tests pass.
+- Review caught one must-fix: the HTTP error handler logged Postgres `detail`, which holds row values such as emails; the sweep already stripped it, the HTTP side did not. Fixed with one shared `err` serializer.
+- Also fixed from review: the clock pin is now allowed only for `NODE_ENV` development or test; pool errors are logged instead of crashing; the two-loops test forces overlap; `queueEmail` accepts only a transaction.
+- Lesson: a rule every caller must remember is broken by the second caller; put it where all calls pass through (a serializer, a type).
+- Next: slice B starts at T11 (sign-up and verification).
