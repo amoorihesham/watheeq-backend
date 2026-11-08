@@ -1,0 +1,43 @@
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import { type Contract, loadContract } from '../contract/contract.ts';
+import { inputValidatorOptions } from '../contract/register-operation.ts';
+import type { Now } from '../time/now.ts';
+import { clientErrorHandler, frameworkErrors, registerErrorHandler } from './error-handler.ts';
+import { withLogRules } from './logging.ts';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** The injected clock; routes read time only through this. */
+    now: Now;
+    /** The loaded `contracts/openapi.yaml`; routes take their input schemas from it by operationId. */
+    contract: Contract;
+  }
+}
+
+/**
+ * The Fastify app with every HTTP rule and no feature routes: the contract's validator settings,
+ * the error handler, the log rules, and the clock. `app.ts` adds the features; platform tests use
+ * this directly, so they register stand-in routes without colliding with real ones.
+ */
+export function createHttpApp({
+  now,
+  logger = false,
+}: {
+  now: Now;
+  logger?: FastifyServerOptions['logger'];
+}): FastifyInstance {
+  const app = Fastify({
+    logger: withLogRules(logger),
+    frameworkErrors,
+    clientErrorHandler,
+    ajv: inputValidatorOptions,
+  });
+
+  app.decorate('now', now);
+  app.decorate('contract', loadContract());
+  // Every JSON operation reads only application/json; a text body is unreadable, not a string to validate.
+  app.removeContentTypeParser('text/plain');
+  registerErrorHandler(app);
+
+  return app;
+}
