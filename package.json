@@ -11,6 +11,7 @@
     "start": "node --env-file-if-exists=.env src/server.ts",
     "db:migrate": "node --env-file-if-exists=.env src/scripts/migrate.ts",
     "db:types": "kysely-codegen",
+    "seed:demo": "node --env-file-if-exists=.env src/scripts/seed-demo.ts",
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "infra:reset": "docker compose down --volumes && docker compose up -d --wait",
