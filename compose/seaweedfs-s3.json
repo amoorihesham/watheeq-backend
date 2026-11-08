@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "watheeq-dev",
+      "credentials": [
+        {
+          "accessKey": "watheeq-dev-access",
+          "secretKey": "watheeq-dev-secret-not-for-production"
+        }
+      ],
+      "actions": ["Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

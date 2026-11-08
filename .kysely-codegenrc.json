@@ -1,0 +1,6 @@
+{
+  "dialect": "postgres",
+  "outFile": "src/platform/db/schema.ts",
+  "dateParser": "string",
+  "excludePattern": "schema_migrations"
+}

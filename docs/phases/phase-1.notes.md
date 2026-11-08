@@ -1,0 +1,56 @@
+# Phase 1 - Notes for the retro
+
+## Fixed: the first S3 write after the stack starts timed out
+
+- Seen during T4a: right after `docker compose up -d --wait` (or a restart of `s3`), the first `PutObject` in `src/platform/storage/s3.test.ts` hung past vitest's 5 second timeout; every later write took 2 to 3 ms.
+- Measured: the first write took 13.2 seconds, the next three 3, 2, and 2 ms.
+- Cause: for about 13 seconds after it starts, the SeaweedFS master answers `/dir/assign` with 503 `master is warming up, topology is still loading`, even though it is already the leader and its volumes are listed.
+  Every S3 write first asks the master for a file ID, so the gateway holds the write until the warm-up ends.
+  The old healthcheck only checked that the gateway answers and the bucket folder exists, so compose called the store healthy before it could accept a write.
+- Fix (`compose.yaml`): the healthcheck also calls `/dir/assign`, so `--wait` returns only once writes can succeed.
+  An assign only reserves a file ID and writes no data.
+- Verified: after a restart, compose waits about 17 seconds and the first write takes 26 to 28 ms; after `compose down` and `up`, `pnpm check` passes on the first run.
+- Lesson: a healthcheck should prove the operation the tests depend on (a write), not just that the process is up.
+
+## Resolved: docs and contract disagreed on two refusal codes
+
+- `codebase.md` section 5 gave `unauthenticated` as the code for a wrong password at login; the contract says `invalid_credentials`.
+  The section now follows the contract.
+- The contract answers a bad verification token with 400 `token_invalid`, but section 5 had no kind for 400.
+  The owner decided the contract is the truth: the kind `bad_request` (400) was added, and the error handler answers Fastify's unreadable-body errors from the same table.
+
+- T5: `pnpm vitest run src/core/...` fails with `ECONNREFUSED` when the local stack is down, because the global setup always builds the template database, even for pure `core` unit tests with no database.
+  The engine's tests (T6, T7) should run without Docker; a separate vitest project for `core`, or a lazy template build, would fix it. Needs a decision, so left for the retro.
+
+## Open: `kysely-codegen` column overrides crash under TypeScript 7
+
+- Seen during T8: any `overrides.columns` entry makes `kysely-codegen` 0.20.0 throw `Cannot read properties of undefined (reading 'Latest')` while parsing the type, and it then writes the raw text unchecked.
+- Cause: its type-expression parser calls the TypeScript compiler API, which the native TypeScript 7 package does not expose the same way.
+- Worked around by not using overrides (the one place that wanted one, `work_days`, is narrowed in code).
+  Revisit if a later table needs an override: pin a TypeScript 5 dev copy for codegen, or wait for a codegen release that supports 7.
+
+## Note: T10 outbox choices worth a second look
+
+- An outbox row holds the link path, which can carry a raw single-use token (T11's verify link), until the email is sent or given up on; then the column is cleared.
+  A database leak in that window exposes live tokens, valid at most 24 hours.
+  The alternative is storing only a token hash and having the sender mint the link, which needs the token to be created at send time.
+- A defect while sending one email (not an SMTP refusal) leaves the row pending with no attempt counted, so the sweep logs it at `error` every minute until the code is fixed.
+  That is loud on purpose, but a poison row never ends; a counter for defects is the fix if it becomes noise.
+- A pass sends at most 100 due emails; a larger backlog drains over the next passes.
+- `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, and `APP_BASE_URL` joined the config and `.env.example`; no SMTP login yet, so a production relay that needs credentials adds variables then.
+
+## Deferred: the sweep claims rows only through its advisory lock (owner, 2026-11-08)
+
+- The send-once guarantee rests on one session-level advisory lock held on its own connection, while sends run on other pool connections.
+- If that connection drops mid-pass, Postgres releases the lock but the pass keeps sending; a second instance could take the lock and send the same rows again.
+- Worst case is a duplicate email, not lost or wrong data, and only with two or more app instances.
+- Fix when needed: claim each row before sending (`FOR UPDATE SKIP LOCKED` in a short transaction, or an `UPDATE ... SET next_attempt_at = now + lease ... RETURNING`), so the lock only saves work.
+- Trigger: before running more than one app instance.
+
+## Retro: slice A (T2 to T10), 2026-11-08
+
+- Built: skeleton, local stack, contract validation, codebase layout, config and composition root, NFR-7 answer key, clock engine, tenancy schema, seed, outbox and sweep. `pnpm check`: 288 tests pass.
+- Review caught one must-fix: the HTTP error handler logged Postgres `detail`, which holds row values such as emails; the sweep already stripped it, the HTTP side did not. Fixed with one shared `err` serializer.
+- Also fixed from review: the clock pin is now allowed only for `NODE_ENV` development or test; pool errors are logged instead of crashing; the two-loops test forces overlap; `queueEmail` accepts only a transaction.
+- Lesson: a rule every caller must remember is broken by the second caller; put it where all calls pass through (a serializer, a type).
+- Next: slice B starts at T11 (sign-up and verification).

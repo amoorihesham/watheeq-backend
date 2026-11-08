@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -18,6 +18,10 @@ info:
     - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
     - Requester responses never contain deadlines (`clock` is null).
     - Field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
+    - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
+    - A query key the operation does not define is refused with 422 `validation_failed` and the field code `unknown_field`.
+    - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`, like any resource the caller may not see.
+    - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
 
     Links in emails point at these frontend pages, each carrying a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email (FR-2.3); the page calls `POST /auth/verify-email`.
@@ -82,8 +86,10 @@ paths:
             example: { email: sara@acme.sa, name: Sara Al-Qahtani, password: correct-horse-battery, locale: ar }
       responses:
         '202': { description: Verification email queued. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '422':
           $ref: '#/components/responses/ValidationFailed'
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/accept-invite:
     post:
       tags: [auth]
@@ -100,6 +106,7 @@ paths:
         '204': { description: Account active and email verified; the user can log in. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/verify-email:
     post:
       tags: [auth]
@@ -118,6 +125,7 @@ paths:
       responses:
         '204': { description: Email verified. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/resend-verification:
     post:
       tags: [auth]
@@ -135,7 +143,9 @@ paths:
             example: { email: sara@acme.sa }
       responses:
         '202': { description: Same response whether or not the email has an unverified account. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/login:
     post:
       tags: [auth]
@@ -164,6 +174,7 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
               examples:
                 requester: { $ref: '#/components/examples/MeRequester' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401':
           description: 'Wrong email or password, or a deactivated account. Code: `invalid_credentials`.'
           content:
@@ -182,6 +193,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/logout:
     post:
       tags: [auth]
@@ -194,7 +206,9 @@ paths:
             Set-Cookie:
               description: Clears the session cookie.
               schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/password-reset/request:
     post:
       tags: [auth]
@@ -209,7 +223,9 @@ paths:
             example: { email: sara@acme.sa }
       responses:
         '202': { description: Identical response whether or not the email has an account. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /auth/password-reset/confirm:
     post:
       tags: [auth]
@@ -226,6 +242,7 @@ paths:
         '204': { description: Password changed; every session of the user has ended. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- me
   /me:
@@ -242,7 +259,9 @@ paths:
               examples:
                 requester: { $ref: '#/components/examples/MeRequester' }
                 gc: { $ref: '#/components/examples/MeGc' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
     patch:
       tags: [me]
       operationId: updateMe
@@ -259,8 +278,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- service types
   /service-types:
@@ -294,7 +315,9 @@ paths:
                       - { key: negotiation, optional: false }
                       - { key: approval, optional: false }
                       - { key: closed, optional: false }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- requests
   /requests:
@@ -326,8 +349,10 @@ paths:
               schema: { $ref: '#/components/schemas/RequestPage' }
               examples:
                 triageQueue: { $ref: '#/components/examples/TriageQueuePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [requests]
       operationId: createRequest
@@ -371,9 +396,11 @@ paths:
               schema: { $ref: '#/components/schemas/RequestDetail' }
               examples:
                 asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -390,18 +417,22 @@ paths:
               examples:
                 asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
                 asHandler: { $ref: '#/components/examples/RequestDetailHandler' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [requests]
       operationId: deleteRequest
       summary: GC deletes a closed request; only the deletion event is kept (FR-8.12a)
       responses:
         '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/history:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -418,8 +449,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuditEventPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- triage
   /requests/{id}/accept:
@@ -437,11 +470,13 @@ paths:
             example: { handlerId: 01933b6e-0000-7000-8000-00000000a002 }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/reject:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -457,11 +492,13 @@ paths:
             example: { reason: This is an HR policy question; please contact HR directly. }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/edit:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -483,11 +520,13 @@ paths:
               description: Please review the attached NDA before signing.
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/reassign:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -503,11 +542,13 @@ paths:
             example: { handlerId: 01933b6e-0000-7000-8000-00000000a003 }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- work
   /requests/{id}/move:
@@ -526,10 +567,12 @@ paths:
             example: { toStageKey: negotiation }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/approve:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -539,10 +582,12 @@ paths:
       summary: Approver approves a request in Approval; it closes as completed (FR-5.9 to FR-5.11)
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/send-back:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -558,10 +603,12 @@ paths:
             example: { reason: The liability clause still needs a cap. }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/close:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -580,10 +627,12 @@ paths:
             example: { outcome: completed }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/withdraw:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -593,10 +642,12 @@ paths:
       summary: Requester withdraws their own request before it is closed (FR-2.10)
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/court-wait:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -612,11 +663,13 @@ paths:
             example: { nextHearingDate: '2026-12-14' }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/court-resume:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -626,10 +679,12 @@ paths:
       summary: Handler resumes a litigation_case clock (FR-5.7)
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/change-requester:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -646,10 +701,12 @@ paths:
             example: { email: noura@acme.sa, name: Noura Al-Saud }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- messages
   /requests/{id}/messages:
@@ -668,8 +725,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MessagePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [messages]
       operationId: postMessage
@@ -702,11 +761,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- attachments
   /attachments:
@@ -735,6 +796,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Attachment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '413':
           description: 'File too large. Code: `file_too_large`.'
@@ -742,6 +804,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /attachments/{id}/download-link:
     parameters:
       - name: id
@@ -763,8 +826,10 @@ paths:
                 properties:
                   url: { type: string, format: uri }
                   expiresAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- notifications
   /notifications:
@@ -794,7 +859,9 @@ paths:
                     readAt: null
                 unreadCount: 1
                 nextCursor: null
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /notifications/{id}/read:
     parameters:
       - name: id
@@ -807,8 +874,10 @@ paths:
       summary: Mark one notification as read
       responses:
         '204': { description: Marked. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- oversight
   /oversight:
@@ -863,8 +932,10 @@ paths:
                 loggedOnBehalf:
                   total: 12
                   fromActiveAccounts: 4
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- organization
   /email-domains:
@@ -884,8 +955,10 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/EmailDomain' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [organization]
       operationId: addEmailDomain
@@ -905,6 +978,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EmailDomain' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
@@ -913,6 +987,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /email-domains/{id}:
     parameters:
       - name: id
@@ -925,9 +1000,11 @@ paths:
       summary: Remove a domain; existing accounts stay
       responses:
         '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /calendar:
     get:
       tags: [organization]
@@ -943,8 +1020,10 @@ paths:
                 timezone: Asia/Riyadh
                 workDays: [sunday, monday, tuesday, wednesday, thursday]
                 workingHours: { start: '08:00', end: '17:00' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
     put:
       tags: [organization]
       operationId: updateCalendar
@@ -960,9 +1039,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Calendar' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /calendar/days:
     get:
       tags: [organization]
@@ -999,8 +1080,10 @@ paths:
                     startDate: '2027-03-10'
                     endDate: '2027-03-13'
                     hours: null
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [organization]
       operationId: addCalendarDay
@@ -1017,9 +1100,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CalendarDay' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /calendar/days/{id}:
     parameters:
       - name: id
@@ -1041,19 +1126,23 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CalendarDay' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [organization]
       operationId: removeCalendarDay
       summary: Remove a holiday or Ramadan range (FR-1.3)
       responses:
         '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- legal team
   /sla-policies:
@@ -1077,8 +1166,10 @@ paths:
                 items:
                   - { serviceType: contract_review, priority: normal, slaWorkingDays: 5, noticeWorkingHours: 8, updatedAt: '2026-11-01T08:00:00Z' }
                   - { serviceType: contract_review, priority: urgent, slaWorkingDays: 2, noticeWorkingHours: 2, updatedAt: '2026-11-01T08:00:00Z' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /sla-policies/{serviceType}/{priority}:
     parameters:
       - name: serviceType
@@ -1110,9 +1201,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SlaPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /sections:
     get:
       tags: [legal-team]
@@ -1130,8 +1223,10 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Section' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [legal-team]
       operationId: createSection
@@ -1151,6 +1246,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Section' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
@@ -1159,6 +1255,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /sections/{id}:
     parameters:
       - name: id
@@ -1180,6 +1277,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Section' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1189,15 +1287,18 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [legal-team]
       operationId: deleteSection
       summary: GC removes a section; its handlers become section-less
       responses:
         '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- users
   /users:
@@ -1224,8 +1325,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UserPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /users/invitations:
     post:
       tags: [users]
@@ -1246,6 +1349,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
@@ -1254,6 +1358,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}:
     parameters:
       - $ref: '#/components/parameters/UserId'
@@ -1267,8 +1372,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}/deactivate:
     parameters:
       - $ref: '#/components/parameters/UserId'
@@ -1282,6 +1389,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1290,6 +1398,7 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}/reactivate:
     parameters:
       - $ref: '#/components/parameters/UserId'
@@ -1303,9 +1412,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}/roles:
     parameters:
       - $ref: '#/components/parameters/UserId'
@@ -1330,10 +1441,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}/roles/{role}:
     parameters:
       - $ref: '#/components/parameters/UserId'
@@ -1351,6 +1464,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1359,6 +1473,7 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /gc-appointment:
     post:
       tags: [users]
@@ -1380,9 +1495,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /outgoing-gc/end:
     post:
       tags: [users]
@@ -1390,9 +1507,11 @@ paths:
       summary: Tenant-Admin ends the outgoing GC's read-only access early (FR-8.10)
       responses:
         '204': { description: Access ended. }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /audit-events:
     get:
       tags: [users]
@@ -1408,8 +1527,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuditEventPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- privacy
   /erasure-requests:
@@ -1429,8 +1550,10 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/ErasureDecision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [privacy]
       operationId: decideErasureRequest
@@ -1451,10 +1574,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErasureDecision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
 components:
   securitySchemes:
@@ -1507,7 +1632,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     NotFound:
-      description: 'The resource does not exist or the caller may not see it; the two are indistinguishable. Code: `not_found`.'
+      description: 'The resource does not exist or the caller may not see it; the two are indistinguishable. A URL that cannot be an address is answered the same way: a malformed path parameter, a path parameter over 100 characters, or a URL that cannot be decoded (such as `%zz`). Code: `not_found`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1524,7 +1649,11 @@ components:
             code: invalid_transition
             errors: []
     ValidationFailed:
-      description: 'The input is invalid; `errors` lists each field with its own code from `FieldErrorCode`. Code: `validation_failed`.'
+      description: |
+        The body or query is invalid; `errors` lists each field with its own code from `FieldErrorCode`. Code: `validation_failed`.
+        `field` is the dotted path to the value, such as `onBehalfOf.email` or `attachmentIds.0`; an error about the body as a whole uses the field `""`.
+        A query key the operation does not define is reported with the code `unknown_field`.
+        A malformed path parameter is not a validation error: it returns 404 `not_found`.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1538,10 +1667,34 @@ components:
               - { field: urgentReason, code: required_when_urgent }
               - { field: attachmentIds, code: attachment_required }
     TokenInvalid:
-      description: 'The token is unknown, used, or expired. Code: `token_invalid`.'
+      description: 'The token is unknown, used, or expired. Code: `token_invalid`. A body the server cannot read is also 400, with the code `bad_request` (see BadRequest).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    BadRequest:
+      description: 'The server cannot read the request: malformed JSON, a body over the size limit, a content type the operation does not accept (such as `text/plain` on a JSON operation), a `Content-Length` that does not match the body, or bytes that are not valid HTTP. Code: `bad_request`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: null
+            code: bad_request
+            errors: []
+    InternalError:
+      description: 'An unexpected fault on the server; the response carries no detail. Code: `internal_error`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Internal Server Error
+            status: 500
+            detail: null
+            code: internal_error
+            errors: []
     TooManyAttempts:
       description: 'Too many failed attempts; try later. Code: `too_many_attempts`.'
       headers:
@@ -1913,9 +2066,19 @@ components:
           type: [string, 'null']
           format: date-time
           description: Null while paused, because the deadline moves with the pause.
-        remainingWorkingMinutes: { type: integer, description: Negative when overdue. }
-        elapsedFraction: { type: number, description: '0.7 is the at-risk threshold, 1.0 is breach.' }
-        status: { type: string, enum: [on_track, at_risk, overdue] }
+        remainingWorkingMinutes:
+          type: integer
+          description: |
+            Working minutes left, rounded up, so it reaches 0 exactly at the deadline.
+            Zero or negative once overdue: outside working hours no working time passes, so a request past a deadline at closing time shows 0 until the next working minute.
+            `status` is the source of truth for lateness.
+        elapsedFraction: { type: number, description: '0.7 is the at-risk threshold, 1.0 is the deadline. It stays at 1.0 outside working hours after the deadline, like remainingWorkingMinutes.' }
+        status:
+          type: string
+          enum: [on_track, at_risk, overdue]
+          description: |
+            `overdue` once the current time is after `deadlineAt` (or, while paused, after the instant the duration ran out); at the deadline itself the request is still on time.
+            `at_risk` from `elapsedFraction` 0.7 until overdue, `on_track` before.
         pause:
           oneOf:
             - type: 'null'

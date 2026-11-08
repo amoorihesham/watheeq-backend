@@ -1,0 +1,41 @@
+{
+  "name": "watheeq-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/server.ts",
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "db:migrate": "node --env-file-if-exists=.env src/scripts/migrate.ts",
+    "db:types": "kysely-codegen",
+    "seed:demo": "node --env-file-if-exists=.env src/scripts/seed-demo.ts",
+    "infra:up": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "infra:reset": "docker compose down --volumes && docker compose up -d --wait",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm lint && pnpm test"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1161.0",
+    "fastify": "^5.12.8",
+    "kysely": "^0.29.8",
+    "nodemailer": "^10.3.1",
+    "pg": "^8.23.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.4",
+    "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
+    "ajv": "^8.20.0",
+    "kysely-codegen": "^0.20.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

@@ -1,0 +1,65 @@
+# Local stack. Host ports are non-default so this never clashes with other local projects.
+# The project name is fixed so container and volume names stay predictable.
+name: watheeq
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: watheeq
+      POSTGRES_PASSWORD: watheeq
+      POSTGRES_DB: watheeq
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql/18/docker, so mount the parent.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - '127.0.0.1:51025:1025'
+      - '127.0.0.1:58025:8025'
+
+  # S3-compatible object storage for attachments. `weed mini` runs master, volume, filer, and
+  # the S3 gateway in one process, and `-bucket` creates the bucket at startup if it is missing,
+  # so the bucket exists on every `compose up` with no init script.
+  # Auto-create is off so a wrong bucket name fails the way it would against production storage.
+  s3:
+    image: chrislusf/seaweedfs:4.52
+    command:
+      - mini
+      - -bucket=watheeq-attachments
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -s3.autoCreateBucket=false
+    ports:
+      - '127.0.0.1:58333:8333'
+    volumes:
+      - ./compose/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+      - s3data:/data
+    # Healthy only once a write can succeed, checked in three steps:
+    # - the S3 gateway answers;
+    # - the bucket exists: mini creates it a moment after the gateway is up, and the internal
+    #   filer keeps each bucket as a /buckets folder;
+    # - the master hands out file IDs: for about 13 seconds after start it answers
+    #   /dir/assign with 503 "master is warming up, topology is still loading", and every S3
+    #   write waits on that assign. An assign only reserves an ID; it writes no data.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null http://127.0.0.1:8333/healthz &&
+          wget -q -O /dev/null http://127.0.0.1:8888/buckets/watheeq-attachments/ &&
+          wget -q -O /dev/null http://127.0.0.1:9333/dir/assign
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
+  s3data:

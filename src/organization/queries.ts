@@ -1,0 +1,114 @@
+import type { Db } from '../platform/db/db.ts';
+import type { Role } from '../platform/db/schema.ts';
+import type { DefaultCalendar } from './core/default-calendar.ts';
+import type { SlaPolicy } from './core/default-sla-policies.ts';
+
+/** The tenant a domain belongs to, if any; domains are unique system-wide. */
+export async function findTenantIdByDomain(db: Db, domain: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('email_domains')
+    .select('tenant_id')
+    .where('domain', '=', domain)
+    .executeTakeFirst();
+  return row?.tenant_id ?? null;
+}
+
+export async function insertTenant(db: Db, name: string, at: Date): Promise<string> {
+  const row = await db
+    .insertInto('tenants')
+    .values({ name, created_at: at })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+export async function insertEmailDomain(db: Db, tenantId: string, domain: string, at: Date) {
+  await db
+    .insertInto('email_domains')
+    .values({ tenant_id: tenantId, domain, created_at: at })
+    .execute();
+}
+
+export async function insertCalendar(
+  db: Db,
+  tenantId: string,
+  calendar: DefaultCalendar,
+  at: Date,
+) {
+  await db
+    .insertInto('working_calendars')
+    .values({
+      tenant_id: tenantId,
+      time_zone: calendar.timeZone,
+      work_days: [...calendar.workDays],
+      working_start: calendar.workingHours.start,
+      working_end: calendar.workingHours.end,
+      updated_at: at,
+    })
+    .execute();
+  if (calendar.days.length === 0) return;
+  await db
+    .insertInto('calendar_days')
+    .values(
+      calendar.days.map((day) => ({
+        tenant_id: tenantId,
+        kind: day.kind,
+        label: day.label,
+        start_date: day.startDate,
+        end_date: day.endDate,
+        hours_start: day.kind === 'ramadan' ? day.hours.start : null,
+        hours_end: day.kind === 'ramadan' ? day.hours.end : null,
+      })),
+    )
+    .execute();
+}
+
+export async function insertSlaPolicies(
+  db: Db,
+  tenantId: string,
+  policies: readonly SlaPolicy[],
+  at: Date,
+) {
+  await db
+    .insertInto('sla_policies')
+    .values(
+      policies.map((policy) => ({
+        tenant_id: tenantId,
+        service_type: policy.serviceType,
+        priority: policy.priority,
+        sla_working_days: policy.slaWorkingDays,
+        notice_working_hours: policy.noticeWorkingHours,
+        updated_at: at,
+      })),
+    )
+    .execute();
+}
+
+/** An active user whose roles were granted by the operator (`granted_by` null). */
+export async function insertActiveUser(
+  db: Db,
+  tenantId: string,
+  user: { email: string; name: string; roles: readonly Role[] },
+  at: Date,
+): Promise<string> {
+  const row = await db
+    .insertInto('users')
+    .values({
+      tenant_id: tenantId,
+      email: user.email,
+      name: user.name,
+      status: 'active',
+      created_at: at,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  if (user.roles.length > 0) {
+    await db
+      .insertInto('role_grants')
+      .values(
+        user.roles.map((role) => ({ tenant_id: tenantId, user_id: row.id, role, granted_at: at })),
+      )
+      .execute();
+  }
+  return row.id;
+}

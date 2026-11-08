@@ -1,0 +1,119 @@
+// An ISO 8601 instant with an explicit offset, so the pin never depends on the machine's time zone.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** Every setting the server reads from its environment, checked once at startup. */
+export type Config = {
+  HOST: string;
+  PORT: number;
+  DATABASE_URL: string;
+  S3_ENDPOINT: string;
+  S3_REGION: string;
+  S3_BUCKET: string;
+  S3_ACCESS_KEY_ID: string;
+  S3_SECRET_ACCESS_KEY: string;
+  SMTP_HOST: string;
+  SMTP_PORT: number;
+  /** The sender address on every email, such as `Watheeq <no-reply@watheeq.example>`. */
+  MAIL_FROM: string;
+  /** The frontend's origin; every link in an email is built on it. */
+  APP_BASE_URL: string;
+  /** The dev-only clock pin, or null for the real clock; refused in production. */
+  WATHEEQ_NOW: Date | null;
+};
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Reads one variable for the checks below. A missing or empty value is recorded as a problem
+ * when there is no default; the checks then run on the value found.
+ * Each call gets its own `problems` list, so one call never sees another's problems.
+ */
+function reader(env: Env, problems: string[]) {
+  function read(name: string, fallback?: string): string | undefined {
+    const value = env[name];
+    if (value !== undefined && value !== '') return value;
+    if (fallback === undefined) problems.push(`${name} is required`);
+    return fallback;
+  }
+
+  return {
+    text(name: string, fallback?: string): string {
+      return read(name, fallback) ?? '';
+    },
+
+    port(name: string, fallback: number): number {
+      const value = read(name, String(fallback)) ?? '';
+      const port = Number(value);
+      if (!/^\d+$/.test(value) || port < 1 || port > 65_535) {
+        problems.push(`${name} must be a whole number from 1 to 65535, got "${value}"`);
+      }
+      return port;
+    },
+
+    url(name: string, protocols: readonly string[]): string {
+      const value = read(name);
+      if (value === undefined) return '';
+      if (!URL.canParse(value)) {
+        // Not echoed: a database URL carries its password.
+        problems.push(`${name} must be a URL`);
+        return value;
+      }
+      const { protocol } = new URL(value);
+      if (!protocols.includes(protocol)) {
+        problems.push(`${name} must start with ${protocols.join(' or ')}, got "${protocol}"`);
+      }
+      // As written: the operator's value, not the URL class's normalised form.
+      return value;
+    },
+
+    /** The clock pin: an ISO 8601 instant with an offset, so it never depends on the machine's zone. */
+    pin(name: string, nodeEnv: string | undefined): Date | null {
+      const value = env[name];
+      if (value === undefined || value === '') return null;
+      if (nodeEnv !== 'development' && nodeEnv !== 'test') {
+        // A pinned clock anywhere real (production, prod, or NODE_ENV forgotten) would silently
+        // corrupt every deadline, so the pin is an opt-in for development and test only.
+        problems.push(`${name} must not be set unless NODE_ENV is development or test`);
+        return null;
+      }
+      const instant = new Date(value);
+      if (!ISO_INSTANT.test(value) || Number.isNaN(instant.getTime())) {
+        problems.push(`${name} must be an ISO 8601 instant with an offset, got "${value}"`);
+        return null;
+      }
+      return instant;
+    },
+  };
+}
+
+/**
+ * Checks every variable and returns the config, or throws one error listing every problem,
+ * so a broken deploy is fixed in one pass instead of one restart per variable.
+ * Secret values never appear in the error, only names.
+ * This is the only reader of `process.env` (Biome's `noProcessEnv`); tests pass their own `env`.
+ */
+export function loadConfig(env: Env = process.env): Config {
+  const problems: string[] = [];
+  const check = reader(env, problems);
+
+  const config: Config = {
+    HOST: check.text('HOST', '127.0.0.1'),
+    PORT: check.port('PORT', 3000),
+    DATABASE_URL: check.url('DATABASE_URL', ['postgres:', 'postgresql:']),
+    S3_ENDPOINT: check.url('S3_ENDPOINT', ['http:', 'https:']),
+    S3_REGION: check.text('S3_REGION'),
+    S3_BUCKET: check.text('S3_BUCKET'),
+    S3_ACCESS_KEY_ID: check.text('S3_ACCESS_KEY_ID'),
+    S3_SECRET_ACCESS_KEY: check.text('S3_SECRET_ACCESS_KEY'),
+    SMTP_HOST: check.text('SMTP_HOST'),
+    SMTP_PORT: check.port('SMTP_PORT', 587),
+    MAIL_FROM: check.text('MAIL_FROM'),
+    APP_BASE_URL: check.url('APP_BASE_URL', ['http:', 'https:']),
+    WATHEEQ_NOW: check.pin('WATHEEQ_NOW', env.NODE_ENV),
+  };
+
+  if (problems.length > 0) {
+    throw new Error(`Invalid configuration, see .env.example:\n- ${problems.join('\n- ')}`);
+  }
+  return config;
+}
