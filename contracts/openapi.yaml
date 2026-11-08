@@ -2066,9 +2066,19 @@ components:
           type: [string, 'null']
           format: date-time
           description: Null while paused, because the deadline moves with the pause.
-        remainingWorkingMinutes: { type: integer, description: Negative when overdue. }
-        elapsedFraction: { type: number, description: '0.7 is the at-risk threshold, 1.0 is breach.' }
-        status: { type: string, enum: [on_track, at_risk, overdue] }
+        remainingWorkingMinutes:
+          type: integer
+          description: |
+            Working minutes left, rounded up, so it reaches 0 exactly at the deadline.
+            Zero or negative once overdue: outside working hours no working time passes, so a request past a deadline at closing time shows 0 until the next working minute.
+            `status` is the source of truth for lateness.
+        elapsedFraction: { type: number, description: '0.7 is the at-risk threshold, 1.0 is the deadline. It stays at 1.0 outside working hours after the deadline, like remainingWorkingMinutes.' }
+        status:
+          type: string
+          enum: [on_track, at_risk, overdue]
+          description: |
+            `overdue` once the current time is after `deadlineAt` (or, while paused, after the instant the duration ran out); at the deadline itself the request is still on time.
+            `at_risk` from `elapsedFraction` 0.7 until overdue, `on_track` before.
         pause:
           oneOf:
             - type: 'null'
