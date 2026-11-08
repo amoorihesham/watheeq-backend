@@ -18,3 +18,6 @@
   The section now follows the contract.
 - The contract answers a bad verification token with 400 `token_invalid`, but section 5 had no kind for 400.
   The owner decided the contract is the truth: the kind `bad_request` (400) was added, and the error handler answers Fastify's unreadable-body errors from the same table.
+
+- T5: `pnpm vitest run src/core/...` fails with `ECONNREFUSED` when the local stack is down, because the global setup always builds the template database, even for pure `core` unit tests with no database.
+  The engine's tests (T6, T7) should run without Docker; a separate vitest project for `core`, or a lazy template build, would fix it. Needs a decision, so left for the retro.
