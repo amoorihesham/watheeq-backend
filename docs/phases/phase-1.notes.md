@@ -54,3 +54,13 @@
 - Also fixed from review: the clock pin is now allowed only for `NODE_ENV` development or test; pool errors are logged instead of crashing; the two-loops test forces overlap; `queueEmail` accepts only a transaction.
 - Lesson: a rule every caller must remember is broken by the second caller; put it where all calls pass through (a serializer, a type).
 - Next: slice B starts at T11 (sign-up and verification).
+
+## Note: T11 choices worth a second look
+
+- Password hashing uses scrypt at OWASP's N = 2^17, r = 8, p = 1: about 230 ms and 128 MiB per hash.
+  Node runs at most four hashes at once on its thread pool, so a burst of sign-ups or logins can hold about 512 MiB.
+  Check the production instance's memory against that before launch; the settings live inside each hash, so lowering them later affects only new hashes.
+- Sign-up and verification write no audit events; the phase plan names audit only for request submission (T20).
+  If the record of changes (J8) must show when an account was created and verified, add `user.signed_up` and `user.email_verified` then.
+- Contract: the email-links list now names `/login`, which the "you already have an account" email points at.
+  It is documentation only and not breaking, and it goes into the frontend handoff issue opened with slice B's PR.

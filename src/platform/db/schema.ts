@@ -68,6 +68,14 @@ export interface EmailDomains {
   tenant_id: string;
 }
 
+export interface EmailVerifications {
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  tenant_id: string;
+  token_hash: Buffer;
+  user_id: string;
+}
+
 export interface OutboxEmails {
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -133,6 +141,7 @@ export interface DB {
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
   email_domains: EmailDomains;
+  email_verifications: EmailVerifications;
   outbox_emails: OutboxEmails;
   role_grants: RoleGrants;
   sla_policies: SlaPolicies;
