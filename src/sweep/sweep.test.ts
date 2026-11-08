@@ -39,7 +39,14 @@ function queue(
   linkPath: string,
   template: 'verify_email' | 'account_exists' = 'verify_email',
 ) {
-  return queueEmail(t.deps, { tenantId: tenant.tenantId, userId, template, linkPath });
+  return t.deps.db
+    .transaction()
+    .execute((tx) =>
+      queueEmail(
+        { db: tx, now: t.deps.now },
+        { tenantId: tenant.tenantId, userId, template, linkPath },
+      ),
+    );
 }
 
 function outbox() {

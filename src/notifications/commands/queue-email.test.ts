@@ -69,12 +69,30 @@ describe('queueEmail', () => {
     const other = await makeTenant(t.deps, { domain: `queue-${randomUUID()}.sa` });
 
     await expect(
+      t.deps.db.transaction().execute((tx) =>
+        queueEmail(
+          { db: tx, now: t.deps.now },
+          {
+            tenantId: tenant.tenantId,
+            userId: other.gc.id,
+            template: 'account_exists',
+            linkPath: '/login',
+          },
+        ),
+      ),
+    ).rejects.toThrow(/foreign key/);
+  });
+
+  it('does not compile when given the pool, which would commit the email on its own', () => {
+    const neverRuns = () =>
+      // @ts-expect-error `db` must be a Transaction, not the pool
       queueEmail(t.deps, {
         tenantId: tenant.tenantId,
-        userId: other.gc.id,
-        template: 'account_exists',
+        userId: tenant.gc.id,
+        template: 'verify_email',
         linkPath: '/login',
-      }),
-    ).rejects.toThrow(/foreign key/);
+      });
+
+    expect(neverRuns).toBeTypeOf('function');
   });
 });
