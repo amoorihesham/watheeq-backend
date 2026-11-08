@@ -87,9 +87,33 @@ describe('the sweep sends each email once', () => {
     try {
       const links = Array.from({ length: 10 }, (_, n) => `/verify-email?token=once-${n}`);
       for (const link of links) await queue(tenant.gc.id, link);
+      // The first loop is held inside its first send, so the second certainly starts while it runs.
+      const real = createMail(t.deps.config);
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let firstSend: () => void = () => {};
+      const sending = new Promise<void>((resolve) => {
+        firstSend = resolve;
+      });
+      const heldMail: Mail = {
+        close: () => real.close(),
+        send: async (message) => {
+          firstSend();
+          await gate;
+          return real.send(message);
+        },
+      };
 
-      await Promise.all([sweepWith({}).tick(), sweepWith({ db: otherInstance }).tick()]);
+      const first = sweepWith({ mail: heldMail }).tick();
+      await sending;
+      const second = await sweepWith({ db: otherInstance }).tick();
+      release();
 
+      expect(second).toEqual({ ran: false });
+      expect(await first).toEqual({ ran: true });
+      real.close();
       const sent = (await mailTo(tenant.gc.email)).map((email) => email.text);
       for (const link of links) {
         expect(
