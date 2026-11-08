@@ -28,3 +28,13 @@
 - Cause: its type-expression parser calls the TypeScript compiler API, which the native TypeScript 7 package does not expose the same way.
 - Worked around by not using overrides (the one place that wanted one, `work_days`, is narrowed in code).
   Revisit if a later table needs an override: pin a TypeScript 5 dev copy for codegen, or wait for a codegen release that supports 7.
+
+## Note: T10 outbox choices worth a second look
+
+- An outbox row holds the link path, which can carry a raw single-use token (T11's verify link), until the email is sent or given up on; then the column is cleared.
+  A database leak in that window exposes live tokens, valid at most 24 hours.
+  The alternative is storing only a token hash and having the sender mint the link, which needs the token to be created at send time.
+- A defect while sending one email (not an SMTP refusal) leaves the row pending with no attempt counted, so the sweep logs it at `error` every minute until the code is fixed.
+  That is loud on purpose, but a poison row never ends; a counter for defects is the fix if it becomes noise.
+- A pass sends at most 100 due emails; a larger backlog drains over the next passes.
+- `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, and `APP_BASE_URL` joined the config and `.env.example`; no SMTP login yet, so a production relay that needs credentials adds variables then.
