@@ -2,6 +2,7 @@ import type { Deps } from '../deps.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
 import { findDueEmails } from '../notifications/due-emails.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
+import { serializeError } from '../platform/http/logging.ts';
 
 /** One number names this lock for every process on the database (migrations use 7_291_001). */
 export const SWEEP_LOCK_KEY = 7_291_002;
@@ -39,7 +40,7 @@ export function createSweep(
         // A defect, since SMTP refusals are handled by the command. The email stays pending
         // and is tried again next pass. IDs only: no address, and no Postgres `detail` (row values).
         log.error(
-          { emailId: email.id, tenantId: email.tenantId, err: describe(error) },
+          { emailId: email.id, tenantId: email.tenantId, err: serializeError(error) },
           'sweep: sending an email failed',
         );
       }
@@ -56,7 +57,7 @@ export function createSweep(
 
   function run() {
     running = tick()
-      .catch((error) => log.error({ err: describe(error) }, 'sweep: a pass failed'))
+      .catch((error) => log.error({ err: serializeError(error) }, 'sweep: a pass failed'))
       .finally(() => {
         if (!stopped) timer = setTimeout(run, PASS_INTERVAL_MS);
       });
@@ -75,9 +76,4 @@ export function createSweep(
       await running;
     },
   };
-}
-
-function describe(error: unknown) {
-  if (!(error instanceof Error)) return { name: 'NonError' };
-  return { name: error.name, code: (error as { code?: unknown }).code, stack: error.stack };
 }

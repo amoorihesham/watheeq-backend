@@ -5,11 +5,28 @@ export function serializeRequest(request: FastifyRequest) {
   return { method: request.method, url: request.url };
 }
 
+const serialized = new WeakSet<object>();
+
+/**
+ * An error as logged: name, code and stack only. A Postgres error's `detail` carries row values
+ * (`Key (email)=(someone@acme.sa) already exists.`) and other own properties can too, so nothing
+ * is copied by default (design.md, Logging). Safe to apply twice.
+ */
+export function serializeError(error: unknown) {
+  if (typeof error === 'object' && error !== null && serialized.has(error)) return error;
+  const out: { name: string; code?: unknown; stack?: string } =
+    error instanceof Error
+      ? { name: error.name, code: (error as { code?: unknown }).code, stack: error.stack }
+      : { name: 'NonError' };
+  serialized.add(out);
+  return out;
+}
+
 type LoggerOption = NonNullable<FastifyServerOptions['logger']>;
 
 /** Fastify's logger option with the log rules applied on top of whatever the caller passed. */
 export function withLogRules(logger: FastifyServerOptions['logger']): LoggerOption {
   if (logger === undefined || logger === false) return false;
   const options = logger === true ? {} : logger;
-  return { ...options, serializers: { ...options.serializers, req: serializeRequest } };
+  return { ...options, serializers: { ...options.serializers, req: serializeRequest, err: serializeError } };
 }

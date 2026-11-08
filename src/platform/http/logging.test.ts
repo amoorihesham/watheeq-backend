@@ -47,3 +47,21 @@ describe('request log', () => {
     expect(refused.err).toBeUndefined();
   });
 });
+
+describe('error log', () => {
+  it('never logs a Postgres error detail, which carries row values', async () => {
+    const { app, lines, entries } = loggedApp();
+    app.get('/boom', () => {
+      throw Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        detail: 'Key (email)=(someone@acme.sa) already exists.',
+      });
+    });
+
+    await app.inject({ method: 'GET', url: '/boom' });
+
+    const unhandled = entries().find((l) => l.msg === 'unhandled error');
+    expect(unhandled.err).toMatchObject({ code: '23505' });
+    expect(lines.join('')).not.toContain('someone@acme.sa');
+  });
+});
