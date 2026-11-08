@@ -19,6 +19,7 @@ info:
     - Requester responses never contain deadlines (`clock` is null).
     - Field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
     - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
+    - Every operation that takes a body or query parameters answers 422 `validation_failed` when they break its schema, and lists that 422.
     - A query key the operation does not define is refused with 422 `validation_failed` and the field code `unknown_field`.
     - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`, like any resource the caller may not see.
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
@@ -126,6 +127,7 @@ paths:
       responses:
         '204': { description: Email verified. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/resend-verification:
     post:
@@ -145,6 +147,7 @@ paths:
       responses:
         '202': { description: Same response whether or not the email has an unverified account. }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/login:
@@ -193,6 +196,7 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/logout:
@@ -225,6 +229,7 @@ paths:
       responses:
         '202': { description: Identical response whether or not the email has an account. }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/password-reset/confirm:
@@ -353,6 +358,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [requests]
@@ -453,6 +459,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- triage
@@ -573,6 +580,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/approve:
     parameters:
@@ -609,6 +617,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/close:
     parameters:
@@ -633,6 +642,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/withdraw:
     parameters:
@@ -729,6 +739,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [messages]
@@ -862,6 +873,7 @@ paths:
                 nextCursor: null
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /notifications/{id}/read:
     parameters:
@@ -936,6 +948,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- organization
@@ -1084,6 +1097,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [organization]
@@ -1329,6 +1343,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /users/invitations:
     post:
@@ -1447,6 +1462,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}/roles/{role}:
     parameters:
@@ -1500,6 +1516,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /outgoing-gc/end:
     post:
@@ -1531,6 +1548,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- privacy
