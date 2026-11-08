@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { Db } from '../platform/db/db.ts';
 import type { Locale } from '../platform/db/schema.ts';
 
@@ -112,4 +113,88 @@ export async function activatePendingUser(
     .where('status', '=', 'pending_verification')
     .executeTakeFirst();
   return result.numUpdatedRows === 1n;
+}
+
+/**
+ * Replaces a user's verification with a new token, so the previous link stops working (FR-2.3).
+ * There is one row per user, so the upsert is the whole "invalidate the old one".
+ */
+export async function replaceEmailVerification(
+  db: Db,
+  verification: {
+    tenantId: string;
+    userId: string;
+    tokenHash: Buffer;
+    expiresAt: Date;
+    at: Date;
+  },
+) {
+  await db
+    .insertInto('email_verifications')
+    .values({
+      tenant_id: verification.tenantId,
+      user_id: verification.userId,
+      token_hash: verification.tokenHash,
+      expires_at: verification.expiresAt,
+      created_at: verification.at,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'user_id']).doUpdateSet({
+        token_hash: verification.tokenHash,
+        expires_at: verification.expiresAt,
+        created_at: verification.at,
+      }),
+    )
+    .execute();
+}
+
+/** The account holding an email if it still waits for verification. System-wide, as above. */
+export async function findPendingUserByEmail(db: Db, email: string) {
+  const row = await db
+    .selectFrom('users')
+    .select(['tenant_id', 'id'])
+    .where('email', '=', email)
+    .where('status', '=', 'pending_verification')
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.id } : null;
+}
+
+/** Names the per-email resend lock among the app's advisory locks (migrations 7_291_001, sweep 7_291_002). */
+const RESEND_LOCK_CLASS = 7_291_003;
+
+/**
+ * Holds, until the transaction ends, a lock on one email's resend count, so two calls at the same
+ * instant count one after the other and cannot both take the last free slot.
+ * The two-number form keeps these keys apart from the single-number locks above.
+ */
+export async function lockResendsOf(db: Db, email: string) {
+  await sql`SELECT pg_advisory_xact_lock(${RESEND_LOCK_CLASS}, hashtext(${email}))`.execute(db);
+}
+
+/**
+ * Forgets an email's resend calls from before `since`, then returns the times of the rest, oldest
+ * first. Pruning here keeps the table at most a few rows per email without a cleanup job.
+ */
+export async function recentResendsOf(db: Db, tenantId: string, email: string, since: Date) {
+  await db
+    .deleteFrom('verification_resends')
+    .where('tenant_id', '=', tenantId)
+    .where('email', '=', email)
+    .where('called_at', '<=', since)
+    .execute();
+  const rows = await db
+    .selectFrom('verification_resends')
+    .select('called_at')
+    .where('tenant_id', '=', tenantId)
+    .where('email', '=', email)
+    .orderBy('called_at')
+    .execute();
+  return rows.map((row) => row.called_at);
+}
+
+export async function insertResend(db: Db, tenantId: string, email: string, at: Date) {
+  await db
+    .insertInto('verification_resends')
+    .values({ tenant_id: tenantId, email, called_at: at })
+    .execute();
 }

@@ -64,3 +64,12 @@
   If the record of changes (J8) must show when an account was created and verified, add `user.signed_up` and `user.email_verified` then.
 - Contract: the email-links list now names `/login`, which the "you already have an account" email points at.
   It is documentation only and not breaking, and it goes into the frontend handoff issue opened with slice B's PR.
+
+## Note: T12 contract change and choices
+
+- Contract: 17 operations took validated input but listed no 422, though the server answers every schema violation with 422 `validation_failed` (found by T12's route test).
+  The owner chose to list 422 on all 17 and state the rule in the conventions; not breaking, it documents what the server already does.
+  It goes into the frontend handoff issue opened with slice B's PR, with the `/login` note from T11.
+- The resend limit counts calls per email over a sliding hour, recorded only for registered domains; an unregistered domain is answered 202 and never counted, since sign-up already reveals which domains are registered.
+- Two calls at once are serialized by a transaction advisory lock on the email (two-number form, class 7_291_003); without it, six simultaneous calls all got through.
+- An old verification email still waiting in the outbox is sent after a resend with its now-dead link; the user then holds two emails and only the newer works.

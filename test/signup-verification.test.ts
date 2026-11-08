@@ -52,6 +52,33 @@ describe('sign-up and email verification, end to end', () => {
     expect(second.json().code).toBe('token_invalid');
   });
 
+  it('after a resend, the first emailed link is refused and the second one works', async () => {
+    const email = `omar-${randomUUID()}@${domain}`;
+    const linkIn = (text = '') =>
+      new URL(text.match(/https?:\/\/\S+/)?.[0] ?? '').searchParams.get('token');
+
+    await post('/auth/signup', {
+      email,
+      name: 'Omar Haddad',
+      password: 'correct-horse-battery',
+      locale: 'en',
+    });
+    await createSweep(t.deps, { log: silent }).tick();
+    const [first] = await mailTo(email);
+
+    const resend = await post('/auth/resend-verification', { email });
+    expect(resend.statusCode).toBe(202);
+    await createSweep(t.deps, { log: silent }).tick();
+    const second = (await mailTo(email)).find((message) => message.text !== first?.text);
+
+    const oldLink = await post('/auth/verify-email', { token: linkIn(first?.text) });
+    expect(oldLink.statusCode).toBe(400);
+    expect(oldLink.json().code).toBe('token_invalid');
+
+    const newLink = await post('/auth/verify-email', { token: linkIn(second?.text) });
+    expect(newLink.statusCode).toBe(204);
+  });
+
   it('refuses a gmail.com address with domain_not_registered and emails nobody', async () => {
     const email = `sara-${randomUUID()}@gmail.com`;
 

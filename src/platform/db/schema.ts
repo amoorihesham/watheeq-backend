@@ -128,6 +128,13 @@ export interface Users {
   tenant_id: string;
 }
 
+export interface VerificationResends {
+  called_at: Timestamp;
+  email: string;
+  id: Generated<string>;
+  tenant_id: string;
+}
+
 export interface WorkingCalendars {
   tenant_id: string;
   time_zone: string;
@@ -147,5 +154,6 @@ export interface DB {
   sla_policies: SlaPolicies;
   tenants: Tenants;
   users: Users;
+  verification_resends: VerificationResends;
   working_calendars: WorkingCalendars;
 }

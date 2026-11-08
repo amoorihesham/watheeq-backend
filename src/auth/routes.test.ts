@@ -92,3 +92,33 @@ describe('POST /auth/verify-email', () => {
     assertMatchesContract('verifyEmail', res);
   });
 });
+
+describe('POST /auth/resend-verification', () => {
+  it('answers 202 with no body for an address with no account', async () => {
+    const res = await post('/auth/resend-verification', {
+      email: `none-${randomUUID()}@${domain}`,
+    });
+
+    expect(res.statusCode).toBe(202);
+    assertMatchesContract('resendVerification', res);
+  });
+
+  it('answers the fourth call within an hour with 429 too_many_attempts and Retry-After', async () => {
+    const email = `limited-${randomUUID()}@${domain}`;
+    for (let call = 0; call < 3; call++) await post('/auth/resend-verification', { email });
+
+    const res = await post('/auth/resend-verification', { email });
+
+    expect(res.statusCode).toBe(429);
+    expect(res.json().code).toBe('too_many_attempts');
+    expect(res.headers['retry-after']).toBe('3600');
+    assertMatchesContract('resendVerification', res);
+  });
+
+  it('answers 422 for a body that is not an email', async () => {
+    const res = await post('/auth/resend-verification', { email: 'not-an-email' });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('resendVerification', res);
+  });
+});
