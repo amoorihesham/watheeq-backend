@@ -11,7 +11,8 @@ import { createSweep } from './sweep/sweep.ts';
 const config = loadConfig();
 const deps: Deps = {
   config,
-  db: createDb(config),
+  // `app` exists before any query can fail, so the pool logs through it.
+  db: createDb(config, { error: (fields, message) => app.log.error(fields, message) }),
   mail: createMail(config),
   now: clockFor(config.WATHEEQ_NOW),
   storage: s3(config),

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { createPool } from './db.ts';
 
 const t = useTestDeps();
 const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -64,4 +65,28 @@ describe('schema.ts', () => {
     );
     await expect(verify).resolves.toBeDefined();
   }, 20_000);
+});
+
+describe('createPool', () => {
+  it('survives an idle connection dying, and logs the error without its detail', async () => {
+    const logged: { fields: object; message: string }[] = [];
+    const pool = createPool(
+      { DATABASE_URL: t.url },
+      { error: (fields, message) => logged.push({ fields, message }) },
+    );
+    try {
+      const dead = Object.assign(new Error('terminating connection'), {
+        code: '57P01',
+        detail: 'Key (email)=(someone@acme.sa) already exists.',
+      });
+
+      expect(() => pool.emit('error', dead)).not.toThrow();
+
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.fields).toMatchObject({ err: { code: '57P01' } });
+      expect(JSON.stringify(logged)).not.toContain('someone@acme.sa');
+    } finally {
+      await pool.end();
+    }
+  });
 });
