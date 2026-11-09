@@ -2,22 +2,19 @@ import { randomUUID } from 'node:crypto';
 import type { Updateable } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { makeTenant } from '../../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../../test/support/tenant.ts';
 import type { Users } from '../../platform/db/schema.ts';
-import { hashPassword } from '../password.ts';
 import { hashToken } from '../verification-token.ts';
 import { login } from './login.ts';
 
 const t = useTestDeps();
-const PASSWORD = 'correct-horse-battery';
+const PASSWORD = TEST_PASSWORD;
 
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let pendingEmail: string;
 
 beforeAll(async () => {
   tenant = await makeTenant(t.deps, { domain: `login-${randomUUID()}.sa` });
-  // One hash for every account here: each scrypt call costs about 230 ms.
-  const passwordHash = await hashPassword(PASSWORD);
   const setUser = (userId: string, values: Updateable<Users>) =>
     t.deps.db
       .updateTable('users')
@@ -26,13 +23,9 @@ beforeAll(async () => {
       .where('id', '=', userId)
       .execute();
 
-  await setUser(tenant.gc.id, { password_hash: passwordHash });
-  await setUser(tenant.handlerOne.id, {
-    password_hash: passwordHash,
-    status: 'deactivated',
-    deactivated_at: DEMO_INSTANT,
-  });
-  // handlerTwo keeps the seed's null hash, like every seeded user before T13's dev password.
+  await setUser(tenant.handlerOne.id, { status: 'deactivated', deactivated_at: DEMO_INSTANT });
+  // An account that never set a password, as an invited user would be before accepting.
+  await setUser(tenant.handlerTwo.id, { password_hash: null });
 
   pendingEmail = `pending-${randomUUID()}@${tenant.domain}`;
   await t.deps.db
@@ -41,7 +34,7 @@ beforeAll(async () => {
       tenant_id: tenant.tenantId,
       email: pendingEmail,
       name: 'Pending',
-      password_hash: passwordHash,
+      password_hash: await testPasswordHashOf(),
       status: 'pending_verification',
       created_at: DEMO_INSTANT,
     })

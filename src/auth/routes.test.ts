@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant } from '../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
-import { hashPassword } from './password.ts';
 
 // A clock the session tests move; every test starts at the demo instant.
 let current = DEMO_INSTANT;
@@ -13,7 +12,7 @@ const minutesLater = (minutes: number) => new Date(DEMO_INSTANT.getTime() + minu
 let app: ReturnType<typeof buildApp>;
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let domain: string;
-const PASSWORD = 'correct-horse-battery';
+const PASSWORD = TEST_PASSWORD;
 let pendingEmail: string;
 
 beforeAll(async () => {
@@ -21,16 +20,6 @@ beforeAll(async () => {
   tenant = await makeTenant(t.deps, { domain: `routes-${randomUUID()}.sa` });
   domain = tenant.domain;
 
-  // The seed leaves passwords empty; give the GC and a handler one, and add an unverified account.
-  const passwordHash = await hashPassword(PASSWORD);
-  for (const user of [tenant.gc, tenant.handlerOne]) {
-    await t.deps.db
-      .updateTable('users')
-      .set({ password_hash: passwordHash })
-      .where('tenant_id', '=', tenant.tenantId)
-      .where('id', '=', user.id)
-      .execute();
-  }
   pendingEmail = `pending-${randomUUID()}@${domain}`;
   await t.deps.db
     .insertInto('users')
@@ -38,7 +27,7 @@ beforeAll(async () => {
       tenant_id: tenant.tenantId,
       email: pendingEmail,
       name: 'Pending',
-      password_hash: passwordHash,
+      password_hash: await testPasswordHashOf(),
       status: 'pending_verification',
       created_at: DEMO_INSTANT,
     })

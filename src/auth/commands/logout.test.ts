@@ -1,30 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
-import { makeTenant } from '../../../test/support/tenant.ts';
-import { hashPassword } from '../password.ts';
+import { makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { findSessionByHash } from '../queries.ts';
 import { hashToken, newToken } from '../verification-token.ts';
 import { login } from './login.ts';
 import { logout } from './logout.ts';
 
 const t = useTestDeps();
-const PASSWORD = 'correct-horse-battery';
 let email: string;
 
 beforeAll(async () => {
   const tenant = await makeTenant(t.deps, { domain: `logout-${randomUUID()}.sa` });
   email = tenant.gc.email;
-  await t.deps.db
-    .updateTable('users')
-    .set({ password_hash: await hashPassword(PASSWORD) })
-    .where('tenant_id', '=', tenant.tenantId)
-    .where('id', '=', tenant.gc.id)
-    .execute();
 });
 
 /** A real session, started through the login command. */
-const loggedIn = async () => (await login(t.deps, { email, password: PASSWORD })).sessionId;
+const loggedIn = async () => (await login(t.deps, { email, password: TEST_PASSWORD })).sessionId;
 const sessionOf = (sessionId: string) => findSessionByHash(t.deps.db, hashToken(sessionId));
 
 describe('logout', () => {

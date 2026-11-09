@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant } from '../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { permissionsOf } from '../core/permissions.ts';
 import { login } from './commands/login.ts';
-import { hashPassword } from './password.ts';
 import { findSessionByHash } from './queries.ts';
 import { resumeSession } from './session.ts';
 import { hashToken, newToken } from './verification-token.ts';
@@ -14,27 +13,17 @@ let current = DEMO_INSTANT;
 const t = useTestDeps({ now: () => current });
 const minutesLater = (minutes: number) => new Date(DEMO_INSTANT.getTime() + minutes * 60_000);
 
-const PASSWORD = 'correct-horse-battery';
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 
 beforeAll(async () => {
   tenant = await makeTenant(t.deps, { domain: `session-${randomUUID()}.sa` });
-  const passwordHash = await hashPassword(PASSWORD);
-  for (const user of [tenant.gc, tenant.handlerOne]) {
-    await t.deps.db
-      .updateTable('users')
-      .set({ password_hash: passwordHash })
-      .where('tenant_id', '=', tenant.tenantId)
-      .where('id', '=', user.id)
-      .execute();
-  }
 });
 beforeEach(() => {
   current = DEMO_INSTANT;
 });
 
 const loggedIn = async (email: string) =>
-  (await login(t.deps, { email, password: PASSWORD })).sessionId;
+  (await login(t.deps, { email, password: TEST_PASSWORD })).sessionId;
 const lastSeenOf = async (sessionId: string) =>
   (await findSessionByHash(t.deps.db, hashToken(sessionId)))?.lastSeenAt;
 

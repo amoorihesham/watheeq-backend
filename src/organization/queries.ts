@@ -88,7 +88,7 @@ export async function insertSlaPolicies(
 export async function insertActiveUser(
   db: Db,
   tenantId: string,
-  user: { email: string; name: string; roles: readonly Role[] },
+  user: { email: string; name: string; roles: readonly Role[]; passwordHash: string | null },
   at: Date,
 ): Promise<string> {
   const row = await db
@@ -96,6 +96,7 @@ export async function insertActiveUser(
     .values({
       tenant_id: tenantId,
       email: user.email,
+      password_hash: user.passwordHash,
       name: user.name,
       status: 'active',
       created_at: at,

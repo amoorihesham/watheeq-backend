@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant } from '../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { login } from './commands/login.ts';
-import { hashPassword } from './password.ts';
 
 /**
  * The hook over HTTP, through stand-in routes: one that needs a session and one that does not.
@@ -22,16 +21,7 @@ beforeAll(async () => {
   app.post('/open', { config: { public: true } }, (request) => ({ actor: request.actor }));
 
   tenant = await makeTenant(t.deps, { domain: `hook-${randomUUID()}.sa` });
-  await t.deps.db
-    .updateTable('users')
-    .set({ password_hash: await hashPassword('correct-horse-battery') })
-    .where('tenant_id', '=', tenant.tenantId)
-    .where('id', '=', tenant.gc.id)
-    .execute();
-  ({ sessionId } = await login(t.deps, {
-    email: tenant.gc.email,
-    password: 'correct-horse-battery',
-  }));
+  ({ sessionId } = await login(t.deps, { email: tenant.gc.email, password: TEST_PASSWORD }));
 });
 afterAll(() => app.close());
 
