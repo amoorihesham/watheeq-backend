@@ -25,7 +25,7 @@ function loggedApp() {
 describe('request log', () => {
   it('logs the method and URL but never the caller IP or port', async () => {
     const { app, lines, entries } = loggedApp();
-    app.get('/ping', () => ({ ok: true }));
+    app.get('/ping', { config: { public: true } }, () => ({ ok: true }));
 
     await app.inject({ method: 'GET', url: '/ping', remoteAddress: '203.0.113.9' });
 
@@ -36,7 +36,7 @@ describe('request log', () => {
 
   it('logs a refusal at info with its kind and code, without a stack', async () => {
     const { app, entries } = loggedApp();
-    app.get('/refuse', () => {
+    app.get('/refuse', { config: { public: true } }, () => {
       throw new Refusal('conflict', 'not_in_triage');
     });
 
@@ -51,7 +51,7 @@ describe('request log', () => {
 describe('error log', () => {
   it('never logs a Postgres error detail, which carries row values', async () => {
     const { app, lines, entries } = loggedApp();
-    app.get('/boom', () => {
+    app.get('/boom', { config: { public: true } }, () => {
       throw Object.assign(new Error('duplicate key value violates unique constraint'), {
         code: '23505',
         detail: 'Key (email)=(someone@acme.sa) already exists.',

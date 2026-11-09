@@ -36,6 +36,7 @@ export function registerOperation(
     method: operation.method,
     url: operation.url,
     schema: operation.input,
+    config: { public: operation.public },
     ...(coerce ? { preValidation: coerce } : {}),
     handler,
   });

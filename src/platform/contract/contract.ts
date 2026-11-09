@@ -17,6 +17,12 @@ export type Operation = {
   input: Partial<Record<HttpPart, Schema>>;
   /** Response per status code; `content` maps a media type to its strict schema, empty for no body. */
   responses: Record<string, { content: Record<string, Schema> }>;
+  /**
+   * True only when the operation says `security: []`, so it runs without a session (sign-up,
+   * login). An operation that says nothing inherits the document's session requirement, so a
+   * forgotten declaration leaves a route protected, never open.
+   */
+  public: boolean;
 };
 
 export type Contract = {
@@ -179,6 +185,7 @@ function buildOperation(
     url: path.replaceAll(/\{([^}]+)\}/g, ':$1'),
     input,
     responses,
+    public: Array.isArray(op.security) && op.security.length === 0,
   };
 }
 
@@ -189,6 +196,11 @@ export function contractFrom(doc: Schema): Contract {
   );
   for (const code of Object.values(KEYWORD_CODES)) {
     if (!fieldErrorCodes.has(code)) throw new Error(`"${code}" is not a contract FieldErrorCode`);
+  }
+  // `public` treats a missing `security` as "needs a session", which is true only while the
+  // document requires one by default; without that default, every such operation would be open.
+  if (!Array.isArray(doc.security) || doc.security.length === 0) {
+    throw new Error('The contract must require a session by default (top-level `security`)');
   }
 
   const operations = new Map<string, Operation>();

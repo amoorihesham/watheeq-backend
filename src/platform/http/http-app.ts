@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type { Actor } from '../../core/actor.ts';
 import { type Contract, loadContract } from '../contract/contract.ts';
 import { inputValidatorOptions } from '../contract/register-operation.ts';
 import type { Now } from '../time/now.ts';
@@ -11,6 +12,12 @@ declare module 'fastify' {
     now: Now;
     /** The loaded `contracts/openapi.yaml`; routes take their input schemas from it by operationId. */
     contract: Contract;
+  }
+  interface FastifyContextConfig {
+    public?: boolean;
+  }
+  interface FastifyRequest {
+    actor: Actor | null;
   }
 }
 

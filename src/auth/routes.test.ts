@@ -15,7 +15,9 @@ beforeAll(async () => {
 });
 afterAll(() => app.close());
 
-const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload });
+// Every state-changing call carries the frontend's Origin, as a browser on that page would.
+const post = (url: string, payload: object) =>
+  app.inject({ method: 'POST', url, payload, headers: { origin: t.deps.config.APP_BASE_URL } });
 const signupBody = (email: string, password = 'correct-horse-battery') => ({
   email,
   name: 'Sara',
