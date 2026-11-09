@@ -4,6 +4,7 @@ import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import { activatePendingUser, insertPendingRequester } from './queries.ts';
 
 // A clock the session tests move; every test starts at the demo instant.
 let current = DEMO_INSTANT;
@@ -264,6 +265,89 @@ describe('GET /me', () => {
     expect((await getMe(cookie)).statusCode).toBe(200);
     current = minutesLater(58);
     expect((await getMe(cookie)).statusCode).toBe(200);
+  });
+});
+
+describe('PATCH /me', () => {
+  const patch = (cookie: string, payload: object) =>
+    app.inject({
+      method: 'PATCH',
+      url: '/me',
+      payload,
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie },
+    });
+  const nameOf = async (id: string) =>
+    await t.deps.db
+      .selectFrom('users')
+      .select(['name', 'locale'])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+
+  async function activeRequester() {
+    const email = `req-${randomUUID()}@${domain}`;
+    const id = await insertPendingRequester(
+      t.deps.db,
+      tenant.tenantId,
+      { email, name: 'Req', locale: 'ar', passwordHash: await testPasswordHashOf() },
+      DEMO_INSTANT,
+    );
+    if (!id) throw new Error('requester not created');
+    await activatePendingUser(t.deps.db, tenant.tenantId, id);
+    return { id, email };
+  }
+
+  it('changes the requester own name and locale, and answers with their Me', async () => {
+    const requester = await activeRequester();
+    const bystander = await activeRequester();
+    const cookie = sessionCookieOf(await logIn(requester.email));
+
+    const res = await patch(cookie, { name: 'Sara Al-Qahtani', locale: 'en' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      user: { id: requester.id, name: 'Sara Al-Qahtani', locale: 'en' },
+      roles: ['requester'],
+    });
+    assertMatchesContract('updateMe', res);
+    expect(await nameOf(requester.id)).toEqual({ name: 'Sara Al-Qahtani', locale: 'en' });
+    expect(await nameOf(bystander.id)).toEqual({ name: 'Req', locale: 'ar' });
+    const again = await getMe(cookie);
+    expect(again.json().user.name).toBe('Sara Al-Qahtani');
+    assertMatchesContract('getMe', again);
+  });
+
+  it('answers the GC with their Me', async () => {
+    const cookie = sessionCookieOf(await logIn(tenant.gc.email));
+
+    const res = await patch(cookie, { name: 'GC Renamed', locale: 'ar' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      user: { id: tenant.gc.id, name: 'GC Renamed' },
+      roles: ['gc'],
+    });
+    assertMatchesContract('updateMe', res);
+  });
+
+  it('answers 422 for an empty name', async () => {
+    const cookie = sessionCookieOf(await logIn(tenant.gc.email));
+
+    const res = await patch(cookie, { name: '', locale: 'en' });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('updateMe', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/me',
+      payload: { name: 'X', locale: 'en' },
+      headers: { origin: t.deps.config.APP_BASE_URL },
+    });
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('updateMe', res);
   });
 });
 

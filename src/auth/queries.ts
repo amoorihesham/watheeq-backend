@@ -368,3 +368,18 @@ export async function deleteLoginFailure(db: Db, id: string) {
 export async function deleteLoginFailuresOfEmail(db: Db, email: string) {
   await db.deleteFrom('login_failures').where('email', '=', email).execute();
 }
+
+/** Sets a user's own name and language; touches only that tenant's row for that user. */
+export async function updateUserProfile(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  profile: { name: string; locale: Locale },
+) {
+  await db
+    .updateTable('users')
+    .set({ name: profile.name, locale: profile.locale })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .execute();
+}

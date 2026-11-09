@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import type { Locale } from '../platform/db/schema.ts';
 import { type LoginInput, login } from './commands/login.ts';
 import { logout } from './commands/logout.ts';
 import { resendVerification } from './commands/resend-verification.ts';
 import { type SignupInput, signup } from './commands/signup.ts';
+import { updateMe } from './commands/update-me.ts';
 import { verifyEmail } from './commands/verify-email.ts';
 import { getMe } from './me.ts';
 import { SESSION_COOKIE, sessionCookieOptions } from './session-cookie.ts';
@@ -43,6 +45,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
 
   registerOperation(app, 'getMe', async (request) => {
     const actor = actorOf(request);
+    const me = await getMe(deps.db, deps.now(), actor);
+    if (!me) throw new Refusal('unauthenticated', 'unauthenticated');
+    return me;
+  });
+
+  registerOperation(app, 'updateMe', async (request) => {
+    const actor = actorOf(request);
+    await updateMe(deps, actor, request.body as { name: string; locale: Locale });
     const me = await getMe(deps.db, deps.now(), actor);
     if (!me) throw new Refusal('unauthenticated', 'unauthenticated');
     return me;
