@@ -86,8 +86,10 @@
 
 - 1 run in 20 after the fix above (and once before it) reported `Worker exited unexpectedly with signal SIGKILL during started state while running test file …` (once `isolation-a.test.ts`); every test passed, but the run fails and counts 38 of 39 files.
 - Not Vitest stopping its own worker: Vitest removes its exit listener before it stops a worker, so this report means something outside Vitest killed the worker while it ran.
-- Not found yet: the journal shows no kernel OOM kill and no systemd-oomd action at that time. A memory spike is the main suspect: each worker can run several 128 MiB scrypt hashes at once, and `makeTenant` hashes once per file since T13.
-- Next: run with `--maxWorkers=4` twenty times; if the kill disappears, cap the workers in `vitest.config.ts`; if not, read the kernel log as root at the moment of a kill. Needs a decision, so left for the retro.
+- Memory is ruled out. Every memory cgroup from this session up to `user.slice` reports `oom_kill 0` since boot, the journal has no OOM or systemd-oomd action, and a default run peaks at 1.7 to 2.2 GiB used with at least 5.6 GiB still available (memory pressure 0). With `--maxWorkers=4` the peak is about 0.9 GiB and 20 runs had no kill, but at 1 kill in 20 runs that absence proves little.
+- Cause still unknown; capping the workers is not justified by the evidence and costs about 2.3 s per run (6.3 s to 8.6 s).
+- Revisit if it becomes more frequent or appears in CI; the next step would be tracing which process sends the signal (for example `bpftrace` on `signal_generate` as root).
+- Separately, scrypt memory in production stands on its own (T11 note): up to four 128 MiB hashes at once per instance.
 
 ## Note: T13 choices worth a second look
 
