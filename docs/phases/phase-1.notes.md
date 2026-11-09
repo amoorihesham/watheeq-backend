@@ -81,3 +81,12 @@
 - Not caused by T13; adding a table only makes each checkpoint slightly larger.
 - Options: turn off `fsync` and `synchronous_commit` for the local compose Postgres (local data becomes unsafe after a crash, but it is rebuilt by migrate and seed), or run a separate throwaway Postgres for tests with those settings. Raising the hook timeout only hides it.
 - Needs a decision, so left for the retro.
+
+## Note: T13 choices worth a second look
+
+- `last_seen_at` is written on every authenticated request, one small UPDATE each; updating only when it is over a minute old would save writes at the cost of a minute of idle precision. Revisit if load shows it.
+- `resumeSession` reads the actor and records the use in one function, an exception to command-query separation, kept because the touch is bookkeeping rather than a change the user asked for.
+- The Origin check refuses a state-changing call with no Origin header at all; curl and scripts must send one (the T24 demo does).
+- Every route registered outside `registerOperation` is treated as needing a session, since its `public` flag is absent; test stand-in routes mark themselves public.
+- The session cookie is `Secure`; browsers accept it on `http://localhost`, but a frontend served from another plain-HTTP host name would never receive it.
+- Verified by hand against a running server: login 200 with the cookie, `/me` 200, no Origin 403, logout 204, the old cookie 401, and with `WATHEEQ_NOW` restarts 10:00 and 10:29 alive, 11:00 refused.
