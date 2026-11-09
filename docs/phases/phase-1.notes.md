@@ -73,3 +73,11 @@
 - The resend limit counts calls per email over a sliding hour, recorded only for registered domains; an unregistered domain is answered 202 and never counted, since sign-up already reveals which domains are registered.
 - Two calls at once are serialized by a transaction advisory lock on the email (two-number form, class 7_291_003); without it, six simultaneous calls all got through.
 - An old verification email still waiting in the outbox is sent after a resend with its now-dead link; the user then holds two emails and only the newer works.
+
+## Open: test runs sometimes time out dropping their databases (seen during T13, 2026-11-09)
+
+- 1 run in 6 of `pnpm vitest run` failed 10 files with `Hook timed out in 10000ms` in the `afterAll` that drops each file's database; another run reported `Worker forks emitted error`. The other runs passed, 354 of 354.
+- Cause: `DROP DATABASE` forces a checkpoint and waits for it. The Postgres log shows the checkpoint at the failing run's end spent 15.1 s in `sync` (6720 buffers), so every waiting drop passed the 10 s hook timeout. The time goes into the host disk's fsync, not into our code.
+- Not caused by T13; adding a table only makes each checkpoint slightly larger.
+- Options: turn off `fsync` and `synchronous_commit` for the local compose Postgres (local data becomes unsafe after a crash, but it is rebuilt by migrate and seed), or run a separate throwaway Postgres for tests with those settings. Raising the hook timeout only hides it.
+- Needs a decision, so left for the retro.
