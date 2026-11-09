@@ -99,6 +99,14 @@ export interface RoleGrants {
   user_id: string;
 }
 
+export interface Sessions {
+  created_at: Timestamp;
+  id_hash: Buffer;
+  last_seen_at: Timestamp;
+  tenant_id: string;
+  user_id: string;
+}
+
 export interface SlaPolicies {
   notice_working_hours: number;
   priority: Priority;
@@ -151,6 +159,7 @@ export interface DB {
   email_verifications: EmailVerifications;
   outbox_emails: OutboxEmails;
   role_grants: RoleGrants;
+  sessions: Sessions;
   sla_policies: SlaPolicies;
   tenants: Tenants;
   users: Users;
