@@ -5,6 +5,11 @@ name: watheeq
 services:
   db:
     image: postgres:18
+    # Local only, never in a real deployment: skip waiting for the disk on commits and
+    # checkpoints. Each test file drops its database, every drop forces a checkpoint, and a slow
+    # disk flush (15 s seen) made those drops time out (phase-1.notes.md). The cost is that a
+    # machine crash can corrupt this database; rebuild it with infra:reset, db:migrate, seed:demo.
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
     environment:
       POSTGRES_USER: watheeq
       POSTGRES_PASSWORD: watheeq

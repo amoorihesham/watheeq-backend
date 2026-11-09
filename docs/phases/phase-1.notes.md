@@ -74,13 +74,20 @@
 - Two calls at once are serialized by a transaction advisory lock on the email (two-number form, class 7_291_003); without it, six simultaneous calls all got through.
 - An old verification email still waiting in the outbox is sent after a resend with its now-dead link; the user then holds two emails and only the newer works.
 
-## Open: test runs sometimes time out dropping their databases (seen during T13, 2026-11-09)
+## Fixed: test runs sometimes timed out dropping their databases (seen during T13, 2026-11-09)
 
-- 1 run in 6 of `pnpm vitest run` failed 10 files with `Hook timed out in 10000ms` in the `afterAll` that drops each file's database; another run reported `Worker forks emitted error`. The other runs passed, 354 of 354.
-- Cause: `DROP DATABASE` forces a checkpoint and waits for it. The Postgres log shows the checkpoint at the failing run's end spent 15.1 s in `sync` (6720 buffers), so every waiting drop passed the 10 s hook timeout. The time goes into the host disk's fsync, not into our code.
-- Not caused by T13; adding a table only makes each checkpoint slightly larger.
-- Options: turn off `fsync` and `synchronous_commit` for the local compose Postgres (local data becomes unsafe after a crash, but it is rebuilt by migrate and seed), or run a separate throwaway Postgres for tests with those settings. Raising the hook timeout only hides it.
-- Needs a decision, so left for the retro.
+- 1 run in 6 of `pnpm vitest run` failed up to 10 files with `Hook timed out in 10000ms` in the `afterAll` that drops each file's database.
+- Cause: `DROP DATABASE` forces a checkpoint and waits for it; the Postgres log showed one checkpoint spending 15.1 s waiting for the disk (`sync`), past the 10 s hook timeout. The time went into the host disk's fsync, not our code.
+- Fix (`compose.yaml`): the local Postgres runs with `fsync`, `synchronous_commit`, and `full_page_writes` off, so a checkpoint no longer waits for the disk. Local only: a machine crash can corrupt this database, which `infra:reset`, `db:migrate`, and `seed:demo` rebuild.
+- Verified: 0 drop timeouts in 20 runs after the change; a run went from about 7.4 s to about 6.3 s.
+- Lesson: a test that waits on the disk is a test of the disk; a throwaway database does not need durability.
+
+## Open: a test worker is sometimes killed with SIGKILL (seen during T13, 2026-11-09)
+
+- 1 run in 20 after the fix above (and once before it) reported `Worker exited unexpectedly with signal SIGKILL during started state while running test file …` (once `isolation-a.test.ts`); every test passed, but the run fails and counts 38 of 39 files.
+- Not Vitest stopping its own worker: Vitest removes its exit listener before it stops a worker, so this report means something outside Vitest killed the worker while it ran.
+- Not found yet: the journal shows no kernel OOM kill and no systemd-oomd action at that time. A memory spike is the main suspect: each worker can run several 128 MiB scrypt hashes at once, and `makeTenant` hashes once per file since T13.
+- Next: run with `--maxWorkers=4` twenty times; if the kill disappears, cap the workers in `vitest.config.ts`; if not, read the kernel log as root at the moment of a kill. Needs a decision, so left for the retro.
 
 ## Note: T13 choices worth a second look
 
