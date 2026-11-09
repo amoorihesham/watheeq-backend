@@ -198,3 +198,31 @@ export async function insertResend(db: Db, tenantId: string, email: string, at: 
     .values({ tenant_id: tenantId, email, called_at: at })
     .execute();
 }
+
+/** A user with their tenant's name, or null when the tenant has no such user. */
+export async function findUserWithTenant(db: Db, tenantId: string, userId: string) {
+  const row = await db
+    .selectFrom('users as u')
+    .innerJoin('tenants as t', 't.id', 'u.tenant_id')
+    .select(['u.id', 'u.name', 'u.email', 'u.locale', 't.id as tenant_id', 't.name as tenant_name'])
+    .where('u.tenant_id', '=', tenantId)
+    .where('u.id', '=', userId)
+    .executeTakeFirst();
+  return row ?? null;
+}
+
+/**
+ * The roles a user holds at `now`, in the order the `role` type declares them.
+ * Only an outgoing GC's grant has an end, and it no longer counts from that instant (FR-8.10).
+ */
+export async function activeRolesOf(db: Db, tenantId: string, userId: string, now: Date) {
+  const rows = await db
+    .selectFrom('role_grants')
+    .select('role')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .orderBy('role')
+    .execute();
+  return rows.map((row) => row.role);
+}
