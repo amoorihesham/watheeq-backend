@@ -4,6 +4,8 @@ import { verifyNothing, verifyPassword } from '../password.ts';
 import { findLoginAccount, insertSession } from '../queries.ts';
 import { newToken } from '../verification-token.ts';
 
+export type LoginInput = { email: string; password: string };
+
 export async function login(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   input: { email: string; password: string },

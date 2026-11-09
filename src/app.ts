@@ -1,4 +1,5 @@
 import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
@@ -13,6 +14,11 @@ export type AppOptions = {
 /** Builds the Fastify app from the parts it is given: the HTTP rules, then each feature's routes. */
 export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): FastifyInstance {
   const app = createHttpApp({ now: deps.now, logger });
+
+  app.register(cors, {
+    origin: deps.config.APP_BASE_URL,
+    credentials: true,
+  });
   app.register(cookie);
   registerSessionHook(app, deps);
   registerAuthRoutes(app, deps);

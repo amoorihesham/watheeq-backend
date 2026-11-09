@@ -1,7 +1,9 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { resumeSession } from './session.ts';
+import { SESSION_COOKIE } from './session-cookie.ts';
 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -15,9 +17,14 @@ export function registerSessionHook(app: FastifyInstance, deps: Deps) {
       throw new Refusal('forbidden', 'origin_not_allowed');
 
     if (request.routeOptions.config.public) return;
-    const sessionId = request.cookies.watheeq_session;
+    const sessionId = request.cookies[SESSION_COOKIE];
     const actor = sessionId ? await resumeSession(deps, sessionId) : null;
     if (!actor) throw new Refusal('unauthenticated', 'unauthenticated');
     request.actor = actor;
   });
+}
+
+export function actorOf(request: FastifyRequest): Actor {
+  if (!request.actor) throw new Error('No actor on a route that needs a session');
+  return request.actor;
 }

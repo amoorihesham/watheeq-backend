@@ -1,17 +1,51 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { useTestDeps } from '../../test/support/deps.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import { hashPassword } from './password.ts';
 
-const t = useTestDeps();
+// A clock the session tests move; every test starts at the demo instant.
+let current = DEMO_INSTANT;
+const t = useTestDeps({ now: () => current });
+const minutesLater = (minutes: number) => new Date(DEMO_INSTANT.getTime() + minutes * 60_000);
 let app: ReturnType<typeof buildApp>;
+let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let domain: string;
+const PASSWORD = 'correct-horse-battery';
+let pendingEmail: string;
 
 beforeAll(async () => {
   app = buildApp(t.deps);
-  ({ domain } = await makeTenant(t.deps, { domain: `routes-${randomUUID()}.sa` }));
+  tenant = await makeTenant(t.deps, { domain: `routes-${randomUUID()}.sa` });
+  domain = tenant.domain;
+
+  // The seed leaves passwords empty; give the GC and a handler one, and add an unverified account.
+  const passwordHash = await hashPassword(PASSWORD);
+  for (const user of [tenant.gc, tenant.handlerOne]) {
+    await t.deps.db
+      .updateTable('users')
+      .set({ password_hash: passwordHash })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', user.id)
+      .execute();
+  }
+  pendingEmail = `pending-${randomUUID()}@${domain}`;
+  await t.deps.db
+    .insertInto('users')
+    .values({
+      tenant_id: tenant.tenantId,
+      email: pendingEmail,
+      name: 'Pending',
+      password_hash: passwordHash,
+      status: 'pending_verification',
+      created_at: DEMO_INSTANT,
+    })
+    .execute();
+});
+beforeEach(() => {
+  current = DEMO_INSTANT;
 });
 afterAll(() => app.close());
 
@@ -122,5 +156,163 @@ describe('POST /auth/resend-verification', () => {
 
     expect(res.statusCode).toBe(422);
     assertMatchesContract('resendVerification', res);
+  });
+});
+
+/** The session cookie a response set, as `name=value` ready to send back. */
+function sessionCookieOf(res: { cookies: { name: string; value: string }[] }) {
+  const cookie = res.cookies.find((c) => c.name === 'watheeq_session');
+  if (!cookie) throw new Error('No session cookie was set');
+  return `watheeq_session=${cookie.value}`;
+}
+const logIn = async (email: string, password = PASSWORD) =>
+  post('/auth/login', { email, password });
+const getMe = (cookie?: string) =>
+  app.inject({ method: 'GET', url: '/me', headers: cookie ? { cookie } : {} });
+
+describe('POST /auth/login', () => {
+  it("answers 200 with the GC's Me and sets the session cookie", async () => {
+    const res = await logIn(tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      user: { id: tenant.gc.id, email: tenant.gc.email },
+      tenant: { id: tenant.tenantId },
+      roles: ['gc'],
+    });
+    assertMatchesContract('login', res);
+    expect(res.cookies).toEqual([
+      expect.objectContaining({
+        name: 'watheeq_session',
+        path: '/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax',
+        maxAge: 12 * 60 * 60,
+      }),
+    ]);
+  });
+
+  it('answers 401 invalid_credentials for a wrong password, and sets no cookie', async () => {
+    const res = await logIn(tenant.gc.email, 'wrong-password-here');
+
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ code: 'invalid_credentials' });
+    expect(res.cookies).toEqual([]);
+    assertMatchesContract('login', res);
+  });
+
+  it('answers 403 email_not_verified for an unverified account with the right password', async () => {
+    const res = await logIn(pendingEmail);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'email_not_verified' });
+    assertMatchesContract('login', res);
+  });
+
+  it('answers 422 validation_failed for a body without a password', async () => {
+    const res = await post('/auth/login', { email: tenant.gc.email });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({
+      code: 'validation_failed',
+      errors: [{ field: 'password', code: 'required' }],
+    });
+    assertMatchesContract('login', res);
+  });
+});
+
+describe('GET /me', () => {
+  it.each([
+    ['the GC', () => tenant.gc, ['gc']],
+    ['a handler', () => tenant.handlerOne, ['handler']],
+  ])('answers 200 with the Me of %s', async (_, user, roles) => {
+    const cookie = sessionCookieOf(await logIn(user().email));
+
+    const res = await getMe(cookie);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ user: { id: user().id }, roles });
+    assertMatchesContract('getMe', res);
+  });
+
+  it('answers 401 unauthenticated with no cookie', async () => {
+    const res = await getMe();
+
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ code: 'unauthenticated' });
+    assertMatchesContract('getMe', res);
+  });
+
+  it('answers 401 at minute 31 idle', async () => {
+    const cookie = sessionCookieOf(await logIn(tenant.gc.email));
+    current = minutesLater(31);
+
+    const res = await getMe(cookie);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('getMe', res);
+  });
+
+  it('stays logged in while used, past 30 minutes from login', async () => {
+    const cookie = sessionCookieOf(await logIn(tenant.gc.email));
+
+    current = minutesLater(29);
+    expect((await getMe(cookie)).statusCode).toBe(200);
+    current = minutesLater(58);
+    expect((await getMe(cookie)).statusCode).toBe(200);
+  });
+});
+
+describe('POST /auth/logout', () => {
+  it('answers 204, clears the cookie, and the old cookie then gets 401', async () => {
+    const cookie = sessionCookieOf(await logIn(tenant.gc.email));
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie },
+    });
+
+    expect(res.statusCode).toBe(204);
+    assertMatchesContract('logout', res);
+    expect(res.cookies).toEqual([
+      expect.objectContaining({ name: 'watheeq_session', value: '', maxAge: 0, path: '/' }),
+    ]);
+    // Sent by hand, as someone holding a copy would: the server ended it, not the browser.
+    expect((await getMe(cookie)).statusCode).toBe(401);
+  });
+
+  it('answers 401 unauthenticated with no session', async () => {
+    const res = await post('/auth/logout', {});
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('logout', res);
+  });
+});
+
+describe('CORS', () => {
+  const preflight = (origin: string) =>
+    app.inject({
+      method: 'OPTIONS',
+      url: '/auth/login',
+      headers: {
+        origin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+
+  it('lets the frontend call with credentials', async () => {
+    const res = await preflight(t.deps.config.APP_BASE_URL);
+
+    expect(res.headers['access-control-allow-origin']).toBe(t.deps.config.APP_BASE_URL);
+    expect(res.headers['access-control-allow-credentials']).toBe('true');
+  });
+
+  it('names only the frontend, so a browser on another site gets no permission', async () => {
+    const res = await preflight('https://evil.example');
+
+    expect(res.headers['access-control-allow-origin']).not.toBe('https://evil.example');
   });
 });

@@ -1,9 +1,15 @@
 import type { FastifyInstance } from 'fastify';
+import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { type LoginInput, login } from './commands/login.ts';
+import { logout } from './commands/logout.ts';
 import { resendVerification } from './commands/resend-verification.ts';
 import { type SignupInput, signup } from './commands/signup.ts';
 import { verifyEmail } from './commands/verify-email.ts';
+import { getMe } from './me.ts';
+import { SESSION_COOKIE, sessionCookieOptions } from './session-cookie.ts';
+import { actorOf } from './session-hook.ts';
 
 /**
  * The auth operations. Fastify has already checked each body against the contract when a handler
@@ -23,5 +29,26 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'verifyEmail', async (request, reply) => {
     await verifyEmail(deps, request.body as { token: string });
     return reply.code(204).send();
+  });
+
+  registerOperation(app, 'login', async (request, reply) => {
+    const { sessionId, tenantId, userId } = await login(deps, request.body as LoginInput);
+    const me = await getMe(deps.db, deps.now(), { tenantId, userId });
+    if (!me) throw new Error('A user who just logged in has no Me'); // defect, not a refusal
+    return reply.setCookie(SESSION_COOKIE, sessionId, sessionCookieOptions).send(me);
+  });
+
+  registerOperation(app, 'getMe', async (request) => {
+    const actor = actorOf(request);
+    const me = await getMe(deps.db, deps.now(), actor);
+    if (!me) throw new Refusal('unauthenticated', 'unauthenticated');
+    return me;
+  });
+
+  registerOperation(app, 'logout', async (request, reply) => {
+    const sessionId = request.cookies[SESSION_COOKIE];
+    if (!sessionId) throw new Error('The session hook let a logout through with no cookie');
+    await logout(deps, { sessionId });
+    return reply.clearCookie(SESSION_COOKIE, sessionCookieOptions).code(204).send();
   });
 }
