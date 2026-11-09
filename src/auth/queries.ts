@@ -317,3 +317,54 @@ export async function touchSession(db: Db, idHash: Buffer, at: Date) {
 export async function deleteSession(db: Db, idHash: Buffer) {
   await db.deleteFrom('sessions').where('id_hash', '=', idHash).execute();
 }
+
+/** Names the per-email and per-IP login locks (resend 7_291_003). */
+const LOGIN_LOCK_CLASS = 7_291_004;
+
+/**
+ * Holds, until the transaction ends, a lock on one email's and one IP's failure counts, so
+ * simultaneous attempts count one after the other. Always email first, then IP, so two
+ * transactions never wait on each other in a circle.
+ */
+export async function lockLoginCountsOf(db: Db, email: string, ip: string) {
+  await sql`SELECT pg_advisory_xact_lock(${LOGIN_LOCK_CLASS}, hashtext(${email}))`.execute(db);
+  await sql`SELECT pg_advisory_xact_lock(${LOGIN_LOCK_CLASS}, hashtext(${`ip:${ip}`}))`.execute(db);
+}
+
+/**
+ * Forgets every failure from `since` or before, then returns the times of the email's and the
+ * IP's remaining failures, oldest first.
+ */
+export async function recentLoginFailures(db: Db, email: string, ip: string, since: Date) {
+  await db.deleteFrom('login_failures').where('failed_at', '<=', since).execute();
+  const rows = await db
+    .selectFrom('login_failures')
+    .select(['email', 'ip', 'failed_at'])
+    .where((eb) => eb.or([eb('email', '=', email), eb('ip', '=', ip)]))
+    .orderBy('failed_at')
+    .execute();
+  return {
+    byEmail: rows.filter((r) => r.email === email).map((r) => r.failed_at),
+    byIp: rows.filter((r) => r.ip === ip).map((r) => r.failed_at),
+  };
+}
+
+/** Records an attempt as a failure until it is cleared; returns its row ID. */
+export async function insertLoginFailure(db: Db, email: string, ip: string, at: Date) {
+  const row = await db
+    .insertInto('login_failures')
+    .values({ email, ip, failed_at: at })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/** Takes back one attempt that turned out not to be a failure. */
+export async function deleteLoginFailure(db: Db, id: string) {
+  await db.deleteFrom('login_failures').where('id', '=', id).execute();
+}
+
+/** A successful login clears the account's count; the IP's count keeps its other rows. */
+export async function deleteLoginFailuresOfEmail(db: Db, email: string) {
+  await db.deleteFrom('login_failures').where('email', '=', email).execute();
+}

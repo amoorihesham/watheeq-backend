@@ -99,3 +99,14 @@
 - Every route registered outside `registerOperation` is treated as needing a session, since its `public` flag is absent; test stand-in routes mark themselves public.
 - The session cookie is `Secure`; browsers accept it on `http://localhost`, but a frontend served from another plain-HTTP host name would never receive it.
 - Verified by hand against a running server: login 200 with the cookie, `/me` 200, no Origin 403, logout 204, the old cookie 401, and with `WATHEEQ_NOW` restarts 10:00 and 10:29 alive, 11:00 refused.
+
+## Note: T14 choices
+
+- Contract unchanged: login already lists 429 `TooManyAttempts` with `Retry-After`.
+- Each attempt is counted before the password is checked (a row in `login_failures`, under an advisory lock on the email and the IP, class 7_291_004) and taken back if it was not a failure; counting after the check let simultaneous guesses all pass.
+- A refused attempt is answered before the password is looked at, so the right password gets 429 too; an unknown email is counted and limited exactly like a real one, and fills its IP's count.
+- The window slides, as in T12: the lock ends when the oldest of the counted failures is 15 minutes old, so it can end earlier than 15 minutes after the fifth failure if the failures were spread out.
+- A successful login deletes the account's rows; the IP's other rows stay. `email_not_verified` (right password) is not a failure and its row is taken back.
+- `invalid_credentials` is thrown in three places in `login.ts`; all three keep the reserved row, so all three count.
+- The IP is `request.ip`, the socket address; behind a reverse proxy every client would share the proxy's IP, so `trustProxy` must be set when deployment is decided.
+- Rows of other emails and IPs older than 15 minutes are deleted on each attempt, so the table stays small without a job.

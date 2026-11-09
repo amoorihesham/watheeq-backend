@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 
 const loggedIn = async (email: string) =>
-  (await login(t.deps, { email, password: TEST_PASSWORD })).sessionId;
+  (await login(t.deps, { email, password: TEST_PASSWORD, ip: '127.0.0.1' })).sessionId;
 const lastSeenOf = async (sessionId: string) =>
   (await findSessionByHash(t.deps.db, hashToken(sessionId)))?.lastSeenAt;
 

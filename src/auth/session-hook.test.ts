@@ -21,7 +21,11 @@ beforeAll(async () => {
   app.post('/open', { config: { public: true } }, (request) => ({ actor: request.actor }));
 
   tenant = await makeTenant(t.deps, { domain: `hook-${randomUUID()}.sa` });
-  ({ sessionId } = await login(t.deps, { email: tenant.gc.email, password: TEST_PASSWORD }));
+  ({ sessionId } = await login(t.deps, {
+    email: tenant.gc.email,
+    password: TEST_PASSWORD,
+    ip: '127.0.0.1',
+  }));
 });
 afterAll(() => app.close());
 

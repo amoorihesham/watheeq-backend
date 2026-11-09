@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Updateable } from 'kysely';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../../test/support/tenant.ts';
 import type { Users } from '../../platform/db/schema.ts';
@@ -9,6 +9,7 @@ import { login } from './login.ts';
 
 const t = useTestDeps();
 const PASSWORD = TEST_PASSWORD;
+const IP = '203.0.113.1';
 
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let pendingEmail: string;
@@ -63,7 +64,7 @@ const invalidCredentials = { kind: 'unauthenticated', code: 'invalid_credentials
 
 describe('login: the right password on an active account', () => {
   it('starts a session that stores only the hash of the returned ID', async () => {
-    const result = await login(t.deps, { email: tenant.gc.email, password: PASSWORD });
+    const result = await login(t.deps, { email: tenant.gc.email, password: PASSWORD, ip: IP });
 
     expect(result).toMatchObject({ tenantId: tenant.tenantId, userId: tenant.gc.id });
     const sessions = await sessionsOf(tenant.gc.id);
@@ -81,14 +82,15 @@ describe('login: the right password on an active account', () => {
     const result = await login(t.deps, {
       email: tenant.gc.email.toUpperCase(),
       password: PASSWORD,
+      ip: IP,
     });
 
     expect(result.userId).toBe(tenant.gc.id);
   });
 
   it('gives each login its own session, so two devices can both be logged in', async () => {
-    const first = await login(t.deps, { email: tenant.gc.email, password: PASSWORD });
-    const second = await login(t.deps, { email: tenant.gc.email, password: PASSWORD });
+    const first = await login(t.deps, { email: tenant.gc.email, password: PASSWORD, ip: IP });
+    const second = await login(t.deps, { email: tenant.gc.email, password: PASSWORD, ip: IP });
 
     expect(first.sessionId).not.toBe(second.sessionId);
   });
@@ -97,11 +99,14 @@ describe('login: the right password on an active account', () => {
 describe('login: refusals, each starting no session', () => {
   it.each([
     ['a wrong password', () => ({ email: tenant.gc.email, password: 'wrong-password-here' })],
-    ['an unknown email', () => ({ email: `nobody@${tenant.domain}`, password: PASSWORD })],
-    ['an account with no password', () => ({ email: tenant.handlerTwo.email, password: PASSWORD })],
+    ['an unknown email', () => ({ email: `nobody@${tenant.domain}`, password: PASSWORD, ip: IP })],
+    [
+      'an account with no password',
+      () => ({ email: tenant.handlerTwo.email, password: PASSWORD, ip: IP }),
+    ],
     [
       'a deactivated account, even with the right password',
-      () => ({ email: tenant.handlerOne.email, password: PASSWORD }),
+      () => ({ email: tenant.handlerOne.email, password: PASSWORD, ip: IP }),
     ],
     [
       'an unverified account with a wrong password',
@@ -110,17 +115,107 @@ describe('login: refusals, each starting no session', () => {
   ])('answers invalid_credentials for %s', async (_, input) => {
     const before = await sessionCount();
 
-    await expect(login(t.deps, input())).rejects.toMatchObject(invalidCredentials);
+    await expect(login(t.deps, { ...input(), ip: IP })).rejects.toMatchObject(invalidCredentials);
     expect(await sessionCount()).toBe(before);
   });
 
   it('answers email_not_verified only to someone who knows the password', async () => {
     const before = await sessionCount();
 
-    await expect(login(t.deps, { email: pendingEmail, password: PASSWORD })).rejects.toMatchObject({
+    await expect(
+      login(t.deps, { email: pendingEmail, password: PASSWORD, ip: IP }),
+    ).rejects.toMatchObject({
       kind: 'forbidden',
       code: 'email_not_verified',
     });
     expect(await sessionCount()).toBe(before);
+  });
+});
+
+describe('login: lockout (T14)', () => {
+  let current = DEMO_INSTANT;
+  const attempt = (email: string, password: string, ip: string) =>
+    login({ ...t.deps, now: () => current }, { email, password, ip });
+  const fail = (email: string, ip: string) => attempt(email, 'wrong-password-here', ip);
+  const rateLimited = { kind: 'rate_limited', code: 'too_many_attempts' };
+  const ipOf = () => `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
+
+  // A fresh account per test: failures are counted per email and would carry over.
+  let gc: { email: string; id: string };
+  beforeEach(async () => {
+    current = DEMO_INSTANT;
+    gc = (await makeTenant(t.deps, { domain: `lock-${randomUUID()}.sa` })).gc;
+  });
+
+  it('refuses the sixth attempt even with the right password, then works after 15 minutes', async () => {
+    const email = gc.email;
+    for (let n = 0; n < 5; n++) {
+      await expect(fail(email, ipOf())).rejects.toMatchObject(invalidCredentials);
+    }
+    const ip = ipOf();
+
+    await expect(attempt(email, PASSWORD, ip)).rejects.toMatchObject({
+      ...rateLimited,
+      retryAfterSeconds: 15 * 60,
+    });
+
+    current = new Date(DEMO_INSTANT.getTime() + 15 * 60 * 1000 - 1000);
+    await expect(attempt(email, PASSWORD, ip)).rejects.toMatchObject(rateLimited);
+    current = new Date(DEMO_INSTANT.getTime() + 15 * 60 * 1000 + 1);
+    await expect(attempt(email, PASSWORD, ip)).resolves.toMatchObject({ userId: gc.id });
+  });
+
+  it('limits an email nobody holds exactly like a real one', async () => {
+    const email = `ghost-${randomUUID()}@${tenant.domain}`;
+    for (let n = 0; n < 5; n++)
+      await expect(fail(email, ipOf())).rejects.toMatchObject(invalidCredentials);
+
+    await expect(fail(email, ipOf())).rejects.toMatchObject(rateLimited);
+  });
+
+  it('resets the account count on a successful login', async () => {
+    const email = gc.email;
+    for (let n = 0; n < 4; n++)
+      await expect(fail(email, ipOf())).rejects.toMatchObject(invalidCredentials);
+    await attempt(email, PASSWORD, ipOf());
+
+    for (let n = 0; n < 4; n++)
+      await expect(fail(email, ipOf())).rejects.toMatchObject(invalidCredentials);
+    await expect(attempt(email, PASSWORD, ipOf())).resolves.toMatchObject({ userId: gc.id });
+  });
+
+  it('counts failures for different emails against one IP, and stops at 30', {
+    timeout: 30_000,
+  }, async () => {
+    const ip = ipOf();
+    const spray = await Promise.allSettled(
+      Array.from({ length: 30 }, (_, n) => fail(`spray-${n}-${randomUUID()}@${tenant.domain}`, ip)),
+    );
+    expect(
+      spray.every((r) => r.status === 'rejected' && r.reason.code === 'invalid_credentials'),
+    ).toBe(true);
+
+    await expect(attempt(gc.email, PASSWORD, ip)).rejects.toMatchObject(rateLimited);
+    await expect(attempt(gc.email, PASSWORD, ipOf())).resolves.toMatchObject({
+      userId: gc.id,
+    });
+  });
+
+  it('does not count an unverified account that knows its password', async () => {
+    for (let n = 0; n < 6; n++) {
+      await expect(attempt(pendingEmail, PASSWORD, ipOf())).rejects.toMatchObject({
+        code: 'email_not_verified',
+      });
+    }
+  });
+
+  it('lets only 5 of 10 simultaneous wrong guesses through to the password check', async () => {
+    const email = `race-${randomUUID()}@${tenant.domain}`;
+
+    const results = await Promise.allSettled(Array.from({ length: 10 }, () => fail(email, ipOf())));
+
+    const codes = results.map((r) => (r.status === 'rejected' ? r.reason.code : 'ok'));
+    expect(codes.filter((c) => c === 'invalid_credentials')).toHaveLength(5);
+    expect(codes.filter((c) => c === 'too_many_attempts')).toHaveLength(5);
   });
 });

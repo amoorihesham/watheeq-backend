@@ -32,7 +32,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   registerOperation(app, 'login', async (request, reply) => {
-    const { sessionId, tenantId, userId } = await login(deps, request.body as LoginInput);
+    const { sessionId, tenantId, userId } = await login(deps, {
+      ...(request.body as LoginInput),
+      ip: request.ip,
+    });
     const me = await getMe(deps.db, deps.now(), { tenantId, userId });
     if (!me) throw new Error('A user who just logged in has no Me'); // defect, not a refusal
     return reply.setCookie(SESSION_COOKIE, sessionId, sessionCookieOptions).send(me);

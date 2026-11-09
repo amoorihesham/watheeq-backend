@@ -76,6 +76,13 @@ export interface EmailVerifications {
   user_id: string;
 }
 
+export interface LoginFailures {
+  email: string;
+  failed_at: Timestamp;
+  id: Generated<string>;
+  ip: string;
+}
+
 export interface OutboxEmails {
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -157,6 +164,7 @@ export interface DB {
   calendar_days: CalendarDays;
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
+  login_failures: LoginFailures;
   outbox_emails: OutboxEmails;
   role_grants: RoleGrants;
   sessions: Sessions;

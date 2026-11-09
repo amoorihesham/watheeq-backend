@@ -16,7 +16,8 @@ beforeAll(async () => {
 });
 
 /** A real session, started through the login command. */
-const loggedIn = async () => (await login(t.deps, { email, password: TEST_PASSWORD })).sessionId;
+const loggedIn = async () =>
+  (await login(t.deps, { email, password: TEST_PASSWORD, ip: '127.0.0.1' })).sessionId;
 const sessionOf = (sessionId: string) => findSessionByHash(t.deps.db, hashToken(sessionId));
 
 describe('logout', () => {

@@ -211,6 +211,20 @@ describe('POST /auth/login', () => {
   });
 });
 
+describe('POST /auth/login lockout', () => {
+  it('answers 429 with Retry-After on the sixth attempt, even with the right password', async () => {
+    const email = `locked-${randomUUID()}@${tenant.domain}`;
+    for (let n = 0; n < 5; n++) await logIn(email, 'wrong-password-here');
+
+    const res = await logIn(email);
+
+    expect(res.statusCode).toBe(429);
+    expect(res.headers['retry-after']).toBe('900');
+    expect(res.json()).toMatchObject({ code: 'too_many_attempts' });
+    assertMatchesContract('login', res);
+  });
+});
+
 describe('GET /me', () => {
   it.each([
     ['the GC', () => tenant.gc, ['gc']],
