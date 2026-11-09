@@ -39,6 +39,17 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type UserStatus = "active" | "deactivated" | "invited" | "pending_verification" | "prepared";
 
+export interface Attachments {
+  content_type: string;
+  filename: string;
+  id: Generated<string>;
+  size_bytes: number;
+  storage_key: string;
+  tenant_id: string;
+  uploaded_at: Timestamp;
+  uploaded_by: string;
+}
+
 export interface AuditEvents {
   action: string;
   actor_id: string | null;
@@ -160,6 +171,7 @@ export interface WorkingCalendars {
 }
 
 export interface DB {
+  attachments: Attachments;
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
   email_domains: EmailDomains;

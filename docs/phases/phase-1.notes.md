@@ -110,3 +110,15 @@
 - `invalid_credentials` is thrown in three places in `login.ts`; all three keep the reserved row, so all three count.
 - The IP is `request.ip`, the socket address; behind a reverse proxy every client would share the proxy's IP, so `trustProxy` must be set when deployment is decided.
 - Rows of other emails and IPs older than 15 minutes are deleted on each attempt, so the table stays small without a job.
+
+## Note: T17 choices worth a second look
+
+- Type check: extension AND leading bytes (PDF, PNG, JPEG, zip for docx/xlsx, OLE2 for doc/xls); the client's MIME type is ignored.
+  Limit: a plain zip renamed `.docx` passes, and `.doc` versus `.xls` is decided by the extension, because telling them apart needs the whole file.
+- No new dependency beyond the approved `@fastify/multipart`.
+  `@aws-sdk/lib-storage` would do the chunked upload, but `src/platform/storage/upload.ts` does it with the S3 commands already installed (about 60 lines): parts of at least 5 MiB, one in flight, so memory stays near 5 to 10 MiB.
+- A refusal or dropped client mid-stream aborts the multipart upload, so no object is left; a test checks that nothing unfinished remains.
+  A server crash mid-upload cannot abort, and the store keeps the parts until a lifecycle rule or the abort is run: add an abort-incomplete-uploads rule on the bucket in production.
+- The cap is counted by our code, not trusted to the plugin; the plugin's own limit is one byte higher and only a backstop, and its error code is mapped to `file_too_large`.
+- If the row insert fails after the object is stored, the object is deleted (best effort).
+- The 24-hour removal of unlinked uploads is not built here; the table has `uploaded_at` and an index by uploader for it.

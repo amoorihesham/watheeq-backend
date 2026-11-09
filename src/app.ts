@@ -1,6 +1,7 @@
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
+import { registerAttachmentsRoutes } from './attachments/routes.ts';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
 import type { Deps } from './deps.ts';
@@ -24,6 +25,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   app.register(cookie);
   registerSessionHook(app, deps);
   registerAuthRoutes(app, deps);
+  registerAttachmentsRoutes(app, deps);
   registerRequestsRoutes(app, deps);
 
   return app;
