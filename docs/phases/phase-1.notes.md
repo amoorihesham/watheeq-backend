@@ -122,3 +122,18 @@
 - The cap is counted by our code, not trusted to the plugin; the plugin's own limit is one byte higher and only a backstop, and its error code is mapped to `file_too_large`.
 - If the row insert fails after the object is stored, the object is deleted (best effort).
 - The 24-hour removal of unlinked uploads is not built here; the table has `uploaded_at` and an index by uploader for it.
+
+## Note: T18 choices worth a second look
+
+- The reference year is the Riyadh year of the injected `now()` (`referenceYear`, with a test at 23:59:59 and 00:00:00 Riyadh), never the database clock.
+- `reference` is a generated column built from `reference_year` and `reference_number`, so it cannot disagree with its parts; `lpad` alone cuts 10000 to 1000, which a test caught, so numbers of 5 digits or more are written as they are.
+- `allocateReference` reads the counter with `FOR UPDATE` and writes `last_number + 1` as two statements, on purpose: it is what makes the lock the thing under test.
+  Removing `.forUpdate()` made the 20-way test fail 3 runs of 3 with a duplicate-key error.
+  A single `UPDATE ... SET last_number = last_number + 1 RETURNING` would also be safe (it locks the row itself) and is one round trip shorter; the lock stays explicit while the plan says so.
+- A SEQUENCE is not used: it is global rather than per tenant and year, and it does not roll back, so a refused submission would leave a gap.
+- Columns kept to what T19 and T20 need: requester, handler, logged_by and channel, state, stage trio, notice minutes, requested and confirmed fields.
+  `accepted_at`, `closed_at`, `outcome`, `rejection_reason`, and `sla_minutes` are not here; the phase 2 command that first writes each adds it (T21 returns them as `null` until then).
+- `service_type` is the confirmed type (it is part of the stage pointer, ADR 0004), so there is no `confirmed_service_type`; `requested_service_type` keeps the original.
+- `attachments.request_id` links to requests by `(tenant_id, request_id)`; the link to a message is added with messages.
+- Seen once during `pnpm check`: `login.test.ts:199` got `too_many_attempts`; it passed on the next full run and alone, so it looks like a flake in the login limiter test (T14), not caused by T18.
+  Not investigated; worth a look if it returns.

@@ -1,0 +1,96 @@
+import type { Db } from '../platform/db/db.ts';
+import type { Priority, RequestChannel, ServiceType } from '../platform/db/schema.ts';
+import { referenceYear } from './core/reference-year.ts';
+
+/**
+ * Hands out the next reference number of a tenant for the Riyadh year of `at`.
+ * Must run inside the transaction that inserts the request: the row lock it takes lasts until
+ * that transaction ends, and that is what keeps two submissions from getting the same number.
+ *
+ * Why a row lock: two submissions at the same instant would both read last_number = 41 and both
+ * write 42. `SELECT ... FOR UPDATE` makes the second one wait at that line until the first has
+ * committed, then re-reads the row and sees 42. Each submission takes its turn on that one row.
+ * Only the same tenant and year share a row, so other tenants never wait for each other.
+ * If the submission fails and rolls back, the counter rolls back with it, so no number is skipped.
+ */
+export async function allocateReference(db: Db, tenantId: string, at: Date) {
+  const year = referenceYear(at);
+
+  // Creates the year's row on first use; a simultaneous creator is waited for, then does nothing.
+  await db
+    .insertInto('request_counters')
+    .values({ tenant_id: tenantId, year, last_number: 0 })
+    .onConflict((conflict) => conflict.columns(['tenant_id', 'year']).doNothing())
+    .execute();
+
+  const counter = await db
+    .selectFrom('request_counters')
+    .select('last_number')
+    .where('tenant_id', '=', tenantId)
+    .where('year', '=', year)
+    .forUpdate()
+    .executeTakeFirstOrThrow();
+
+  const number = counter.last_number + 1;
+  await db
+    .updateTable('request_counters')
+    .set({ last_number: number })
+    .where('tenant_id', '=', tenantId)
+    .where('year', '=', year)
+    .execute();
+
+  return { year, number };
+}
+
+export type NewRequest = {
+  tenantId: string;
+  reference: { year: number; number: number };
+  requesterId: string;
+  loggedBy: string | null;
+  channel: RequestChannel | null;
+  state: 'waiting_triage';
+  serviceType: ServiceType;
+  definitionVersion: number;
+  stageKey: string;
+  noticeMinutes: number;
+  priority: Priority;
+  urgentReason: string | null;
+  subject: string;
+  description: string;
+  submittedAt: Date;
+};
+
+/**
+ * Stores a new request. Its confirmed values start equal to what the requester asked for;
+ * triage changes only the confirmed ones (FR-4.3). The composite foreign keys prove the people
+ * belong to the tenant.
+ */
+export async function insertRequest(db: Db, row: NewRequest) {
+  return db
+    .insertInto('requests')
+    .values({
+      tenant_id: row.tenantId,
+      reference_year: row.reference.year,
+      reference_number: row.reference.number,
+      requester_id: row.requesterId,
+      logged_by: row.loggedBy,
+      channel: row.channel,
+      state: row.state,
+      service_type: row.serviceType,
+      definition_version: row.definitionVersion,
+      stage_key: row.stageKey,
+      notice_minutes: row.noticeMinutes,
+      requested_service_type: row.serviceType,
+      requested_priority: row.priority,
+      requested_urgent_reason: row.urgentReason,
+      requested_subject: row.subject,
+      requested_description: row.description,
+      confirmed_priority: row.priority,
+      confirmed_urgent_reason: row.urgentReason,
+      confirmed_subject: row.subject,
+      confirmed_description: row.description,
+      submitted_at: row.submittedAt,
+    })
+    .returning(['id', 'reference'])
+    .executeTakeFirstOrThrow();
+}

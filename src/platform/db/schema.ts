@@ -31,6 +31,10 @@ export type OutboxStatus = "failed" | "pending" | "sent";
 
 export type Priority = "normal" | "urgent";
 
+export type RequestChannel = "call" | "email" | "internal_correspondence" | "whatsapp";
+
+export type RequestState = "closed" | "open" | "rejected" | "waiting_triage";
+
 export type Role = "gc" | "handler" | "it_admin" | "outgoing_gc" | "requester" | "section_manager" | "tenant_admin";
 
 export type ServiceType = "contract_review" | "draft_contract" | "investigation" | "legal_opinion" | "litigation_case";
@@ -43,6 +47,7 @@ export interface Attachments {
   content_type: string;
   filename: string;
   id: Generated<string>;
+  request_id: string | null;
   size_bytes: number;
   storage_key: string;
   tenant_id: string;
@@ -106,6 +111,39 @@ export interface OutboxEmails {
   template: EmailTemplate;
   tenant_id: string;
   user_id: string;
+}
+
+export interface RequestCounters {
+  last_number: number;
+  tenant_id: string;
+  year: number;
+}
+
+export interface Requests {
+  channel: RequestChannel | null;
+  confirmed_description: string;
+  confirmed_priority: Priority;
+  confirmed_subject: string;
+  confirmed_urgent_reason: string | null;
+  definition_version: number;
+  handler_id: string | null;
+  id: Generated<string>;
+  logged_by: string | null;
+  notice_minutes: number;
+  reference: Generated<string | null>;
+  reference_number: number;
+  reference_year: number;
+  requested_description: string;
+  requested_priority: Priority;
+  requested_service_type: ServiceType;
+  requested_subject: string;
+  requested_urgent_reason: string | null;
+  requester_id: string;
+  service_type: ServiceType;
+  stage_key: string;
+  state: RequestState;
+  submitted_at: Timestamp;
+  tenant_id: string;
 }
 
 export interface RoleGrants {
@@ -178,6 +216,8 @@ export interface DB {
   email_verifications: EmailVerifications;
   login_failures: LoginFailures;
   outbox_emails: OutboxEmails;
+  request_counters: RequestCounters;
+  requests: Requests;
   role_grants: RoleGrants;
   sessions: Sessions;
   sla_policies: SlaPolicies;
