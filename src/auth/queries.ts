@@ -3,10 +3,11 @@ import type { Db } from '../platform/db/db.ts';
 import type { Locale } from '../platform/db/schema.ts';
 
 /**
- * Sign-up and verification start from an email or a token, before anyone knows the tenant, so
- * three functions here search system-wide instead of taking `tenantId` (codebase.md section 7).
- * Each one searches a value the schema makes unique system-wide (a domain, an email, a token hash),
- * so it finds at most one tenant's row, and every query after it is scoped to that tenant.
+ * Sign-up, verification, login, and the session lookup start from an email, a token, or a cookie,
+ * before anyone knows the tenant, so some functions here search system-wide instead of taking
+ * `tenantId` (codebase.md section 7). Each one says so, and each searches a value the schema makes
+ * unique system-wide (a domain, an email, a token hash, a session ID hash), so it finds at most
+ * one tenant's row, and every query after it is scoped to that tenant.
  */
 
 /** The tenant a domain belongs to, if any. System-wide: domains are unique across tenants. */
@@ -225,4 +226,94 @@ export async function activeRolesOf(db: Db, tenantId: string, userId: string, no
     .orderBy('role')
     .execute();
   return rows.map((row) => row.role);
+}
+
+/**
+ * What login needs to judge an attempt: whose account an email is, its password hash, and its
+ * status. System-wide, as above. The caller lowercases the email, as sign-up does, because only
+ * lowercase is stored. The hash is null for an account that never set a password (a seeded user);
+ * the caller treats that like a wrong password.
+ */
+export async function findLoginAccount(db: Db, email: string) {
+  const row = await db
+    .selectFrom('users')
+    .select(['tenant_id', 'id', 'password_hash', 'status'])
+    .where('email', '=', email)
+    .executeTakeFirst();
+
+  return row
+    ? {
+        tenantId: row.tenant_id,
+        userId: row.id,
+        passwordHash: row.password_hash,
+        status: row.status,
+      }
+    : null;
+}
+
+/**
+ * Starts a session, first seen at the moment it is created. Only the hash of the cookie's ID is
+ * stored (migration 0005), so the caller keeps the ID itself to put in the cookie.
+ */
+export async function insertSession(
+  db: Db,
+  { idHash, tenantId, userId, at }: { idHash: Buffer; tenantId: string; userId: string; at: Date },
+) {
+  await db
+    .insertInto('sessions')
+    .values({
+      id_hash: idHash,
+      tenant_id: tenantId,
+      user_id: userId,
+      created_at: at,
+      last_seen_at: at,
+    })
+    .execute();
+}
+
+/**
+ * The session a cookie's ID hash belongs to, with its owner's status, or null when there is none.
+ * System-wide: the cookie is what identifies the tenant.
+ * Returns expired sessions too: whether a session is still alive is a rule, decided by the caller
+ * from `createdAt` and `lastSeenAt`, so the 30-minute and 12-hour limits are written once.
+ * Every column is named: `SELECT *` over this join would let `users.created_at` overwrite the
+ * session's, and would read the password hash on every request.
+ */
+export async function findSessionByHash(db: Db, idHash: Buffer) {
+  const row = await db
+    .selectFrom('sessions as s')
+    .innerJoin('users as u', (join) =>
+      join.onRef('u.tenant_id', '=', 's.tenant_id').onRef('u.id', '=', 's.user_id'),
+    )
+    .select(['s.tenant_id', 's.user_id', 's.created_at', 's.last_seen_at', 'u.status'])
+    .where('s.id_hash', '=', idHash)
+    .executeTakeFirst();
+
+  return row
+    ? {
+        tenantId: row.tenant_id,
+        userId: row.user_id,
+        createdAt: row.created_at,
+        lastSeenAt: row.last_seen_at,
+        userStatus: row.status,
+      }
+    : null;
+}
+
+/**
+ * Records that a session was used at `at`, which restarts its 30-minute idle limit.
+ * The caller touches only a session it has already found alive; touching first would revive a
+ * dead one.
+ */
+export async function touchSession(db: Db, idHash: Buffer, at: Date) {
+  await db
+    .updateTable('sessions')
+    .set({ last_seen_at: at })
+    .where('id_hash', '=', idHash)
+    .execute();
+}
+
+/** Ends one session (logout). Its cookie stops working on the very next request. */
+export async function deleteSession(db: Db, idHash: Buffer) {
+  await db.deleteFrom('sessions').where('id_hash', '=', idHash).execute();
 }
