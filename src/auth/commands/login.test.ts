@@ -138,7 +138,9 @@ describe('login: lockout (T14)', () => {
     login({ ...t.deps, now: () => current }, { email, password, ip });
   const fail = (email: string, ip: string) => attempt(email, 'wrong-password-here', ip);
   const rateLimited = { kind: 'rate_limited', code: 'too_many_attempts' };
-  const ipOf = () => `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
+  // Never repeats, within a run or across runs: failures are counted per IP in a shared database,
+  // so a reused address would inherit another test's count and trip the 30-per-IP limit.
+  const ipOf = () => `198.51.100.${randomUUID()}`;
 
   // A fresh account per test: failures are counted per email and would carry over.
   let gc: { email: string; id: string };

@@ -135,5 +135,4 @@
   `accepted_at`, `closed_at`, `outcome`, `rejection_reason`, and `sla_minutes` are not here; the phase 2 command that first writes each adds it (T21 returns them as `null` until then).
 - `service_type` is the confirmed type (it is part of the stage pointer, ADR 0004), so there is no `confirmed_service_type`; `requested_service_type` keeps the original.
 - `attachments.request_id` links to requests by `(tenant_id, request_id)`; the link to a message is added with messages.
-- Seen once during `pnpm check`: `login.test.ts:199` got `too_many_attempts`; it passed on the next full run and alone, so it looks like a flake in the login limiter test (T14), not caused by T18.
-  Not investigated; worth a look if it returns.
+- The `login.test.ts` flake seen during T18 was the test helper `ipOf` drawing IPs at random from 250 values: in a database that keeps counts between runs, a draw could land on an IP another test (or the 30-failure spray test) had already filled, giving `too_many_attempts`. Each call now gets a unique IP.
