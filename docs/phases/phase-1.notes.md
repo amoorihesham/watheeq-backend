@@ -157,3 +157,11 @@ Contract changes, all breaking for the frontend:
 - Migration 0009 adds `CHECK (status <> 'pending_verification' OR password_hash IS NULL)` and clears hashes on accounts pending today.
   It is one-way on purpose: prepared, invited, erased, and seeded users also have no hash, so "null exactly when pending" would be false.
 - `email_not_verified` is still listed in `docs/codebase.md` section 7 and `phase-1.md` T13 text; no operation answers it now.
+
+## Note: T26
+
+- Sign-up on an active or deactivated address (`account_exists`) was not limited after T25; it now takes a slot from the same hourly `verification_resends` count, under the same lock, and past it sends nothing while still answering 202.
+- An upload filename loses all `\p{Cc}` characters before `basename`; before, a NUL reached Postgres and the reply was 500. An empty result is 422 `file: required`.
+  A raw CR or LF in a multipart header splits the header itself, so it never reaches the filename; the test uses a tab and DEL instead.
+- A successful login deletes only the email's failures with an ID below its own reserved row (IDs are uuidv7, time-ordered), so attempts reserved after it began keep their count.
+  Limit: an attempt reserved before the login and still hashing is cleared with the rest, since no column tells "in flight" from "finished"; closing that needs a state column.
