@@ -42,6 +42,18 @@ const WEEKDAYS: readonly Weekday[] = [
   'friday',
   'saturday',
 ];
+/**
+ * Stored work days as `Weekday`s. The column is `text[]` (codebase.md section 7), so a value
+ * outside the seven names is a defect in what was stored, not something to skip or cast.
+ */
+export function toWeekdays(values: readonly string[]): Weekday[] {
+  return values.map((value) => {
+    const weekday = WEEKDAYS.find((day) => day === value);
+    if (!weekday) throw new Error(`Not a weekday: ${value}`);
+    return weekday;
+  });
+}
+
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** A walk that finds no working day in this many days means the calendar has none left. */

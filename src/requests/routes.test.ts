@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
-import { addRequester, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { insertAttachment } from '../attachments/queries.ts';
 
@@ -168,5 +168,109 @@ describe('POST /requests', () => {
   it('answers 401 with no session', async () => {
     const res = await submit({}, null);
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('GET /requests/{id}', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let requestId: string;
+  let requesterEmail: string;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `detail-${randomUUID()}.sa` });
+    const noura = await addRequester(t.deps, acme, 'Noura');
+    requesterEmail = noura.email;
+    const attachment = await insertAttachment(t.deps.db, {
+      tenantId: acme.tenantId,
+      uploadedBy: noura.id,
+      filename: 'nda.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 2048,
+      storageKey: randomUUID(),
+      uploadedAt: new Date('2026-11-08T06:55:00Z'),
+    });
+    // The phase 1 demo: an urgent contract_review at 10:00 Riyadh on Sunday 2026-11-08.
+    const submitted = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'contract_review',
+        priority: 'urgent',
+        urgentReason: 'Supplier signs on Thursday.',
+        subject: 'NDA with Gulf Logistics',
+        description: 'Please review the attached NDA before signing.',
+        attachmentIds: [attachment.id],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    requestId = submitted.json().id;
+  });
+
+  const read = async (email: string | null, id = requestId) =>
+    app.inject({
+      method: 'GET',
+      url: `/requests/${id}`,
+      headers: email ? { cookie: await cookieFor(email) } : {},
+    });
+
+  it('shows the GC the notice deadline at 12:00 Riyadh the same day', async () => {
+    const res = await read(acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequest', res);
+    expect(res.json()).toMatchObject({
+      id: requestId,
+      priority: 'urgent',
+      state: 'waiting_triage',
+      clock: {
+        kind: 'notice',
+        deadlineAt: '2026-11-08T09:00:00.000Z',
+        remainingWorkingMinutes: 120,
+        elapsedFraction: 0,
+        status: 'on_track',
+        pause: null,
+      },
+      allowedActions: [],
+    });
+  });
+
+  it('shows the requester their request with no clock', async () => {
+    const res = await read(requesterEmail);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequest', res);
+    expect(res.json()).toMatchObject({ id: requestId, clock: null, allowedActions: [] });
+  });
+
+  it.each([
+    ['another requester', async () => (await addRequester(t.deps, acme, 'Khalid')).email],
+    ['an unassigned handler', async () => acme.handlerOne.email],
+    ['an IT-Admin', async () => (await addUser(t.deps, acme, 'Omar', 'it_admin')).email],
+    ['a Tenant-Admin', async () => acme.tenantAdmin.email],
+    ["another tenant's GC", async () => (await makeTenant(t.deps)).gc.email],
+  ])('answers 404 to %s', async (_who, emailOf) => {
+    const res = await read(await emailOf());
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('getRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 404 for an ID that is not a UUID or belongs to no request', async () => {
+    for (const id of ['not-a-uuid', randomUUID()]) {
+      const res = await read(acme.gc.email, id);
+
+      expect(res.statusCode).toBe(404);
+      assertMatchesContract('getRequest', res);
+    }
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await read(null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('getRequest', res);
   });
 });

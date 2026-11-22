@@ -1,4 +1,5 @@
 import { hashPassword } from '../../src/auth/password.ts';
+import type { Role } from '../../src/core/permissions.ts';
 import type { Deps } from '../../src/deps.ts';
 import { provisionTenant } from '../../src/organization/commands/provision-tenant.ts';
 import { demoTenant } from '../../src/scripts/demo-tenant.ts';
@@ -55,10 +56,20 @@ export async function makeTenant(
  * An active, verified requester on the tenant's domain, as sign-up and verification leave one,
  * able to log in with TEST_PASSWORD. `makeTenant()` makes none, because the seed makes none.
  */
-export async function addRequester(
+export function addRequester(
   deps: Pick<Deps, 'db' | 'now'>,
   tenant: { tenantId: string; domain: string },
   name: string,
+) {
+  return addUser(deps, tenant, name, 'requester');
+}
+
+/** An active user with one role, able to log in with TEST_PASSWORD, for roles the seed lacks. */
+export async function addUser(
+  deps: Pick<Deps, 'db' | 'now'>,
+  tenant: { tenantId: string; domain: string },
+  name: string,
+  role: Role,
 ) {
   const email = `${name.toLowerCase()}@${tenant.domain}`;
   const at = deps.now();
@@ -76,7 +87,7 @@ export async function addRequester(
     .executeTakeFirstOrThrow();
   await deps.db
     .insertInto('role_grants')
-    .values({ tenant_id: tenant.tenantId, user_id: id, role: 'requester', granted_at: at })
+    .values({ tenant_id: tenant.tenantId, user_id: id, role, granted_at: at })
     .execute();
   return { id, email, name };
 }

@@ -129,3 +129,23 @@ export async function findNoticeWorkingHours(
     .executeTakeFirst();
   return row?.notice_working_hours ?? null;
 }
+
+/** The tenant's week and hours; every tenant is provisioned with one. */
+export async function findWorkingCalendar(db: Db, tenantId: string) {
+  return db
+    .selectFrom('working_calendars')
+    .select(['time_zone', 'work_days', 'working_start', 'working_end'])
+    .where('tenant_id', '=', tenantId)
+    .executeTakeFirst();
+}
+
+/** The tenant's holidays and Ramadan ranges, in date order. */
+export async function findCalendarDays(db: Db, tenantId: string) {
+  return db
+    .selectFrom('calendar_days')
+    .select(['kind', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('start_date')
+    .orderBy('id')
+    .execute();
+}
