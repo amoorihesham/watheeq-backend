@@ -138,3 +138,7 @@
 - The `login.test.ts` flake seen during T18 was the test helper `ipOf` drawing IPs at random from 250 values: in a database that keeps counts between runs, a draw could land on an IP another test (or the 30-failure spray test) had already filled, giving `too_many_attempts`. Each call now gets a unique IP.
 - T19: the handler grant (`handler_id = me`) applies only when the actor holds `request.work`, so removing someone's handler role ends their access at once, even to requests still assigned to them; the GC still sees those requests through `request.read_all`.
   Investigations need no clause of their own in phase 1, because the three grants (requester, handler, `read_all`) are exactly FR-R11's list; the section manager grant (FR-R10a) must exclude them when sections arrive.
+- T22: triage is ordered by notice deadline, which is derived, never stored (design.md), so the whole visible triage queue is read, its deadlines computed over the live calendar, and it is paged in the app with a `(deadline, id)` cursor; every other queue is paged in SQL newest first by `(submitted_at, id)`.
+  Trigger to revisit: a triage queue in the thousands, where storing the deadline (and rewriting it on every calendar change) would need an ADR.
+  For the retro: no index on `(tenant_id, submitted_at, id)` yet, so the newest-first list scans the tenant's requests; fine at MVP size, adding it is a migration.
+  A cursor carries its order, and one the API did not write, or from the other order, is 422 `cursor: invalid_value`.
