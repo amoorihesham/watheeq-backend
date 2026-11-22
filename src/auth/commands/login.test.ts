@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import type { Users } from '../../platform/db/schema.ts';
+import { insertLoginFailure } from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 import { login } from './login.ts';
 
@@ -180,6 +181,22 @@ describe('login: lockout (T14)', () => {
     for (let n = 0; n < 4; n++)
       await expect(fail(email, ipOf())).rejects.toMatchObject(invalidCredentials);
     await expect(attempt(email, PASSWORD, ipOf())).resolves.toMatchObject({ userId: gc.id });
+  });
+
+  it('keeps a failure reserved while a successful login was still checking its password', async () => {
+    const email = gc.email;
+    const ip = ipOf();
+    const rows = () =>
+      t.deps.db.selectFrom('login_failures').select('id').where('email', '=', email).execute();
+
+    const success = attempt(email, PASSWORD, ip);
+    // The login has reserved its own row and is busy hashing; another request reserves now.
+    while ((await rows()).length === 0) await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 5));
+    const inFlight = await insertLoginFailure(t.deps.db, email, ipOf(), t.deps.now());
+    await success;
+
+    expect((await rows()).map((r) => r.id)).toEqual([inFlight]);
   });
 
   it('counts failures for different emails against one IP, and stops at 30', {

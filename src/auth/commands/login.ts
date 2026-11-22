@@ -3,7 +3,7 @@ import type { Deps } from '../../deps.ts';
 import { verifyNothing, verifyPassword } from '../password.ts';
 import {
   deleteLoginFailure,
-  deleteLoginFailuresOfEmail,
+  deleteLoginFailuresOfEmailBefore,
   findLoginAccount,
   insertLoginFailure,
   insertSession,
@@ -75,7 +75,7 @@ export async function login(
 
   if (account.status !== 'active') throw new Refusal('unauthenticated', 'invalid_credentials');
 
-  await deleteLoginFailuresOfEmail(db, lowerEmail);
+  await deleteLoginFailuresOfEmailBefore(db, lowerEmail, attemptId);
   await deleteLoginFailure(db, attemptId);
 
   const { hash, token } = newToken();

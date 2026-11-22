@@ -387,9 +387,17 @@ export async function deleteLoginFailure(db: Db, id: string) {
   await db.deleteFrom('login_failures').where('id', '=', id).execute();
 }
 
-/** A successful login clears the account's count; the IP's count keeps its other rows. */
-export async function deleteLoginFailuresOfEmail(db: Db, email: string) {
-  await db.deleteFrom('login_failures').where('email', '=', email).execute();
+/**
+ * A successful login clears the account's count; the IP's count keeps its other rows.
+ * Only rows older than the login's own reserved row (IDs are time-ordered) go, so an attempt
+ * another request reserved after this login started keeps its count while it is being checked.
+ */
+export async function deleteLoginFailuresOfEmailBefore(db: Db, email: string, beforeId: string) {
+  await db
+    .deleteFrom('login_failures')
+    .where('email', '=', email)
+    .where('id', '<', beforeId)
+    .execute();
 }
 
 /** Sets a user's own name and language; touches only that tenant's row for that user. */
