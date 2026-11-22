@@ -27,6 +27,8 @@ export type Operation = {
 
 export type Contract = {
   fieldErrorCodes: ReadonlySet<string>;
+  /** Every operation's ID, in the document's order; the coverage tests walk this list. */
+  operationIds: readonly string[];
   operation(operationId: string): Operation;
 };
 
@@ -210,12 +212,16 @@ export function contractFrom(doc: Schema): Contract {
       const op = pathItem[method];
       if (!isObject(op)) continue;
       const operation = buildOperation(doc, path, method, pathItem, op);
+      if (operations.has(operation.operationId)) {
+        throw new Error(`operationId "${operation.operationId}" appears twice in the contract`);
+      }
       operations.set(operation.operationId, operation);
     }
   }
 
   return {
     fieldErrorCodes,
+    operationIds: [...operations.keys()],
     operation(operationId) {
       const operation = operations.get(operationId);
       if (!operation) throw new Error(`No operation "${operationId}" in the contract`);

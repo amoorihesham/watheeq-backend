@@ -33,3 +33,20 @@ describe('public operations', () => {
     expect(() => contractFrom(withoutDefault)).toThrow(/session by default/);
   });
 });
+
+describe('operationIds', () => {
+  it('lists every operation once, in document order', () => {
+    const declared = JSON.stringify(document()).match(/"operationId":/g) ?? [];
+
+    expect(contract.operationIds).toHaveLength(declared.length);
+    expect(new Set(contract.operationIds).size).toBe(declared.length);
+    expect(contract.operationIds.slice(0, 3)).toEqual(['signup', 'acceptInvite', 'verifyEmail']);
+  });
+
+  it('refuses a contract that uses one operationId twice', () => {
+    const doc = document();
+    doc.paths['/auth/login'].post.operationId = 'signup';
+
+    expect(() => contractFrom(doc)).toThrow('operationId "signup" appears twice in the contract');
+  });
+});

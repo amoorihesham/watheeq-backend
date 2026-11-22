@@ -1,0 +1,109 @@
+import { globSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { loadContract } from '../src/platform/contract/contract.ts';
+import {
+  ACTION_POLICIES,
+  REQUEST_ACTIONS,
+  type RequestAction,
+} from '../src/requests/core/policies.ts';
+import { testDeps } from './support/deps.ts';
+import { builtOperations, NOT_BUILT } from './support/operations.ts';
+
+/**
+ * The steps of "adding a new endpoint" (codebase.md section 9) that a test can hold us to,
+ * so none of them depends on memory: every contract operation has a route unless it is listed
+ * as not built, every built one has a route test that validates its response against the
+ * contract, and `allowedActions` can only offer actions whose endpoint is live.
+ */
+const contract = loadContract();
+const built = builtOperations();
+let app: ReturnType<typeof buildApp>;
+
+beforeAll(async () => {
+  // No test here queries, so the database-less test deps are enough to assemble every route.
+  app = buildApp(testDeps());
+  await app.ready();
+});
+afterAll(() => app.close());
+
+const hasRoute = (operationId: string) => {
+  const { method, url } = contract.operation(operationId);
+  return app.hasRoute({ method, url });
+};
+
+describe('routes', () => {
+  it('lists only real contract operations as not built', () => {
+    const unknown = [...NOT_BUILT].filter((id) => !contract.operationIds.includes(id));
+    expect(unknown).toEqual([]);
+  });
+
+  it.each(built)('%s has a route at its contract method and path', (operationId) => {
+    expect(hasRoute(operationId)).toBe(true);
+  });
+
+  // Fails the moment a route lands for a listed operation, so the list shrinks as we build.
+  it.each([...NOT_BUILT])('%s, listed as not built, has no route yet', (operationId) => {
+    expect(hasRoute(operationId)).toBe(false);
+  });
+});
+
+/**
+ * Route tests live beside each feature's `routes.ts` (codebase.md section 8). Read as text, not
+ * run: test files run in separate workers, so no test can watch another file's calls. Only a
+ * literal operation ID counts, because a variable one cannot be traced to an endpoint.
+ */
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const validatedInRouteTests = new Set(
+  globSync('src/**/routes.test.ts', { cwd: ROOT }).flatMap((file) =>
+    [...readFileSync(`${ROOT}${file}`, 'utf8').matchAll(/assertMatchesContract\(\s*'(\w+)'/g)].map(
+      (match) => match[1],
+    ),
+  ),
+);
+
+describe('route tests', () => {
+  it.each(built)('%s has a route test that validates its response', (operationId) => {
+    expect(validatedInRouteTests).toContain(operationId);
+  });
+});
+
+/** The endpoint behind each action `allowedActions` can offer. The message kinds share one. */
+const ACTION_OPERATIONS: Record<RequestAction, string> = {
+  accept: 'acceptRequest',
+  reject: 'rejectRequest',
+  edit: 'editRequestInTriage',
+  reassign: 'reassignRequest',
+  move: 'moveRequestStage',
+  approve: 'approveRequest',
+  send_back: 'sendBackRequest',
+  close: 'closeRequest',
+  withdraw: 'withdrawRequest',
+  court_wait: 'startCourtWait',
+  court_resume: 'endCourtWait',
+  change_requester: 'changeRequester',
+  ask_question: 'postMessage',
+  answer: 'postMessage',
+  post_message: 'postMessage',
+  post_internal_note: 'postMessage',
+  delete: 'deleteRequest',
+};
+
+describe('the action map', () => {
+  it('names a contract operation for every action', () => {
+    for (const operationId of Object.values(ACTION_OPERATIONS)) {
+      expect(contract.operationIds).toContain(operationId);
+    }
+  });
+
+  // A listed action without a route is a button the server then refuses (phase 1 decisions).
+  it.each(REQUEST_ACTIONS)('%s is offered only once its endpoint has a route', (action) => {
+    if (ACTION_POLICIES[action]) expect(hasRoute(ACTION_OPERATIONS[action])).toBe(true);
+  });
+
+  // And the other way: an endpoint whose command checks no policy would never show its button.
+  it.each(REQUEST_ACTIONS)('%s has a policy once its endpoint has a route', (action) => {
+    if (hasRoute(ACTION_OPERATIONS[action])) expect(ACTION_POLICIES[action]).toBeDefined();
+  });
+});

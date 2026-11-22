@@ -204,7 +204,7 @@ New starter files:
 - [ ] `src/sweep/sweep.ts`: start and stop, one pass under an advisory lock; empty passes until features add work.
 - [ ] `src/scripts/`: operator entry points (migrate, seed), each building its own `deps`.
 - [x] `biome.json`: import rules for `core`, `platform`, and private feature files, plus `noProcessEnv` outside config; if Biome cannot express a rule, an import-scanning test does.
-- [ ] `test/contract-coverage.test.ts` and `test/tenant-isolation.test.ts`, empty-safe until the first feature.
+- [x] `test/contract-coverage.test.ts` and `test/tenant-isolation.test.ts`, empty-safe until the first feature.
 - [ ] `CLAUDE.md` links this file.
 
 ## 11. Glossary
