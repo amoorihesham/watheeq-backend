@@ -22,8 +22,16 @@ export function registerAttachmentsRoutes(app: FastifyInstance, deps: Deps) {
         errors: [{ field: 'file', code: 'required' }],
       });
     }
-    // The name is shown back to people, so keep only its last path segment and a sane length.
-    const filename = basename(part.filename.replaceAll('\\', '/')).slice(-255);
+    // The name is shown back to people, so drop control characters (Postgres refuses NUL in text),
+    // then keep only its last path segment and a sane length.
+    const filename = basename(
+      part.filename.replace(/\p{Cc}/gu, '').replaceAll('\\', '/'),
+    ).slice(-255);
+    if (filename === '') {
+      throw new Refusal('invalid', 'validation_failed', {
+        errors: [{ field: 'file', code: 'required' }],
+      });
+    }
     try {
       const attachment = await uploadAttachment(deps, actor, { filename, content: part.file });
       return reply.code(201).send(attachment);

@@ -138,6 +138,27 @@ describe('POST /attachments', () => {
     expect(res.statusCode).toBe(422);
   });
 
+  it('strips control characters from the filename instead of failing on them', async () => {
+    const nul = await upload('a\u0000.pdf', PDF_HEAD, 2_000);
+    expect(nul.statusCode).toBe(201);
+    expect(nul.json().filename).toBe('a.pdf');
+
+    const tab = await upload('b\t\u007fc.pdf', PDF_HEAD, 2_000);
+    expect(tab.statusCode).toBe(201);
+    expect(tab.json().filename).toBe('bc.pdf');
+  });
+
+  it('answers 422 file: required when nothing is left of the filename', async () => {
+    const before = (await storedRows()).length;
+
+    const res = await upload('\u0000\u0001', PDF_HEAD, 2_000);
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'file', code: 'required' }]);
+    assertMatchesContract('uploadAttachment', res);
+    expect((await storedRows()).length).toBe(before);
+  });
+
   it('answers 401 with no session', async () => {
     const res = await app.inject({
       method: 'POST',
