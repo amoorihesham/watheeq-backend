@@ -142,3 +142,18 @@
   Trigger to revisit: a triage queue in the thousands, where storing the deadline (and rewriting it on every calendar change) would need an ADR.
   For the retro: no index on `(tenant_id, submitted_at, id)` yet, so the newest-first list scans the tenant's requests; fine at MVP size, adding it is a migration.
   A cursor carries its order, and one the API did not write, or from the other order, is 422 `cursor: invalid_value`.
+
+## Note: T25
+
+Pre-account hijacking is closed by removing its cause: a pending account has no password, and verifying the email sets it.
+Contract changes, all breaking for the frontend:
+- `SignupInput` loses `password`; a body that still sends it is 422 with `password: unknown_field`.
+- `POST /auth/verify-email` takes `{ token, password }` (new schema `VerifyEmailInput`, replacing `TokenInput`).
+  `password_too_common`, `too_short`, `too_long`, and `required` now come from this call, as 422 `validation_failed` on `password`; a refused password leaves the link unused.
+  The `/verify-email` page must ask for the password.
+- `POST /auth/login` loses its 403 `email_not_verified`; an unverified account now answers 401 `invalid_credentials`, like a wrong password.
+- `POST /auth/signup` still answers 202 in every case.
+  On an address still waiting for verification it sends a fresh link (the old one stops working), replaces name and locale, and counts in the `/auth/resend-verification` hourly limit; past the limit no email is sent.
+- Migration 0009 adds `CHECK (status <> 'pending_verification' OR password_hash IS NULL)` and clears hashes on accounts pending today.
+  It is one-way on purpose: prepared, invited, erased, and seeded users also have no hash, so "null exactly when pending" would be false.
+- `email_not_verified` is still listed in `docs/codebase.md` section 7 and `phase-1.md` T13 text; no operation answers it now.

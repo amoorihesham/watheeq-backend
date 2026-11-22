@@ -123,7 +123,6 @@ describe('phase 1 exit demos, against a running server with the clock pinned', (
       requester.json('POST', {
         email,
         name: 'Sara Al-Qahtani',
-        password: 'correct-horse-battery',
         locale: 'en',
       }),
     );
@@ -137,7 +136,10 @@ describe('phase 1 exit demos, against a running server with the clock pinned', (
     const verify = await requester.call(
       'verifyEmail',
       '/auth/verify-email',
-      requester.json('POST', { token: link.searchParams.get('token') }),
+      requester.json('POST', {
+        token: link.searchParams.get('token'),
+        password: 'correct-horse-battery',
+      }),
     );
     expect(verify.status).toBe(204);
 
@@ -204,7 +206,6 @@ describe('phase 1 exit demos, against a running server with the clock pinned', (
       stranger.json('POST', {
         email: `sara-${randomUUID()}@gmail.com`,
         name: 'Sara',
-        password: 'correct-horse-battery',
         locale: 'ar',
       }),
     );

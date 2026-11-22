@@ -63,6 +63,8 @@ export async function login(
   // Every `invalid_credentials` below leaves the reserved row in place: that is the failure count.
   const attemptId = await reserveAttempt(db, lowerEmail, input.ip, now());
   const account = await findLoginAccount(db, lowerEmail);
+  // A pending account has no password yet (migration 0009), so it takes this path too: the same
+  // scrypt cost and the same answer as an email nobody holds.
   if (!account || account.passwordHash == null) {
     await verifyNothing();
     throw new Refusal('unauthenticated', 'invalid_credentials');
@@ -71,11 +73,6 @@ export async function login(
   const passwordOk = await verifyPassword(input.password, account.passwordHash);
   if (!passwordOk) throw new Refusal('unauthenticated', 'invalid_credentials');
 
-  if (account.status === 'pending_verification') {
-    // The caller proved the password, so this is not a guess: it is no failure.
-    await deleteLoginFailure(db, attemptId);
-    throw new Refusal('forbidden', 'email_not_verified');
-  }
   if (account.status !== 'active') throw new Refusal('unauthenticated', 'invalid_credentials');
 
   await deleteLoginFailuresOfEmail(db, lowerEmail);

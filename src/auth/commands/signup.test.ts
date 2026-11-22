@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
 import { hashToken } from '../verification-token.ts';
+import { resendVerification } from './resend-verification.ts';
 import { signup } from './signup.ts';
 
 const t = useTestDeps();
@@ -15,8 +16,7 @@ beforeAll(async () => {
 });
 
 const newEmail = (domain = tenant.domain) => `person-${randomUUID()}@${domain}`;
-const input = (email: string, password = 'correct-horse-battery') =>
-  ({ email, name: 'Sara Al-Qahtani', password, locale: 'en' }) as const;
+const input = (email: string) => ({ email, name: 'Sara Al-Qahtani', locale: 'en' }) as const;
 
 const userByEmail = (email: string) =>
   t.deps.db
@@ -66,7 +66,7 @@ describe('signup: a new address on a registered domain', () => {
       name: 'Sara Al-Qahtani',
       locale: 'en',
       status: 'pending_verification',
-      password_hash: expect.stringMatching(/^scrypt\$/),
+      password_hash: null,
     });
     if (!user) throw new Error('no user');
 
@@ -117,50 +117,85 @@ describe('signup: refusals, each leaving no rows', () => {
     });
     expect(await rowCounts()).toEqual(before);
   });
-
-  it('refuses a common password, in any case, with password_too_common on password', async () => {
-    const before = await rowCounts();
-
-    await expect(signup(t.deps, input(newEmail(), 'Qwerty123456'))).rejects.toMatchObject({
-      kind: 'invalid',
-      code: 'validation_failed',
-      errors: [{ field: 'password', code: 'password_too_common' }],
-    });
-    expect(await rowCounts()).toEqual(before);
-  });
-
-  it('reports both problems at once', async () => {
-    await expect(
-      signup(t.deps, input(`sara-${randomUUID()}@gmail.com`, 'qwerty123456')),
-    ).rejects.toMatchObject({
-      errors: [
-        { field: 'email', code: 'domain_not_registered' },
-        { field: 'password', code: 'password_too_common' },
-      ],
-    });
-  });
 });
 
-describe('signup: an address that already has an account', () => {
-  it('sends "you already have an account" instead, and changes nothing else', async () => {
+describe('signup: an address still waiting for verification (T25)', () => {
+  const tokenOf = (linkPath: string | null) =>
+    new URL(linkPath ?? '', 'http://x').searchParams.get('token') ?? '';
+
+  it('sends a fresh link that kills the old one, and refreshes name and locale', async () => {
     const email = newEmail();
     await signup(t.deps, input(email));
     const [first] = await userByEmail(email);
     if (!first) throw new Error('no user');
 
-    await signup(t.deps, {
-      ...input(email),
-      name: 'Someone Else',
-      password: 'another-long-phrase',
-    });
+    await signup(t.deps, { email, name: 'The Real Owner', locale: 'ar' });
 
-    expect(await userByEmail(email)).toEqual([first]);
-    expect((await outboxFor(first.id)).map((row) => [row.template, row.link_path])).toEqual([
-      ['verify_email', expect.stringMatching(/^\/verify-email\?token=/)],
-      ['account_exists', '/login'],
+    const [user, ...others] = await userByEmail(email);
+    expect(others).toEqual([]);
+    expect(user).toMatchObject({
+      id: first.id,
+      name: 'The Real Owner',
+      locale: 'ar',
+      status: 'pending_verification',
+      password_hash: null,
+    });
+    const outbox = await outboxFor(first.id);
+    expect(outbox.map((row) => row.template)).toEqual(['verify_email', 'verify_email']);
+    const [oldToken, newToken] = outbox.map((row) => tokenOf(row.link_path));
+    expect(newToken).not.toBe(oldToken);
+    expect(await verificationsFor(first.id)).toEqual([
+      expect.objectContaining({ token_hash: hashToken(newToken ?? '') }),
     ]);
-    expect(await verificationsFor(first.id)).toHaveLength(1);
   });
+
+  it('counts in the resend limit shared with resend-verification, and past it sends nothing', async () => {
+    const email = newEmail();
+    await signup(t.deps, input(email)); // creating the account is not a resend
+    const [user] = await userByEmail(email);
+    if (!user) throw new Error('no user');
+
+    for (let call = 0; call < 3; call++) await signup(t.deps, input(email));
+    await expect(resendVerification(t.deps, { email })).rejects.toMatchObject({
+      kind: 'rate_limited',
+    });
+    await expect(signup(t.deps, input(email))).resolves.toBeUndefined();
+
+    expect(await outboxFor(user.id)).toHaveLength(4);
+  });
+});
+
+describe('signup: an address that already has an account', () => {
+  it.each([
+    ['active', { status: 'active' }],
+    ['deactivated', { status: 'deactivated', deactivated_at: new Date(0) }],
+  ] as const)(
+    'sends "you already have an account" for a %s account, and changes nothing else',
+    async (_, state) => {
+      const email = newEmail();
+      const { id } = await t.deps.db
+        .insertInto('users')
+        .values({
+          tenant_id: tenant.tenantId,
+          email,
+          name: 'Original',
+          locale: 'ar',
+          created_at: t.deps.now(),
+          ...state,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const [before] = await userByEmail(email);
+
+      await signup(t.deps, { ...input(email), name: 'Someone Else' });
+
+      expect(await userByEmail(email)).toEqual([before]);
+      expect(await outboxFor(id)).toEqual([
+        { tenant_id: tenant.tenantId, template: 'account_exists', link_path: '/login' },
+      ]);
+      expect(await verificationsFor(id)).toEqual([]);
+    },
+  );
 
   it('emails the tenant that holds the account, even when the domain belongs to another', async () => {
     // An account in the other tenant on this tenant's domain, such as an address that moved.
@@ -185,7 +220,7 @@ describe('signup: an address that already has an account', () => {
     expect(await userByEmail(email)).toHaveLength(1);
   });
 
-  it('lets one of two sign-ups at the same instant create the account; the other sends account_exists', async () => {
+  it('lets one of two sign-ups at the same instant create the account; the other sends a fresh link', async () => {
     const email = newEmail(otherTenant.domain);
 
     await Promise.all([signup(t.deps, input(email)), signup(t.deps, input(email))]);
@@ -193,6 +228,7 @@ describe('signup: an address that already has an account', () => {
     const users = await userByEmail(email);
     expect(users).toHaveLength(1);
     const templates = (await outboxFor(users[0]?.id ?? '')).map((row) => row.template).sort();
-    expect(templates).toEqual(['account_exists', 'verify_email']);
+    expect(templates).toEqual(['verify_email', 'verify_email']);
+    expect(await verificationsFor(users[0]?.id ?? '')).toHaveLength(1);
   });
 });

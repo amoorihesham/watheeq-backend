@@ -31,7 +31,6 @@ function sorted(errors: FieldError[]): FieldError[] {
 const goodSignup = {
   email: 'sara@acme.sa',
   name: 'Sara',
-  password: 'correct-horse-battery',
   locale: 'ar',
 };
 
@@ -40,7 +39,7 @@ describe('input validation from the contract', () => {
     const res = await appWith('signup').inject({
       method: 'POST',
       url: '/auth/signup',
-      payload: { email: 'not-an-email', name: '', password: 'short', locale: 'fr', extra: 1 },
+      payload: { email: 'not-an-email', name: '', locale: 'fr', extra: 1 },
     });
 
     expect(res.statusCode).toBe(422);
@@ -50,7 +49,6 @@ describe('input validation from the contract', () => {
       { field: 'extra', code: 'unknown_field' },
       { field: 'locale', code: 'invalid_value' },
       { field: 'name', code: 'too_short' },
-      { field: 'password', code: 'too_short' },
     ]);
     assertMatchesContract('signup', res);
   });
@@ -65,7 +63,7 @@ describe('input validation from the contract', () => {
     });
 
     expect(sorted(missing.json().errors)).toEqual(
-      ['email', 'locale', 'name', 'password'].map((field) => ({ field, code: 'required' })),
+      ['email', 'locale', 'name'].map((field) => ({ field, code: 'required' })),
     );
     expect(sorted(wrongTypes.json().errors)).toEqual([
       { field: 'locale', code: 'invalid_type' },
@@ -77,12 +75,36 @@ describe('input validation from the contract', () => {
     const res = await appWith('signup').inject({
       method: 'POST',
       url: '/auth/signup',
-      payload: { email: 5, name: 'x'.repeat(201), password: 'x'.repeat(129), locale: null, a: 1 },
+      payload: { email: 5, name: 'x'.repeat(201), locale: null, a: 1 },
     });
 
     const codes: string[] = res.json().errors.map((e: { code: string }) => e.code);
     expect(codes.length).toBeGreaterThan(0);
     for (const code of codes) expect(loadContract().fieldErrorCodes).toContain(code);
+  });
+
+  it('reports the password length rules of verify-email with contract codes', async () => {
+    const app = appWith('verifyEmail');
+    const short = await app.inject({
+      method: 'POST',
+      url: '/auth/verify-email',
+      payload: { token: 't', password: 'short' },
+    });
+    const long = await app.inject({
+      method: 'POST',
+      url: '/auth/verify-email',
+      payload: { token: 't', password: 'x'.repeat(129) },
+    });
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/auth/verify-email',
+      payload: { token: 't' },
+    });
+
+    expect(short.json().errors).toEqual([{ field: 'password', code: 'too_short' }]);
+    expect(long.json().errors).toEqual([{ field: 'password', code: 'too_long' }]);
+    expect(missing.json().errors).toEqual([{ field: 'password', code: 'required' }]);
+    assertMatchesContract('verifyEmail', short);
   });
 
   it('passes a valid body to the handler unchanged', async () => {

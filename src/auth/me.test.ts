@@ -27,7 +27,7 @@ function assertIsContractMe(me: unknown) {
 describe('getMe', () => {
   it('gives a requester their account, tenant, role, and permissions', async () => {
     const email = `sara-${randomUUID()}@${acme.domain}`;
-    await signup(t.deps, { email, name: 'Sara', password: 'correct-horse-battery', locale: 'en' });
+    await signup(t.deps, { email, name: 'Sara', locale: 'en' });
     const { id } = await t.deps.db
       .selectFrom('users')
       .select('id')

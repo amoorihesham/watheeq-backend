@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Updateable } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import type { Users } from '../../platform/db/schema.ts';
 import { hashToken } from '../verification-token.ts';
 import { login } from './login.ts';
@@ -35,7 +35,6 @@ beforeAll(async () => {
       tenant_id: tenant.tenantId,
       email: pendingEmail,
       name: 'Pending',
-      password_hash: await testPasswordHashOf(),
       status: 'pending_verification',
       created_at: DEMO_INSTANT,
     })
@@ -119,15 +118,12 @@ describe('login: refusals, each starting no session', () => {
     expect(await sessionCount()).toBe(before);
   });
 
-  it('answers email_not_verified only to someone who knows the password', async () => {
+  it('answers a pending account invalid_credentials whatever the password, as it has none (T25)', async () => {
     const before = await sessionCount();
 
     await expect(
       login(t.deps, { email: pendingEmail, password: PASSWORD, ip: IP }),
-    ).rejects.toMatchObject({
-      kind: 'forbidden',
-      code: 'email_not_verified',
-    });
+    ).rejects.toMatchObject(invalidCredentials);
     expect(await sessionCount()).toBe(before);
   });
 });
@@ -203,12 +199,29 @@ describe('login: lockout (T14)', () => {
     });
   });
 
-  it('does not count an unverified account that knows its password', async () => {
-    for (let n = 0; n < 6; n++) {
-      await expect(attempt(pendingEmail, PASSWORD, ipOf())).rejects.toMatchObject({
-        code: 'email_not_verified',
-      });
+  it('limits a pending account like any other email, so the lockout reveals nothing', async () => {
+    const email = `pending-${randomUUID()}@${gc.email.split('@')[1]}`;
+    await t.deps.db
+      .insertInto('users')
+      .values({
+        tenant_id: (
+          await t.deps.db
+            .selectFrom('users')
+            .select('tenant_id')
+            .where('id', '=', gc.id)
+            .executeTakeFirstOrThrow()
+        ).tenant_id,
+        email,
+        name: 'Pending',
+        status: 'pending_verification',
+        created_at: DEMO_INSTANT,
+      })
+      .execute();
+
+    for (let n = 0; n < 5; n++) {
+      await expect(attempt(email, PASSWORD, ipOf())).rejects.toMatchObject(invalidCredentials);
     }
+    await expect(attempt(email, PASSWORD, ipOf())).rejects.toMatchObject(rateLimited);
   });
 
   it('lets only 5 of 10 simultaneous wrong guesses through to the password check', async () => {

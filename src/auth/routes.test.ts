@@ -28,7 +28,6 @@ beforeAll(async () => {
       tenant_id: tenant.tenantId,
       email: pendingEmail,
       name: 'Pending',
-      password_hash: await testPasswordHashOf(),
       status: 'pending_verification',
       created_at: DEMO_INSTANT,
     })
@@ -42,12 +41,7 @@ afterAll(() => app.close());
 // Every state-changing call carries the frontend's Origin, as a browser on that page would.
 const post = (url: string, payload: object) =>
   app.inject({ method: 'POST', url, payload, headers: { origin: t.deps.config.APP_BASE_URL } });
-const signupBody = (email: string, password = 'correct-horse-battery') => ({
-  email,
-  name: 'Sara',
-  password,
-  locale: 'ar',
-});
+const signupBody = (email: string) => ({ email, name: 'Sara', locale: 'ar' });
 
 describe('POST /auth/signup', () => {
   it('answers 202 with no body for a new address', async () => {
@@ -57,13 +51,27 @@ describe('POST /auth/signup', () => {
     assertMatchesContract('signup', res);
   });
 
-  it('answers the same 202 for an address that already has an account', async () => {
+  it('answers the same 202 for an address that is still pending, and for one that is active', async () => {
     const email = `twice-${randomUUID()}@${domain}`;
     await post('/auth/signup', signupBody(email));
 
-    const res = await post('/auth/signup', signupBody(email));
+    const pending = await post('/auth/signup', signupBody(email));
+    const active = await post('/auth/signup', signupBody(tenant.gc.email));
 
-    expect(res.statusCode).toBe(202);
+    expect(pending.statusCode).toBe(202);
+    expect(active.statusCode).toBe(202);
+    assertMatchesContract('signup', pending);
+    assertMatchesContract('signup', active);
+  });
+
+  it('refuses a body that carries a password, since sign-up sets none', async () => {
+    const res = await post('/auth/signup', {
+      ...signupBody(`pw-${randomUUID()}@${domain}`),
+      password: 'correct-horse-battery',
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'password', code: 'unknown_field' }]);
     assertMatchesContract('signup', res);
   });
 
@@ -75,17 +83,6 @@ describe('POST /auth/signup', () => {
       code: 'validation_failed',
       errors: [{ field: 'email', code: 'domain_not_registered' }],
     });
-    assertMatchesContract('signup', res);
-  });
-
-  it('answers 422 password_too_common on password', async () => {
-    const res = await post(
-      '/auth/signup',
-      signupBody(`p-${randomUUID()}@${domain}`, 'qwerty123456'),
-    );
-
-    expect(res.statusCode).toBe(422);
-    expect(res.json().errors).toEqual([{ field: 'password', code: 'password_too_common' }]);
     assertMatchesContract('signup', res);
   });
 });
@@ -104,14 +101,36 @@ describe('POST /auth/verify-email', () => {
       .executeTakeFirstOrThrow();
     const token = new URL(link_path ?? '', 'http://x').searchParams.get('token');
 
-    const res = await post('/auth/verify-email', { token });
+    const res = await post('/auth/verify-email', { token, password: PASSWORD });
 
     expect(res.statusCode).toBe(204);
     assertMatchesContract('verifyEmail', res);
+    expect((await logIn(email)).statusCode).toBe(200);
+  });
+
+  it('answers 422 password_too_common on password and keeps the link usable', async () => {
+    const email = `common-${randomUUID()}@${domain}`;
+    await post('/auth/signup', signupBody(email));
+    const { link_path } = await t.deps.db
+      .selectFrom('outbox_emails as e')
+      .innerJoin('users as u', (join) =>
+        join.onRef('u.tenant_id', '=', 'e.tenant_id').onRef('u.id', '=', 'e.user_id'),
+      )
+      .select('e.link_path')
+      .where('u.email', '=', email)
+      .executeTakeFirstOrThrow();
+    const token = new URL(link_path ?? '', 'http://x').searchParams.get('token');
+
+    const res = await post('/auth/verify-email', { token, password: 'qwerty123456' });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'password', code: 'password_too_common' }]);
+    assertMatchesContract('verifyEmail', res);
+    expect((await post('/auth/verify-email', { token, password: PASSWORD })).statusCode).toBe(204);
   });
 
   it('answers 400 token_invalid for an unknown token', async () => {
-    const res = await post('/auth/verify-email', { token: 'never-issued' });
+    const res = await post('/auth/verify-email', { token: 'never-issued', password: PASSWORD });
 
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe('token_invalid');
@@ -192,11 +211,12 @@ describe('POST /auth/login', () => {
     assertMatchesContract('login', res);
   });
 
-  it('answers 403 email_not_verified for an unverified account with the right password', async () => {
+  it('answers 401 invalid_credentials for an unverified account, which has no password', async () => {
     const res = await logIn(pendingEmail);
 
-    expect(res.statusCode).toBe(403);
-    expect(res.json()).toMatchObject({ code: 'email_not_verified' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ code: 'invalid_credentials' });
+    expect(res.cookies).toEqual([]);
     assertMatchesContract('login', res);
   });
 
@@ -288,11 +308,11 @@ describe('PATCH /me', () => {
     const id = await insertPendingRequester(
       t.deps.db,
       tenant.tenantId,
-      { email, name: 'Req', locale: 'ar', passwordHash: await testPasswordHashOf() },
+      { email, name: 'Req', locale: 'ar' },
       DEMO_INSTANT,
     );
     if (!id) throw new Error('requester not created');
-    await activatePendingUser(t.deps.db, tenant.tenantId, id);
+    await activatePendingUser(t.deps.db, tenant.tenantId, id, await testPasswordHashOf());
     return { id, email };
   }
 

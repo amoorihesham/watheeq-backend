@@ -93,7 +93,7 @@ async function pendingUserOf(tenant: Tenant, cookie?: string) {
   const email = `pending-${randomUUID()}@${tenant.domain}`;
   const res = await call('POST', '/auth/signup', {
     cookie,
-    json: { email, name: 'Pending Person', password: 'correct-horse-battery', locale: 'en' },
+    json: { email, name: 'Pending Person', locale: 'en' },
   });
   expect(res.status).toBe(202);
   const row = await t.deps.db
@@ -128,7 +128,7 @@ const CASES: Record<string, () => Promise<void>> = {
 
     const res = await call('POST', '/auth/verify-email', {
       cookie: await sessionOf(a.gc),
-      json: { token: pending.token },
+      json: { token: pending.token, password: TEST_PASSWORD },
     });
 
     expect(res.status).toBe(204);

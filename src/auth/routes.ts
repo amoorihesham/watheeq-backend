@@ -8,7 +8,7 @@ import { logout } from './commands/logout.ts';
 import { resendVerification } from './commands/resend-verification.ts';
 import { type SignupInput, signup } from './commands/signup.ts';
 import { updateMe } from './commands/update-me.ts';
-import { verifyEmail } from './commands/verify-email.ts';
+import { type VerifyEmailInput, verifyEmail } from './commands/verify-email.ts';
 import { getMe } from './me.ts';
 import { SESSION_COOKIE, sessionCookieOptions } from './session-cookie.ts';
 import { actorOf } from './session-hook.ts';
@@ -29,7 +29,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   registerOperation(app, 'verifyEmail', async (request, reply) => {
-    await verifyEmail(deps, request.body as { token: string });
+    await verifyEmail(deps, request.body as VerifyEmailInput);
     return reply.code(204).send();
   });
 

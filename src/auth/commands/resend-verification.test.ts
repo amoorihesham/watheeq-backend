@@ -39,10 +39,11 @@ async function tokensFor(email: string) {
 
 async function signedUp() {
   const email = `person-${randomUUID()}@${domain}`;
-  await signup(t.deps, { email, name: 'Sara', password: 'correct-horse-battery', locale: 'ar' });
+  await signup(t.deps, { email, name: 'Sara', locale: 'ar' });
   return email;
 }
 
+const PASSWORD = 'correct-horse-battery';
 const tokenInvalid = { kind: 'bad_request', code: 'token_invalid' };
 
 describe('resendVerification', () => {
@@ -54,14 +55,16 @@ describe('resendVerification', () => {
     const [oldToken = '', newToken = '', ...more] = await tokensFor(email);
     expect(more).toEqual([]);
     expect(newToken).not.toBe(oldToken);
-    await expect(verifyEmail(t.deps, { token: oldToken })).rejects.toMatchObject(tokenInvalid);
-    await verifyEmail(t.deps, { token: newToken });
+    await expect(
+      verifyEmail(t.deps, { token: oldToken, password: PASSWORD }),
+    ).rejects.toMatchObject(tokenInvalid);
+    await verifyEmail(t.deps, { token: newToken, password: PASSWORD });
   });
 
   it('sends nothing to a verified account', async () => {
     const email = await signedUp();
     const [token = ''] = await tokensFor(email);
-    await verifyEmail(t.deps, { token });
+    await verifyEmail(t.deps, { token, password: PASSWORD });
 
     await resendVerification(t.deps, { email });
 

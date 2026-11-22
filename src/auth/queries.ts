@@ -38,7 +38,7 @@ export async function findUserByEmail(db: Db, email: string) {
 export async function insertPendingRequester(
   db: Db,
   tenantId: string,
-  user: { email: string; name: string; locale: Locale; passwordHash: string },
+  user: { email: string; name: string; locale: Locale },
   at: Date,
 ): Promise<string | null> {
   const row = await db
@@ -48,7 +48,6 @@ export async function insertPendingRequester(
       email: user.email,
       name: user.name,
       locale: user.locale,
-      password_hash: user.passwordHash,
       status: 'pending_verification',
       created_at: at,
     })
@@ -100,15 +99,20 @@ export async function takeEmailVerification(db: Db, tokenHash: Buffer, now: Date
   return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
 }
 
-/** Activates an account still waiting for verification; false when it is in any other state. */
+/**
+ * Activates an account still waiting for verification and sets its password in the same
+ * statement; false when it is in any other state. This is the only place a sign-up account gets a
+ * hash: a pending account has none (migration 0009).
+ */
 export async function activatePendingUser(
   db: Db,
   tenantId: string,
   userId: string,
+  passwordHash: string,
 ): Promise<boolean> {
   const result = await db
     .updateTable('users')
-    .set({ status: 'active' })
+    .set({ status: 'active', password_hash: passwordHash })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
     .where('status', '=', 'pending_verification')
@@ -158,6 +162,25 @@ export async function findPendingUserByEmail(db: Db, email: string) {
     .where('status', '=', 'pending_verification')
     .executeTakeFirst();
   return row ? { tenantId: row.tenant_id, userId: row.id } : null;
+}
+
+/**
+ * A second sign-up on a pending address replaces the name and language, so the person who proves
+ * the inbox is the one whose details the account carries. Touches only an account still pending.
+ */
+export async function refreshPendingProfile(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  profile: { name: string; locale: Locale },
+) {
+  await db
+    .updateTable('users')
+    .set({ name: profile.name, locale: profile.locale })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'pending_verification')
+    .execute();
 }
 
 /** Names the per-email resend lock among the app's advisory locks (migrations 7_291_001, sweep 7_291_002). */
@@ -231,8 +254,8 @@ export async function activeRolesOf(db: Db, tenantId: string, userId: string, no
 /**
  * What login needs to judge an attempt: whose account an email is, its password hash, and its
  * status. System-wide, as above. The caller lowercases the email, as sign-up does, because only
- * lowercase is stored. The hash is null for an account that never set a password (a seeded user);
- * the caller treats that like a wrong password.
+ * lowercase is stored. The hash is null for an account that has no password (a pending sign-up, or
+ * a seeded user); the caller treats that like a wrong password.
  */
 export async function findLoginAccount(db: Db, email: string) {
   const row = await db
