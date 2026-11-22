@@ -136,3 +136,5 @@
 - `service_type` is the confirmed type (it is part of the stage pointer, ADR 0004), so there is no `confirmed_service_type`; `requested_service_type` keeps the original.
 - `attachments.request_id` links to requests by `(tenant_id, request_id)`; the link to a message is added with messages.
 - The `login.test.ts` flake seen during T18 was the test helper `ipOf` drawing IPs at random from 250 values: in a database that keeps counts between runs, a draw could land on an IP another test (or the 30-failure spray test) had already filled, giving `too_many_attempts`. Each call now gets a unique IP.
+- T19: the handler grant (`handler_id = me`) applies only when the actor holds `request.work`, so removing someone's handler role ends their access at once, even to requests still assigned to them; the GC still sees those requests through `request.read_all`.
+  Investigations need no clause of their own in phase 1, because the three grants (requester, handler, `read_all`) are exactly FR-R11's list; the section manager grant (FR-R10a) must exclude them when sections arrive.
