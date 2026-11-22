@@ -4,6 +4,7 @@ import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
+import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getRequestDetail } from './request-detail.ts';
 
 /** The requests operations. */
@@ -17,6 +18,10 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const id = await createRequest(deps, actor, request.body as CreateRequestInput);
     return reply.code(201).send(await getRequestDetail(deps, actor, id));
   });
+
+  registerOperation(app, 'listRequests', async (request) =>
+    listRequests(deps, actorOf(request), request.query as ListRequestsQuery),
+  );
 
   registerOperation(app, 'getRequest', async (request) => {
     const { id } = request.params as { id: string };

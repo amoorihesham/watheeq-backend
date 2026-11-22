@@ -274,3 +274,76 @@ describe('GET /requests/{id}', () => {
     assertMatchesContract('getRequest', res);
   });
 });
+
+describe('GET /requests', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let requesterEmail: string;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `list-${randomUUID()}.sa` });
+    const noura = await addRequester(t.deps, acme, 'Noura');
+    requesterEmail = noura.email;
+    await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'urgent',
+        urgentReason: 'Board meets on Monday.',
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+  });
+
+  const list = async (email: string | null, query = '') =>
+    app.inject({
+      method: 'GET',
+      url: `/requests${query}`,
+      headers: email ? { cookie: await cookieFor(email) } : {},
+    });
+
+  it("shows the GC the triage queue with each request's notice deadline", async () => {
+    const res = await list(acme.gc.email, '?queue=triage&limit=10');
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('listRequests', res);
+    expect(res.json()).toMatchObject({
+      items: [
+        {
+          priority: 'urgent',
+          requester: { name: 'Noura', erased: false },
+          clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
+        },
+      ],
+      nextCursor: null,
+    });
+  });
+
+  it('answers 403 to a requester asking for the triage queue', async () => {
+    const res = await list(requesterEmail, '?queue=triage');
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('listRequests', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 422 for a cursor the API did not write', async () => {
+    const res = await list(acme.gc.email, '?cursor=garbage');
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('listRequests', res);
+    expect(res.json().errors).toEqual([{ field: 'cursor', code: 'invalid_value' }]);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await list(null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('listRequests', res);
+  });
+});

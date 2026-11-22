@@ -18,14 +18,14 @@ import type { Db } from '../platform/db/db.ts';
  * The section manager grant (FR-R10a) must exclude investigations when sections arrive.
  */
 export function visibleRequests(db: Db, actor: Actor) {
-  const requestsQuery = db.selectFrom('requests').where('tenant_id', '=', actor.tenantId);
+  const requestsQuery = db.selectFrom('requests').where('requests.tenant_id', '=', actor.tenantId);
 
   if (actor.permissions.includes('request.read_all')) return requestsQuery;
 
   const query = requestsQuery.where((eb) => {
-    const grants = [eb('requester_id', '=', actor.userId)];
+    const grants = [eb('requests.requester_id', '=', actor.userId)];
     if (actor.permissions.includes('request.work'))
-      grants.push(eb('handler_id', '=', actor.userId));
+      grants.push(eb('requests.handler_id', '=', actor.userId));
 
     return eb.or(grants);
   });
