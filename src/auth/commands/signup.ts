@@ -27,7 +27,8 @@ export type SignupInput = { email: string; name: string; locale: Locale };
  * - a new address gets an account waiting for verification and a verification email;
  * - an address still waiting gets a fresh link that kills the old one, and the name and language
  *   of this call; it counts in the resend limit, and past the limit no email is sent;
- * - an active or deactivated account gets a "you already have an account" email.
+ * - an active or deactivated account gets a "you already have an account" email; it counts in the
+ *   same limit, so sign-up cannot be used to flood the owner's inbox.
  */
 export async function signup(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -76,6 +77,8 @@ export async function signup(
 
     const existing = await findUserByEmail(tx, email);
     if (!existing) throw new Error('signup: the email conflicted but no account holds it');
+    const slot = await takeResendSlot(tx, tenantId, email, at);
+    if (!slot.taken) return; // past the limit: skip the email, the reply stays 202
     await queueEmail(
       { db: tx, now },
       { ...existing, template: 'account_exists', linkPath: '/login' },
