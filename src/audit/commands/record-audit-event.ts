@@ -1,0 +1,28 @@
+import type { Transaction } from 'kysely';
+import type { Deps } from '../../deps.ts';
+import type { DB } from '../../platform/db/schema.ts';
+import { insertAuditEvent } from '../queries.ts';
+
+export type AuditEvent = {
+  tenantId: string;
+  /** Null for system actions such as the sweep. */
+  actorId: string | null;
+  /** A fixed code such as `request.submitted`. */
+  action: string;
+  targetType: 'request';
+  targetId: string;
+  /** IDs, codes, numbers, and dates only; never a name, an email, or free text (ADR 0005). */
+  data: { [key: string]: string | number | boolean | null | string[] };
+};
+
+/**
+ * Appends an event to the record of changes.
+ * Like `queueEmail`, it opens no transaction: `db` is the caller's open transaction, so the event
+ * exists if and only if the change it records commits. The type refuses the pool.
+ */
+export async function recordAuditEvent(
+  { db, now }: { db: Transaction<DB>; now: Deps['now'] },
+  event: AuditEvent,
+): Promise<void> {
+  await insertAuditEvent(db, { ...event, at: now() });
+}

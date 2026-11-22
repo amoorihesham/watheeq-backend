@@ -2,11 +2,19 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf } from '../auth/session-hook.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
+import { getRequestDetail } from './request-detail.ts';
 
 /** The requests operations. */
-export function registerRequestsRoutes(app: FastifyInstance, _deps: Deps) {
+export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'listServiceTypes', async (request) => ({
     items: serviceTypesFor(actorOf(request).permissions),
   }));
+
+  registerOperation(app, 'createRequest', async (request, reply) => {
+    const actor = actorOf(request);
+    const id = await createRequest(deps, actor, request.body as CreateRequestInput);
+    return reply.code(201).send(await getRequestDetail(deps.db, actor, id));
+  });
 }

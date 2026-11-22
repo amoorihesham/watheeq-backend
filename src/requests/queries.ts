@@ -94,3 +94,26 @@ export async function insertRequest(db: Db, row: NewRequest) {
     .returning(['id', 'reference'])
     .executeTakeFirstOrThrow();
 }
+
+/** Names of the people a request points at, for `PersonRef`; erased people have no name. */
+export async function findPeople(db: Db, tenantId: string, userIds: string[]) {
+  if (userIds.length === 0) return [];
+  return db
+    .selectFrom('users')
+    .select(['id', 'name', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', 'in', userIds)
+    .execute();
+}
+
+/** The files linked to a request, oldest first. */
+export async function findRequestAttachments(db: Db, tenantId: string, requestId: string) {
+  return db
+    .selectFrom('attachments')
+    .select(['id', 'filename', 'content_type', 'size_bytes', 'uploaded_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', '=', requestId)
+    .orderBy('uploaded_at')
+    .orderBy('id')
+    .execute();
+}

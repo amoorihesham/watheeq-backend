@@ -1,5 +1,5 @@
 import type { Db } from '../platform/db/db.ts';
-import type { Role } from '../platform/db/schema.ts';
+import type { Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 
@@ -112,4 +112,20 @@ export async function insertActiveUser(
       .execute();
   }
   return row.id;
+}
+
+export async function findNoticeWorkingHours(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+): Promise<number | null> {
+  const row = await db
+    .selectFrom('sla_policies')
+    .select('notice_working_hours')
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .executeTakeFirst();
+  return row?.notice_working_hours ?? null;
 }

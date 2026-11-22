@@ -50,3 +50,33 @@ export async function makeTenant(
     handlerTwo: userOf(roster.handlerTwo),
   };
 }
+
+/**
+ * An active, verified requester on the tenant's domain, as sign-up and verification leave one,
+ * able to log in with TEST_PASSWORD. `makeTenant()` makes none, because the seed makes none.
+ */
+export async function addRequester(
+  deps: Pick<Deps, 'db' | 'now'>,
+  tenant: { tenantId: string; domain: string },
+  name: string,
+) {
+  const email = `${name.toLowerCase()}@${tenant.domain}`;
+  const at = deps.now();
+  const { id } = await deps.db
+    .insertInto('users')
+    .values({
+      tenant_id: tenant.tenantId,
+      email,
+      name,
+      password_hash: await testPasswordHashOf(),
+      status: 'active',
+      created_at: at,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await deps.db
+    .insertInto('role_grants')
+    .values({ tenant_id: tenant.tenantId, user_id: id, role: 'requester', granted_at: at })
+    .execute();
+  return { id, email, name };
+}

@@ -92,3 +92,10 @@ export function serviceTypesFor(permissions: readonly Permission[]): ServiceType
   const mayTriage = permissions.includes('request.triage');
   return SERVICE_TYPES.filter((type) => type.key !== 'investigation' || mayTriage);
 }
+
+/** The current definition of a service type; every key in SERVICE_TYPE_KEYS has one. */
+export function currentDefinition(key: ServiceTypeKey): ServiceTypeDefinition {
+  const definition = SERVICE_TYPES.find((type) => type.key === key);
+  if (!definition) throw new Error(`No definition for ${key}`);
+  return definition;
+}
