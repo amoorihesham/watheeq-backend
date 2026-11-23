@@ -184,6 +184,7 @@ The second spot is the contract's own line 17 ("no value is `null`"), which cont
 
 ### Decisions on the build notes
 
+- Phase 2, first task (owner, 2026-11-23): a CI pipeline that runs `pnpm check` with the local stack (Postgres, Mailpit, S3 store) on every PR into `dev` and blocks merging on red, so the flaky-run investigation and every later task have a shared verdict.
 - Phase 2: decide whether the outbox keeps raw tokens, before password reset adds a second token type.
 - Phase 2: split vitest into a `unit` project for `src/core/**` with no global setup and an `integration` project for the rest.
 - Phase 2: investigate the flaky runs (a worker SIGKILL, and 1 run in 30 where the demo, `signup-verification`, and `migrate.test` timed out together at about 16 s), looping with full logs until it reproduces.
