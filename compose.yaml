@@ -5,6 +5,11 @@ name: watheeq
 services:
   db:
     image: postgres:18
+    # A tiny init runs as PID 1 and adopts orphaned processes, such as a healthcheck's
+    # pg_isready left behind when its shell is killed at the timeout. Without it Postgres is
+    # PID 1, adopts them, and treats one exiting non-zero as a crashed backend: it kills every
+    # connection and restarts (phase-2.notes.md, T3).
+    init: true
     # Local only, never in a real deployment: skip waiting for the disk on commits and
     # checkpoints. Each test file drops its database, every drop forces a checkpoint, and a slow
     # disk flush (15 s seen) made those drops time out (phase-1.notes.md). The cost is that a
