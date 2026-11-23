@@ -1,0 +1,50 @@
+# Phase 2 - Notes for the retro
+
+## T3: flaky full runs (2026-11-23)
+
+Method: `pnpm test:loop` (`test/support/loop-full-runs.sh`) loops full runs and keeps, for each failing run, the vitest output, per-file timings, the compose logs with Postgres lock waits and slow statements, container and host samples, the journals, and the process and database lists.
+Two loops: 40 runs, then 200 runs, about 16.5 seconds each.
+
+### Fixed: Postgres restarted in the middle of a run
+
+- Seen once in 240 runs (second loop, run 32): many files failed together at once, then Postgres refused connections while it recovered. This matches the phase 1 report of the demo, `signup-verification`, and `migrate.test` timing out together.
+- Postgres log: `untracked child process (PID 22159) exited with exit code 2`, then `terminating any other active server processes`.
+- Cause: in the `postgres` image, Postgres itself is PID 1, so it adopts every orphaned process in the container, and it treats an adopted process exiting non-zero as a crashed backend and restarts.
+  The likely orphan is the healthcheck's `pg_isready` (exit 2 means "no response"), left behind when Docker kills its shell at the 3 second timeout under load.
+- Reproduced on demand: `docker compose exec -T db sh -c '(sleep 1; exit 2) &'` prints the same log line and restarts Postgres.
+- Fix (`compose.yaml`): `init: true` on `db`, so Docker's init is PID 1 and adopts orphans; the same command then leaves Postgres untouched.
+- Test: `test/local-stack.test.ts` reads the postmaster PID and fails while it is 1 (shown failing without the fix and passing with it).
+
+### Fixed: one crashed run failed every later run
+
+- After run 32, `src/attachments/routes.test.ts` "413 ... leaves no partial upload" failed in every one of the next 167 runs.
+- Cause: the test listed unfinished multipart uploads across the whole bucket, which outlives test runs, so the upload cut off by the crash (17:34:13, the second Postgres went down) and one cut off by a SIGKILL (run 110) stayed visible forever.
+- Fix: the check lists only its own tenant's prefix, `attachments/<tenantId>/`, which still catches a leak from the test itself.
+- Test: the test failed with the two leftovers in the bucket before the fix and passes with them still there after it.
+
+### Found: VS Code's zero realtime timeout makes the kernel kill test workers
+
+- Seen: a test worker, or now and then vitest's main process (exit 137), dies with SIGKILL about once in 15 full runs, on random files, with plenty of memory free.
+- Cause: VS Code starts itself with the hard limit "Max realtime timeout" (RLIMIT_RTTIME) at 0, and every program launched from it inherits the 0: Claude Code inside VS Code, its shell, and the tests.
+  When a thread has a CPU-time timer running, the kernel's timer check also compares the thread's realtime run time with that limit; for a normal thread both are 0, and "0 is not less than 0" counts as over the limit, so the kernel sends SIGKILL.
+- Evidence, from `bpftrace` on `signal_generate` as root (`.flaky-runs/sigkill.bt`, local only):
+  - every test worker kill was sent by the kernel (`code=128`) to the worker itself, through `posix_cpu_timers_work`;
+  - VS Code itself was killed the same way twice the same evening (its `Compositor` thread at 22:24, its main process at 22:36), which is why VS Code, and the Claude Code session inside it, closed unexpectedly.
+- Reproduced on demand: a 15-line Python program that arms a thread CPU timer (`timer_create` on `CLOCK_THREAD_CPUTIME_ID`) and works for a second is killed under VS Code, survives when started by systemd, and is killed again under systemd with only `LimitRTTIME=0` set.
+- Proof with the real suite: 100 full runs started as a systemd service (limit unlimited), outside VS Code: 100 passed, 0 failed (2026-11-23, about 17 s each).
+  Under VS Code the same loop had 3 to 4 kills per 60 runs.
+- Which code inside the vitest workers arms the CPU timer is not known: not our code, not plain Node work, scrypt, or the V8 profiler, and neither Node nor the native add-ons call the timer functions by name. The cause does not depend on it.
+- Fix: none possible in the repo, since a program cannot raise its own hard limit back from 0.
+  How to work around it is an open decision for the owner (see the T3 report).
+- Why the limit is 0 (found after the loop): `rtkit`, the service that hands out realtime scheduling, is not installed, so the desktop's realtime portal reports `RTTimeUSecMax = 0` (`busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Realtime RTTimeUSecMax` prints `x 0`).
+  Chromium-based apps clamp their own limit to that value when they set up realtime threads: the Chromium browser's main process and VS Code's main process both show 0, while processes they forked earlier, Ghostty, and Hyprland show unlimited.
+  PipeWire's client module does this clamp (libpipewire is loaded in Chromium's main process); for VS Code the exact code path is not verified, but the value comes from the same portal.
+  Other projects report the same kills with the same fix, and Omarchy has a pull request documenting it (omacom/omarchy#16624).
+- Root fix, a system change for the owner to decide: install and enable `rtkit`, so the portal reports 200000 µs and apps get a limit of 200000 instead of 0, which the kernel check passes.
+- VS Code closed three times during the loop, each through the same kernel path: a drawing thread at 22:24:21, the main process at 22:36:25, and the restarted main process again at 22:37:23.
+- Phase 1's "1 kill in 20 runs" and the "previous session ended" notices during T3 have the same cause.
+
+### For the deployment checklist
+
+- A process killed mid-upload leaves an unfinished multipart upload that nobody can see and that still costs storage.
+  Production storage needs a lifecycle rule that aborts incomplete multipart uploads after a day or so.
