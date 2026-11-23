@@ -80,6 +80,8 @@ New, approved by the owner:
 - [x] T22 List requests - done when: `src/requests/list-requests.ts` filters by queue, service type, and handler through the visibility builder, orders triage by notice deadline, and pages with a keyset cursor / test: 30 requests page into 25 and 5 with no duplicates; a requester asking for `triage` gets 403 / learn: yes / owner: claude / needs: T21
 - [x] T23 Coverage tests - done when: `test/tenant-isolation.test.ts` reads every operation from the contract and fails on any built operation without a cross-tenant case; `test/contract-coverage.test.ts` fails if an `operationId` has no route, except a not-built list that shrinks each phase, or if a route test never validated its response; a test fails if the action map names an action without a live route / test: all pass, and each fails when one route skips the builder, one case is removed, or one response test is removed / learn: no / owner: claude / needs: T22
 - [x] T24 Phase demo - done when: `test/demo/phase-1.test.ts` runs both exit demos end to end against a listening server with the clock pinned to Sunday 2026-11-08 10:00 Riyadh, reading the verification email from Mailpit, as part of `pnpm check` / test: the demo passes, and you run it once yourself / learn: no / owner: claude / needs: T23
+- [x] T25 Password set only after the email is proven (review must-fix, decided 2026-11-22) - done when: contract `SignupInput` has no `password`; `POST /auth/verify-email` takes `{ token, password }`, checks the password rules there (`password_too_common` and the length codes), and sets the hash while activating, in one transaction, token still single-use; a pending account has a null `password_hash`, held by a check constraint tied to status; sign-up on a pending address sends a fresh link that kills the old one (counted in the resend limit) and refreshes name and locale; sign-up on an active or deactivated address still sends `account_exists`; login on a pending account answers `invalid_credentials` at the same scrypt cost, and `email_not_verified` leaves login's responses if nothing else uses it; the demo and route tests follow / test: pending account by A, sign-up by B, B verifies with B's password, then B's password logs in and A has nothing to log in with; this test fails on the old code; contract lints; `pnpm check` passes / learn: yes / owner: claude / needs: T24
+- [x] T26 Review should-fixes - done when: (2) `account_exists` emails count in the per-email hourly limit of `verification_resends` under the same advisory lock, and past it the email is skipped while the reply stays 202; (4) an upload filename has control characters (`\p{Cc}`) stripped before `basename`, and an empty result is 422 `file: required`; (5) a successful login deletes only the account's failures recorded before it, so attempts still in flight keep their count / test: each fix has a test that fails before it, the NUL filename test showing the old 500 first; `pnpm check` passes / learn: no / owner: claude / needs: T25
 
 ## Notes carried into later tasks
 
@@ -149,3 +151,68 @@ The second spot is the contract's own line 17 ("no value is `null`"), which cont
 - The NFR-7 rules (end-of-day boundary, start outside hours) are product decisions hiding in a test file; a wrong choice there is invisible until a GC disputes a deadline.
 - The S3-compatible server for local use is not chosen yet (ADR 0010 left it to setup); the community packaging of some options has changed recently, so T3 checks the current state before picking.
 - The demo depends on pinning time in a running server; the pin must be impossible in production, or the clock engine's guarantees mean nothing.
+
+## Retro (2026-11-22)
+
+### Exit criteria
+
+- Demo 1, sign up to triage at 12:00 Riyadh: met. `test/demo/phase-1.test.ts` runs it against a spawned server with the clock pinned, and the owner ran it once by hand and it passed.
+- Demo 2, `gmail.com` refused with `domain_not_registered`: met, in the same demo file.
+- NFR-7 to the minute: met. All 24 hand-counted cases pass in `src/core/clock-engine/nfr7-cases.test.ts`.
+- Cross-tenant refusal: met. `test/tenant-isolation.test.ts` covers every built operation over real HTTP and fails on any operation without a case.
+- Responses validate against the contract: met. `test/contract-coverage.test.ts` fails on a route test that never validated its response.
+- Proof: `pnpm check` on 2026-11-22 passed typecheck, lint, and 697 tests in 57 files.
+- Not shipped yet: slice B (T11 to T24, 46 commits) is local only, with no PR; `dev` holds slice A (PR #1).
+
+### Changes versus plan
+
+- T4a and T4b were added on 2026-11-05 so the code followed codebase.md before any feature was built on the old layout.
+- T12a was added on 2026-11-09: the permission map and the `Me` read moved before sessions, because login answers with `Me`.
+- T15 shrank to `PATCH /me` only, since T12a took the permission map and `GET /me`.
+- T12 and T14, named as the tasks that could move to phase 2 if the phase ran long, stayed in phase 1.
+- The phase was split into two slices: slice A (T2 to T10) merged as PR #1 on 2026-11-08, and slice B (T11 to T24) waits for /ship.
+- Contract changes beyond the planned v0.2: v0.3 (malformed IDs are 404, 400 and 500 on every operation), clock lateness from the deadline instant (T7), `/login` among email links (T11), and 422 listed on 17 operations (T12).
+- Duration: 2026-11-05 to 2026-11-22, for a phase sized M that also carried the whole skeleton.
+
+### What the build taught us about the design
+
+- codebase.md section 5 disagreed with the contract on two refusal codes; the contract won, and the kind `bad_request` (400) was added.
+- codebase.md section 8 says unit tests run against nothing, but the vitest global setup builds the template database on every run, so `core` tests fail with the stack down. Phase 2 fixes it with vitest projects.
+- A type narrower than its column comes from a check in `core`, never a codegen override; now a rule in codebase.md section 7.
+- The triage queue is read whole and sorted in the app because its order is derived; added to design.md section 7 as a growth path with its trigger.
+- A healthcheck must prove the operation tests depend on (an S3 write), and a throwaway local database does not need durability (`fsync` off); both are in `compose.yaml`.
+
+### Decisions on the build notes
+
+- Phase 2: decide whether the outbox keeps raw tokens, before password reset adds a second token type.
+- Phase 2: split vitest into a `unit` project for `src/core/**` with no global setup and an `integration` project for the rest.
+- Phase 2: investigate the flaky runs (a worker SIGKILL, and 1 run in 30 where the demo, `signup-verification`, and `migrate.test` timed out together at about 16 s), looping with full logs until it reproduces.
+- Later, index `requests (tenant_id, submitted_at, id)` when a list query shows as slow.
+- Later, claim outbox rows before sending (`FOR UPDATE SKIP LOCKED`) before a second app instance runs.
+- Later, count defects on a poison outbox row if its repeated error log becomes noise.
+- Later, throttle the `last_seen_at` write if write load shows it.
+- Phase 7: decide on `user.signed_up` and `user.email_verified` audit events when `/audit-events` is built.
+- Later, store the triage deadline (with an ADR) when a triage queue reaches the thousands.
+- Moved to the roadmap's "before the first deployment" list: `trustProxy`, the abort-incomplete-uploads rule, scrypt memory sizing, and SMTP credentials.
+- Dropped: kysely-codegen overrides under TypeScript 7 (replaced by the narrowing rule), the stale verification email after a resend, the `Secure` cookie on non-localhost HTTP hosts, and `allocateReference` as one statement.
+- Still standing from the plan: session and unlinked-upload cleanup in phase 3, sign-up completing a prepared account in phase 5, the section manager grant excluding investigations in phase 8.
+
+### Issues
+
+- No issues from the frontend on this repo this phase.
+- Opened frontend #5 (`handoff`): 422 on every validated operation and `/login` among email links, the two contract changes of slice B.
+- Frontend #1 to #4 (handoffs for v0.1, v0.2, clock lateness, v0.3) are still open; the frontend closes them when it acts.
+- The T1 ask that the frontend confirm its translation keys match `FieldErrorCode` has no answer yet; #5 repeats it.
+- `.product-sync` said `last_issue_seen: frontend=8`, but this repo's highest number is #1 (our PR); set to 1, so a frontend issue numbered 2 to 8 is not skipped.
+
+### Roadmap
+
+- Phase 2 is unchanged; shipping slice B comes first.
+
+### Slice B ship (2026-11-23)
+
+- The branch review found one must-fix: pre-account hijacking, where the first person to sign up with an address chose the password the real owner later activated.
+- The owner chose to set the password only at verification (T25), a breaking contract change; a mutation check showed its test fails when either half of the fix is undone.
+- Should-fixes 2, 4, and 5 were fixed in T26, each with a test that failed first; 3 (resend timing) is recorded only, since a pending account now holds nothing to take.
+- Left open, in the notes: a failure reserved before a successful login and still hashing can be cleared; closing it needs a state column.
+- The flaky run count is now 2 in about 107 full runs, neither with a kept log; the phase 2 task loops with full logs until it reproduces.
