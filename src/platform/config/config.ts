@@ -19,9 +19,23 @@ export type Config = {
   APP_BASE_URL: string;
   /** The dev-only clock pin, or null for the real clock; refused in production. */
   WATHEEQ_NOW: Date | null;
+  /**
+   * True only when NODE_ENV is development or test: the one answer to "may a development-only
+   * shortcut run here?" (the clock pin, the demo seed). It only ever forbids; it never changes
+   * how the app behaves (codebase.md section 6).
+   */
+  devShortcutsAllowed: boolean;
 };
 
 type Env = Readonly<Record<string, string | undefined>>;
+
+/**
+ * An allow-list, so production, a typo such as `prod`, and a forgotten NODE_ENV all say no:
+ * a shortcut that leaks into a real deployment must fail closed.
+ */
+function allowsDevShortcuts(nodeEnv: string | undefined): boolean {
+  return nodeEnv === 'development' || nodeEnv === 'test';
+}
 
 /**
  * Reads one variable for the checks below. A missing or empty value is recorded as a problem
@@ -67,10 +81,10 @@ function reader(env: Env, problems: string[]) {
     },
 
     /** The clock pin: an ISO 8601 instant with an offset, so it never depends on the machine's zone. */
-    pin(name: string, nodeEnv: string | undefined): Date | null {
+    pin(name: string, devShortcutsAllowed: boolean): Date | null {
       const value = env[name];
       if (value === undefined || value === '') return null;
-      if (nodeEnv !== 'development' && nodeEnv !== 'test') {
+      if (!devShortcutsAllowed) {
         // A pinned clock anywhere real (production, prod, or NODE_ENV forgotten) would silently
         // corrupt every deadline, so the pin is an opt-in for development and test only.
         problems.push(`${name} must not be set unless NODE_ENV is development or test`);
@@ -95,6 +109,7 @@ function reader(env: Env, problems: string[]) {
 export function loadConfig(env: Env = process.env): Config {
   const problems: string[] = [];
   const check = reader(env, problems);
+  const devShortcutsAllowed = allowsDevShortcuts(env.NODE_ENV);
 
   const config: Config = {
     HOST: check.text('HOST', '127.0.0.1'),
@@ -109,7 +124,8 @@ export function loadConfig(env: Env = process.env): Config {
     SMTP_PORT: check.port('SMTP_PORT', 587),
     MAIL_FROM: check.text('MAIL_FROM'),
     APP_BASE_URL: check.url('APP_BASE_URL', ['http:', 'https:']),
-    WATHEEQ_NOW: check.pin('WATHEEQ_NOW', env.NODE_ENV),
+    WATHEEQ_NOW: check.pin('WATHEEQ_NOW', devShortcutsAllowed),
+    devShortcutsAllowed,
   };
 
   if (problems.length > 0) {

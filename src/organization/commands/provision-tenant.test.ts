@@ -1,15 +1,18 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { makeTenant } from '../../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../../test/support/tenant.ts';
+import { verifyPassword } from '../../auth/password.ts';
 import type { Db } from '../../platform/db/db.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { ACME } from '../../scripts/demo-tenant.ts';
+import { acme } from '../../scripts/demo-tenant.ts';
 import { provisionTenant } from './provision-tenant.ts';
 
 const t = useTestDeps();
 let acmeId: string;
+let ACME: ReturnType<typeof acme>;
 
 beforeAll(async () => {
+  ACME = acme(await testPasswordHashOf());
   const result = await provisionTenant(t.deps, ACME.input);
   if (!result.created) throw new Error('Acme should be new in a fresh database');
   acmeId = result.tenantId;
@@ -148,6 +151,34 @@ describe('provisionTenant with the Acme seed', () => {
       { email: 'handler1@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'handler2@acme.sa', status: 'active', role: 'handler', granted_by: null },
     ]);
+  });
+
+  it('stores the password hash it is given, so a seeded user can log in', async () => {
+    const { password_hash } = await t.deps.db
+      .selectFrom('users')
+      .select('password_hash')
+      .where('tenant_id', '=', acmeId)
+      .where('email', '=', 'gc@acme.sa')
+      .executeTakeFirstOrThrow();
+
+    expect(password_hash).toBe(await testPasswordHashOf());
+    expect(await verifyPassword(TEST_PASSWORD, password_hash ?? '')).toBe(true);
+  });
+
+  it('leaves the password empty when given none', async () => {
+    const result = await provisionTenant(t.deps, {
+      name: 'No Password',
+      domain: 'no-password.sa',
+      users: [{ email: 'gc@no-password.sa', name: 'GC', roles: ['gc'], passwordHash: null }],
+    });
+    if (!result.created) throw new Error('expected a new tenant');
+
+    const { password_hash } = await t.deps.db
+      .selectFrom('users')
+      .select('password_hash')
+      .where('tenant_id', '=', result.tenantId)
+      .executeTakeFirstOrThrow();
+    expect(password_hash).toBeNull();
   });
 
   it('changes nothing when run again, even a day later', async () => {

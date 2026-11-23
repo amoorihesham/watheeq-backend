@@ -1,19 +1,33 @@
 import type { ProvisionTenantInput } from '../organization/commands/provision-tenant.ts';
 
 /**
+ * The one password of every seeded demo user, development only: `pnpm seed:demo` refuses to run
+ * unless NODE_ENV is development or test (phase 1 decisions).
+ */
+export const DEMO_PASSWORD = '16734950TestUser!';
+
+/**
  * The roster of a seeded tenant (roadmap phase 1): a Tenant-Admin, a GC, and two handlers,
  * all on the tenant's domain. `pnpm seed:demo` uses it for Acme, and `makeTenant()` in tests
  * for any other tenant, so both are built the same way.
+ * Every user gets `passwordHash`, already hashed by the caller: hashing is auth's job, and a
+ * caller that builds many tenants hashes once instead of once per user.
  */
-export function demoTenant(name: string, domain: string) {
+export function demoTenant(name: string, domain: string, passwordHash: string | null) {
+  const user = (
+    email: string,
+    userName: string,
+    role: ProvisionTenantInput['users'][number]['roles'][number],
+  ) => ({ email, name: userName, roles: [role], passwordHash }) as const;
   const roster = {
-    tenantAdmin: { email: `admin@${domain}`, name: `${name} Admin`, roles: ['tenant_admin'] },
-    gc: { email: `gc@${domain}`, name: `${name} GC`, roles: ['gc'] },
-    handlerOne: { email: `handler1@${domain}`, name: `${name} Handler 1`, roles: ['handler'] },
-    handlerTwo: { email: `handler2@${domain}`, name: `${name} Handler 2`, roles: ['handler'] },
-  } as const satisfies Record<string, ProvisionTenantInput['users'][number]>;
+    tenantAdmin: user(`admin@${domain}`, `${name} Admin`, 'tenant_admin'),
+    gc: user(`gc@${domain}`, `${name} GC`, 'gc'),
+    handlerOne: user(`handler1@${domain}`, `${name} Handler 1`, 'handler'),
+    handlerTwo: user(`handler2@${domain}`, `${name} Handler 2`, 'handler'),
+  } satisfies Record<string, ProvisionTenantInput['users'][number]>;
   const input: ProvisionTenantInput = { name, domain, users: Object.values(roster) };
   return { roster, input };
 }
 
-export const ACME = demoTenant('Acme', 'acme.sa');
+/** The demo tenant `pnpm seed:demo` creates. */
+export const acme = (passwordHash: string | null) => demoTenant('Acme', 'acme.sa', passwordHash);

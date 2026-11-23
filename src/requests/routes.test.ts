@@ -1,0 +1,349 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { assertMatchesContract } from '../../test/support/contract-response.ts';
+import { useTestDeps } from '../../test/support/deps.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { buildApp } from '../app.ts';
+import { insertAttachment } from '../attachments/queries.ts';
+
+const t = useTestDeps();
+let app: ReturnType<typeof buildApp>;
+let tenant: Awaited<ReturnType<typeof makeTenant>>;
+
+beforeAll(async () => {
+  app = buildApp(t.deps);
+  tenant = await makeTenant(t.deps, { domain: `requests-${randomUUID()}.sa` });
+});
+afterAll(() => app.close());
+
+async function cookieFor(email: string) {
+  const login = await app.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { email, password: TEST_PASSWORD },
+    headers: { origin: t.deps.config.APP_BASE_URL },
+  });
+  const session = login.cookies[0];
+  return `${session?.name}=${session?.value}`;
+}
+
+async function listFor(email: string) {
+  return app.inject({
+    method: 'GET',
+    url: '/service-types',
+    headers: { cookie: await cookieFor(email) },
+  });
+}
+
+describe('GET /service-types', () => {
+  it('gives the GC all five types', async () => {
+    const res = await listFor(tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items.map((i: { key: string }) => i.key)).toContain('investigation');
+    expect(res.json().items).toHaveLength(5);
+    assertMatchesContract('listServiceTypes', res);
+  });
+
+  it('hides investigation from a caller without request.triage', async () => {
+    const res = await listFor(tenant.handlerOne.email);
+
+    expect(res.json().items.map((i: { key: string }) => i.key)).not.toContain('investigation');
+    expect(res.json().items).toHaveLength(4);
+    assertMatchesContract('listServiceTypes', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await app.inject({ method: 'GET', url: '/service-types' });
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests', () => {
+  let requester: Awaited<ReturnType<typeof addRequester>>;
+  let cookie: string;
+
+  beforeAll(async () => {
+    requester = await addRequester(t.deps, tenant, 'Sara');
+    cookie = await cookieFor(requester.email);
+  });
+
+  const submit = (payload: Record<string, unknown>, cookieHeader: string | null = cookie) =>
+    app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+        ...payload,
+      },
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(cookieHeader ? { cookie: cookieHeader } : {}),
+      },
+    });
+
+  it('answers 201 with the request detail, its file, and a null clock for the requester', async () => {
+    const attachment = await insertAttachment(t.deps.db, {
+      tenantId: tenant.tenantId,
+      uploadedBy: requester.id,
+      filename: 'nda.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 2048,
+      storageKey: randomUUID(),
+      uploadedAt: new Date('2026-11-08T06:55:00Z'),
+    });
+
+    const res = await submit({
+      serviceType: 'contract_review',
+      priority: 'urgent',
+      urgentReason: 'Supplier signs on Thursday.',
+      subject: 'NDA with Gulf Logistics',
+      attachmentIds: [attachment.id],
+    });
+
+    expect(res.statusCode).toBe(201);
+    assertMatchesContract('createRequest', res);
+    expect(res.json()).toMatchObject({
+      reference: '2026-0001',
+      serviceType: 'contract_review',
+      stageKey: 'new',
+      state: 'waiting_triage',
+      priority: 'urgent',
+      urgentReason: 'Supplier signs on Thursday.',
+      requester: { id: requester.id, name: 'Sara', erased: false },
+      handler: null,
+      loggedBy: null,
+      channel: null,
+      submittedAt: '2026-11-08T07:00:00.000Z',
+      clock: null,
+      allowedActions: [],
+      attachments: [
+        {
+          id: attachment.id,
+          filename: 'nda.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 2048,
+          uploadedAt: '2026-11-08T06:55:00.000Z',
+        },
+      ],
+    });
+  });
+
+  it('answers 422 with the business field codes, listed together', async () => {
+    const res = await submit({ serviceType: 'contract_review', priority: 'urgent' });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('createRequest', res);
+    expect(res.json()).toMatchObject({
+      code: 'validation_failed',
+      errors: [
+        { field: 'urgentReason', code: 'required_when_urgent' },
+        { field: 'attachmentIds', code: 'attachment_required' },
+      ],
+    });
+  });
+
+  it('answers 422 for a missing subject before any rule runs', async () => {
+    const res = await submit({ subject: undefined });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'subject', code: 'required' }]);
+  });
+
+  it('answers 403 to a requester submitting an investigation', async () => {
+    const res = await submit({ serviceType: 'investigation' });
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('createRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await submit({}, null);
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('GET /requests/{id}', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let requestId: string;
+  let requesterEmail: string;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `detail-${randomUUID()}.sa` });
+    const noura = await addRequester(t.deps, acme, 'Noura');
+    requesterEmail = noura.email;
+    const attachment = await insertAttachment(t.deps.db, {
+      tenantId: acme.tenantId,
+      uploadedBy: noura.id,
+      filename: 'nda.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 2048,
+      storageKey: randomUUID(),
+      uploadedAt: new Date('2026-11-08T06:55:00Z'),
+    });
+    // The phase 1 demo: an urgent contract_review at 10:00 Riyadh on Sunday 2026-11-08.
+    const submitted = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'contract_review',
+        priority: 'urgent',
+        urgentReason: 'Supplier signs on Thursday.',
+        subject: 'NDA with Gulf Logistics',
+        description: 'Please review the attached NDA before signing.',
+        attachmentIds: [attachment.id],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    requestId = submitted.json().id;
+  });
+
+  const read = async (email: string | null, id = requestId) =>
+    app.inject({
+      method: 'GET',
+      url: `/requests/${id}`,
+      headers: email ? { cookie: await cookieFor(email) } : {},
+    });
+
+  it('shows the GC the notice deadline at 12:00 Riyadh the same day', async () => {
+    const res = await read(acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequest', res);
+    expect(res.json()).toMatchObject({
+      id: requestId,
+      priority: 'urgent',
+      state: 'waiting_triage',
+      clock: {
+        kind: 'notice',
+        deadlineAt: '2026-11-08T09:00:00.000Z',
+        remainingWorkingMinutes: 120,
+        elapsedFraction: 0,
+        status: 'on_track',
+        pause: null,
+      },
+      allowedActions: [],
+    });
+  });
+
+  it('shows the requester their request with no clock', async () => {
+    const res = await read(requesterEmail);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequest', res);
+    expect(res.json()).toMatchObject({ id: requestId, clock: null, allowedActions: [] });
+  });
+
+  it.each([
+    ['another requester', async () => (await addRequester(t.deps, acme, 'Khalid')).email],
+    ['an unassigned handler', async () => acme.handlerOne.email],
+    ['an IT-Admin', async () => (await addUser(t.deps, acme, 'Omar', 'it_admin')).email],
+    ['a Tenant-Admin', async () => acme.tenantAdmin.email],
+    ["another tenant's GC", async () => (await makeTenant(t.deps)).gc.email],
+  ])('answers 404 to %s', async (_who, emailOf) => {
+    const res = await read(await emailOf());
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('getRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 404 for an ID that is not a UUID or belongs to no request', async () => {
+    for (const id of ['not-a-uuid', randomUUID()]) {
+      const res = await read(acme.gc.email, id);
+
+      expect(res.statusCode).toBe(404);
+      assertMatchesContract('getRequest', res);
+    }
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await read(null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('getRequest', res);
+  });
+});
+
+describe('GET /requests', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let requesterEmail: string;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `list-${randomUUID()}.sa` });
+    const noura = await addRequester(t.deps, acme, 'Noura');
+    requesterEmail = noura.email;
+    await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'urgent',
+        urgentReason: 'Board meets on Monday.',
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+  });
+
+  const list = async (email: string | null, query = '') =>
+    app.inject({
+      method: 'GET',
+      url: `/requests${query}`,
+      headers: email ? { cookie: await cookieFor(email) } : {},
+    });
+
+  it("shows the GC the triage queue with each request's notice deadline", async () => {
+    const res = await list(acme.gc.email, '?queue=triage&limit=10');
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('listRequests', res);
+    expect(res.json()).toMatchObject({
+      items: [
+        {
+          priority: 'urgent',
+          requester: { name: 'Noura', erased: false },
+          clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
+        },
+      ],
+      nextCursor: null,
+    });
+  });
+
+  it('answers 403 to a requester asking for the triage queue', async () => {
+    const res = await list(requesterEmail, '?queue=triage');
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('listRequests', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 422 for a cursor the API did not write', async () => {
+    const res = await list(acme.gc.email, '?cursor=garbage');
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('listRequests', res);
+    expect(res.json().errors).toEqual([{ field: 'cursor', code: 'invalid_value' }]);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await list(null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('listRequests', res);
+  });
+});

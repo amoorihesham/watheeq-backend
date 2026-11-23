@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Db } from '../src/platform/db/db.ts';
@@ -87,6 +88,30 @@ describe('composite foreign keys', () => {
       })
       .execute();
     await expect(crossTenant).rejects.toMatchObject(FOREIGN_KEY_VIOLATION);
+  });
+
+  // The session hook takes the actor's tenant from this row, so a session pairing one tenant with
+  // another tenant's user would let that user act inside the first tenant.
+  const session = (tenantId: string, userId: string) =>
+    t.deps.db
+      .insertInto('sessions')
+      .values({
+        id_hash: randomBytes(32),
+        tenant_id: tenantId,
+        user_id: userId,
+        created_at: at,
+        last_seen_at: at,
+      })
+      .execute();
+
+  it('accepts a session for a user of the same tenant', async () => {
+    await session(acme.tenantId, acme.userId);
+  });
+
+  it("refuses a session in one tenant for another tenant's user", async () => {
+    await expect(session(acme.tenantId, globex.userId)).rejects.toMatchObject(
+      FOREIGN_KEY_VIOLATION,
+    );
   });
 });
 

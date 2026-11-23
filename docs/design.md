@@ -117,6 +117,8 @@ Details and rejected options in ADR 0010.
   Fix: build it as a pure function over facts with a fixed table of expected deadlines to the minute, before any endpoint uses it.
 - **Sweep cost** grows with open requests, since each sweep recomputes every clock.
   Fix: store a `next_check_at` per request, recompute it on every change, and sweep only due rows; move the loop to its own process when a sweep exceeds about 1 second (ADR 0002).
+- **Triage list cost** grows with the triage queue, since its order is the derived notice deadline: every page reads the whole visible queue and sorts it in the app (found in phase 1, T22).
+  Fix: store the deadline and rewrite it on every calendar change, which needs an ADR; trigger is a triage queue in the thousands.
 - **Postgres 18 on the Saudi provider**: managed databases lag new major versions.
   Fix: generate UUIDv7 in the app; nothing else needs version 18.
 - **No virus scanning on uploads** will be the first question in a customer IT security review.

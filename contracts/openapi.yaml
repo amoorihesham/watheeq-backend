@@ -19,14 +19,16 @@ info:
     - Requester responses never contain deadlines (`clock` is null).
     - Field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
     - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
+    - Every operation that takes a body or query parameters answers 422 `validation_failed` when they break its schema, and lists that 422.
     - A query key the operation does not define is refused with 422 `validation_failed` and the field code `unknown_field`.
     - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`, like any resource the caller may not see.
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
 
-    Links in emails point at these frontend pages, each carrying a single-use token:
-    - `/verify-email?token=<token>`: verify a new account's email (FR-2.3); the page calls `POST /auth/verify-email`.
+    Links in emails point at these frontend pages; all but `/login` carry a single-use token:
+    - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
     - `/accept-invite?token=<token>`: complete an invited account (FR-2.2); the page calls `POST /auth/accept-invite`.
     - `/reset-password?token=<token>`: set a new password; the page calls `POST /auth/password-reset/confirm`.
+    - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
 servers:
   - url: /
     description: Paths are relative to the API's own origin; locally that is http://localhost:3000, and each client reads the base URL from its own config.
@@ -73,7 +75,9 @@ paths:
       summary: Sign up as a requester with a work email (FR-2.1)
       description: |
         Returns 202 whether or not the email already has an account, so the response never reveals who is registered.
-        An existing account receives a "you already have an account" email instead of a verification email.
+        An account that is active or deactivated receives a "you already have an account" email instead of a verification email.
+        An account still waiting for verification receives a fresh verification link, the previous link stops working, and its name and language are replaced by this call's; such a call counts in the `/auth/resend-verification` limit, and past it no email is sent while the answer stays 202.
+        Sign-up sets no password: the password is chosen on the verification page, once the owner of the inbox has proven it (`/auth/verify-email`).
         A prepared account (FR-3.4) is completed by this call.
         An email whose domain belongs to no tenant is refused with 422 and the field code `domain_not_registered` on `email`.
         A verification link is valid for 24 hours.
@@ -83,7 +87,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SignupInput' }
-            example: { email: sara@acme.sa, name: Sara Al-Qahtani, password: correct-horse-battery, locale: ar }
+            example: { email: sara@acme.sa, name: Sara Al-Qahtani, locale: ar }
       responses:
         '202': { description: Verification email queued. }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -111,20 +115,23 @@ paths:
     post:
       tags: [auth]
       operationId: verifyEmail
-      summary: Verify an email with the emailed token (FR-2.3)
+      summary: Verify an email with the emailed token and set the account's password (FR-2.3)
       description: |
+        The account has no password until this call: it sets the password while it activates the account, in one step.
+        A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and a password outside the length limits with `too_short` or `too_long`; the token is not used up by a refusal.
         A verification token is valid for 24 hours and works once.
-        Sending a new one (`/auth/resend-verification`) invalidates the previous token.
+        Sending a new one (`/auth/resend-verification`, or signing up again on an unverified address) invalidates the previous token.
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/TokenInput' }
-            example: { token: ver_8d2f41aa }
+            schema: { $ref: '#/components/schemas/VerifyEmailInput' }
+            example: { token: ver_8d2f41aa, password: correct-horse-battery }
       responses:
-        '204': { description: Email verified. }
+        '204': { description: Email verified and password set; the user can log in. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/resend-verification:
     post:
@@ -134,6 +141,7 @@ paths:
       description: |
         Limited to 3 calls per email per hour; past the limit the answer is 429 with `Retry-After` in seconds.
         Only an unverified account receives a new token, and its previous token stops working.
+        Signing up again on an unverified address (`/auth/signup`) counts in the same limit.
       security: []
       requestBody:
         required: true
@@ -144,6 +152,7 @@ paths:
       responses:
         '202': { description: Same response whether or not the email has an unverified account. }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/login:
@@ -152,6 +161,7 @@ paths:
       operationId: login
       summary: Log in with email and password (FR-2.4)
       description: |
+        An account still waiting for email verification has no password, so any attempt on it answers `invalid_credentials`.
         5 failed attempts for one account within 15 minutes lock that account's login for 15 minutes, even with the right password.
         30 failed attempts from one IP address within 15 minutes block login from that address for 15 minutes.
         Both answer 429 with `Retry-After` in seconds.
@@ -176,7 +186,7 @@ paths:
                 requester: { $ref: '#/components/examples/MeRequester' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401':
-          description: 'Wrong email or password, or a deactivated account. Code: `invalid_credentials`.'
+          description: 'Wrong email or password, an account not yet verified, or a deactivated account. Code: `invalid_credentials`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -187,11 +197,7 @@ paths:
                 detail: null
                 code: invalid_credentials
                 errors: []
-        '403':
-          description: 'Correct password but email not verified. Code: `email_not_verified`.'
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/logout:
@@ -224,6 +230,7 @@ paths:
       responses:
         '202': { description: Identical response whether or not the email has an account. }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/password-reset/confirm:
@@ -352,6 +359,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [requests]
@@ -452,6 +460,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- triage
@@ -572,6 +581,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/approve:
     parameters:
@@ -608,6 +618,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/close:
     parameters:
@@ -632,6 +643,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}/withdraw:
     parameters:
@@ -728,6 +740,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [messages]
@@ -861,6 +874,7 @@ paths:
                 nextCursor: null
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /notifications/{id}/read:
     parameters:
@@ -935,6 +949,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- organization
@@ -1083,6 +1098,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     post:
       tags: [organization]
@@ -1328,6 +1344,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /users/invitations:
     post:
@@ -1446,6 +1463,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /users/{id}/roles/{role}:
     parameters:
@@ -1499,6 +1517,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /outgoing-gc/end:
     post:
@@ -1530,6 +1549,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- privacy
@@ -1906,11 +1926,10 @@ components:
     # -------------------------------------------------------------- inputs: auth and users
     SignupInput:
       type: object
-      required: [email, name, password, locale]
+      required: [email, name, locale]
       properties:
         email: { type: string, format: email }
         name: { type: string, minLength: 1, maxLength: 200 }
-        password: { $ref: '#/components/schemas/NewPassword' }
         locale: { $ref: '#/components/schemas/Locale' }
     AcceptInviteInput:
       type: object
@@ -1925,11 +1944,12 @@ components:
       minLength: 12
       maxLength: 128
       description: No composition rules; a password on the common-password list is refused with `password_too_common` (ADR 0007).
-    TokenInput:
+    VerifyEmailInput:
       type: object
-      required: [token]
+      required: [token, password]
       properties:
         token: { type: string }
+        password: { $ref: '#/components/schemas/NewPassword' }
     EmailInput:
       type: object
       required: [email]

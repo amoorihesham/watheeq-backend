@@ -1,0 +1,90 @@
+import { Refusal } from '../../core/refusal.ts';
+import type { Deps } from '../../deps.ts';
+import { verifyNothing, verifyPassword } from '../password.ts';
+import {
+  deleteLoginFailure,
+  deleteLoginFailuresOfEmailBefore,
+  findLoginAccount,
+  insertLoginFailure,
+  insertSession,
+  lockLoginCountsOf,
+  recentLoginFailures,
+} from '../queries.ts';
+import { newToken } from '../verification-token.ts';
+
+export type LoginInput = { email: string; password: string };
+
+/** 5 failures for one email lock its login; 30 for one IP lock that address (T14). */
+export const ACCOUNT_FAILURE_LIMIT = 5;
+export const IP_FAILURE_LIMIT = 30;
+export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Counts this attempt as a failure up front, or refuses it if either limit is already reached.
+ * Counting before the password check, under a lock, is what stops simultaneous attempts from all
+ * passing the check; the attempt is taken back later if it turns out not to be a failure.
+ * The refusal comes before the password is looked at, so the right password gets no answer either,
+ * and an email nobody holds is limited exactly like one somebody does.
+ */
+async function reserveAttempt(
+  db: Deps['db'],
+  email: string,
+  ip: string,
+  at: Date,
+): Promise<string> {
+  return db.transaction().execute(async (tx) => {
+    await lockLoginCountsOf(tx, email, ip);
+    const recent = await recentLoginFailures(
+      tx,
+      email,
+      ip,
+      new Date(at.getTime() - LOGIN_WINDOW_MS),
+    );
+    // The oldest failure leaves the window first; that frees the next attempt.
+    const blocking = [
+      recent.byEmail.length >= ACCOUNT_FAILURE_LIMIT ? recent.byEmail[0] : undefined,
+      recent.byIp.length >= IP_FAILURE_LIMIT ? recent.byIp[0] : undefined,
+    ].filter((oldest): oldest is Date => oldest !== undefined);
+    if (blocking.length > 0) {
+      const freeAt = Math.max(...blocking.map((oldest) => oldest.getTime() + LOGIN_WINDOW_MS));
+      throw new Refusal('rate_limited', 'too_many_attempts', {
+        retryAfterSeconds: Math.max(1, Math.ceil((freeAt - at.getTime()) / 1000)),
+      });
+    }
+    return insertLoginFailure(tx, email, ip, at);
+  });
+}
+
+export async function login(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  input: LoginInput & { ip: string },
+): Promise<{ sessionId: string; tenantId: string; userId: string }> {
+  const lowerEmail = input.email.toLowerCase();
+  // Every `invalid_credentials` below leaves the reserved row in place: that is the failure count.
+  const attemptId = await reserveAttempt(db, lowerEmail, input.ip, now());
+  const account = await findLoginAccount(db, lowerEmail);
+  // A pending account has no password yet (migration 0009), so it takes this path too: the same
+  // scrypt cost and the same answer as an email nobody holds.
+  if (!account || account.passwordHash == null) {
+    await verifyNothing();
+    throw new Refusal('unauthenticated', 'invalid_credentials');
+  }
+
+  const passwordOk = await verifyPassword(input.password, account.passwordHash);
+  if (!passwordOk) throw new Refusal('unauthenticated', 'invalid_credentials');
+
+  if (account.status !== 'active') throw new Refusal('unauthenticated', 'invalid_credentials');
+
+  await deleteLoginFailuresOfEmailBefore(db, lowerEmail, attemptId);
+  await deleteLoginFailure(db, attemptId);
+
+  const { hash, token } = newToken();
+  await insertSession(db, {
+    idHash: hash,
+    userId: account.userId,
+    tenantId: account.tenantId,
+    at: now(),
+  });
+
+  return { sessionId: token, tenantId: account.tenantId, userId: account.userId };
+}

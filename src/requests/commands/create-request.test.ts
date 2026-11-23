@@ -1,0 +1,289 @@
+import { randomUUID } from 'node:crypto';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
+import { insertAttachment } from '../../attachments/queries.ts';
+import type { Actor } from '../../core/actor.ts';
+import { permissionsOf, type Role } from '../../core/permissions.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { type CreateRequestInput, createRequest } from './create-request.ts';
+
+const t = useTestDeps();
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+let acme: Tenant;
+let globex: Tenant;
+let sara: Actor;
+let khalid: Actor;
+
+const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
+  tenantId,
+  userId,
+  roles,
+  permissions: permissionsOf(roles),
+});
+
+beforeAll(async () => {
+  acme = await makeTenant(t.deps);
+  globex = await makeTenant(t.deps);
+  const saraRow = await addRequester(t.deps, acme, 'Sara');
+  const khalidRow = await addRequester(t.deps, acme, 'Khalid');
+  sara = actorOf(acme.tenantId, saraRow.id, ['requester']);
+  khalid = actorOf(acme.tenantId, khalidRow.id, ['requester']);
+});
+
+async function upload(tenantId: string, userId: string) {
+  const { id } = await insertAttachment(t.deps.db, {
+    tenantId,
+    uploadedBy: userId,
+    filename: 'nda.pdf',
+    contentType: 'application/pdf',
+    sizeBytes: 1024,
+    storageKey: randomUUID(),
+    uploadedAt: DEMO_INSTANT,
+  });
+  return id;
+}
+
+const input = (overrides: Partial<CreateRequestInput> = {}): CreateRequestInput => ({
+  serviceType: 'legal_opinion',
+  priority: 'normal',
+  urgentReason: null,
+  subject: 'Overtime policy for Ramadan',
+  description: 'Does the new overtime policy comply with the labour law?',
+  attachmentIds: [],
+  onBehalfOf: null,
+  acceptNow: null,
+  ...overrides,
+});
+
+/** The rows a submission writes, so a refusal can be shown to leave none. */
+async function rowsOf(tenantId: string) {
+  const db = t.deps.db;
+  const count = async (table: 'requests' | 'request_counters' | 'audit_events') => {
+    const row = await db
+      .selectFrom(table)
+      .select((eb) => eb.fn.countAll<string>().as('n'))
+      .where('tenant_id', '=', tenantId)
+      .executeTakeFirstOrThrow();
+    return Number(row.n);
+  };
+  const linked = await db
+    .selectFrom('attachments')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', 'is not', null)
+    .execute();
+  return {
+    requests: await count('requests'),
+    counters: await count('request_counters'),
+    auditEvents: await count('audit_events'),
+    linkedAttachments: linked.length,
+  };
+}
+
+/** Runs a submission expected to be refused, and checks it wrote nothing. */
+async function expectRefusedWithNoRows(actor: Actor, body: CreateRequestInput) {
+  const before = await rowsOf(actor.tenantId);
+  const refusal = await createRequest(t.deps, actor, body).then(
+    () => expect.unreachable('the submission was accepted'),
+    (error: unknown) => error,
+  );
+  expect(refusal).toBeInstanceOf(Refusal);
+  expect(await rowsOf(actor.tenantId)).toEqual(before);
+  return refusal as Refusal;
+}
+
+describe('createRequest', () => {
+  it('stores an urgent contract_review with its file, notice snapshot, reference, and audit event', async () => {
+    const attachmentId = await upload(acme.tenantId, sara.userId);
+
+    const id = await createRequest(
+      t.deps,
+      sara,
+      input({
+        serviceType: 'contract_review',
+        priority: 'urgent',
+        urgentReason: 'Supplier signs on Thursday.',
+        subject: 'NDA with Gulf Logistics',
+        attachmentIds: [attachmentId],
+      }),
+    );
+
+    const request = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(request).toMatchObject({
+      reference: '2026-0001',
+      requester_id: sara.userId,
+      handler_id: null,
+      logged_by: null,
+      channel: null,
+      state: 'waiting_triage',
+      service_type: 'contract_review',
+      definition_version: 1,
+      stage_key: 'new',
+      // FR-1.4: urgent notice is 2 working hours.
+      notice_minutes: 120,
+      requested_priority: 'urgent',
+      requested_urgent_reason: 'Supplier signs on Thursday.',
+      confirmed_priority: 'urgent',
+      confirmed_subject: 'NDA with Gulf Logistics',
+      submitted_at: DEMO_INSTANT,
+    });
+
+    const attachment = await t.deps.db
+      .selectFrom('attachments')
+      .select('request_id')
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', attachmentId)
+      .executeTakeFirstOrThrow();
+    expect(attachment.request_id).toBe(id);
+
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .selectAll()
+      .where('tenant_id', '=', acme.tenantId)
+      .where('target_id', '=', id)
+      .execute();
+    expect(events).toEqual([
+      expect.objectContaining({
+        actor_id: sara.userId,
+        action: 'request.submitted',
+        target_type: 'request',
+        data: { serviceType: 'contract_review', priority: 'urgent', attachmentIds: [attachmentId] },
+        at: DEMO_INSTANT,
+      }),
+    ]);
+  });
+
+  it('snapshots the normal notice duration for a normal request', async () => {
+    const id = await createRequest(t.deps, khalid, input());
+    const request = await t.deps.db
+      .selectFrom('requests')
+      .select(['notice_minutes', 'requested_urgent_reason'])
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(request).toEqual({ notice_minutes: 480, requested_urgent_reason: null });
+  });
+
+  it('refuses a contract_review without an attachment, leaving no rows (FR-2.6)', async () => {
+    const refusal = await expectRefusedWithNoRows(sara, input({ serviceType: 'contract_review' }));
+    expect(refusal).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'attachmentIds', code: 'attachment_required' }],
+    });
+  });
+
+  it('refuses a subject or description of only spaces, leaving no rows (FR-2.6)', async () => {
+    const refusal = await expectRefusedWithNoRows(sara, input({ subject: '  ', description: ' ' }));
+    expect(refusal.errors).toEqual([
+      { field: 'subject', code: 'required' },
+      { field: 'description', code: 'required' },
+    ]);
+  });
+
+  it('refuses urgent without a reason, leaving no rows (FR-2.7)', async () => {
+    const refusal = await expectRefusedWithNoRows(sara, input({ priority: 'urgent' }));
+    expect(refusal.errors).toEqual([{ field: 'urgentReason', code: 'required_when_urgent' }]);
+  });
+
+  it('refuses a reason on a normal request, leaving no rows', async () => {
+    const refusal = await expectRefusedWithNoRows(sara, input({ urgentReason: 'Just in case.' }));
+    expect(refusal.errors).toEqual([{ field: 'urgentReason', code: 'invalid_value' }]);
+  });
+
+  it("refuses another user's upload at its position, leaving no rows and the file unlinked", async () => {
+    const own = await upload(acme.tenantId, sara.userId);
+    const khalids = await upload(acme.tenantId, khalid.userId);
+
+    const refusal = await expectRefusedWithNoRows(
+      sara,
+      input({ serviceType: 'contract_review', attachmentIds: [own, khalids] }),
+    );
+
+    expect(refusal.errors).toEqual([{ field: 'attachmentIds.1', code: 'attachment_not_usable' }]);
+  });
+
+  it("refuses another tenant's upload, an upload already on a request, and an unknown ID", async () => {
+    const foreign = await upload(globex.tenantId, globex.gc.id);
+    const used = await upload(acme.tenantId, sara.userId);
+    await createRequest(t.deps, sara, input({ attachmentIds: [used] }));
+
+    const refusal = await expectRefusedWithNoRows(
+      sara,
+      input({ attachmentIds: [foreign, used, randomUUID()] }),
+    );
+
+    expect(refusal.errors).toEqual([
+      { field: 'attachmentIds.0', code: 'attachment_not_usable' },
+      { field: 'attachmentIds.1', code: 'attachment_not_usable' },
+      { field: 'attachmentIds.2', code: 'attachment_not_usable' },
+    ]);
+  });
+
+  it('gives the next number after a refusal inside the transaction, so none is skipped', async () => {
+    const tenant = await makeTenant(t.deps);
+    const requester = await addRequester(t.deps, tenant, 'Noura');
+    const noura = actorOf(tenant.tenantId, requester.id, ['requester']);
+
+    await expectRefusedWithNoRows(noura, input({ attachmentIds: [randomUUID()] }));
+    const id = await createRequest(t.deps, noura, input());
+
+    const request = await t.deps.db
+      .selectFrom('requests')
+      .select('reference')
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(request.reference).toBe('2026-0001');
+  });
+
+  it('lets two submissions racing for one upload link it once', async () => {
+    const attachmentId = await upload(acme.tenantId, sara.userId);
+    const body = input({ attachmentIds: [attachmentId] });
+
+    const results = await Promise.allSettled([
+      createRequest(t.deps, sara, body),
+      createRequest(t.deps, sara, body),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const rejected = results.find((r) => r.status === 'rejected');
+    expect(rejected?.reason).toMatchObject({
+      errors: [{ field: 'attachmentIds.0', code: 'attachment_not_usable' }],
+    });
+  });
+
+  it('refuses an investigation from a requester (FR-2.5)', async () => {
+    const refusal = await expectRefusedWithNoRows(sara, input({ serviceType: 'investigation' }));
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('accepts an investigation from the GC (FR-3.3)', async () => {
+    const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
+    await expect(
+      createRequest(t.deps, gc, input({ serviceType: 'investigation' })),
+    ).resolves.toEqual(expect.any(String));
+  });
+
+  it('refuses a role without request.submit', async () => {
+    const admin = actorOf(acme.tenantId, acme.tenantAdmin.id, ['tenant_admin']);
+    const refusal = await expectRefusedWithNoRows(admin, input());
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it.each([
+    ['onBehalfOf', { onBehalfOf: { email: 'khalid@acme.sa', name: null, channel: 'call' } }],
+    ['acceptNow', { acceptNow: { handlerId: randomUUID() } }],
+  ])('refuses %s until phase 5', async (_name, overrides) => {
+    const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
+    const refusal = await expectRefusedWithNoRows(gc, input(overrides));
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+});

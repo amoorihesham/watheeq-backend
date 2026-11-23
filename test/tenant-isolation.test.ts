@@ -1,0 +1,296 @@
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { loadContract } from '../src/platform/contract/contract.ts';
+import { useTestDeps } from './support/deps.ts';
+import { NOT_BUILT } from './support/operations.ts';
+import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+
+/**
+ * NFR-3, swept over the contract: one tenant's session and identifiers never reach another
+ * tenant's data. Every built operation needs a case below; one without a case fails, so a new
+ * endpoint cannot ship without its cross-tenant proof (codebase.md section 9).
+ *
+ * The cases run over real HTTP against a listening server, as the frontend calls it.
+ * Each one is in tenant A's shoes, aiming at tenant B. Two kinds of case:
+ * - operations behind a session: A's session given B's IDs is refused, or answers only A's data;
+ * - public operations, which take no tenant at all: the tenant comes only from the email
+ *   domain or token, so A's session cookie, sent along anyway, changes nothing.
+ */
+const t = useTestDeps();
+let app: ReturnType<typeof buildApp>;
+let base: string;
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Person = { id: string; email: string };
+type Side = Tenant & { requester: Person; requestId: string; attachmentId: string };
+let a: Side;
+let b: Side;
+
+/** One call as a browser on the frontend's page makes it: its Origin, and a cookie if logged in. */
+async function call(
+  method: string,
+  path: string,
+  { cookie, json, form }: { cookie?: string | undefined; json?: object; form?: FormData } = {},
+) {
+  const headers: Record<string, string> = { origin: t.deps.config.APP_BASE_URL };
+  if (cookie) headers.cookie = cookie;
+  if (json) headers['content-type'] = 'application/json';
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    body: json ? JSON.stringify(json) : (form ?? null),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    body: text ? JSON.parse(text) : null,
+    cookie: res.headers.getSetCookie()[0]?.split(';')[0],
+  };
+}
+
+/** A new session for this person; each call is its own session. */
+async function sessionOf(person: { email: string }) {
+  const res = await call('POST', '/auth/login', {
+    json: { email: person.email, password: TEST_PASSWORD },
+  });
+  if (res.status !== 200 || !res.cookie) throw new Error(`Login as ${person.email}: ${res.status}`);
+  return res.cookie;
+}
+
+const pdf = () => {
+  const form = new FormData();
+  form.append('file', new Blob(['%PDF-1.7\n'], { type: 'application/pdf' }), 'nda.pdf');
+  return form;
+};
+
+/** A tenant with a requester who has submitted a request and uploaded a file not yet linked. */
+async function side(label: string): Promise<Side> {
+  const tenant = await makeTenant(t.deps, { domain: `iso-${label}-${randomUUID()}.sa` });
+  const requester = await addRequester(t.deps, tenant, `Requester${label.toUpperCase()}`);
+  const cookie = await sessionOf(requester);
+  const upload = await call('POST', '/attachments', { cookie, form: pdf() });
+  const submit = await call('POST', '/requests', {
+    cookie,
+    json: {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: `Request of tenant ${label}`,
+      description: 'Does the overtime policy comply with the labour law?',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    },
+  });
+  if (upload.status !== 201 || submit.status !== 201) throw new Error(`Setup of tenant ${label}`);
+  return { ...tenant, requester, requestId: submit.body.id, attachmentId: upload.body.id };
+}
+
+/** Signs a new person up on this tenant's domain and returns them and their verification token. */
+async function pendingUserOf(tenant: Tenant, cookie?: string) {
+  const email = `pending-${randomUUID()}@${tenant.domain}`;
+  const res = await call('POST', '/auth/signup', {
+    cookie,
+    json: { email, name: 'Pending Person', locale: 'en' },
+  });
+  expect(res.status).toBe(202);
+  const row = await t.deps.db
+    .selectFrom('users as u')
+    .innerJoin('outbox_emails as e', (join) =>
+      join.onRef('e.tenant_id', '=', 'u.tenant_id').onRef('e.user_id', '=', 'u.id'),
+    )
+    .select(['u.id', 'u.tenant_id', 'e.link_path'])
+    .where('u.email', '=', email)
+    .executeTakeFirstOrThrow();
+  const token = new URL(row.link_path ?? '', 'http://x').searchParams.get('token') ?? '';
+  return { id: row.id, email, tenantId: row.tenant_id, token };
+}
+
+const userRow = (id: string) =>
+  t.deps.db
+    .selectFrom('users')
+    .select(['tenant_id', 'name', 'status'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+/** The cross-tenant case of each built operation, keyed by operationId. */
+const CASES: Record<string, () => Promise<void>> = {
+  async signup() {
+    const pending = await pendingUserOf(b, await sessionOf(a.gc));
+
+    expect(pending.tenantId).toBe(b.tenantId);
+  },
+
+  async verifyEmail() {
+    const pending = await pendingUserOf(b);
+
+    const res = await call('POST', '/auth/verify-email', {
+      cookie: await sessionOf(a.gc),
+      json: { token: pending.token, password: TEST_PASSWORD },
+    });
+
+    expect(res.status).toBe(204);
+    expect(await userRow(pending.id)).toMatchObject({ tenant_id: b.tenantId, status: 'active' });
+  },
+
+  async resendVerification() {
+    const pending = await pendingUserOf(b);
+
+    const res = await call('POST', '/auth/resend-verification', {
+      cookie: await sessionOf(a.gc),
+      json: { email: pending.email },
+    });
+
+    expect(res.status).toBe(202);
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('tenant_id')
+      .where('user_id', '=', pending.id)
+      .execute();
+    expect(emails).toEqual([{ tenant_id: b.tenantId }, { tenant_id: b.tenantId }]);
+  },
+
+  async login() {
+    const res = await call('POST', '/auth/login', {
+      cookie: await sessionOf(a.gc),
+      json: { email: b.gc.email, password: TEST_PASSWORD },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.tenant.id).toBe(b.tenantId);
+    expect(res.body.user.id).toBe(b.gc.id);
+  },
+
+  async logout() {
+    const bSession = await sessionOf(b.gc);
+
+    const res = await call('POST', '/auth/logout', { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(204);
+    expect((await call('GET', '/me', { cookie: bSession })).status).toBe(200);
+  },
+
+  async getMe() {
+    const res = await call('GET', '/me', { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.tenant.id).toBe(a.tenantId);
+    expect(res.body.user.id).toBe(a.gc.id);
+  },
+
+  async updateMe() {
+    const before = await userRow(b.gc.id);
+
+    const res = await call('PATCH', '/me', {
+      cookie: await sessionOf(a.gc),
+      json: { name: 'Renamed In A', locale: 'en' },
+    });
+
+    expect(res.status).toBe(200);
+    expect((await userRow(a.gc.id)).name).toBe('Renamed In A');
+    expect(await userRow(b.gc.id)).toEqual(before);
+  },
+
+  // Service types are definitions in code, the same for every tenant: there is no tenant data to
+  // leak, so the case pins that down, and a per-tenant setting arriving later must replace it.
+  async listServiceTypes() {
+    const fromA = await call('GET', '/service-types', { cookie: await sessionOf(a.gc) });
+    const fromB = await call('GET', '/service-types', { cookie: await sessionOf(b.gc) });
+
+    expect(fromA.status).toBe(200);
+    expect(fromA.body).toEqual(fromB.body);
+  },
+
+  async uploadAttachment() {
+    const res = await call('POST', '/attachments', {
+      cookie: await sessionOf(a.requester),
+      form: pdf(),
+    });
+
+    expect(res.status).toBe(201);
+    const row = await t.deps.db
+      .selectFrom('attachments')
+      .select(['tenant_id', 'uploaded_by'])
+      .where('id', '=', res.body.id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ tenant_id: a.tenantId, uploaded_by: a.requester.id });
+  },
+
+  async createRequest() {
+    const res = await call('POST', '/requests', {
+      cookie: await sessionOf(a.requester),
+      json: {
+        serviceType: 'contract_review',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Using a file from another tenant',
+        description: 'This must be refused.',
+        attachmentIds: [b.attachmentId],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+    });
+
+    expect(res.status).toBe(422);
+    expect(res.body.errors).toEqual([{ field: 'attachmentIds.0', code: 'attachment_not_usable' }]);
+    const file = await t.deps.db
+      .selectFrom('attachments')
+      .select('request_id')
+      .where('id', '=', b.attachmentId)
+      .executeTakeFirstOrThrow();
+    expect(file.request_id).toBeNull();
+  },
+
+  async getRequest() {
+    for (const person of [a.gc, a.requester, a.handlerOne]) {
+      const res = await call('GET', `/requests/${b.requestId}`, {
+        cookie: await sessionOf(person),
+      });
+
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('not_found');
+    }
+  },
+
+  async listRequests() {
+    const cookie = await sessionOf(a.gc);
+    const ids = async (query: string) => {
+      const res = await call('GET', `/requests?${query}`, { cookie });
+      expect(res.status).toBe(200);
+      return res.body.items.map((item: { id: string }) => item.id);
+    };
+
+    expect(await ids('queue=triage')).toEqual([a.requestId]);
+    expect(await ids(`queue=triage&handlerId=${b.handlerOne.id}`)).toEqual([]);
+  },
+};
+
+beforeAll(async () => {
+  app = buildApp(t.deps);
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  a = await side('a');
+  b = await side('b');
+});
+afterAll(() => app.close());
+
+describe('NFR-3: every built operation keeps tenants apart', () => {
+  const operationIds = loadContract().operationIds;
+
+  for (const operationId of operationIds.filter((id) => !NOT_BUILT.has(id))) {
+    it(`${operationId} never reaches another tenant`, async () => {
+      const proveIsolation = CASES[operationId];
+      if (!proveIsolation) throw new Error(`${operationId} is built but has no cross-tenant case`);
+      await proveIsolation();
+    });
+  }
+
+  it('has cases only for built contract operations', () => {
+    const stale = Object.keys(CASES).filter(
+      (id) => !operationIds.includes(id) || NOT_BUILT.has(id),
+    );
+    expect(stale).toEqual([]);
+  });
+});

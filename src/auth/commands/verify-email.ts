@@ -1,0 +1,41 @@
+import { Refusal } from '../../core/refusal.ts';
+import type { Deps } from '../../deps.ts';
+import { isCommonPassword } from '../common-passwords.ts';
+import { hashPassword } from '../password.ts';
+import { activatePendingUser, takeEmailVerification } from '../queries.ts';
+import { hashToken } from '../verification-token.ts';
+
+export type VerifyEmailInput = { token: string; password: string };
+
+/**
+ * Activates the account a verification link belongs to and sets its password (FR-2.3). Until now
+ * the account had none: the password comes from whoever holds the link, so the person who proves
+ * the inbox is the person who gets the account.
+ * The link works once and for 24 hours. Unknown, used, and expired links all get the same
+ * `token_invalid`, so a guess learns nothing about which tokens once existed. A refused password
+ * is checked first and leaves the link unused, so the person can try another.
+ */
+export async function verifyEmail(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  { token, password }: VerifyEmailInput,
+): Promise<void> {
+  if (isCommonPassword(password)) {
+    throw new Refusal('invalid', 'validation_failed', {
+      errors: [{ field: 'password', code: 'password_too_common' }],
+    });
+  }
+  // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
+  const passwordHash = await hashPassword(password);
+
+  await db.transaction().execute(async (tx) => {
+    const verification = await takeEmailVerification(tx, hashToken(token), now());
+    if (!verification) throw new Refusal('bad_request', 'token_invalid');
+    // An account no longer waiting (deactivated before verifying) is not brought back by an old
+    // link; the refusal rolls back the delete, so the row stays as it was.
+    if (
+      !(await activatePendingUser(tx, verification.tenantId, verification.userId, passwordHash))
+    ) {
+      throw new Refusal('bad_request', 'token_invalid');
+    }
+  });
+}

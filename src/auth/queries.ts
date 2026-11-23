@@ -1,0 +1,416 @@
+import { sql } from 'kysely';
+import type { Db } from '../platform/db/db.ts';
+import type { Locale } from '../platform/db/schema.ts';
+
+/**
+ * Sign-up, verification, login, and the session lookup start from an email, a token, or a cookie,
+ * before anyone knows the tenant, so some functions here search system-wide instead of taking
+ * `tenantId` (codebase.md section 7). Each one says so, and each searches a value the schema makes
+ * unique system-wide (a domain, an email, a token hash, a session ID hash), so it finds at most
+ * one tenant's row, and every query after it is scoped to that tenant.
+ */
+
+/** The tenant a domain belongs to, if any. System-wide: domains are unique across tenants. */
+export async function findTenantIdByDomain(db: Db, domain: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('email_domains')
+    .select('tenant_id')
+    .where('domain', '=', domain)
+    .executeTakeFirst();
+  return row?.tenant_id ?? null;
+}
+
+/** The account holding an email, if any. System-wide: emails are unique across tenants. */
+export async function findUserByEmail(db: Db, email: string) {
+  const row = await db
+    .selectFrom('users')
+    .select(['tenant_id', 'id'])
+    .where('email', '=', email)
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.id } : null;
+}
+
+/**
+ * A new requester waiting for email verification, with the requester role granted by the system.
+ * Returns null when the email already has an account, including one created by a sign-up
+ * running at the same instant: the unique index decides, so two sign-ups can never both win.
+ */
+export async function insertPendingRequester(
+  db: Db,
+  tenantId: string,
+  user: { email: string; name: string; locale: Locale },
+  at: Date,
+): Promise<string | null> {
+  const row = await db
+    .insertInto('users')
+    .values({
+      tenant_id: tenantId,
+      email: user.email,
+      name: user.name,
+      locale: user.locale,
+      status: 'pending_verification',
+      created_at: at,
+    })
+    .onConflict((conflict) => conflict.column('email').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!row) return null;
+  await db
+    .insertInto('role_grants')
+    .values({ tenant_id: tenantId, user_id: row.id, role: 'requester', granted_at: at })
+    .execute();
+  return row.id;
+}
+
+export async function insertEmailVerification(
+  db: Db,
+  verification: {
+    tenantId: string;
+    userId: string;
+    tokenHash: Buffer;
+    expiresAt: Date;
+    at: Date;
+  },
+) {
+  await db
+    .insertInto('email_verifications')
+    .values({
+      tenant_id: verification.tenantId,
+      user_id: verification.userId,
+      token_hash: verification.tokenHash,
+      expires_at: verification.expiresAt,
+      created_at: verification.at,
+    })
+    .execute();
+}
+
+/**
+ * Deletes the verification a token belongs to, if it has not expired, and says whose it was.
+ * System-wide: the token is what identifies the tenant. Deleting in the same statement that finds
+ * it is what makes a link work once: of two uses at the same instant, only one gets the row back.
+ */
+export async function takeEmailVerification(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .deleteFrom('email_verifications')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .returning(['tenant_id', 'user_id'])
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/**
+ * Activates an account still waiting for verification and sets its password in the same
+ * statement; false when it is in any other state. This is the only place a sign-up account gets a
+ * hash: a pending account has none (migration 0009).
+ */
+export async function activatePendingUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  passwordHash: string,
+): Promise<boolean> {
+  const result = await db
+    .updateTable('users')
+    .set({ status: 'active', password_hash: passwordHash })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'pending_verification')
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
+
+/**
+ * Replaces a user's verification with a new token, so the previous link stops working (FR-2.3).
+ * There is one row per user, so the upsert is the whole "invalidate the old one".
+ */
+export async function replaceEmailVerification(
+  db: Db,
+  verification: {
+    tenantId: string;
+    userId: string;
+    tokenHash: Buffer;
+    expiresAt: Date;
+    at: Date;
+  },
+) {
+  await db
+    .insertInto('email_verifications')
+    .values({
+      tenant_id: verification.tenantId,
+      user_id: verification.userId,
+      token_hash: verification.tokenHash,
+      expires_at: verification.expiresAt,
+      created_at: verification.at,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'user_id']).doUpdateSet({
+        token_hash: verification.tokenHash,
+        expires_at: verification.expiresAt,
+        created_at: verification.at,
+      }),
+    )
+    .execute();
+}
+
+/** The account holding an email if it still waits for verification. System-wide, as above. */
+export async function findPendingUserByEmail(db: Db, email: string) {
+  const row = await db
+    .selectFrom('users')
+    .select(['tenant_id', 'id'])
+    .where('email', '=', email)
+    .where('status', '=', 'pending_verification')
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.id } : null;
+}
+
+/**
+ * A second sign-up on a pending address replaces the name and language, so the person who proves
+ * the inbox is the one whose details the account carries. Touches only an account still pending.
+ */
+export async function refreshPendingProfile(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  profile: { name: string; locale: Locale },
+) {
+  await db
+    .updateTable('users')
+    .set({ name: profile.name, locale: profile.locale })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'pending_verification')
+    .execute();
+}
+
+/** Names the per-email resend lock among the app's advisory locks (migrations 7_291_001, sweep 7_291_002). */
+const RESEND_LOCK_CLASS = 7_291_003;
+
+/**
+ * Holds, until the transaction ends, a lock on one email's resend count, so two calls at the same
+ * instant count one after the other and cannot both take the last free slot.
+ * The two-number form keeps these keys apart from the single-number locks above.
+ */
+export async function lockResendsOf(db: Db, email: string) {
+  await sql`SELECT pg_advisory_xact_lock(${RESEND_LOCK_CLASS}, hashtext(${email}))`.execute(db);
+}
+
+/**
+ * Forgets an email's resend calls from before `since`, then returns the times of the rest, oldest
+ * first. Pruning here keeps the table at most a few rows per email without a cleanup job.
+ */
+export async function recentResendsOf(db: Db, tenantId: string, email: string, since: Date) {
+  await db
+    .deleteFrom('verification_resends')
+    .where('tenant_id', '=', tenantId)
+    .where('email', '=', email)
+    .where('called_at', '<=', since)
+    .execute();
+  const rows = await db
+    .selectFrom('verification_resends')
+    .select('called_at')
+    .where('tenant_id', '=', tenantId)
+    .where('email', '=', email)
+    .orderBy('called_at')
+    .execute();
+  return rows.map((row) => row.called_at);
+}
+
+export async function insertResend(db: Db, tenantId: string, email: string, at: Date) {
+  await db
+    .insertInto('verification_resends')
+    .values({ tenant_id: tenantId, email, called_at: at })
+    .execute();
+}
+
+/** A user with their tenant's name, or null when the tenant has no such user. */
+export async function findUserWithTenant(db: Db, tenantId: string, userId: string) {
+  const row = await db
+    .selectFrom('users as u')
+    .innerJoin('tenants as t', 't.id', 'u.tenant_id')
+    .select(['u.id', 'u.name', 'u.email', 'u.locale', 't.id as tenant_id', 't.name as tenant_name'])
+    .where('u.tenant_id', '=', tenantId)
+    .where('u.id', '=', userId)
+    .executeTakeFirst();
+  return row ?? null;
+}
+
+/**
+ * The roles a user holds at `now`, in the order the `role` type declares them.
+ * Only an outgoing GC's grant has an end, and it no longer counts from that instant (FR-8.10).
+ */
+export async function activeRolesOf(db: Db, tenantId: string, userId: string, now: Date) {
+  const rows = await db
+    .selectFrom('role_grants')
+    .select('role')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .orderBy('role')
+    .execute();
+  return rows.map((row) => row.role);
+}
+
+/**
+ * What login needs to judge an attempt: whose account an email is, its password hash, and its
+ * status. System-wide, as above. The caller lowercases the email, as sign-up does, because only
+ * lowercase is stored. The hash is null for an account that has no password (a pending sign-up, or
+ * a seeded user); the caller treats that like a wrong password.
+ */
+export async function findLoginAccount(db: Db, email: string) {
+  const row = await db
+    .selectFrom('users')
+    .select(['tenant_id', 'id', 'password_hash', 'status'])
+    .where('email', '=', email)
+    .executeTakeFirst();
+
+  return row
+    ? {
+        tenantId: row.tenant_id,
+        userId: row.id,
+        passwordHash: row.password_hash,
+        status: row.status,
+      }
+    : null;
+}
+
+/**
+ * Starts a session, first seen at the moment it is created. Only the hash of the cookie's ID is
+ * stored (migration 0005), so the caller keeps the ID itself to put in the cookie.
+ */
+export async function insertSession(
+  db: Db,
+  { idHash, tenantId, userId, at }: { idHash: Buffer; tenantId: string; userId: string; at: Date },
+) {
+  await db
+    .insertInto('sessions')
+    .values({
+      id_hash: idHash,
+      tenant_id: tenantId,
+      user_id: userId,
+      created_at: at,
+      last_seen_at: at,
+    })
+    .execute();
+}
+
+/**
+ * The session a cookie's ID hash belongs to, with its owner's status, or null when there is none.
+ * System-wide: the cookie is what identifies the tenant.
+ * Returns expired sessions too: whether a session is still alive is a rule, decided by the caller
+ * from `createdAt` and `lastSeenAt`, so the 30-minute and 12-hour limits are written once.
+ * Every column is named: `SELECT *` over this join would let `users.created_at` overwrite the
+ * session's, and would read the password hash on every request.
+ */
+export async function findSessionByHash(db: Db, idHash: Buffer) {
+  const row = await db
+    .selectFrom('sessions as s')
+    .innerJoin('users as u', (join) =>
+      join.onRef('u.tenant_id', '=', 's.tenant_id').onRef('u.id', '=', 's.user_id'),
+    )
+    .select(['s.tenant_id', 's.user_id', 's.created_at', 's.last_seen_at', 'u.status'])
+    .where('s.id_hash', '=', idHash)
+    .executeTakeFirst();
+
+  return row
+    ? {
+        tenantId: row.tenant_id,
+        userId: row.user_id,
+        createdAt: row.created_at,
+        lastSeenAt: row.last_seen_at,
+        userStatus: row.status,
+      }
+    : null;
+}
+
+/**
+ * Records that a session was used at `at`, which restarts its 30-minute idle limit.
+ * The caller touches only a session it has already found alive; touching first would revive a
+ * dead one.
+ */
+export async function touchSession(db: Db, idHash: Buffer, at: Date) {
+  await db
+    .updateTable('sessions')
+    .set({ last_seen_at: at })
+    .where('id_hash', '=', idHash)
+    .execute();
+}
+
+/** Ends one session (logout). Its cookie stops working on the very next request. */
+export async function deleteSession(db: Db, idHash: Buffer) {
+  await db.deleteFrom('sessions').where('id_hash', '=', idHash).execute();
+}
+
+/** Names the per-email and per-IP login locks (resend 7_291_003). */
+const LOGIN_LOCK_CLASS = 7_291_004;
+
+/**
+ * Holds, until the transaction ends, a lock on one email's and one IP's failure counts, so
+ * simultaneous attempts count one after the other. Always email first, then IP, so two
+ * transactions never wait on each other in a circle.
+ */
+export async function lockLoginCountsOf(db: Db, email: string, ip: string) {
+  await sql`SELECT pg_advisory_xact_lock(${LOGIN_LOCK_CLASS}, hashtext(${email}))`.execute(db);
+  await sql`SELECT pg_advisory_xact_lock(${LOGIN_LOCK_CLASS}, hashtext(${`ip:${ip}`}))`.execute(db);
+}
+
+/**
+ * Forgets every failure from `since` or before, then returns the times of the email's and the
+ * IP's remaining failures, oldest first.
+ */
+export async function recentLoginFailures(db: Db, email: string, ip: string, since: Date) {
+  await db.deleteFrom('login_failures').where('failed_at', '<=', since).execute();
+  const rows = await db
+    .selectFrom('login_failures')
+    .select(['email', 'ip', 'failed_at'])
+    .where((eb) => eb.or([eb('email', '=', email), eb('ip', '=', ip)]))
+    .orderBy('failed_at')
+    .execute();
+  return {
+    byEmail: rows.filter((r) => r.email === email).map((r) => r.failed_at),
+    byIp: rows.filter((r) => r.ip === ip).map((r) => r.failed_at),
+  };
+}
+
+/** Records an attempt as a failure until it is cleared; returns its row ID. */
+export async function insertLoginFailure(db: Db, email: string, ip: string, at: Date) {
+  const row = await db
+    .insertInto('login_failures')
+    .values({ email, ip, failed_at: at })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/** Takes back one attempt that turned out not to be a failure. */
+export async function deleteLoginFailure(db: Db, id: string) {
+  await db.deleteFrom('login_failures').where('id', '=', id).execute();
+}
+
+/**
+ * A successful login clears the account's count; the IP's count keeps its other rows.
+ * Only rows older than the login's own reserved row (IDs are time-ordered) go, so an attempt
+ * another request reserved after this login started keeps its count while it is being checked.
+ */
+export async function deleteLoginFailuresOfEmailBefore(db: Db, email: string, beforeId: string) {
+  await db
+    .deleteFrom('login_failures')
+    .where('email', '=', email)
+    .where('id', '<', beforeId)
+    .execute();
+}
+
+/** Sets a user's own name and language; touches only that tenant's row for that user. */
+export async function updateUserProfile(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  profile: { name: string; locale: Locale },
+) {
+  await db
+    .updateTable('users')
+    .set({ name: profile.name, locale: profile.locale })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .execute();
+}

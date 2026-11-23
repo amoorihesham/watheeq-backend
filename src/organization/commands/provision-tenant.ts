@@ -14,7 +14,12 @@ import {
 export type ProvisionTenantInput = {
   name: string;
   domain: string;
-  users: readonly { email: string; name: string; roles: readonly Role[] }[];
+  users: readonly {
+    email: string;
+    name: string;
+    roles: readonly Role[];
+    passwordHash: string | null;
+  }[];
 };
 
 export type ProvisionTenantResult =

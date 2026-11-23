@@ -31,6 +31,10 @@ export type OutboxStatus = "failed" | "pending" | "sent";
 
 export type Priority = "normal" | "urgent";
 
+export type RequestChannel = "call" | "email" | "internal_correspondence" | "whatsapp";
+
+export type RequestState = "closed" | "open" | "rejected" | "waiting_triage";
+
 export type Role = "gc" | "handler" | "it_admin" | "outgoing_gc" | "requester" | "section_manager" | "tenant_admin";
 
 export type ServiceType = "contract_review" | "draft_contract" | "investigation" | "legal_opinion" | "litigation_case";
@@ -38,6 +42,18 @@ export type ServiceType = "contract_review" | "draft_contract" | "investigation"
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type UserStatus = "active" | "deactivated" | "invited" | "pending_verification" | "prepared";
+
+export interface Attachments {
+  content_type: string;
+  filename: string;
+  id: Generated<string>;
+  request_id: string | null;
+  size_bytes: number;
+  storage_key: string;
+  tenant_id: string;
+  uploaded_at: Timestamp;
+  uploaded_by: string;
+}
 
 export interface AuditEvents {
   action: string;
@@ -68,6 +84,21 @@ export interface EmailDomains {
   tenant_id: string;
 }
 
+export interface EmailVerifications {
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  tenant_id: string;
+  token_hash: Buffer;
+  user_id: string;
+}
+
+export interface LoginFailures {
+  email: string;
+  failed_at: Timestamp;
+  id: Generated<string>;
+  ip: string;
+}
+
 export interface OutboxEmails {
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -82,11 +113,52 @@ export interface OutboxEmails {
   user_id: string;
 }
 
+export interface RequestCounters {
+  last_number: number;
+  tenant_id: string;
+  year: number;
+}
+
+export interface Requests {
+  channel: RequestChannel | null;
+  confirmed_description: string;
+  confirmed_priority: Priority;
+  confirmed_subject: string;
+  confirmed_urgent_reason: string | null;
+  definition_version: number;
+  handler_id: string | null;
+  id: Generated<string>;
+  logged_by: string | null;
+  notice_minutes: number;
+  reference: Generated<string | null>;
+  reference_number: number;
+  reference_year: number;
+  requested_description: string;
+  requested_priority: Priority;
+  requested_service_type: ServiceType;
+  requested_subject: string;
+  requested_urgent_reason: string | null;
+  requester_id: string;
+  service_type: ServiceType;
+  stage_key: string;
+  state: RequestState;
+  submitted_at: Timestamp;
+  tenant_id: string;
+}
+
 export interface RoleGrants {
   ends_at: Timestamp | null;
   granted_at: Timestamp;
   granted_by: string | null;
   role: Role;
+  tenant_id: string;
+  user_id: string;
+}
+
+export interface Sessions {
+  created_at: Timestamp;
+  id_hash: Buffer;
+  last_seen_at: Timestamp;
   tenant_id: string;
   user_id: string;
 }
@@ -120,6 +192,13 @@ export interface Users {
   tenant_id: string;
 }
 
+export interface VerificationResends {
+  called_at: Timestamp;
+  email: string;
+  id: Generated<string>;
+  tenant_id: string;
+}
+
 export interface WorkingCalendars {
   tenant_id: string;
   time_zone: string;
@@ -130,13 +209,20 @@ export interface WorkingCalendars {
 }
 
 export interface DB {
+  attachments: Attachments;
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
   email_domains: EmailDomains;
+  email_verifications: EmailVerifications;
+  login_failures: LoginFailures;
   outbox_emails: OutboxEmails;
+  request_counters: RequestCounters;
+  requests: Requests;
   role_grants: RoleGrants;
+  sessions: Sessions;
   sla_policies: SlaPolicies;
   tenants: Tenants;
   users: Users;
+  verification_resends: VerificationResends;
   working_calendars: WorkingCalendars;
 }

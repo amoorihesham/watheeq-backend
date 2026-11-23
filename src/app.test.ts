@@ -12,7 +12,9 @@ describe('injected clock', () => {
   it('routes read time from the injected now()', async () => {
     const a = buildApp(testDeps({ now: fixedNow(new Date('2030-01-01T00:00:00Z')) }));
     apps.push(a);
-    a.get('/time', (request) => ({ now: request.server.now().toISOString() }));
+    a.get('/time', { config: { public: true } }, (request) => ({
+      now: request.server.now().toISOString(),
+    }));
 
     const res = await a.inject({ method: 'GET', url: '/time' });
 

@@ -1,5 +1,5 @@
 import type { Db } from '../platform/db/db.ts';
-import type { Role } from '../platform/db/schema.ts';
+import type { Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 
@@ -88,7 +88,7 @@ export async function insertSlaPolicies(
 export async function insertActiveUser(
   db: Db,
   tenantId: string,
-  user: { email: string; name: string; roles: readonly Role[] },
+  user: { email: string; name: string; roles: readonly Role[]; passwordHash: string | null },
   at: Date,
 ): Promise<string> {
   const row = await db
@@ -96,6 +96,7 @@ export async function insertActiveUser(
     .values({
       tenant_id: tenantId,
       email: user.email,
+      password_hash: user.passwordHash,
       name: user.name,
       status: 'active',
       created_at: at,
@@ -111,4 +112,40 @@ export async function insertActiveUser(
       .execute();
   }
   return row.id;
+}
+
+export async function findNoticeWorkingHours(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+): Promise<number | null> {
+  const row = await db
+    .selectFrom('sla_policies')
+    .select('notice_working_hours')
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .executeTakeFirst();
+  return row?.notice_working_hours ?? null;
+}
+
+/** The tenant's week and hours; every tenant is provisioned with one. */
+export async function findWorkingCalendar(db: Db, tenantId: string) {
+  return db
+    .selectFrom('working_calendars')
+    .select(['time_zone', 'work_days', 'working_start', 'working_end'])
+    .where('tenant_id', '=', tenantId)
+    .executeTakeFirst();
+}
+
+/** The tenant's holidays and Ramadan ranges, in date order. */
+export async function findCalendarDays(db: Db, tenantId: string) {
+  return db
+    .selectFrom('calendar_days')
+    .select(['kind', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('start_date')
+    .orderBy('id')
+    .execute();
 }

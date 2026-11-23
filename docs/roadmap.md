@@ -31,6 +31,12 @@ It is not a phase of its own: phase 1 builds it because every read goes through 
 
 Every phase runs locally; the first deployment to the Saudi provider comes with the first version, after phase 9.
 
+Before the first deployment (collected during the build; each phase retro adds to it):
+- Set Fastify `trustProxy` to the real proxy, or every client shares the proxy's IP and the per-IP login limit locks them out together (phase 1, T14).
+- Add an abort-incomplete-multipart-uploads lifecycle rule on the attachments bucket, since a crash mid-upload leaves parts behind (phase 1, T17).
+- Size instance memory for scrypt: up to four 128 MiB hashes at once per instance during a burst of logins or sign-ups (phase 1, T11).
+- Add SMTP credentials to config if the production relay needs them (phase 1, T10).
+
 ## 3. Phase details
 
 ### Phase 1. Submit to triage

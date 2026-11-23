@@ -21,6 +21,7 @@ describe('loadConfig', () => {
       PORT: 3000,
       SMTP_PORT: 51025,
       WATHEEQ_NOW: null,
+      devShortcutsAllowed: false,
     });
   });
 
@@ -81,6 +82,19 @@ describe('loadConfig', () => {
     expect(message).not.toContain('s3cret-password');
     expect(message).not.toContain(valid.S3_SECRET_ACCESS_KEY);
   });
+});
+
+describe('devShortcutsAllowed', () => {
+  it.each(['development', 'test'])('is true when NODE_ENV is %s', (nodeEnv) => {
+    expect(loadConfig({ ...valid, NODE_ENV: nodeEnv }).devShortcutsAllowed).toBe(true);
+  });
+
+  it.each(['production', 'prod', 'dev', 'Development', '', undefined])(
+    'is false when NODE_ENV is %s, so an unknown or forgotten value fails closed',
+    (nodeEnv) => {
+      expect(loadConfig({ ...valid, NODE_ENV: nodeEnv }).devShortcutsAllowed).toBe(false);
+    },
+  );
 });
 
 describe('the WATHEEQ_NOW clock pin', () => {
