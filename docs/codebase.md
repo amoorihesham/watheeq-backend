@@ -171,7 +171,7 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
 - One command: `pnpm check` runs typecheck, lint, and every test, with the stack up first (`pnpm infra:up`).
-- Known gap: one vitest global setup builds the template database on every run, so `core` unit tests also need the stack up; phase 2 splits a `unit` project without it.
+- Two vitest projects: `unit` runs every `core` test with no global setup, so `pnpm vitest run --project unit` works with the stack down; `integration` runs the rest after building the template database.
 
 ## 9. Adding a new endpoint
 
@@ -208,7 +208,7 @@ New starter files:
 - [x] `src/scripts/`: operator entry points (migrate, seed), each building its own `deps`.
 - [x] `biome.json`: import rules for `core`, `platform`, and private feature files, plus `noProcessEnv` outside config; if Biome cannot express a rule, an import-scanning test does.
 - [x] `test/contract-coverage.test.ts` and `test/tenant-isolation.test.ts`, empty-safe until the first feature.
-- [ ] `CLAUDE.md` links this file.
+- [x] `CLAUDE.md` links this file.
 
 ## 11. Glossary
 
