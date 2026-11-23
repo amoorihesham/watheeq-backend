@@ -169,6 +169,11 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - No mocks: Postgres, Mailpit, and the S3 store all run locally, and the database rules only exist in a real database.
 - Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
+- A test judges only the state it created: it filters by its own tenant, user, or storage prefix, and never asserts on a whole shared resource.
+  The S3 bucket and Mailpit outlive every run, so a check over "everything" fails forever once a killed run leaves something behind (phase 2 T3: one leftover upload failed 167 runs in a row).
+- Where tests run: VS Code starts with the hard limit "Max realtime timeout" at 0, and everything launched from it inherits it; under that limit the kernel kills a test worker with SIGKILL about once in 15 full runs (phase 2 T3).
+  Run full runs and loops from a terminal not started by VS Code; from inside VS Code, start them with `systemd-run --user` so they inherit systemd's limits instead.
+  If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
 - One command: `pnpm check` runs typecheck, lint, and every test, with the stack up first (`pnpm infra:up`).
 - Two vitest projects: `unit` runs every `core` test with no global setup, so `pnpm vitest run --project unit` works with the stack down; `integration` runs the rest after building the template database.

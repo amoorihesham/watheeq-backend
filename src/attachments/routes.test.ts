@@ -65,9 +65,13 @@ const storedRows = () =>
     .where('tenant_id', '=', tenant.tenantId)
     .execute();
 
+// Only this file's tenant: the bucket outlives every test run, so a run killed mid-upload leaves
+// an unfinished upload under its own tenant that would otherwise fail every later run.
 const unfinishedUploads = async () => {
   const { client, bucket } = t.deps.storage;
-  const listed = await client.send(new ListMultipartUploadsCommand({ Bucket: bucket }));
+  const listed = await client.send(
+    new ListMultipartUploadsCommand({ Bucket: bucket, Prefix: `attachments/${tenant.tenantId}/` }),
+  );
   return listed.Uploads ?? [];
 };
 
