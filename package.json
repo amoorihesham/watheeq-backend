@@ -18,7 +18,7 @@
     "infra:reset": "docker compose down --volumes && docker compose up -d --wait",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "format": "biome check --write .",
+    "lint:fix": "biome check --write .",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "test:loop": "test/support/loop-full-runs.sh"
