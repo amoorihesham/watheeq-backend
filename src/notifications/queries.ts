@@ -208,6 +208,8 @@ export async function countUnread(db: Db, tenantId: string, userId: string): Pro
 
 /**
  * Marks one of this person's notifications read; reading it again keeps the first time.
+ * The time is never before the notification's own: another app instance whose clock runs a
+ * little behind the one that wrote it would otherwise break `notifications_read_after_created`.
  * Returns false when no such notification is theirs, so someone else's ID is indistinguishable
  * from one that does not exist.
  */
@@ -220,7 +222,7 @@ export async function markRead(
 ): Promise<boolean> {
   const result = await db
     .updateTable('notifications')
-    .set((eb) => ({ read_at: eb.fn.coalesce('read_at', eb.val(at)) }))
+    .set({ read_at: sql<Date>`coalesce(read_at, greatest(created_at, ${at}))` })
     .where('tenant_id', '=', tenantId)
     .where('user_id', '=', userId)
     .where('id', '=', id)

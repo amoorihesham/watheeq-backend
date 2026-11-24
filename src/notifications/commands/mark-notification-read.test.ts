@@ -82,6 +82,18 @@ describe('markNotificationRead', () => {
     expect(await readAtOf(acme, id)).toEqual(DEMO_INSTANT);
   });
 
+  it('never stamps the read before the notification, when this clock runs behind the writer', async () => {
+    const id = await assignedTo(acme, acme.handlerOne.id);
+    const created = new Date(DEMO_INSTANT.getTime() - 10 * MINUTE);
+    const behind = { ...t.deps, now: fixedNow(new Date(created.getTime() - 300)) };
+
+    await markNotificationRead(behind, handlerOf(acme, acme.handlerOne.id), {
+      notificationId: id,
+    });
+
+    expect(await readAtOf(acme, id)).toEqual(created);
+  });
+
   it("refuses a colleague's notification with not_found and leaves it unread", async () => {
     const id = await assignedTo(acme, acme.handlerTwo.id);
 
