@@ -54,9 +54,8 @@ export async function getRequestDetail(
           state: request.state,
           submittedAt: request.submitted_at,
           noticeMinutes: request.notice_minutes,
-          // The columns arrive with the accept schema (T10a); no request is open before then.
-          acceptedAt: null,
-          slaMinutes: null,
+          acceptedAt: request.accepted_at,
+          slaMinutes: request.sla_minutes,
         },
         await getWorkingCalendar(db, actor.tenantId),
         now(),

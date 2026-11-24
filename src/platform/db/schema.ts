@@ -133,6 +133,7 @@ export interface RequestCounters {
 }
 
 export interface Requests {
+  accepted_at: Timestamp | null;
   channel: RequestChannel | null;
   confirmed_description: string;
   confirmed_priority: Priority;
@@ -153,6 +154,7 @@ export interface Requests {
   requested_urgent_reason: string | null;
   requester_id: string;
   service_type: ServiceType;
+  sla_minutes: number | null;
   stage_key: string;
   state: RequestState;
   submitted_at: Timestamp;

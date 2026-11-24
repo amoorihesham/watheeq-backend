@@ -1,3 +1,5 @@
+import { sql } from 'kysely';
+import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { Priority, RequestChannel, ServiceType } from '../platform/db/schema.ts';
 import { referenceYear } from './core/reference-year.ts';
@@ -153,4 +155,35 @@ export async function updateConfirmedFields(
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)
     .executeTakeFirstOrThrow();
+}
+
+/**
+ * The user, if they can be given a request now: an active user of the tenant holding one of
+ * `roles` through a live grant (one past its `ends_at` no longer counts).
+ * The caller passes `rolesWith('request.work')`, so who may work requests is decided by the
+ * permission map, never by role names here (FR-R2); `listUsers` with `assignable=true` asks the
+ * same question for the picker. `undefined` covers unknown, other tenant, inactive, and roleless.
+ */
+export function findAssignableUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  roles: readonly Role[],
+  now: Date,
+) {
+  return db
+    .selectFrom('users')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'active')
+    .where(
+      sql<boolean>`exists (
+        select 1 from role_grants g
+        where g.tenant_id = users.tenant_id and g.user_id = users.id
+          and g.role in (${sql.join(roles)})
+          and (g.ends_at is null or g.ends_at > ${now})
+      )`,
+    )
+    .executeTakeFirst();
 }

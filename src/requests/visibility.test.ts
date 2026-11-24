@@ -70,11 +70,12 @@ async function addRequest(
     description: 'Description',
     submittedAt: DEMO_INSTANT,
   });
-  // Accepting a request is phase 2, so the assignment is set here directly.
+  // Visibility is the subject here, not accepting, so the request is opened directly, with
+  // the three columns the database requires of an open request.
   if (handlerId) {
     await t.deps.db
       .updateTable('requests')
-      .set({ handler_id: handlerId })
+      .set({ state: 'open', handler_id: handlerId, accepted_at: DEMO_INSTANT, sla_minutes: 2700 })
       .where('tenant_id', '=', tenantId)
       .where('id', '=', id)
       .execute();
