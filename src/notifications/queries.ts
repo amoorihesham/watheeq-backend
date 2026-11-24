@@ -1,5 +1,11 @@
+import { sql } from 'kysely';
 import type { Db } from '../platform/db/db.ts';
-import type { EmailTemplate, Locale, OutboxStatus } from '../platform/db/schema.ts';
+import type {
+  EmailTemplate,
+  Locale,
+  NotificationKind,
+  OutboxStatus,
+} from '../platform/db/schema.ts';
 
 export async function insertOutboxEmail(
   db: Db,
@@ -8,6 +14,7 @@ export async function insertOutboxEmail(
     userId: string;
     template: EmailTemplate;
     linkPath: string;
+    requestId: string | null;
     at: Date;
   },
 ) {
@@ -18,8 +25,31 @@ export async function insertOutboxEmail(
       user_id: email.userId,
       template: email.template,
       link_path: email.linkPath,
+      request_id: email.requestId,
       next_attempt_at: email.at,
       created_at: email.at,
+    })
+    .execute();
+}
+
+export async function insertNotification(
+  db: Db,
+  notification: {
+    tenantId: string;
+    userId: string;
+    kind: NotificationKind;
+    requestId: string | null;
+    at: Date;
+  },
+) {
+  await db
+    .insertInto('notifications')
+    .values({
+      tenant_id: notification.tenantId,
+      user_id: notification.userId,
+      kind: notification.kind,
+      request_id: notification.requestId,
+      created_at: notification.at,
     })
     .execute();
 }
@@ -41,6 +71,8 @@ export async function selectDueEmailIds(db: Db, now: Date, limit: number) {
 export type PendingEmail = {
   template: EmailTemplate;
   linkPath: string;
+  /** The reference of the request the email is about, read now; null for an account email. */
+  reference: string | null;
   attempts: number;
   status: OutboxStatus;
   /** Null once the person is erased. */
@@ -57,7 +89,18 @@ export async function findEmail(
     .innerJoin('users as u', (join) =>
       join.onRef('u.tenant_id', '=', 'e.tenant_id').onRef('u.id', '=', 'e.user_id'),
     )
-    .select(['e.template', 'e.link_path', 'e.attempts', 'e.status', 'u.email', 'u.locale'])
+    .leftJoin('requests as r', (join) =>
+      join.onRef('r.tenant_id', '=', 'e.tenant_id').onRef('r.id', '=', 'e.request_id'),
+    )
+    .select([
+      'e.template',
+      'e.link_path',
+      'e.attempts',
+      'e.status',
+      'r.reference',
+      'u.email',
+      'u.locale',
+    ])
     .where('e.tenant_id', '=', tenantId)
     .where('e.id', '=', id)
     .executeTakeFirst();
@@ -65,6 +108,7 @@ export async function findEmail(
   return {
     template: row.template,
     linkPath: row.link_path ?? '',
+    reference: row.reference,
     attempts: row.attempts,
     status: row.status,
     recipient: row.email === null ? null : { email: row.email, locale: row.locale },
@@ -115,4 +159,73 @@ export async function markFailed(
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
     .execute();
+}
+
+export type NotificationKey = { at: Date; id: string };
+
+/**
+ * One person's notifications, newest first, after the cursor's key.
+ * The reference is read from the request now, like the email sweep does, so the notification row
+ * never holds anything about the request (migration 0010). Same-instant rows, which one command
+ * writes together, are ordered by ID so a page boundary never splits or repeats them.
+ */
+export function findNotificationsPage(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  {
+    unreadOnly,
+    after,
+    limit,
+  }: { unreadOnly: boolean; after: NotificationKey | null; limit: number },
+) {
+  let rows = db
+    .selectFrom('notifications as n')
+    .leftJoin('requests as r', (join) =>
+      join.onRef('r.tenant_id', '=', 'n.tenant_id').onRef('r.id', '=', 'n.request_id'),
+    )
+    .select(['n.id', 'n.kind', 'n.request_id', 'r.reference', 'n.created_at', 'n.read_at'])
+    .where('n.tenant_id', '=', tenantId)
+    .where('n.user_id', '=', userId);
+  if (unreadOnly) rows = rows.where('n.read_at', 'is', null);
+  if (after) {
+    rows = rows.where(sql<boolean>`(n.created_at, n.id) < (${after.at}, ${after.id}::uuid)`);
+  }
+  return rows.orderBy('n.created_at', 'desc').orderBy('n.id', 'desc').limit(limit).execute();
+}
+
+/** How many of this person's notifications are unread, whatever page is being shown. */
+export async function countUnread(db: Db, tenantId: string, userId: string): Promise<number> {
+  const row = await db
+    .selectFrom('notifications')
+    .select((eb) => eb.fn.countAll<string>().as('count'))
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('read_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return Number(row.count);
+}
+
+/**
+ * Marks one of this person's notifications read; reading it again keeps the first time.
+ * The time is never before the notification's own: another app instance whose clock runs a
+ * little behind the one that wrote it would otherwise break `notifications_read_after_created`.
+ * Returns false when no such notification is theirs, so someone else's ID is indistinguishable
+ * from one that does not exist.
+ */
+export async function markRead(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  id: string,
+  at: Date,
+): Promise<boolean> {
+  const result = await db
+    .updateTable('notifications')
+    .set({ read_at: sql<Date>`coalesce(read_at, greatest(created_at, ${at}))` })
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
 }

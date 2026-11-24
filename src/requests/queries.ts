@@ -1,3 +1,5 @@
+import { sql } from 'kysely';
+import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { Priority, RequestChannel, ServiceType } from '../platform/db/schema.ts';
 import { referenceYear } from './core/reference-year.ts';
@@ -60,6 +62,14 @@ export type NewRequest = {
   submittedAt: Date;
 };
 
+export type Acceptance = {
+  handlerId: string;
+  acceptedAt: Date;
+  slaMinutes: number;
+  state: 'open';
+  stageKey: string;
+};
+
 /**
  * Stores a new request. Its confirmed values start equal to what the requester asked for;
  * triage changes only the confirmed ones (FR-4.3). The composite foreign keys prove the people
@@ -116,4 +126,120 @@ export async function findRequestAttachments(db: Db, tenantId: string, requestId
     .orderBy('uploaded_at')
     .orderBy('id')
     .execute();
+}
+
+export type ConfirmedFields = {
+  serviceType: ServiceType;
+  definitionVersion: number;
+  stageKey: string;
+  priority: Priority;
+  urgentReason: string | null;
+  subject: string;
+  description: string;
+};
+
+/**
+ * Writes what legal confirmed at triage (FR-4.3). The `requested_*` columns and `notice_minutes`
+ * are left alone: the first are the requester's own words, the second is the notice promise made
+ * at submission (FR-4.7). The caller holds the row lock.
+ */
+export async function updateConfirmedFields(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  fields: ConfirmedFields,
+) {
+  await db
+    .updateTable('requests')
+    .set({
+      service_type: fields.serviceType,
+      definition_version: fields.definitionVersion,
+      stage_key: fields.stageKey,
+      confirmed_priority: fields.priority,
+      confirmed_urgent_reason: fields.urgentReason,
+      confirmed_subject: fields.subject,
+      confirmed_description: fields.description,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
+/**
+ * The user, if they can be given a request now: an active user of the tenant holding one of
+ * `roles` through a live grant (one past its `ends_at` no longer counts).
+ * The caller passes `rolesWith('request.work')`, so who may work requests is decided by the
+ * permission map, never by role names here (FR-R2); `listUsers` with `assignable=true` asks the
+ * same question for the picker. `undefined` covers unknown, other tenant, inactive, and roleless.
+ */
+export function findAssignableUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  roles: readonly Role[],
+  now: Date,
+) {
+  return db
+    .selectFrom('users')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'active')
+    .where('erased_at', 'is', null)
+    .where(
+      sql<boolean>`exists (
+        select 1 from role_grants g
+        where g.tenant_id = users.tenant_id and g.user_id = users.id
+          and g.role in (${sql.join(roles)})
+          and (g.ends_at is null or g.ends_at > ${now})
+      )`,
+    )
+    .executeTakeFirst();
+}
+
+/**
+ * Writes what accepting records (FR-4.5, FR-4.6): the handler, the instant the SLA clock starts,
+ * the SLA duration copied from the policy (FR-1.5), the `open` state, and the stage.
+ * The caller holds the row lock and has made every check. The database refuses an acceptance
+ * with any of handler, `accepted_at`, or `sla_minutes` missing (migration 0011), so a mistake
+ * here fails loudly instead of leaving a half-accepted request.
+ */
+export async function updateAcceptedRequest(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  fields: Acceptance,
+) {
+  await db
+    .updateTable('requests')
+    .set({
+      handler_id: fields.handlerId,
+      accepted_at: fields.acceptedAt,
+      stage_key: fields.stageKey,
+      state: fields.state,
+      sla_minutes: fields.slaMinutes,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
+/**
+ * Writes what rejecting records (FR-4.4): the `rejected` state, the trimmed reason, and its time.
+ * The caller holds the row lock and has made every check. The database refuses a rejected
+ * request without a reason, a reason on any other state, and a rejection of an accepted request
+ * (migration 0012).
+ */
+export async function updateRejectedRequest(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  fields: { reason: string; rejectedAt: Date },
+) {
+  await db
+    .updateTable('requests')
+    .set({ state: 'rejected', rejection_reason: fields.reason, rejected_at: fields.rejectedAt })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
 }

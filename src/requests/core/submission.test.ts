@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { permissionsOf, ROLES, type Role } from '../../core/permissions.ts';
 import { SERVICE_TYPES, type ServiceTypeKey } from './service-types.ts';
-import { canSubmit, type SubmissionFields, submissionErrors } from './submission.ts';
+import {
+  canSubmit,
+  type SubmissionFields,
+  submissionErrors,
+  triageEditErrors,
+} from './submission.ts';
 
 const definitionOf = (key: ServiceTypeKey) => {
   const definition = SERVICE_TYPES.find((type) => type.key === key);
@@ -79,5 +84,37 @@ describe('submissionErrors', () => {
       { field: 'urgentReason', code: 'required_when_urgent' },
       { field: 'attachmentIds', code: 'attachment_required' },
     ]);
+  });
+});
+
+describe('triageEditErrors', () => {
+  it('refuses turning any other type into an investigation, which only the GC logs (FR-3.3)', () => {
+    for (const { key } of SERVICE_TYPES) {
+      if (key === 'investigation') continue;
+      const errors = triageEditErrors(definitionOf(key), definitionOf('investigation'), valid);
+      expect(errors, key).toEqual([{ field: 'serviceType', code: 'invalid_value' }]);
+    }
+  });
+
+  it('lets an investigation stay one, and every other change of type through', () => {
+    for (const from of SERVICE_TYPES) {
+      for (const to of SERVICE_TYPES) {
+        if (to.key === 'investigation' && from.key !== 'investigation') continue;
+        expect(triageEditErrors(from, to, valid), `${from.key} to ${to.key}`).toEqual([]);
+      }
+    }
+  });
+
+  it('reports the type with the field rules, type first, and asks for no attachment', () => {
+    const fields = { ...valid, subject: ' ' };
+    expect(
+      triageEditErrors(definitionOf('legal_opinion'), definitionOf('investigation'), fields),
+    ).toEqual([
+      { field: 'serviceType', code: 'invalid_value' },
+      { field: 'subject', code: 'required' },
+    ]);
+    expect(
+      triageEditErrors(definitionOf('legal_opinion'), definitionOf('contract_review'), valid),
+    ).toEqual([]);
   });
 });

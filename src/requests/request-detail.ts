@@ -16,10 +16,10 @@ type PersonRef = { id: string; name: string | null; erased: boolean };
  * a 403 would confirm the request exists.
  *
  * `clock` is derived at `now()` from the tenant's live calendar for legal users and is null for
- * anyone else, the requester included (FR-2.9). `allowedActions` comes from the same policies the
- * commands call, so it is empty until an action has an endpoint (phase 1 decisions).
- * Fields whose columns arrive in phase 2 (`acceptedAt`, `closedAt`, `outcome`,
- * `rejectionReason`) are null until then.
+ * anyone else, the requester included (FR-2.9). `allowedActions` lists the actions whose policies,
+ * the same ones the commands call, pass for this caller and request; an action enters it only
+ * once its endpoint is live (`ACTION_POLICIES`).
+ * Fields whose columns arrive in later phases (`closedAt`, `outcome`) are null until then.
  */
 export async function getRequestDetail(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -54,6 +54,8 @@ export async function getRequestDetail(
           state: request.state,
           submittedAt: request.submitted_at,
           noticeMinutes: request.notice_minutes,
+          acceptedAt: request.accepted_at,
+          slaMinutes: request.sla_minutes,
         },
         await getWorkingCalendar(db, actor.tenantId),
         now(),
@@ -84,10 +86,10 @@ export async function getRequestDetail(
     },
     channel: request.channel,
     loggedBy: request.logged_by ? personRef(request.logged_by) : null,
-    acceptedAt: null,
+    acceptedAt: request.accepted_at?.toISOString() ?? null,
     closedAt: null,
     outcome: null,
-    rejectionReason: null,
+    rejectionReason: request.rejection_reason,
     attachments: attachments.map((file) => ({
       id: file.id,
       filename: file.filename,

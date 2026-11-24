@@ -2,10 +2,11 @@ import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant } from '../../test/support/tenant.ts';
+import { addRequester, makeTenant } from '../../test/support/tenant.ts';
+import { rolesWith } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB } from '../platform/db/schema.ts';
-import { allocateReference, insertRequest } from './queries.ts';
+import { allocateReference, findAssignableUser, insertRequest } from './queries.ts';
 
 const t = useTestDeps();
 const SUBMISSIONS = 20;
@@ -175,5 +176,207 @@ describe('request and attachment links', () => {
     await expect(
       insertRequest(db, newRequest(acme.tenantId, globex.gc.id, reference)),
     ).rejects.toMatchObject({ code: '23503' });
+  });
+});
+
+describe('accept columns', () => {
+  const ACCEPTED_AT = new Date(DEMO_INSTANT.getTime() + 60 * 60_000);
+
+  async function waitingRequest() {
+    const db = t.deps.db;
+    const acme = await makeTenant(t.deps);
+    const reference = await allocateReference(db, acme.tenantId, DEMO_INSTANT);
+    const request = await insertRequest(db, newRequest(acme.tenantId, acme.gc.id, reference));
+    const update = (values: {
+      state?: 'waiting_triage' | 'open';
+      handler_id?: string | null;
+      accepted_at?: Date | null;
+      sla_minutes?: number | null;
+    }) =>
+      db
+        .updateTable('requests')
+        .set(values)
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', request.id)
+        .execute();
+    return { acme, update };
+  }
+
+  it('accepts an open request with a handler, accepted_at, and sla_minutes', async () => {
+    const { acme, update } = await waitingRequest();
+    await expect(
+      update({
+        state: 'open',
+        handler_id: acme.handlerOne.id,
+        accepted_at: ACCEPTED_AT,
+        sla_minutes: 5400,
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['handler_id', { handler_id: null }],
+    ['accepted_at', { accepted_at: null }],
+    ['sla_minutes', { sla_minutes: null }],
+  ] as const)('refuses an open request without %s', async (_, missing) => {
+    const { acme, update } = await waitingRequest();
+    await expect(
+      update({
+        state: 'open',
+        handler_id: acme.handlerOne.id,
+        accepted_at: ACCEPTED_AT,
+        sla_minutes: 5400,
+        ...missing,
+      }),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('refuses an open request with none of the three', async () => {
+    const { update } = await waitingRequest();
+    await expect(update({ state: 'open' })).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'requests_open_is_accepted',
+    });
+  });
+
+  it('refuses a request waiting for triage that carries the three', async () => {
+    const { acme, update } = await waitingRequest();
+    await expect(
+      update({ handler_id: acme.handlerOne.id, accepted_at: ACCEPTED_AT, sla_minutes: 5400 }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_triage_is_unaccepted' });
+  });
+
+  it('refuses an acceptance before the submission', async () => {
+    const { acme, update } = await waitingRequest();
+    await expect(
+      update({
+        state: 'open',
+        handler_id: acme.handlerOne.id,
+        accepted_at: new Date(DEMO_INSTANT.getTime() - 60_000),
+        sla_minutes: 5400,
+      }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_accepted_after_submitted' });
+  });
+});
+
+describe('findAssignableUser', () => {
+  const WORKERS = rolesWith('request.work');
+  const assignable = (tenantId: string, userId: string) =>
+    findAssignableUser(t.deps.db, tenantId, userId, WORKERS, DEMO_INSTANT);
+
+  it('finds a handler and the GC', async () => {
+    const acme = await makeTenant(t.deps);
+    expect(await assignable(acme.tenantId, acme.handlerOne.id)).toEqual({
+      id: acme.handlerOne.id,
+    });
+    expect(await assignable(acme.tenantId, acme.gc.id)).toEqual({ id: acme.gc.id });
+  });
+
+  it('does not find a requester or a Tenant-Admin', async () => {
+    const acme = await makeTenant(t.deps);
+    const requester = await addRequester(t.deps, acme, 'Rana');
+    expect(await assignable(acme.tenantId, requester.id)).toBeUndefined();
+    expect(await assignable(acme.tenantId, acme.tenantAdmin.id)).toBeUndefined();
+  });
+
+  it('does not find a deactivated handler', async () => {
+    const acme = await makeTenant(t.deps);
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', acme.handlerTwo.id)
+      .execute();
+    expect(await assignable(acme.tenantId, acme.handlerTwo.id)).toBeUndefined();
+  });
+
+  it('does not find an erased handler, even one whose status was left active', async () => {
+    const acme = await makeTenant(t.deps);
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: DEMO_INSTANT })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', acme.handlerTwo.id)
+      .execute();
+    expect(await assignable(acme.tenantId, acme.handlerTwo.id)).toBeUndefined();
+  });
+
+  it("does not find another tenant's handler", async () => {
+    const acme = await makeTenant(t.deps);
+    const globex = await makeTenant(t.deps);
+    expect(await assignable(acme.tenantId, globex.handlerOne.id)).toBeUndefined();
+  });
+});
+
+describe('reject columns', () => {
+  const REJECTED_AT = new Date(DEMO_INSTANT.getTime() + 60 * 60_000);
+
+  async function waitingRequest() {
+    const db = t.deps.db;
+    const acme = await makeTenant(t.deps);
+    const reference = await allocateReference(db, acme.tenantId, DEMO_INSTANT);
+    const request = await insertRequest(db, newRequest(acme.tenantId, acme.gc.id, reference));
+    const update = (values: {
+      state?: 'waiting_triage' | 'open' | 'rejected';
+      handler_id?: string;
+      accepted_at?: Date;
+      sla_minutes?: number;
+      rejection_reason?: string | null;
+      rejected_at?: Date | null;
+    }) =>
+      db
+        .updateTable('requests')
+        .set(values)
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', request.id)
+        .execute();
+    return { acme, update };
+  }
+
+  it('accepts a rejected request with a reason and its time', async () => {
+    const { update } = await waitingRequest();
+    await expect(
+      update({ state: 'rejected', rejection_reason: 'HR question.', rejected_at: REJECTED_AT }),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses a rejected request without a reason', async () => {
+    const { update } = await waitingRequest();
+    await expect(update({ state: 'rejected' })).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'requests_rejected_has_reason',
+    });
+  });
+
+  it('refuses a reason on a request that is not rejected', async () => {
+    const { update } = await waitingRequest();
+    await expect(
+      update({ rejection_reason: 'HR question.', rejected_at: REJECTED_AT }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_rejected_has_reason' });
+  });
+
+  it.each([
+    ['blank', ''],
+    ['untrimmed', ' HR question. '],
+    ['over 2000 characters', 'x'.repeat(2001)],
+  ])('refuses a %s reason', async (_, reason) => {
+    const { update } = await waitingRequest();
+    await expect(
+      update({ state: 'rejected', rejection_reason: reason, rejected_at: REJECTED_AT }),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('refuses a rejected request that was accepted', async () => {
+    const { acme, update } = await waitingRequest();
+    await expect(
+      update({
+        state: 'rejected',
+        rejection_reason: 'HR question.',
+        rejected_at: REJECTED_AT,
+        handler_id: acme.handlerOne.id,
+        accepted_at: REJECTED_AT,
+        sla_minutes: 5400,
+      }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_rejected_is_unaccepted' });
   });
 });

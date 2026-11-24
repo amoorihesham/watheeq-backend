@@ -2,7 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf } from '../auth/session-hook.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { type AcceptInput, acceptRequest } from './commands/accept-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
+import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
+import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getRequestDetail } from './request-detail.ts';
@@ -26,5 +29,26 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'getRequest', async (request) => {
     const { id } = request.params as { id: string };
     return getRequestDetail(deps, actorOf(request), id);
+  });
+
+  registerOperation(app, 'editRequestInTriage', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await editRequestInTriage(deps, actor, id, request.body as TriageEditInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'acceptRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await acceptRequest(deps, actor, id, request.body as AcceptInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'rejectRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await rejectRequest(deps, actor, id, request.body as RejectInput);
+    return getRequestDetail(deps, actor, id);
   });
 }

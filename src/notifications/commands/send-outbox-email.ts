@@ -1,6 +1,6 @@
 import type { Deps } from '../../deps.ts';
 import { MailDeliveryError } from '../../platform/mail/mail.ts';
-import { renderEmail } from '../core/email-templates.ts';
+import { emailInputOf, renderEmail } from '../core/email-templates.ts';
 import { afterFailure, MAX_ATTEMPTS } from '../core/retry-schedule.ts';
 import { findEmail, markFailed, markRetry, markSent } from '../queries.ts';
 
@@ -27,7 +27,10 @@ export async function sendOutboxEmail(
   }
 
   const link = new URL(email.linkPath, config.APP_BASE_URL).toString();
-  const content = renderEmail(email.template, email.recipient.locale, link);
+  const content = renderEmail(
+    email.recipient.locale,
+    emailInputOf(email.template, link, email.reference),
+  );
   const attempts = email.attempts + 1;
 
   try {

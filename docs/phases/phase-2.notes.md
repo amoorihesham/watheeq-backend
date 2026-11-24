@@ -48,3 +48,24 @@ Two loops: 40 runs, then 200 runs, about 16.5 seconds each.
 
 - A process killed mid-upload leaves an unfinished multipart upload that nobody can see and that still costs storage.
   Production storage needs a lifecycle rule that aborts incomplete multipart uploads after a day or so.
+
+## T12: notifications (2026-11-24)
+
+### Login lockout tests time out when the machine is busy
+
+- Seen: in two full runs, `src/auth/commands/login.test.ts` (lockout) and once `test/signup-verification.test.ts` hit vitest's 5 s test timeout, while another project's vitest run was alive on the same machine; the same files pass alone, and 998 of 1000 tests passed in the second run.
+- Likely cause, not proven: each lockout test hashes a password several times with scrypt, which is CPU-bound, so under contention one test can take longer than 5 s, and a timed-out test then leaks its attempts into the next one (a wrong `userId` in the following test).
+- Decision needed: a longer timeout for the password tests only, cheaper scrypt parameters in tests, or nothing (the CI runner has the machine to itself).
+  Raising the timeout globally would hide real hangs, so it is not taken silently.
+
+### The keyset cursor codec now exists three times
+
+- `requests/list-requests.ts`, `users/list-users.ts`, and `notifications/list-notifications.ts` each encode and decode their own tagged base64url cursor with the same `invalid_value` refusal.
+- Out of T12's scope to merge; a candidate for `platform/http` once a fourth list arrives.
+
+### For the phase that builds deactivate and role removal
+
+- Accept checks that the handler is assignable with a plain read (`findAssignableUser`), with no lock on the user or their grants.
+- Today nothing can change a user's eligibility through the API, so nothing can race with it.
+- Once `deactivateUser` or `removeRole` exists, one that commits between accept's check and its commit leaves an open request with a handler who cannot work it, and their "move open work to the GC" step misses it, since it was still in triage when they looked.
+- Fix to build with those endpoints: `findAssignableUser` reads the user row `FOR SHARE`, and every change to a user's ability to work (deactivate, role removal, erasure) locks that same user row `FOR UPDATE` first, so each waits for the other and sees its result.

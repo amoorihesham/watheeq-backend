@@ -254,6 +254,84 @@ const CASES: Record<string, () => Promise<void>> = {
     }
   },
 
+  async editRequestInTriage() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('POST', `/requests/${b.requestId}/edit`, {
+      cookie: await sessionOf(a.gc),
+      json: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Edited from tenant A',
+        description: 'This must be refused.',
+      },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+  },
+
+  async acceptRequest() {
+    const requestOf = (id: string) =>
+      t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    const before = { a: await requestOf(a.requestId), b: await requestOf(b.requestId) };
+    const cookie = await sessionOf(a.gc);
+
+    // B's request in A's session: invisible, so 404.
+    const theirs = await call('POST', `/requests/${b.requestId}/accept`, {
+      cookie,
+      json: { handlerId: a.handlerOne.id },
+    });
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+
+    // A's own request handed to B's handler: not a user A may assign, so 422, never a 500
+    // from the composite foreign key.
+    const foreignHandler = await call('POST', `/requests/${a.requestId}/accept`, {
+      cookie,
+      json: { handlerId: b.handlerOne.id },
+    });
+    expect(foreignHandler.status).toBe(422);
+    expect(foreignHandler.body.errors).toEqual([
+      { field: 'handlerId', code: 'handler_not_eligible' },
+    ]);
+
+    expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
+  },
+
+  async rejectRequest() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('POST', `/requests/${b.requestId}/reject`, {
+      cookie: await sessionOf(a.gc),
+      json: { reason: 'Rejected from tenant A.' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+  },
+
   async listRequests() {
     const cookie = await sessionOf(a.gc);
     const ids = async (query: string) => {
@@ -265,7 +343,64 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids('queue=triage')).toEqual([a.requestId]);
     expect(await ids(`queue=triage&handlerId=${b.handlerOne.id}`)).toEqual([]);
   },
+
+  async listUsers() {
+    const cookie = await sessionOf(a.gc);
+    const ids = async (query: string) => {
+      const res = await call('GET', `/users?${query}`, { cookie });
+      expect(res.status).toBe(200);
+      return res.body.items.map((item: { id: string }) => item.id);
+    };
+
+    expect(await ids('assignable=true')).toEqual([a.gc.id, a.handlerOne.id, a.handlerTwo.id]);
+    expect(await ids(`q=${encodeURIComponent(b.domain)}`)).toEqual([]);
+  },
+
+  async listNotifications() {
+    const theirs = await notificationOf(b, b.handlerOne.id);
+    const mine = await notificationOf(a, a.handlerOne.id);
+
+    const res = await call('GET', '/notifications', { cookie: await sessionOf(a.handlerOne) });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map((item: { id: string }) => item.id);
+    expect(ids).toContain(mine);
+    expect(ids).not.toContain(theirs);
+  },
+
+  async markNotificationRead() {
+    const theirs = await notificationOf(b, b.handlerOne.id);
+
+    const res = await call('POST', `/notifications/${theirs}/read`, {
+      cookie: await sessionOf(a.handlerOne),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const row = await t.deps.db
+      .selectFrom('notifications')
+      .select('read_at')
+      .where('id', '=', theirs)
+      .executeTakeFirstOrThrow();
+    expect(row.read_at).toBeNull();
+  },
 };
+
+/** A new unread `assigned` notification for this person about their tenant's request; its ID. */
+async function notificationOf(side: Side, userId: string): Promise<string> {
+  const row = await t.deps.db
+    .insertInto('notifications')
+    .values({
+      tenant_id: side.tenantId,
+      user_id: userId,
+      kind: 'assigned',
+      request_id: side.requestId,
+      created_at: t.deps.now(),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
 
 beforeAll(async () => {
   app = buildApp(t.deps);

@@ -70,3 +70,8 @@ export function permissionsOf(roles: readonly Role[]): Permission[] {
   const held = new Set(roles.flatMap((role) => ROLE_PERMISSIONS[role]));
   return PERMISSIONS.filter((permission) => held.has(permission));
 }
+
+/** The roles that grant this permission, in role order; for queries that select users by permission. */
+export function rolesWith(permission: Permission): Role[] {
+  return ROLES.filter((role) => ROLE_PERMISSIONS[role].includes(permission));
+}

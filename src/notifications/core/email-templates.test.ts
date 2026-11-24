@@ -1,37 +1,85 @@
 import { describe, expect, it } from 'vitest';
-import { type EmailLocale, type EmailTemplate, renderEmail } from './email-templates.ts';
+import {
+  type AccountTemplate,
+  type EmailInput,
+  type EmailLocale,
+  type EmailTemplate,
+  emailInputOf,
+  type RequestTemplate,
+  renderEmail,
+} from './email-templates.ts';
 
-const LINK = 'https://app.watheeq.test/verify-email?token=abc123';
-const templates: EmailTemplate[] = ['verify_email', 'account_exists'];
+const accountTemplates: AccountTemplate[] = ['verify_email', 'account_exists', 'reset_password'];
+const requestTemplates: RequestTemplate[] = ['request_accepted', 'request_rejected'];
+const templates: EmailTemplate[] = [...accountTemplates, ...requestTemplates];
 const locales: EmailLocale[] = ['ar', 'en'];
+
+/** Two different sets of everything an email may carry, as `emailInputOf` builds them. */
+const first = { link: 'https://a.test/x', reference: '2026-0042' };
+const second = { link: 'https://b.test/y', reference: '2031-12345' };
+const inputOf = (template: EmailTemplate, vars: typeof first): EmailInput =>
+  emailInputOf(template, vars.link, vars.reference);
+
+/** The email with every allowed value cut out, so what is left is fixed text. */
+function fixedPartOf(locale: EmailLocale, template: EmailTemplate, vars: typeof first) {
+  const { subject, text } = renderEmail(locale, inputOf(template, vars));
+  const cut = (s: string) => s.replaceAll(vars.link, '').replaceAll(vars.reference, '');
+  return { subject: cut(subject), text: cut(text) };
+}
 
 describe('renderEmail', () => {
   describe.each(templates)('%s', (template) => {
     it.each(locales)('in %s names the event and carries the link', (locale) => {
-      const { subject, text } = renderEmail(template, locale, LINK);
+      const { subject, text } = renderEmail(locale, inputOf(template, first));
 
       expect(subject).not.toBe('');
-      expect(text).toContain(LINK);
+      expect(text).toContain(first.link);
     });
 
     it('is Arabic text in ar and Latin text in en', () => {
       const arabic = /[؀-ۿ]/;
 
-      expect(arabic.test(renderEmail(template, 'ar', LINK).text)).toBe(true);
-      expect(arabic.test(renderEmail(template, 'en', LINK).text)).toBe(false);
+      expect(arabic.test(renderEmail('ar', inputOf(template, first)).text)).toBe(true);
+      expect(arabic.test(renderEmail('en', inputOf(template, first)).text)).toBe(false);
     });
 
     it.each(locales)(
-      'in %s differs only by the link, so nothing else is interpolated (NFR-2)',
+      'in %s differs only by the link and the reference, so nothing else is interpolated (NFR-2)',
       (locale) => {
-        const first = renderEmail(template, locale, 'https://a.test/x');
-        const second = renderEmail(template, locale, 'https://b.test/y');
-
-        expect(first.text.replace('https://a.test/x', '')).toBe(
-          second.text.replace('https://b.test/y', ''),
-        );
-        expect(first.subject).toBe(second.subject);
+        expect(fixedPartOf(locale, template, first)).toEqual(fixedPartOf(locale, template, second));
       },
     );
+  });
+
+  describe.each(requestTemplates)('%s', (template) => {
+    it.each(locales)('in %s names the request by its reference', (locale) => {
+      const { subject, text } = renderEmail(locale, inputOf(template, first));
+
+      expect(subject).toContain(first.reference);
+      expect(text).toContain(first.reference);
+    });
+  });
+
+  describe.each(accountTemplates)('%s', (template) => {
+    it.each(locales)('in %s carries no reference, even when one is at hand', (locale) => {
+      const { subject, text } = renderEmail(locale, inputOf(template, first));
+
+      expect(`${subject}\n${text}`).not.toContain(first.reference);
+    });
+  });
+});
+
+describe('emailInputOf', () => {
+  it('treats a request email without a reference as a defect', () => {
+    expect(() => emailInputOf('request_accepted', first.link, null)).toThrow(
+      'A request_accepted email has no request',
+    );
+  });
+
+  it('drops a reference given to an account email', () => {
+    expect(emailInputOf('reset_password', first.link, first.reference)).toEqual({
+      template: 'reset_password',
+      link: first.link,
+    });
   });
 });

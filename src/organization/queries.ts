@@ -130,6 +130,23 @@ export async function findNoticeWorkingHours(
   return row?.notice_working_hours ?? null;
 }
 
+/** The SLA duration of a service type and priority, in working days, or null if no row exists. */
+export async function findSlaWorkingDays(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+): Promise<number | null> {
+  const row = await db
+    .selectFrom('sla_policies')
+    .select('sla_working_days')
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .executeTakeFirst();
+  return row?.sla_working_days ?? null;
+}
+
 /** The tenant's week and hours; every tenant is provisioned with one. */
 export async function findWorkingCalendar(db: Db, tenantId: string) {
   return db

@@ -62,10 +62,18 @@ export async function listRequests(
   const calendar = seesDeadlines(actor.permissions)
     ? await getWorkingCalendar(db, actor.tenantId)
     : null;
-  const clockOf = (row: { state: Row['state']; submitted_at: Date; notice_minutes: number }) =>
+  const clockOf = (
+    row: Pick<Row, 'state' | 'submitted_at' | 'notice_minutes' | 'accepted_at' | 'sla_minutes'>,
+  ) =>
     calendar &&
     requestClock(
-      { state: row.state, submittedAt: row.submitted_at, noticeMinutes: row.notice_minutes },
+      {
+        state: row.state,
+        submittedAt: row.submitted_at,
+        noticeMinutes: row.notice_minutes,
+        acceptedAt: row.accepted_at,
+        slaMinutes: row.sla_minutes,
+      },
       calendar,
       now(),
     );
@@ -124,6 +132,8 @@ function summaryRows(db: Deps['db'], actor: Actor) {
       'requests.handler_id',
       'requests.submitted_at',
       'requests.notice_minutes',
+      'requests.accepted_at',
+      'requests.sla_minutes',
       'requester.name as requester_name',
       'requester.erased_at as requester_erased_at',
       'handler.name as handler_name',
