@@ -62,3 +62,10 @@ Two loops: 40 runs, then 200 runs, about 16.5 seconds each.
 
 - `requests/list-requests.ts`, `users/list-users.ts`, and `notifications/list-notifications.ts` each encode and decode their own tagged base64url cursor with the same `invalid_value` refusal.
 - Out of T12's scope to merge; a candidate for `platform/http` once a fourth list arrives.
+
+### For the phase that builds deactivate and role removal
+
+- Accept checks that the handler is assignable with a plain read (`findAssignableUser`), with no lock on the user or their grants.
+- Today nothing can change a user's eligibility through the API, so nothing can race with it.
+- Once `deactivateUser` or `removeRole` exists, one that commits between accept's check and its commit leaves an open request with a handler who cannot work it, and their "move open work to the GC" step misses it, since it was still in triage when they looked.
+- Fix to build with those endpoints: `findAssignableUser` reads the user row `FOR SHARE`, and every change to a user's ability to work (deactivate, role removal, erasure) locks that same user row `FOR UPDATE` first, so each waits for the other and sees its result.
