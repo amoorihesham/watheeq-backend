@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant, testPasswordHashOf } from '../../test/support/tenant.ts';
@@ -5,7 +6,7 @@ import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import type { RequestChannel, ServiceType } from '../platform/db/schema.ts';
 import { insertRequest } from './queries.ts';
-import { visibleRequests } from './visibility.ts';
+import { findVisibleRequestForUpdate, visibleRequests } from './visibility.ts';
 
 const t = useTestDeps();
 
@@ -211,5 +212,109 @@ describe('visibleRequests', () => {
   // handler grant matches R2 and R3 in tenant A, and only the fence around it hides them.
   it("finds nothing for Omar's ID under another tenant's ID", async () => {
     expect(await visibleIds(actor(b.tenantId, a.users.omar, ['handler']))).toEqual([]);
+  });
+});
+
+describe('findVisibleRequestForUpdate', () => {
+  const gcOf = (fixture: Fixture) => actor(fixture.tenantId, fixture.users.gc, ['gc']);
+
+  /** A request of its own, so changing it cannot disturb the visibility cases above. */
+  async function freshRequest(number: number) {
+    return addRequest(a.tenantId, number, {
+      requesterId: a.users.sara,
+      serviceType: 'legal_opinion',
+      handlerId: null,
+    });
+  }
+
+  /** Has this backend been waiting on a lock (a row lock shows as `Lock`)? */
+  async function waitsOnLock(pid: number) {
+    const { rows } = await sql<{ wait_event_type: string | null }>`
+      SELECT wait_event_type FROM pg_stat_activity WHERE pid = ${pid}
+    `.execute(t.deps.db);
+    return rows[0]?.wait_event_type === 'Lock';
+  }
+
+  it('makes a second transaction wait for the first, then read what the first committed', async () => {
+    const requestId = await freshRequest(5);
+    const gc = gcOf(a);
+    let firstHoldsLock!: () => void;
+    let firstMayCommit!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (firstHoldsLock = resolve));
+    const commitAllowed = new Promise<void>((resolve) => (firstMayCommit = resolve));
+
+    const first = t.deps.db.transaction().execute(async (tx) => {
+      await findVisibleRequestForUpdate(tx, gc, requestId);
+      await tx
+        .updateTable('requests')
+        .set({ confirmed_subject: 'Changed by the first' })
+        .where('tenant_id', '=', a.tenantId)
+        .where('id', '=', requestId)
+        .execute();
+      firstHoldsLock();
+      await commitAllowed;
+    });
+    await lockTaken;
+
+    let secondPid!: number;
+    let secondFinished = false;
+    const second = t.deps.db.transaction().execute(async (tx) => {
+      const { rows } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(tx);
+      secondPid = rows[0]?.pid ?? Number.NaN;
+      const row = await findVisibleRequestForUpdate(tx, gc, requestId);
+      secondFinished = true;
+      return row;
+    });
+
+    try {
+      // No sleep: Postgres itself reports the second backend blocked on the first one's lock.
+      await expect.poll(() => secondPid !== undefined && waitsOnLock(secondPid)).toBe(true);
+      expect(secondFinished).toBe(false);
+    } finally {
+      // Commit even when the check fails, so a broken lock never leaves a transaction open.
+      firstMayCommit();
+    }
+    await first;
+    const seen = await second;
+
+    // The second read the row as committed, not a copy from before the first changed it.
+    expect(seen?.confirmed_subject).toBe('Changed by the first');
+  });
+
+  it("finds nothing under another tenant's ID, even for that tenant's GC", async () => {
+    const found = await t.deps.db
+      .transaction()
+      .execute((tx) => findVisibleRequestForUpdate(tx, gcOf(b), a.requests.r1));
+
+    expect(found).toBeUndefined();
+  });
+
+  it('finds nothing the actor may not see', async () => {
+    const omar = actor(a.tenantId, a.users.omar, ['handler']);
+    const found = await t.deps.db
+      .transaction()
+      .execute((tx) => findVisibleRequestForUpdate(tx, omar, a.requests.r1));
+
+    expect(found).toBeUndefined();
+  });
+
+  it('finds a visible request with every column a command needs', async () => {
+    const found = await t.deps.db
+      .transaction()
+      .execute((tx) => findVisibleRequestForUpdate(tx, gcOf(a), a.requests.r1));
+
+    expect(found).toMatchObject({
+      id: a.requests.r1,
+      tenant_id: a.tenantId,
+      requester_id: a.users.sara,
+      state: 'waiting_triage',
+      stage_key: 'new',
+    });
+  });
+
+  it('refuses to run outside a transaction, where the lock would protect nothing', () => {
+    expect(() => findVisibleRequestForUpdate(t.deps.db, gcOf(a), a.requests.r1)).toThrow(
+      'needs a transaction',
+    );
   });
 });

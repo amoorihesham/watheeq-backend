@@ -32,3 +32,25 @@ export function visibleRequests(db: Db, actor: Actor) {
 
   return query;
 }
+
+/**
+ * Loads one request the actor may see and locks its row until the caller's transaction ends
+ * (codebase.md section 7). Every command that changes a request starts here, inside its
+ * transaction, so two people acting on the same request at once run one after the other:
+ * the second waits on the lock, then reads the row as the first left it, and its own checks
+ * (state, policy) judge that, instead of a copy read before the first committed (lost update).
+ *
+ * After the wait, Postgres checks the visibility filter again against the committed row, so a
+ * handler unassigned by the first transaction finds nothing. `undefined` means "not found or
+ * not yours", which the command reports as 404 either way.
+ *
+ * On the pool the lock would end with the statement and protect nothing, so that is a defect.
+ */
+export function findVisibleRequestForUpdate(db: Db, actor: Actor, requestId: string) {
+  if (!db.isTransaction) throw new Error('findVisibleRequestForUpdate needs a transaction');
+  return visibleRequests(db, actor)
+    .where('requests.id', '=', requestId)
+    .selectAll('requests')
+    .forUpdate()
+    .executeTakeFirst();
+}
