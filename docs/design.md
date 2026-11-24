@@ -61,6 +61,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
 ```
 
 - Every table carries `tenant_id`, and every link is a composite `(tenant_id, id)` foreign key (ADR 0003).
+  The exceptions are the rate-limit counters `login_failures` and `verification_resends`: they count by the typed email, which belongs to no tenant until an account holds it, so a tenant column would let the limit reveal who has an account (migrations 0006 and 0014).
 - Each user belongs to one tenant; email is unique system-wide.
 - The tenant owns every request; requester and handler are links, which is why the requester on record can change (FR-8.8) and requests survive a person's erasure (FR-8.13).
 - Settings that apply "from now on" are copied onto the request (SLA and notice durations, FR-1.5); settings that apply "everywhere" are read live (the calendar, FR-1.6).

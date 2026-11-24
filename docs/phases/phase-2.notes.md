@@ -69,3 +69,13 @@ Two loops: 40 runs, then 200 runs, about 16.5 seconds each.
 - Today nothing can change a user's eligibility through the API, so nothing can race with it.
 - Once `deactivateUser` or `removeRole` exists, one that commits between accept's check and its commit leaves an open request with a handler who cannot work it, and their "move open work to the GC" step misses it, since it was still in triage when they looked.
 - Fix to build with those endpoints: `findAssignableUser` reads the user row `FOR SHARE`, and every change to a user's ability to work (deactivate, role removal, erasure) locks that same user row `FOR UPDATE` first, so each waits for the other and sees its result.
+
+### Slice C review: left for the retro
+
+- Unauthenticated scrypt: `confirmPasswordReset` and `verifyEmail` hash the new password (about 250 ms of CPU) before they look at the token, and neither endpoint has a rate limit, so random tokens make the server do that work for free.
+  Decision needed: check the token cheaply before hashing, or add a per-IP limit to both, or both.
+- Prune contention: `recentResendsOf` deletes every email's expired rows while holding only one email's lock, so simultaneous sign-ups, resends, and reset requests for different emails wait on each other's row locks until the first commits.
+  Milliseconds today; the fix is pruning with `SKIP LOCKED` or in the sweep. `recentLoginFailures` has the same shape.
+- Timing on reset requests: an active or pending account costs an upsert and an outbox insert that an unknown email does not, so the 202 is slightly slower for a registered address (FR-8.2).
+  Accepted risk for now: a few milliseconds under network noise, and the hourly limit per email caps the samples; record it or equalise the work.
+- Login now refuses with `invalid_credentials` when a reset or deactivation commits while it checks the password; that attempt is not counted as a failure, since its row was already cleared. Accepted: the password was right when checked.
