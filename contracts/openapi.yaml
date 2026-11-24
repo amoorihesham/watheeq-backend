@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -24,11 +24,13 @@ info:
     - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`, like any resource the caller may not see.
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
 
-    Links in emails point at these frontend pages; all but `/login` carry a single-use token:
+    Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
     - `/accept-invite?token=<token>`: complete an invited account (FR-2.2); the page calls `POST /auth/accept-invite`.
-    - `/reset-password?token=<token>`: set a new password; the page calls `POST /auth/password-reset/confirm`.
+    - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
+    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted" and "request rejected" emails link here.
+      An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
 servers:
   - url: /
     description: Paths are relative to the API's own origin; locally that is http://localhost:3000, and each client reads the base URL from its own config.
@@ -141,7 +143,7 @@ paths:
       description: |
         Limited to 3 calls per email per hour; past the limit the answer is 429 with `Retry-After` in seconds.
         Only an unverified account receives a new token, and its previous token stops working.
-        Signing up again on an unverified address (`/auth/signup`) counts in the same limit.
+        Signing up again on an unverified address (`/auth/signup`) and asking for a password reset (`/auth/password-reset/request`) count in the same limit.
       security: []
       requestBody:
         required: true
@@ -220,6 +222,13 @@ paths:
       tags: [auth]
       operationId: requestPasswordReset
       summary: Email a single-use reset link valid for 60 minutes (FR-8.1, FR-8.2)
+      description: |
+        Limited to 3 calls per email per hour; past the limit the answer is 429 with `Retry-After` in seconds.
+        The count is shared with `/auth/resend-verification` and with signing up again on an unverified address, so an inbox gets at most 3 of these emails an hour however they are asked for.
+        The answer is 202 for any email, so a caller never learns whether an account exists (FR-8.2):
+        - an active account gets a reset link, and any earlier reset link stops working;
+        - an account still waiting for email verification gets a new verification link instead (see `/auth/verify-email`), and its earlier one stops working;
+        - an unknown email or a deactivated account gets nothing.
       security: []
       requestBody:
         required: true
@@ -237,7 +246,11 @@ paths:
     post:
       tags: [auth]
       operationId: confirmPasswordReset
-      summary: Set a new password and end all other sessions (FR-8.1, FR-8.3)
+      summary: Set a new password and end every session of the user (FR-8.1, FR-8.3)
+      description: |
+        The link works once and for 60 minutes; after that the answer is 400 `token_invalid`.
+        The password follows the same rules as at verification (`NewPassword`); a refused password (422) leaves the link usable.
+        On success every session of the user ends, including the one in the browser that asked, and the account's failed login count is cleared, so a locked-out user can sign in at once.
       security: []
       requestBody:
         required: true
@@ -471,6 +484,14 @@ paths:
       tags: [triage]
       operationId: acceptRequest
       summary: GC accepts and assigns in one step; the SLA clock starts (FR-4.5, FR-4.6)
+      description: |
+        Needs `request.triage`; only a request in `waiting_triage` can be accepted, any other state is 409 `not_in_triage`.
+        The handler must be an active user of the tenant who may work requests (`request.work`): a handler, a section manager, or the GC, who may assign to themselves (FR-4.8).
+        Anyone else, including an unknown ID, is 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }`.
+        Fill the picker from `GET /users?assignable=true`, which applies the same rule.
+        The SLA is copied at this moment from the policy for the request's confirmed type and priority; changing that policy later does not move this request's deadline (FR-1.5).
+        After acceptance the request is `open`, at stage `assigned`, with `acceptedAt` set and `clock.kind` `sla` for legal roles.
+        The requester gets an email naming only the reference and the event, and the handler an `assigned` notification.
       requestBody:
         required: true
         content:
@@ -493,6 +514,12 @@ paths:
       tags: [triage]
       operationId: rejectRequest
       summary: GC rejects with a reason shown to the requester (FR-4.4)
+      description: |
+        Needs `request.triage`; only a request in `waiting_triage` can be rejected, any other state is 409 `not_in_triage`.
+        The reason is stored trimmed; a reason that is only spaces is 422 `validation_failed` with `{ field: reason, code: required }`.
+        A rejected request has `state` `rejected` and `rejectionReason` set, while `handler`, `acceptedAt`, `closedAt`, `outcome`, and `clock` stay null; it lists under `queue=rejected`.
+        Rejection is final: the requester submits a new request if needed.
+        The requester gets an email naming only the reference and the event; the reason is on the request page.
       requestBody:
         required: true
         content:
@@ -515,7 +542,13 @@ paths:
       tags: [triage]
       operationId: editRequestInTriage
       summary: GC corrects the request while triaging; the requester's values are kept (FR-4.3)
-      description: Every field is sent; the values become the confirmed values.
+      description: |
+        Needs `request.triage`; only a request in `waiting_triage` can be edited, any other state is 409 `not_in_triage`.
+        Every field is sent, changed or not; the values become the confirmed values, and `requested` keeps the requester's originals.
+        The rules of `RequestFields` apply: urgent needs a reason, normal carries `urgentReason: null`, and text that is only spaces counts as missing.
+        No attachment is required, even when the type becomes `contract_review`, since the GC cannot attach files to someone else's request.
+        A new service type moves the request to that type's current definition, at its first stage `new`.
+        The notice clock does not change: it keeps counting from the requester's original type and priority (FR-4.7); the SLA set at acceptance uses the confirmed ones (FR-4.6).
       requestBody:
         required: true
         content:
@@ -1322,6 +1355,9 @@ paths:
       tags: [users]
       operationId: listUsers
       summary: Users of the tenant, for admins and the GC
+      description: |
+        Needs `team.manage`, `users.status`, or `roles.manage_admin` (the GC, an IT-Admin, a Tenant-Admin); anyone else gets 403.
+        Filters combine: a user is listed only when every given filter matches.
       parameters:
         - name: role
           in: query
@@ -1333,6 +1369,13 @@ paths:
           in: query
           description: Matches name or email.
           schema: { type: string }
+        - name: assignable
+          in: query
+          description: |
+            `true` lists only the users a request can be assigned to: active, and holding `request.work` through any role (handlers, section managers, the GC).
+            `false` lists everyone else. Absent applies no filter.
+            This is the only supported way to fill the handler picker of `POST /requests/{id}/accept`; `role=handler` leaves out the GC and section managers.
+          schema: { type: boolean }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -1838,7 +1881,8 @@ components:
         `invalid_format` (format or pattern), `invalid_value` (not one of the allowed values), `invalid_type`, `unknown_field` (a key the schema does not define).
         Business rules: `password_too_common` (on the common-password list), `required_when_urgent` (urgent request without a reason),
         `attachment_required` (contract_review without a file), `attachment_not_usable` (an attachment that is not the caller's own unlinked upload),
-        `domain_not_registered` (sign-up email domain belongs to no tenant), `file_type_not_allowed` (upload type outside the allowed list).
+        `domain_not_registered` (sign-up email domain belongs to no tenant), `file_type_not_allowed` (upload type outside the allowed list),
+        `handler_not_eligible` (the chosen handler is not an active user who may work requests).
       enum:
         - required
         - too_short
@@ -1855,6 +1899,7 @@ components:
         - attachment_not_usable
         - domain_not_registered
         - file_type_not_allowed
+        - handler_not_eligible
 
     # -------------------------------------------------------------- people
     PersonRef:
@@ -2016,7 +2061,12 @@ components:
       properties:
         serviceType: { $ref: '#/components/schemas/ServiceTypeKey' }
         priority: { $ref: '#/components/schemas/Priority' }
-        urgentReason: { type: [string, 'null'], maxLength: 1000, description: Required when priority is urgent (FR-2.7). }
+        urgentReason:
+          type: [string, 'null']
+          maxLength: 1000
+          description: |
+            Required when priority is urgent (FR-2.7): missing or only spaces is `required_when_urgent`.
+            Must be null when priority is normal, otherwise `invalid_value`.
         subject: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, minLength: 1, maxLength: 10000 }
     CreateRequestInput:
@@ -2078,7 +2128,7 @@ components:
       type: object
       description: |
         Derived on every read from stored facts and the live calendar (design.md section 3).
-        Null in every requester response (FR-2.9).
+        Null in every requester response (FR-2.9), and for a rejected request.
       required: [kind, deadlineAt, remainingWorkingMinutes, elapsedFraction, status, pause]
       properties:
         kind: { type: string, enum: [notice, sla], description: 'notice while waiting for triage, sla once accepted.' }
