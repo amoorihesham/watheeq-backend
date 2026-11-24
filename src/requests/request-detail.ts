@@ -16,8 +16,9 @@ type PersonRef = { id: string; name: string | null; erased: boolean };
  * a 403 would confirm the request exists.
  *
  * `clock` is derived at `now()` from the tenant's live calendar for legal users and is null for
- * anyone else, the requester included (FR-2.9). `allowedActions` comes from the same policies the
- * commands call, so it is empty until an action has an endpoint (phase 1 decisions).
+ * anyone else, the requester included (FR-2.9). `allowedActions` lists the actions whose policies,
+ * the same ones the commands call, pass for this caller and request; an action enters it only
+ * once its endpoint is live (`ACTION_POLICIES`).
  * Fields whose columns arrive in later phases (`closedAt`, `outcome`) are null until then.
  */
 export async function getRequestDetail(
