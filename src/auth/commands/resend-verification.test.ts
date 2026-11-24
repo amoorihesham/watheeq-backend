@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen, withoutWaiting } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { insertResend, lockResendsOf, recentResendsOf } from '../queries.ts';
 import { resendVerification } from './resend-verification.ts';
 import { signup } from './signup.ts';
 import { verifyEmail } from './verify-email.ts';
@@ -85,10 +87,26 @@ describe('resendVerification', () => {
     expect(await tokensFor(gcEmail)).toEqual([]);
   });
 
-  it('ends quietly for an unregistered domain', async () => {
-    await expect(
-      resendVerification(t.deps, { email: `sara-${randomUUID()}@gmail.com` }),
-    ).resolves.toBeUndefined();
+  it('ends quietly for an unregistered domain, and limits it like any address', async () => {
+    const email = `sara-${randomUUID()}@gmail.com`;
+    for (let call = 0; call < 3; call++) {
+      await expect(resendVerification(t.deps, { email })).resolves.toBeUndefined();
+    }
+
+    await expect(resendVerification(t.deps, { email })).rejects.toMatchObject({
+      kind: 'rate_limited',
+    });
+  });
+
+  it('reaches an account waiting for verification whose domain is no longer registered', async () => {
+    const other = await makeTenant(t.deps, { domain: `removed-${randomUUID()}.sa` });
+    const email = `person-${randomUUID()}@${other.domain}`;
+    await signup(t.deps, { email, name: 'Sara', locale: 'ar' });
+    await t.deps.db.deleteFrom('email_domains').where('domain', '=', other.domain).execute();
+
+    await resendVerification(t.deps, { email });
+
+    expect(await tokensFor(email)).toHaveLength(2);
   });
 
   it('refuses the fourth call within an hour with the wait until the first leaves the window', async () => {
@@ -137,5 +155,47 @@ describe('resendVerification', () => {
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(3);
     expect(await tokensFor(email)).toHaveLength(4);
+  });
+});
+
+describe('the hourly count of different emails', () => {
+  it('never waits for a call on another email that is pruning old rows', async () => {
+    const hourAgo = new Date(t.deps.now().getTime() - 60 * minute);
+    const first = `first-${randomUUID()}@${domain}`;
+    await insertResend(t.deps.db, `old-${randomUUID()}@${domain}`, new Date(hourAgo.getTime() - 1));
+
+    // The first call prunes the old row and is still open, holding its lock on that row.
+    const call = await heldOpen(t.deps.db, async (tx) => {
+      await lockResendsOf(tx, first);
+      await recentResendsOf(tx, first, hourAgo);
+    });
+    try {
+      const counted = await withoutWaiting(t.deps.db, (tx) =>
+        recentResendsOf(tx, `second-${randomUUID()}@${domain}`, hourAgo),
+      );
+      expect(counted).toEqual([]);
+    } finally {
+      call.release();
+    }
+    await call.done;
+  });
+
+  it('does not count a row that is older than the hour but not yet pruned', async () => {
+    const hourAgo = new Date(t.deps.now().getTime() - 60 * minute);
+    const email = `stale-${randomUUID()}@${domain}`;
+    await insertResend(t.deps.db, email, new Date(hourAgo.getTime() - 1));
+
+    // Another call holds the old row while it prunes it, so this call skips it and must not count it.
+    const other = await heldOpen(t.deps.db, (tx) =>
+      recentResendsOf(tx, `other-${randomUUID()}@${domain}`, hourAgo),
+    );
+    try {
+      expect(await withoutWaiting(t.deps.db, (tx) => recentResendsOf(tx, email, hourAgo))).toEqual(
+        [],
+      );
+    } finally {
+      other.release();
+    }
+    await other.done;
   });
 });

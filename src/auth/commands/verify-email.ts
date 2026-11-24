@@ -2,7 +2,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { isCommonPassword } from '../common-passwords.ts';
 import { hashPassword } from '../password.ts';
-import { activatePendingUser, takeEmailVerification } from '../queries.ts';
+import { activatePendingUser, isEmailVerificationLive, takeEmailVerification } from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 
 export type VerifyEmailInput = { token: string; password: string };
@@ -23,6 +23,12 @@ export async function verifyEmail(
     throw new Refusal('invalid', 'validation_failed', {
       errors: [{ field: 'password', code: 'password_too_common' }],
     });
+  }
+  // Hashing costs a quarter second of CPU, and this endpoint needs no session, so a token that
+  // could never work is refused before it; the transaction below still decides, since the token
+  // may be used up in between.
+  if (!(await isEmailVerificationLive(db, hashToken(token), now()))) {
+    throw new Refusal('bad_request', 'token_invalid');
   }
   // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
   const passwordHash = await hashPassword(password);

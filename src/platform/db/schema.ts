@@ -126,6 +126,14 @@ export interface OutboxEmails {
   user_id: string;
 }
 
+export interface PasswordResets {
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  tenant_id: string;
+  token_hash: Buffer;
+  user_id: string;
+}
+
 export interface RequestCounters {
   last_number: number;
   tenant_id: string;
@@ -213,7 +221,6 @@ export interface VerificationResends {
   called_at: Timestamp;
   email: string;
   id: Generated<string>;
-  tenant_id: string;
 }
 
 export interface WorkingCalendars {
@@ -234,6 +241,7 @@ export interface DB {
   login_failures: LoginFailures;
   notifications: Notifications;
   outbox_emails: OutboxEmails;
+  password_resets: PasswordResets;
   request_counters: RequestCounters;
   requests: Requests;
   role_grants: RoleGrants;

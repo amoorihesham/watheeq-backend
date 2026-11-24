@@ -152,6 +152,53 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(emails).toEqual([{ tenant_id: b.tenantId }, { tenant_id: b.tenantId }]);
   },
 
+  async requestPasswordReset() {
+    const res = await call('POST', '/auth/password-reset/request', {
+      cookie: await sessionOf(a.gc),
+      json: { email: b.gc.email },
+    });
+
+    expect(res.status).toBe(202);
+    const resets = await t.deps.db
+      .selectFrom('password_resets')
+      .select('tenant_id')
+      .where('user_id', '=', b.gc.id)
+      .execute();
+    expect(resets).toEqual([{ tenant_id: b.tenantId }]);
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('tenant_id')
+      .where('user_id', '=', b.gc.id)
+      .where('template', '=', 'reset_password')
+      .execute();
+    expect(emails).toEqual([{ tenant_id: b.tenantId }]);
+  },
+
+  async confirmPasswordReset() {
+    const user = await addRequester(t.deps, b, `Reset${randomUUID().slice(0, 8)}`);
+    const theirs = await sessionOf(user);
+    const mine = await sessionOf(a.gc);
+    await call('POST', '/auth/password-reset/request', { json: { email: user.email } });
+    const { link_path } = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('link_path')
+      .where('user_id', '=', user.id)
+      .where('template', '=', 'reset_password')
+      .executeTakeFirstOrThrow();
+    const token = new URL(link_path ?? '', 'http://x').searchParams.get('token');
+
+    const res = await call('POST', '/auth/password-reset/confirm', {
+      cookie: mine,
+      json: { token, password: 'another-long-passphrase' },
+    });
+
+    // The token decides the tenant, never the caller's session: B's user is reset and signed
+    // out, and the caller from A keeps their own session.
+    expect(res.status).toBe(204);
+    expect((await call('GET', '/me', { cookie: theirs })).status).toBe(401);
+    expect((await call('GET', '/me', { cookie: mine })).status).toBe(200);
+  },
+
   async login() {
     const res = await call('POST', '/auth/login', {
       cookie: await sessionOf(a.gc),

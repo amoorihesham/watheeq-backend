@@ -24,10 +24,10 @@ export async function findTenantIdByDomain(db: Db, domain: string): Promise<stri
 export async function findUserByEmail(db: Db, email: string) {
   const row = await db
     .selectFrom('users')
-    .select(['tenant_id', 'id'])
+    .select(['tenant_id', 'id', 'status'])
     .where('email', '=', email)
     .executeTakeFirst();
-  return row ? { tenantId: row.tenant_id, userId: row.id } : null;
+  return row ? { tenantId: row.tenant_id, userId: row.id, status: row.status } : null;
 }
 
 /**
@@ -82,6 +82,20 @@ export async function insertEmailVerification(
       created_at: verification.at,
     })
     .execute();
+}
+
+/**
+ * Whether a verification token is live right now, without using it up. System-wide, as below.
+ * A cheap look before the quarter second of scrypt, so a made-up token costs one index read.
+ */
+export async function isEmailVerificationLive(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('email_verifications')
+    .select('user_id')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 /**
@@ -153,6 +167,83 @@ export async function replaceEmailVerification(
     .execute();
 }
 
+/**
+ * Replaces a user's reset link with a new token, so the previous link stops working (FR-8.1).
+ * One row per user, as for verification, so the upsert is the whole "invalidate the old one".
+ */
+export async function replacePasswordReset(
+  db: Db,
+  reset: { tenantId: string; userId: string; tokenHash: Buffer; expiresAt: Date; at: Date },
+) {
+  await db
+    .insertInto('password_resets')
+    .values({
+      tenant_id: reset.tenantId,
+      user_id: reset.userId,
+      token_hash: reset.tokenHash,
+      expires_at: reset.expiresAt,
+      created_at: reset.at,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'user_id']).doUpdateSet({
+        token_hash: reset.tokenHash,
+        expires_at: reset.expiresAt,
+        created_at: reset.at,
+      }),
+    )
+    .execute();
+}
+
+/**
+ * Whether a reset token is live right now, without using it up. System-wide, as below.
+ * A cheap look before the quarter second of scrypt, so a made-up token costs one index read.
+ */
+export async function isPasswordResetLive(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('password_resets')
+    .select('user_id')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Deletes the reset a token belongs to, if it has not expired, and says whose it was.
+ * System-wide: the token is what identifies the tenant. As for verification, deleting in the
+ * statement that finds it is what makes the link work once.
+ */
+export async function takePasswordReset(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .deleteFrom('password_resets')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .returning(['tenant_id', 'user_id'])
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/**
+ * Replaces an active account's password and returns its email; null when the account is in any
+ * other state, so a link issued before a deactivation cannot set a password afterwards.
+ */
+export async function setPasswordOfActiveUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  passwordHash: string,
+): Promise<string | null> {
+  const row = await db
+    .updateTable('users')
+    .set({ password_hash: passwordHash })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'active')
+    .returning('email')
+    .executeTakeFirst();
+  return row?.email ?? null;
+}
+
 /** The account holding an email if it still waits for verification. System-wide, as above. */
 export async function findPendingUserByEmail(db: Db, email: string) {
   const row = await db
@@ -196,31 +287,38 @@ export async function lockResendsOf(db: Db, email: string) {
 }
 
 /**
- * Forgets an email's resend calls from before `since`, then returns the times of the rest, oldest
- * first. Pruning here keeps the table at most a few rows per email without a cleanup job.
+ * Forgets every resend call from `since` or before, then returns the times of the email's calls
+ * after `since`, oldest first. Pruning all emails keeps the table at most a few rows per email
+ * asked for in the last hour, without a cleanup job.
+ * The prune skips rows another call is already deleting: the caller holds only its own email's
+ * lock, so waiting on those rows would make calls for different emails queue behind each other.
+ * A skipped row may still be visible here, so the count filters by time itself.
+ * System-wide: the count is per typed email, whether or not any tenant holds it (migration 0014).
  */
-export async function recentResendsOf(db: Db, tenantId: string, email: string, since: Date) {
+export async function recentResendsOf(db: Db, email: string, since: Date) {
   await db
     .deleteFrom('verification_resends')
-    .where('tenant_id', '=', tenantId)
-    .where('email', '=', email)
-    .where('called_at', '<=', since)
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('verification_resends')
+        .select('id')
+        .where('called_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
     .execute();
   const rows = await db
     .selectFrom('verification_resends')
     .select('called_at')
-    .where('tenant_id', '=', tenantId)
     .where('email', '=', email)
+    .where('called_at', '>', since)
     .orderBy('called_at')
     .execute();
   return rows.map((row) => row.called_at);
 }
 
-export async function insertResend(db: Db, tenantId: string, email: string, at: Date) {
-  await db
-    .insertInto('verification_resends')
-    .values({ tenant_id: tenantId, email, called_at: at })
-    .execute();
+export async function insertResend(db: Db, email: string, at: Date) {
+  await db.insertInto('verification_resends').values({ email, called_at: at }).execute();
 }
 
 /** A user with their tenant's name, or null when the tenant has no such user. */
@@ -275,23 +373,47 @@ export async function findLoginAccount(db: Db, email: string) {
 }
 
 /**
- * Starts a session, first seen at the moment it is created. Only the hash of the cookie's ID is
- * stored (migration 0005), so the caller keeps the ID itself to put in the cookie.
+ * Starts a session, first seen at the moment it is created, only if the account is still active
+ * and its password hash is still the one the caller checked the password against; false when not.
+ * Login checks the password for a quarter second before it gets here, and a password reset that
+ * commits in that gap has already ended every session, so without this check the old password
+ * would still open a new one (FR-8.3).
+ * `FOR SHARE` makes a reset that has changed the hash but not yet committed hold this insert
+ * until it does; the insert then sees the new hash and creates nothing. A reset that starts after
+ * waits for this insert instead, and its session delete removes the new session too.
+ * Only the hash of the cookie's ID is stored (migration 0005), so the caller keeps the ID itself.
  */
 export async function insertSession(
   db: Db,
-  { idHash, tenantId, userId, at }: { idHash: Buffer; tenantId: string; userId: string; at: Date },
-) {
-  await db
+  {
+    idHash,
+    tenantId,
+    userId,
+    passwordHash,
+    at,
+  }: { idHash: Buffer; tenantId: string; userId: string; passwordHash: string; at: Date },
+): Promise<boolean> {
+  const result = await db
     .insertInto('sessions')
-    .values({
-      id_hash: idHash,
-      tenant_id: tenantId,
-      user_id: userId,
-      created_at: at,
-      last_seen_at: at,
-    })
-    .execute();
+    .columns(['id_hash', 'tenant_id', 'user_id', 'created_at', 'last_seen_at'])
+    .expression(
+      db
+        .selectFrom('users')
+        .select([
+          sql<Buffer>`${idHash}::bytea`.as('id_hash'),
+          'tenant_id',
+          'id',
+          sql<Date>`${at}::timestamptz`.as('created_at'),
+          sql<Date>`${at}::timestamptz`.as('last_seen_at'),
+        ])
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', userId)
+        .where('status', '=', 'active')
+        .where('password_hash', '=', passwordHash)
+        .forShare(),
+    )
+    .executeTakeFirst();
+  return result.numInsertedOrUpdatedRows === 1n;
 }
 
 /**
@@ -341,6 +463,15 @@ export async function deleteSession(db: Db, idHash: Buffer) {
   await db.deleteFrom('sessions').where('id_hash', '=', idHash).execute();
 }
 
+/** Ends every session of a user, in every browser, at once (password reset, FR-8.3). */
+export async function deleteSessionsOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('sessions')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
 /** Names the per-email and per-IP login locks (resend 7_291_003). */
 const LOGIN_LOCK_CLASS = 7_291_004;
 
@@ -356,14 +487,27 @@ export async function lockLoginCountsOf(db: Db, email: string, ip: string) {
 
 /**
  * Forgets every failure from `since` or before, then returns the times of the email's and the
- * IP's remaining failures, oldest first.
+ * IP's failures after `since`, oldest first.
+ * As for resends, the prune skips rows another attempt is already deleting, so attempts on
+ * different emails and IPs never wait on each other, and the count filters by time itself.
  */
 export async function recentLoginFailures(db: Db, email: string, ip: string, since: Date) {
-  await db.deleteFrom('login_failures').where('failed_at', '<=', since).execute();
+  await db
+    .deleteFrom('login_failures')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('login_failures')
+        .select('id')
+        .where('failed_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
   const rows = await db
     .selectFrom('login_failures')
     .select(['email', 'ip', 'failed_at'])
     .where((eb) => eb.or([eb('email', '=', email), eb('ip', '=', ip)]))
+    .where('failed_at', '>', since)
     .orderBy('failed_at')
     .execute();
   return {
@@ -398,6 +542,15 @@ export async function deleteLoginFailuresOfEmailBefore(db: Db, email: string, be
     .where('email', '=', email)
     .where('id', '<', beforeId)
     .execute();
+}
+
+/**
+ * Clears an account's whole failure count once its owner proves the inbox (password reset), so a
+ * locked-out person can sign in at once. Like a successful login's clear, the rows also leave
+ * their IP's count. The lowercase email is the key, as login stores it.
+ */
+export async function deleteLoginFailuresOfEmail(db: Db, email: string) {
+  await db.deleteFrom('login_failures').where('email', '=', email).execute();
 }
 
 /** Sets a user's own name and language; touches only that tenant's row for that user. */

@@ -75,16 +75,21 @@ export async function login(
 
   if (account.status !== 'active') throw new Refusal('unauthenticated', 'invalid_credentials');
 
-  await deleteLoginFailuresOfEmailBefore(db, lowerEmail, attemptId);
-  await deleteLoginFailure(db, attemptId);
-
   const { hash, token } = newToken();
-  await insertSession(db, {
+  const started = await insertSession(db, {
     idHash: hash,
     userId: account.userId,
     tenantId: account.tenantId,
+    passwordHash: account.passwordHash,
     at: now(),
   });
+  // The password was right a moment ago, but a reset or a deactivation committed while it was
+  // being checked: the answer is the one the account now gives.
+  // Its reserved row stays, so the attempt counts as the failure it now is.
+  if (!started) throw new Refusal('unauthenticated', 'invalid_credentials');
+
+  await deleteLoginFailuresOfEmailBefore(db, lowerEmail, attemptId);
+  await deleteLoginFailure(db, attemptId);
 
   return { sessionId: token, tenantId: account.tenantId, userId: account.userId };
 }

@@ -69,3 +69,18 @@ Two loops: 40 runs, then 200 runs, about 16.5 seconds each.
 - Today nothing can change a user's eligibility through the API, so nothing can race with it.
 - Once `deactivateUser` or `removeRole` exists, one that commits between accept's check and its commit leaves an open request with a handler who cannot work it, and their "move open work to the GC" step misses it, since it was still in triage when they looked.
 - Fix to build with those endpoints: `findAssignableUser` reads the user row `FOR SHARE`, and every change to a user's ability to work (deactivate, role removal, erasure) locks that same user row `FOR UPDATE` first, so each waits for the other and sees its result.
+
+### Slice C review: left for the retro
+
+- Timing on reset requests: an active or pending account costs an upsert and an outbox insert that an unknown email does not, so the 202 is slightly slower for a registered address (FR-8.2).
+  Accepted risk for now: a few milliseconds under network noise, and the hourly limit per email caps the samples.
+  Decision needed at the retro: record it as accepted in the PRD, or make every path do the same work.
+- Migration 0014 drops `verification_resends.tenant_id` in the same release as the code that stops using it, which codebase.md section 7 splits into expand, then contract.
+  Harmless today, since nothing is deployed before phase 9 (roadmap).
+  From the first deployment on, a removal waits one release.
+
+### One full run where 23 files timed out at once (2026-11-24, slice C review)
+
+- One `pnpm check` under `systemd-run` failed 23 of 72 files, every failure a 5 s test or hook timeout, in unrelated features (attachments, sweep, users, demos); the three full runs right after it all passed (1050 tests).
+- The one-minute load average was 11.6 on 12 cores just after; the failed run's log was not kept, so the cause is not known.
+- Looks like a machine-wide stall rather than a code fault, since every file has its own database and nothing in the change crosses files; if it happens again, keep the log (`test/support/loop-full-runs.sh` does) and check Postgres and container stats at that moment.

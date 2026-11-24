@@ -1,115 +1,33 @@
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
-import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_PASSWORD } from '../../src/scripts/demo-tenant.ts';
 import { createSweep } from '../../src/sweep/sweep.ts';
-import { assertMatchesContract } from '../support/contract-response.ts';
+import { browser as browserOn, type DemoServer, startDemoServer } from '../support/demo-server.ts';
 import { DEMO_INSTANT, localEnv, useTestDeps } from '../support/deps.ts';
 import { clearMailTo, mailTo } from '../support/mailpit.ts';
 
 /**
- * The phase 1 exit demos (phase-1.md), run as the owner would run them: `pnpm seed:demo`, then
- * `pnpm start` with the clock pinned, both as real processes on this file's own database, and
- * every step over HTTP with nothing but `fetch`. Only the email send is driven from here: the
- * server's sweep passes once at start and then every 60 seconds, so the test runs that same pass
- * once instead of waiting up to a minute.
+ * The phase 1 exit demos (phase-1.md), against a seeded server with the clock pinned
+ * (`test/support/demo-server.ts`). Only the email send is driven from here: the server's sweep
+ * passes once at start and then every 60 seconds, so the test runs that same pass once instead
+ * of waiting up to a minute.
  */
 const PINNED = '2026-11-08T10:00:00+03:00'; // Sunday, 10:00 Riyadh
 const t = useTestDeps();
-let server: ChildProcess;
-let base: string;
-let serverLog = '';
-
-/** A port nobody is listening on right now, so parallel test files never collide. */
-async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const address = probe.address();
-  probe.close();
-  if (typeof address !== 'object' || address === null) throw new Error('No port');
-  return address.port;
-}
-
-/** The env a developer's `.env` would hold, on this file's database, with the clock pinned. */
-function demoEnv(port: number) {
-  return {
-    PATH: process.env.PATH,
-    ...localEnv,
-    NODE_ENV: 'test',
-    DATABASE_URL: t.url,
-    PORT: String(port),
-    WATHEEQ_NOW: PINNED,
-  };
-}
+let server: DemoServer;
 
 beforeAll(async () => {
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-
-  await promisify(execFile)(process.execPath, ['src/scripts/seed-demo.ts'], {
-    env: demoEnv(port),
-  });
-
-  server = spawn(process.execPath, ['src/server.ts'], { env: demoEnv(port) });
-  server.stdout?.on('data', (chunk) => {
-    serverLog += chunk;
-  });
-  server.stderr?.on('data', (chunk) => {
-    serverLog += chunk;
-  });
-  // Ready once Fastify logs that it listens; an early exit fails the file with the server's own words.
-  await new Promise<void>((resolve, reject) => {
-    server.stdout?.on('data', () => {
-      if (serverLog.includes('Server listening')) resolve();
-    });
-    server.once('exit', (code) => reject(new Error(`server exited (${code}):\n${serverLog}`)));
-  });
+  server = await startDemoServer(t.url, PINNED);
 }, 30_000);
 
-afterAll(async () => {
-  // SIGTERM runs the server's own shutdown, so its pool is closed before the database is dropped.
-  if (server && server.exitCode === null) {
-    server.kill('SIGTERM');
-    await once(server, 'exit');
-  }
-});
+afterAll(() => server?.stop());
 
-/** A browser on the frontend's page: its Origin on every call, and the session cookie it was given. */
-function browser() {
-  let cookie: string | undefined;
-  async function call(operationId: string, path: string, init: RequestInit = {}) {
-    const headers = new Headers(init.headers);
-    headers.set('origin', localEnv.APP_BASE_URL);
-    if (cookie) headers.set('cookie', cookie);
-    const res = await fetch(`${base}${path}`, { ...init, headers });
-    const session = res.headers
-      .getSetCookie()
-      .find((c) => c.startsWith('watheeq_session='))
-      ?.split(';')[0];
-    if (session) cookie = session;
-    const body = await res.text();
-    assertMatchesContract(operationId, {
-      statusCode: res.status,
-      headers: Object.fromEntries(res.headers),
-      body,
-    });
-    return { status: res.status, json: () => JSON.parse(body) };
-  }
-  const json = (method: string, payload: object): RequestInit => ({
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return { call, json };
-}
+const browser = () => browserOn(server.base);
 
 describe('phase 1 exit demos, against a running server with the clock pinned', () => {
   it('pins the server clock to Sunday 2026-11-08 10:00 Riyadh', () => {
     expect(new Date(PINNED)).toEqual(DEMO_INSTANT);
-    expect(serverLog).toContain('clock pinned by WATHEEQ_NOW');
+    expect(server.log()).toContain('clock pinned by WATHEEQ_NOW');
   });
 
   it('a new requester on acme.sa signs up, verifies, uploads a PDF, and submits an urgent contract_review the GC sees due at 12:00', async () => {

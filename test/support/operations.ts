@@ -9,8 +9,6 @@ import { loadContract } from '../../src/platform/contract/contract.ts';
  */
 export const NOT_BUILT: ReadonlySet<string> = new Set([
   'acceptInvite',
-  'requestPasswordReset',
-  'confirmPasswordReset',
   'deleteRequest',
   'getRequestHistory',
   'reassignRequest',
