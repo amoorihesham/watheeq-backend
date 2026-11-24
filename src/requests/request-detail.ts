@@ -18,8 +18,8 @@ type PersonRef = { id: string; name: string | null; erased: boolean };
  * `clock` is derived at `now()` from the tenant's live calendar for legal users and is null for
  * anyone else, the requester included (FR-2.9). `allowedActions` comes from the same policies the
  * commands call, so it is empty until an action has an endpoint (phase 1 decisions).
- * Fields whose columns arrive in phase 2 (`acceptedAt`, `closedAt`, `outcome`,
- * `rejectionReason`) are null until then.
+ * Fields whose columns arrive in later tasks (`closedAt`, `outcome`, `rejectionReason`) are
+ * null until then.
  */
 export async function getRequestDetail(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -86,7 +86,7 @@ export async function getRequestDetail(
     },
     channel: request.channel,
     loggedBy: request.logged_by ? personRef(request.logged_by) : null,
-    acceptedAt: null,
+    acceptedAt: request.accepted_at?.toISOString() ?? null,
     closedAt: null,
     outcome: null,
     rejectionReason: null,
