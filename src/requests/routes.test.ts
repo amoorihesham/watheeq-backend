@@ -232,7 +232,7 @@ describe('GET /requests/{id}', () => {
         status: 'on_track',
         pause: null,
       },
-      allowedActions: [],
+      allowedActions: ['edit'],
     });
   });
 
@@ -345,5 +345,144 @@ describe('GET /requests', () => {
 
     expect(res.statusCode).toBe(401);
     assertMatchesContract('listRequests', res);
+  });
+});
+
+describe('POST /requests/{id}/edit', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `edit-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  /** Noura's urgent legal_opinion, submitted at 10:00 Riyadh on Sunday 2026-11-08. */
+  async function submitted() {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'urgent',
+        urgentReason: 'Board meets on Monday.',
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    return res.json().id as string;
+  }
+
+  const edit = async (id: string, email: string | null, payload: Record<string, unknown> = {}) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/edit`,
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Ramadan overtime: labour law check',
+        description: 'Does the new overtime policy comply with the labour law?',
+        ...payload,
+      },
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with requested urgent, confirmed normal, and the notice deadline unmoved', async () => {
+    const id = await submitted();
+
+    const res = await edit(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('editRequestInTriage', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'waiting_triage',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Ramadan overtime: labour law check',
+      requested: {
+        serviceType: 'legal_opinion',
+        priority: 'urgent',
+        urgentReason: 'Board meets on Monday.',
+        subject: 'Overtime policy for Ramadan',
+      },
+      // FR-4.7: still the urgent notice, 2 working hours after submission, 12:00 Riyadh.
+      clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
+      allowedActions: ['edit'],
+    });
+  });
+
+  it('answers 422 with the business field codes, listed together', async () => {
+    const id = await submitted();
+
+    const res = await edit(id, acme.gc.email, { priority: 'urgent', subject: '   ' });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('editRequestInTriage', res);
+    expect(res.json().errors).toEqual([
+      { field: 'subject', code: 'required' },
+      { field: 'urgentReason', code: 'required_when_urgent' },
+    ]);
+  });
+
+  it('answers 422 for a missing field, since every field is sent', async () => {
+    const id = await submitted();
+
+    const res = await edit(id, acme.gc.email, { description: undefined });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('editRequestInTriage', res);
+  });
+
+  it('answers 403 to the requester of the request', async () => {
+    const id = await submitted();
+
+    const res = await edit(id, noura.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('editRequestInTriage', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 404 to a handler, who cannot see a request in triage', async () => {
+    const id = await submitted();
+
+    const res = await edit(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('editRequestInTriage', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 409 not_in_triage once the request left triage', async () => {
+    const id = await submitted();
+    await t.deps.db
+      .updateTable('requests')
+      .set({ state: 'rejected' })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+
+    const res = await edit(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('editRequestInTriage', res);
+    expect(res.json().code).toBe('not_in_triage');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await submitted();
+
+    const res = await edit(id, null);
+
+    expect(res.statusCode).toBe(401);
   });
 });

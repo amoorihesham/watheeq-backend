@@ -66,7 +66,9 @@ export const canEdit: RequestPolicy = canTriage;
  * A policy enters this map only with its route: an action listed without one would be a
  * button the server refuses (phase 1 decisions). A test checks each entry has a route.
  */
-export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {};
+export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
+  edit: canEdit,
+};
 
 /** The actions this actor may take on this request, in the contract's order. */
 export function allowedActionsFor(actor: Actor, request: PolicyRequest): RequestAction[] {

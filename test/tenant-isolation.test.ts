@@ -254,6 +254,34 @@ const CASES: Record<string, () => Promise<void>> = {
     }
   },
 
+  async editRequestInTriage() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('POST', `/requests/${b.requestId}/edit`, {
+      cookie: await sessionOf(a.gc),
+      json: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Edited from tenant A',
+        description: 'This must be refused.',
+      },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+  },
+
   async listRequests() {
     const cookie = await sessionOf(a.gc);
     const ids = async (query: string) => {

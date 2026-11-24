@@ -25,17 +25,30 @@ describe('seesDeadlines', () => {
 });
 
 describe('allowedActionsFor', () => {
-  it('offers nothing in phase 1, where no request action has an endpoint', () => {
-    const roles: Role[] = ['gc'];
-    const actor = { tenantId: 't', userId: 'u', roles, permissions: permissionsOf(roles) };
-    const request = {
-      requesterId: 'u',
-      handlerId: 'u',
-      state: 'waiting_triage',
-      stageKey: 'new',
-    } as const;
+  const actorWith = (roles: Role[]) => ({
+    tenantId: 't',
+    userId: 'u',
+    roles,
+    permissions: permissionsOf(roles),
+  });
+  const request = (state: RequestState): PolicyRequest => ({
+    requesterId: 'u',
+    handlerId: null,
+    state,
+    stageKey: 'new',
+  });
 
-    expect(allowedActionsFor(actor, request)).toEqual([]);
+  // Only actions with a live endpoint are offered; each later triage task adds its own here.
+  it('offers the GC edit while the request waits for triage', () => {
+    expect(allowedActionsFor(actorWith(['gc']), request('waiting_triage'))).toEqual(['edit']);
+  });
+
+  it('offers the GC nothing once the request left triage', () => {
+    expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([]);
+  });
+
+  it('offers the requester nothing on their own request in triage', () => {
+    expect(allowedActionsFor(actorWith(['requester']), request('waiting_triage'))).toEqual([]);
   });
 });
 

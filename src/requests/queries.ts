@@ -117,3 +117,40 @@ export async function findRequestAttachments(db: Db, tenantId: string, requestId
     .orderBy('id')
     .execute();
 }
+
+export type ConfirmedFields = {
+  serviceType: ServiceType;
+  definitionVersion: number;
+  stageKey: string;
+  priority: Priority;
+  urgentReason: string | null;
+  subject: string;
+  description: string;
+};
+
+/**
+ * Writes what legal confirmed at triage (FR-4.3). The `requested_*` columns and `notice_minutes`
+ * are left alone: the first are the requester's own words, the second is the notice promise made
+ * at submission (FR-4.7). The caller holds the row lock.
+ */
+export async function updateConfirmedFields(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  fields: ConfirmedFields,
+) {
+  await db
+    .updateTable('requests')
+    .set({
+      service_type: fields.serviceType,
+      definition_version: fields.definitionVersion,
+      stage_key: fields.stageKey,
+      confirmed_priority: fields.priority,
+      confirmed_urgent_reason: fields.urgentReason,
+      confirmed_subject: fields.subject,
+      confirmed_description: fields.description,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
