@@ -10,6 +10,7 @@ const CORE_TESTS = 'src/**/core/**/*.test.ts';
 
 export default defineConfig({
   test: {
+    reporters: ['tree'],
     projects: [
       {
         test: {
