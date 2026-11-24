@@ -1358,6 +1358,8 @@ paths:
       description: |
         Needs `team.manage`, `users.status`, or `roles.manage_admin` (the GC, an IT-Admin, a Tenant-Admin); anyone else gets 403.
         Filters combine: a user is listed only when every given filter matches.
+        Ordered by name, then ID; erased users, who have no name, come last.
+        The order holds across pages, so a client shows the pages as they come and never re-sorts them.
       parameters:
         - name: role
           in: query
