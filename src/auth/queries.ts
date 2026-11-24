@@ -85,6 +85,20 @@ export async function insertEmailVerification(
 }
 
 /**
+ * Whether a verification token is live right now, without using it up. System-wide, as below.
+ * A cheap look before the quarter second of scrypt, so a made-up token costs one index read.
+ */
+export async function isEmailVerificationLive(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('email_verifications')
+    .select('user_id')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
  * Deletes the verification a token belongs to, if it has not expired, and says whose it was.
  * System-wide: the token is what identifies the tenant. Deleting in the same statement that finds
  * it is what makes a link work once: of two uses at the same instant, only one gets the row back.
@@ -181,6 +195,20 @@ export async function replacePasswordReset(
 }
 
 /**
+ * Whether a reset token is live right now, without using it up. System-wide, as below.
+ * A cheap look before the quarter second of scrypt, so a made-up token costs one index read.
+ */
+export async function isPasswordResetLive(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('password_resets')
+    .select('user_id')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
  * Deletes the reset a token belongs to, if it has not expired, and says whose it was.
  * System-wide: the token is what identifies the tenant. As for verification, deleting in the
  * statement that finds it is what makes the link work once.
@@ -259,17 +287,31 @@ export async function lockResendsOf(db: Db, email: string) {
 }
 
 /**
- * Forgets every resend call from `since` or before, then returns the times of the email's
- * remaining calls, oldest first. Pruning all emails keeps the table at most a few rows per email
+ * Forgets every resend call from `since` or before, then returns the times of the email's calls
+ * after `since`, oldest first. Pruning all emails keeps the table at most a few rows per email
  * asked for in the last hour, without a cleanup job.
+ * The prune skips rows another call is already deleting: the caller holds only its own email's
+ * lock, so waiting on those rows would make calls for different emails queue behind each other.
+ * A skipped row may still be visible here, so the count filters by time itself.
  * System-wide: the count is per typed email, whether or not any tenant holds it (migration 0014).
  */
 export async function recentResendsOf(db: Db, email: string, since: Date) {
-  await db.deleteFrom('verification_resends').where('called_at', '<=', since).execute();
+  await db
+    .deleteFrom('verification_resends')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('verification_resends')
+        .select('id')
+        .where('called_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
   const rows = await db
     .selectFrom('verification_resends')
     .select('called_at')
     .where('email', '=', email)
+    .where('called_at', '>', since)
     .orderBy('called_at')
     .execute();
   return rows.map((row) => row.called_at);
@@ -445,14 +487,27 @@ export async function lockLoginCountsOf(db: Db, email: string, ip: string) {
 
 /**
  * Forgets every failure from `since` or before, then returns the times of the email's and the
- * IP's remaining failures, oldest first.
+ * IP's failures after `since`, oldest first.
+ * As for resends, the prune skips rows another attempt is already deleting, so attempts on
+ * different emails and IPs never wait on each other, and the count filters by time itself.
  */
 export async function recentLoginFailures(db: Db, email: string, ip: string, since: Date) {
-  await db.deleteFrom('login_failures').where('failed_at', '<=', since).execute();
+  await db
+    .deleteFrom('login_failures')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('login_failures')
+        .select('id')
+        .where('failed_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
   const rows = await db
     .selectFrom('login_failures')
     .select(['email', 'ip', 'failed_at'])
     .where((eb) => eb.or([eb('email', '=', email), eb('ip', '=', ip)]))
+    .where('failed_at', '>', since)
     .orderBy('failed_at')
     .execute();
   return {

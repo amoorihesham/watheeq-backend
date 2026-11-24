@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { Updateable } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen, withoutWaiting } from '../../../test/support/lock-waiters.ts';
 import { makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import type { Users } from '../../platform/db/schema.ts';
-import { insertLoginFailure } from '../queries.ts';
+import { insertLoginFailure, lockLoginCountsOf, recentLoginFailures } from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 import { login } from './login.ts';
 
@@ -249,5 +250,38 @@ describe('login: lockout (T14)', () => {
     const codes = results.map((r) => (r.status === 'rejected' ? r.reason.code : 'ok'));
     expect(codes.filter((c) => c === 'invalid_credentials')).toHaveLength(5);
     expect(codes.filter((c) => c === 'too_many_attempts')).toHaveLength(5);
+  });
+});
+
+describe('the failure counts of different emails and IPs', () => {
+  it('never wait for an attempt on another email and IP that is pruning old rows', async () => {
+    const windowStart = new Date(t.deps.now().getTime() - 15 * 60 * 1000);
+    const first = `first-${randomUUID()}@${tenant.domain}`;
+    await insertLoginFailure(
+      t.deps.db,
+      `old-${randomUUID()}@${tenant.domain}`,
+      '198.51.100.1',
+      new Date(windowStart.getTime() - 1),
+    );
+
+    // The first attempt prunes the old row and is still open, holding its lock on that row.
+    const attempt = await heldOpen(t.deps.db, async (tx) => {
+      await lockLoginCountsOf(tx, first, '198.51.100.2');
+      await recentLoginFailures(tx, first, '198.51.100.2', windowStart);
+    });
+    try {
+      const counted = await withoutWaiting(t.deps.db, (tx) =>
+        recentLoginFailures(
+          tx,
+          `second-${randomUUID()}@${tenant.domain}`,
+          '198.51.100.3',
+          windowStart,
+        ),
+      );
+      expect(counted).toEqual({ byEmail: [], byIp: [] });
+    } finally {
+      attempt.release();
+    }
+    await attempt.done;
   });
 });
