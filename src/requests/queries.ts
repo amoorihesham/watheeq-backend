@@ -222,3 +222,23 @@ export async function updateAcceptedRequest(
     .where('id', '=', requestId)
     .executeTakeFirstOrThrow();
 }
+
+/**
+ * Writes what rejecting records (FR-4.4): the `rejected` state, the trimmed reason, and its time.
+ * The caller holds the row lock and has made every check. The database refuses a rejected
+ * request without a reason, a reason on any other state, and a rejection of an accepted request
+ * (migration 0012).
+ */
+export async function updateRejectedRequest(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  fields: { reason: string; rejectedAt: Date },
+) {
+  await db
+    .updateTable('requests')
+    .set({ state: 'rejected', rejection_reason: fields.reason, rejected_at: fields.rejectedAt })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}

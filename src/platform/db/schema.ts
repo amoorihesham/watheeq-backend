@@ -147,6 +147,8 @@ export interface Requests {
   reference: Generated<string | null>;
   reference_number: number;
   reference_year: number;
+  rejected_at: Timestamp | null;
+  rejection_reason: string | null;
   requested_description: string;
   requested_priority: Priority;
   requested_service_type: ServiceType;

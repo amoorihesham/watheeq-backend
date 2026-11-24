@@ -310,6 +310,28 @@ const CASES: Record<string, () => Promise<void>> = {
     expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
   },
 
+  async rejectRequest() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('POST', `/requests/${b.requestId}/reject`, {
+      cookie: await sessionOf(a.gc),
+      json: { reason: 'Rejected from tenant A.' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+  },
+
   async listRequests() {
     const cookie = await sessionOf(a.gc);
     const ids = async (query: string) => {

@@ -6,6 +6,7 @@ import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { createRequest } from './create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './edit-request-in-triage.ts';
+import { rejectRequest } from './reject-request.ts';
 
 const t = useTestDeps();
 
@@ -158,12 +159,7 @@ describe('editRequestInTriage', () => {
 
   it('refuses a request that left triage with 409 not_in_triage, leaving no change', async () => {
     const id = await submit();
-    await t.deps.db
-      .updateTable('requests')
-      .set({ state: 'rejected' })
-      .where('tenant_id', '=', acme.tenantId)
-      .where('id', '=', id)
-      .execute();
+    await rejectRequest(t.deps, gc, id, { reason: 'This is an HR question.' });
 
     const refusal = await expectRefusedWithNoChange(gc, id);
 

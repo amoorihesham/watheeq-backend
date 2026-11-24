@@ -232,7 +232,7 @@ describe('GET /requests/{id}', () => {
         status: 'on_track',
         pause: null,
       },
-      allowedActions: ['accept', 'edit'],
+      allowedActions: ['accept', 'reject', 'edit'],
     });
   });
 
@@ -416,7 +416,7 @@ describe('POST /requests/{id}/edit', () => {
       },
       // FR-4.7: still the urgent notice, 2 working hours after submission, 12:00 Riyadh.
       clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
-      allowedActions: ['accept', 'edit'],
+      allowedActions: ['accept', 'reject', 'edit'],
     });
   });
 
@@ -464,12 +464,12 @@ describe('POST /requests/{id}/edit', () => {
 
   it('answers 409 not_in_triage once the request left triage', async () => {
     const id = await submitted();
-    await t.deps.db
-      .updateTable('requests')
-      .set({ state: 'rejected' })
-      .where('tenant_id', '=', acme.tenantId)
-      .where('id', '=', id)
-      .execute();
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/reject`,
+      payload: { reason: 'This is an HR question.' },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
 
     const res = await edit(id, acme.gc.email);
 
@@ -620,6 +620,173 @@ describe('POST /requests/{id}/accept', () => {
     const id = await submitted();
 
     const res = await accept(id, null, { handlerId: acme.handlerOne.id });
+
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests/{id}/reject', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  const REASON = 'This is an HR policy question; please contact HR directly.';
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `reject-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  async function submitted() {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Leave policy question',
+        description: 'How many days of annual leave do I have left?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    return res.json().id as string;
+  }
+
+  const reject = async (id: string, email: string | null, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/reject`,
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the request rejected, its reason, and no clock', async () => {
+    const id = await submitted();
+
+    const res = await reject(id, acme.gc.email, { reason: `  ${REASON}  ` });
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('rejectRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'rejected',
+      rejectionReason: REASON,
+      handler: null,
+      acceptedAt: null,
+      closedAt: null,
+      outcome: null,
+      clock: null,
+      allowedActions: [],
+    });
+  });
+
+  it('shows the requester the reason', async () => {
+    const id = await submitted();
+    await reject(id, acme.gc.email, { reason: REASON });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/requests/${id}`,
+      headers: { cookie: await cookieFor(noura.email) },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ state: 'rejected', rejectionReason: REASON, clock: null });
+  });
+
+  it('lists the request under queue=rejected and no longer under triage', async () => {
+    const id = await submitted();
+    await reject(id, acme.gc.email, { reason: REASON });
+    const cookie = await cookieFor(acme.gc.email);
+    const idsOf = async (queue: string) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests?queue=${queue}&limit=100`,
+        headers: { cookie },
+      });
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('listRequests', res);
+      return (res.json().items as { id: string }[]).map((item) => item.id);
+    };
+
+    expect(await idsOf('rejected')).toContain(id);
+    expect(await idsOf('triage')).not.toContain(id);
+  });
+
+  it('answers 422 required for a reason of only spaces', async () => {
+    const id = await submitted();
+
+    const res = await reject(id, acme.gc.email, { reason: '   ' });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('rejectRequest', res);
+    expect(res.json().errors).toEqual([{ field: 'reason', code: 'required' }]);
+  });
+
+  it('answers 422 for a missing reason, before any rule runs', async () => {
+    const id = await submitted();
+
+    const res = await reject(id, acme.gc.email, {});
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('rejectRequest', res);
+  });
+
+  it('answers 403 to the requester of the request', async () => {
+    const id = await submitted();
+
+    const res = await reject(id, noura.email, { reason: REASON });
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('rejectRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 404 to a handler, who cannot see a request in triage', async () => {
+    const id = await submitted();
+
+    const res = await reject(id, acme.handlerOne.email, { reason: REASON });
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('rejectRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 409 not_in_triage to an accept after the reject', async () => {
+    const id = await submitted();
+    await reject(id, acme.gc.email, { reason: REASON });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId: acme.handlerOne.id },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('not_in_triage');
+  });
+
+  it('answers 409 not_in_triage to a second reject', async () => {
+    const id = await submitted();
+    await reject(id, acme.gc.email, { reason: REASON });
+
+    const res = await reject(id, acme.gc.email, { reason: 'Another reason.' });
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('rejectRequest', res);
+    expect(res.json().code).toBe('not_in_triage');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await submitted();
+
+    const res = await reject(id, null, { reason: REASON });
 
     expect(res.statusCode).toBe(401);
   });

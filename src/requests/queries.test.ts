@@ -296,3 +296,76 @@ describe('findAssignableUser', () => {
     expect(await assignable(acme.tenantId, globex.handlerOne.id)).toBeUndefined();
   });
 });
+
+describe('reject columns', () => {
+  const REJECTED_AT = new Date(DEMO_INSTANT.getTime() + 60 * 60_000);
+
+  async function waitingRequest() {
+    const db = t.deps.db;
+    const acme = await makeTenant(t.deps);
+    const reference = await allocateReference(db, acme.tenantId, DEMO_INSTANT);
+    const request = await insertRequest(db, newRequest(acme.tenantId, acme.gc.id, reference));
+    const update = (values: {
+      state?: 'waiting_triage' | 'open' | 'rejected';
+      handler_id?: string;
+      accepted_at?: Date;
+      sla_minutes?: number;
+      rejection_reason?: string | null;
+      rejected_at?: Date | null;
+    }) =>
+      db
+        .updateTable('requests')
+        .set(values)
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', request.id)
+        .execute();
+    return { acme, update };
+  }
+
+  it('accepts a rejected request with a reason and its time', async () => {
+    const { update } = await waitingRequest();
+    await expect(
+      update({ state: 'rejected', rejection_reason: 'HR question.', rejected_at: REJECTED_AT }),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses a rejected request without a reason', async () => {
+    const { update } = await waitingRequest();
+    await expect(update({ state: 'rejected' })).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'requests_rejected_has_reason',
+    });
+  });
+
+  it('refuses a reason on a request that is not rejected', async () => {
+    const { update } = await waitingRequest();
+    await expect(
+      update({ rejection_reason: 'HR question.', rejected_at: REJECTED_AT }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_rejected_has_reason' });
+  });
+
+  it.each([
+    ['blank', ''],
+    ['untrimmed', ' HR question. '],
+    ['over 2000 characters', 'x'.repeat(2001)],
+  ])('refuses a %s reason', async (_, reason) => {
+    const { update } = await waitingRequest();
+    await expect(
+      update({ state: 'rejected', rejection_reason: reason, rejected_at: REJECTED_AT }),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('refuses a rejected request that was accepted', async () => {
+    const { acme, update } = await waitingRequest();
+    await expect(
+      update({
+        state: 'rejected',
+        rejection_reason: 'HR question.',
+        rejected_at: REJECTED_AT,
+        handler_id: acme.handlerOne.id,
+        accepted_at: REJECTED_AT,
+        sla_minutes: 5400,
+      }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_rejected_is_unaccepted' });
+  });
+});
