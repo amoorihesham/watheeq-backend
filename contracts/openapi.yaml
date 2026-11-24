@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.5.0
+  version: 0.5.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -677,7 +677,7 @@ paths:
         Only legal reads it; the requester never receives it, even when the request returns to a stage that waits on them.
         The handler tells the requester what they need in the thread, in their own words.
         The note appears in `GET /requests/{id}/messages` with `sendBack` set to the two stage keys.
-        The handler gets no notification and no email; they see the note in the messages and the request back at the earlier stage.
+        The handler gets one in-app notification of kind `request_sent_back` and no email; they also see the note in the messages and the request back at the earlier stage.
         The record holds a `request.sent_back` event with the note's ID.
       requestBody:
         required: true
@@ -2396,6 +2396,9 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         kind:
           type: string
+          description: |
+            `request_sent_back` goes to the handler, in-app only with no email, when the GC sends their request back from Approval.
+            Its payload is the same as every kind: `requestId` and `reference`; the reason is in the request's messages, never in the notification.
           enum:
             - assigned
             - sla_at_risk
@@ -2406,6 +2409,7 @@ components:
             - work_reassigned_to_gc
             - role_granted_by_other
             - gc_replaced
+            - request_sent_back
         requestId: { type: [string, 'null'], format: uuid }
         reference: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }
