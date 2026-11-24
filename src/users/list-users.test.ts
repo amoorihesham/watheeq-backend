@@ -85,6 +85,20 @@ describe('listUsers', () => {
     ]);
   });
 
+  it('never lists an erased handler as assignable, even with status left active', async () => {
+    const other = await makeTenant(t.deps, { domain: `users-${randomUUID()}.sa` });
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: DEMO_INSTANT })
+      .where('id', '=', other.handlerTwo.id)
+      .execute();
+    const otherGc = actorOf(other.tenantId, other.gc.id, 'gc');
+
+    const page = await listUsers(t.deps, otherGc, { assignable: true });
+
+    expect(page.items.map((item) => item.id)).toEqual([other.gc.id, other.handlerOne.id]);
+  });
+
   it('with assignable=false lists everyone else, including the deactivated handler', async () => {
     expect(await namesOf({ assignable: false })).toEqual([
       'Acme Admin',

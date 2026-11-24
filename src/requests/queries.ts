@@ -185,6 +185,7 @@ export function findAssignableUser(
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
     .where('status', '=', 'active')
+    .where('erased_at', 'is', null)
     .where(
       sql<boolean>`exists (
         select 1 from role_grants g

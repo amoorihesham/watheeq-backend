@@ -47,7 +47,8 @@ export function findUsersPage(
     rows = rows.where((eb) => eb.or([eb('name', 'ilike', pattern), eb('email', 'ilike', pattern)]));
   }
   if (filter.assignable) {
-    const assignable = sql<boolean>`(users.status = 'active' and ${holds(filter.assignable.roles)})`;
+    const assignable = sql<boolean>`(users.status = 'active' and users.erased_at is null
+      and ${holds(filter.assignable.roles)})`;
     rows = rows.where(filter.assignable.value ? assignable : sql<boolean>`not ${assignable}`);
   }
   if (after) {

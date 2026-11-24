@@ -290,6 +290,17 @@ describe('findAssignableUser', () => {
     expect(await assignable(acme.tenantId, acme.handlerTwo.id)).toBeUndefined();
   });
 
+  it('does not find an erased handler, even one whose status was left active', async () => {
+    const acme = await makeTenant(t.deps);
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: DEMO_INSTANT })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', acme.handlerTwo.id)
+      .execute();
+    expect(await assignable(acme.tenantId, acme.handlerTwo.id)).toBeUndefined();
+  });
+
   it("does not find another tenant's handler", async () => {
     const acme = await makeTenant(t.deps);
     const globex = await makeTenant(t.deps);
