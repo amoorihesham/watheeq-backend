@@ -1,6 +1,6 @@
 # 0008 - Fixed permission map plus one policy function per action
 
-Status: accepted, 2026-11-04
+Status: accepted, 2026-11-04; amended 2026-11-24 (`request.approve_any`)
 
 ## Context
 Roles are fixed, and access is checked by permission, never by role name (FR-R1, FR-R2).
@@ -26,6 +26,7 @@ A.
 | `request.log_on_behalf` | handler, section_manager, gc |
 | `request.work` (move, pause, ask, internal notes, close) | handler, section_manager, gc |
 | `request.approve` | section_manager, gc |
+| `request.approve_any` (approve or send back any request in Approval, an investigation, or one's own) | gc |
 | `request.triage` (accept, reject, edit, reassign, change requester, delete, log investigations) | gc |
 | `request.read_all` | gc, outgoing_gc |
 | `oversight.section` | section_manager |
@@ -42,3 +43,11 @@ A.
 - The button the frontend shows and the check the server runs come from the same function, so they cannot drift.
 - Tenant-defined roles (PRD Later list) become rows mapping to the same permission codes; relationships stay in code.
 - B and C were rejected as a new syntax or service for rules that fit in plain functions.
+
+## Amendment, 2026-11-24: `request.approve_any`
+FR-5.9 to FR-5.11 give the GC powers a section manager lacks: always approve, approve investigations, and approve a request they handle themselves.
+FR-R2 forbids checking the role name, and `request.approve` is held by both roles, so it cannot tell them apart.
+Decision: a new permission `request.approve_any`, held only by the GC; a permission names a power, so a new power gets a new name.
+- `canApprove` and `canSendBack` check `request.approve_any` for the GC path of phase 3; the section manager's path of phase 8 keeps `request.approve` plus the section relationship.
+- Rejected: reading "has `request.approve` and `request.triage`" as "is the GC". The day triage is delegated, approval would silently move with it.
+- The contract's `Permission` enum lists `request.approve_any` from v0.5.

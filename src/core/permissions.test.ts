@@ -19,6 +19,7 @@ const ADR_0008: Record<Permission, Role[]> = {
   'request.log_on_behalf': ['handler', 'section_manager', 'gc'],
   'request.work': ['handler', 'section_manager', 'gc'],
   'request.approve': ['section_manager', 'gc'],
+  'request.approve_any': ['gc'],
   'request.triage': ['gc'],
   'request.read_all': ['gc', 'outgoing_gc'],
   'oversight.section': ['section_manager'],
