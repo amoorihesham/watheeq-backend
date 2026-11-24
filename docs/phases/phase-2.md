@@ -138,3 +138,47 @@ The second spot is the edit body: the contract says every field is sent, and a f
 - CI minutes on a private repo are limited per month; one full run takes about 2 minutes 40 seconds (T1, 2026-11-23), and a loop like T3 must run locally, never in CI.
 - FR-4.11 and NFR-2 disagree (D2); whichever way it goes, the PRD must be corrected so the next reader does not reopen it.
 - Two accepts at once is the first real race in the product; the T10b concurrency test is the only proof the lock holds, so its mutation check (remove the lock, see the test fail) is part of the review.
+
+## Retro (2026-11-24)
+
+### Exit criteria
+
+- Triage demo (downgrade, accept, handler sees the SLA due 2026-11-15, requester sees the handler and no clock): met, `test/demo/phase-2.test.ts`, green in CI on #10 and run by the owner.
+- Reset demo (link works once, second use 400 `token_invalid`, earlier session 401): met, same file.
+- Handler, section manager, IT-Admin, and Tenant-Admin get 404 on accept, edit, and reject, and the requester 403: met.
+  The reject tests lacked the section manager and IT-Admin cases; they were added at the retro.
+- Accept without a handler fails schema validation, and an ineligible handler is 422 `handler_not_eligible`: met, route tests.
+- A later SLA policy change leaves an accepted request's deadline unchanged (FR-1.5): met, `accept-request.test.ts`.
+- Every phase 2 endpoint refuses other tenants, and every reply validates against the contract: met, the cross-tenant sweep and the route tests.
+- CI runs `pnpm check` on every PR into `dev`: met; advisory, since branch protection needs GitHub Pro.
+
+### Changes versus plan
+
+- T3 found three causes instead of one: Postgres as PID 1 restarting on an orphaned healthcheck (`init: true`), a leftover upload failing every later run (scoped to the test's tenant), and VS Code's zero realtime limit getting workers SIGKILLed (tests run outside VS Code).
+- Contract v0.4.1 (#10 on the frontend) was added: a triage edit cannot make a request an investigation.
+- T13 needed a follow-up: the hourly reset limit was kept per tenant, so the 429 told who has an account; migration 0014 counts by email alone.
+- The slice C review added three fixes: a login whose password check overlapped a reset could still open a session, dead tokens cost a full scrypt, and rate-limit clean-ups made unrelated callers wait.
+- Small additions: the tree test reporter (#8) and the demo server harness shared by both demos.
+
+### Decisions
+
+- D2 is applied: PRD FR-4.11 now says the email names only the reference and the event.
+- The reset timing difference is an accepted risk, recorded under PRD FR-8.2.
+- codebase.md section 7 gains two concurrency rules: re-check inside the write after a slow step, and `SKIP LOCKED` for shared clean-ups.
+- design.md names the tenant-less rate-limit tables as the exception to "every table carries `tenant_id`".
+- The roadmap moves `POST /notifications/{id}/read` from phase 6 to phase 2, where D4 built it.
+- Dropped unless they recur: the login tests timing out under load, and the one full run where 23 files timed out at once.
+
+### Carry-overs
+
+- Phase 3: move the keyset cursor code, now in three list endpoints, into `platform/http` when history and messages add the fourth.
+- Phase 3: open the "is live" handoff when each endpoint's task is ticked; three of six endpoint groups in this phase got theirs only at the retro.
+- Phase 3: the owner writes the tests for one command (`moveRequestStage`) before its code, with Claude reviewing.
+- Phase 9: `findAssignableUser` reads the user row `FOR SHARE`, and deactivate, role removal, and erasure lock it `FOR UPDATE` first.
+- First deployment: from then on, a migration that removes a column waits one release (expand, then contract).
+
+### Issues
+
+- Opened: frontend #11, the "is live" handoff for the triage edit, notifications, and password reset.
+- Open on the frontend, theirs to close: our handoffs #1 to #11, none answered yet.
+- No issues from the frontend on this repo; nothing to close.

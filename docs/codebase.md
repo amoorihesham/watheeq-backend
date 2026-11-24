@@ -140,6 +140,9 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - Query functions take one `db` parameter that is either the pool or a transaction; they never open a transaction themselves.
 - Reads such as `getRequestDetail` use `db` directly.
 - A command that changes a request loads it with `SELECT ... FOR UPDATE` (`findVisibleRequestForUpdate`), so two people acting at once cannot overwrite each other (lost update).
+- A write that depends on something read before a slow step re-checks it inside the write itself, so a change committed during that step is seen (time of check to time of use).
+  Example: login checks the password for a quarter second, then creates the session only `WHERE password_hash = <the hash it checked>`, reading the user row `FOR SHARE`, so a reset in progress makes it wait (phase 2).
+- A clean-up of rows shared by unrelated callers (old rate-limit counts) deletes with `FOR UPDATE SKIP LOCKED`, so a caller never waits on rows another caller is already removing, and its own count filters by time instead of trusting the clean-up.
 - Every query function takes `tenantId` as a required parameter; request reads go through `requests/visibility.ts`; composite foreign keys refuse cross-tenant links.
 - Queries return plain typed rows; table types are generated into `platform/db/schema.ts` by `kysely-codegen` from the migrated database (`pnpm db:types`), and the file is committed.
   A test regenerates it in check-only mode against a fresh migrated copy, so a stale file fails `pnpm check`.
@@ -235,6 +238,8 @@ New starter files:
 - Build once, configure per environment: the tested build runs everywhere, and only config values differ.
 - Transaction boundary: where a group of writes that succeed or fail together begins and ends; here the command.
 - Lost update: two transactions read the same row and the second write silently replaces the first; prevented with `SELECT ... FOR UPDATE`.
+- Time of check to time of use (TOCTOU): a decision made on a value that changed before the action that relied on it; prevented by putting the check inside the write.
+- `SKIP LOCKED`: a row lock option that passes over rows another transaction holds instead of waiting for them.
 - Forward-only migrations: a mistake is fixed by a new migration, never by running one backwards.
 - Expand and contract: add the new shape, move the code, remove the old shape in a later deploy.
 - Test pyramid: many fast precise tests, fewer real-infrastructure tests, a handful end to end.

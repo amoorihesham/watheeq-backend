@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -195,14 +195,28 @@ describe('rejectRequest', () => {
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });
 
-  it.each<[string, () => Actor]>([
+  it.each<[string, () => Actor | Promise<Actor>]>([
     ['a handler', () => actorOf(acme.tenantId, acme.handlerOne.id, ['handler'])],
+    [
+      'a section manager',
+      async () => {
+        const user = await addUser(t.deps, acme, 'Huda', 'section_manager');
+        return actorOf(acme.tenantId, user.id, ['section_manager']);
+      },
+    ],
+    [
+      'an IT-Admin',
+      async () => {
+        const user = await addUser(t.deps, acme, 'Faisal', 'it_admin');
+        return actorOf(acme.tenantId, user.id, ['it_admin']);
+      },
+    ],
     ['a Tenant-Admin', () => actorOf(acme.tenantId, acme.tenantAdmin.id, ['tenant_admin'])],
     ["another tenant's GC", () => actorOf(globex.tenantId, globex.gc.id, ['gc'])],
   ])('answers %s 404, since a triage request is invisible to them', async (_who, actorFor) => {
     const id = await submit();
 
-    const refusal = await expectRefusedWithNoChange(actorFor(), id);
+    const refusal = await expectRefusedWithNoChange(await actorFor(), id);
 
     expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
   });

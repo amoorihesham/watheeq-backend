@@ -24,7 +24,7 @@ It is not a phase of its own: phase 1 builds it because every read goes through 
 | 3 | The handler works a request through its stages and GC approval to closure | J5 steps 1, 4, 5 | move, approve, send-back, close, withdraw; `/requests/{id}/history`; messages (thread and internal note); attachment download link | M |
 | 4 | Questions to the requester and waits on the court pause the clock, and answers resume it | J5 steps 2-3 | messages (question and answer); court-wait, court-resume | M |
 | 5 | Legal logs requests that came in another way, and the GC reassigns work | J3 full, J4 reassignment | `/requests` create (on behalf, `acceptNow`); accept-invite; reassign | S |
-| 6 | Late work alerts the right person, and the GC sees the whole department at a glance | J6 without sections, J7 GC view | `/oversight` (GC scope); `/notifications` read | M |
+| 6 | Late work alerts the right person, and the GC sees the whole department at a glance | J6 without sections, J7 GC view | `/oversight` (GC scope) | M |
 | 7 | A tenant configures itself without the operator | J1 full except sections | email domains, calendar, calendar days, SLA policies, users read and invite, roles, `/audit-events` | M |
 | 8 | Sections and their managers work through visibility, approval, escalation, and oversight | J1 sections, section manager parts of J5-J7 | `/sections`; `/oversight` (section scope) | M |
 | 9 | People come and go without losing work or leaking data | J8 steps 2-6 | deactivate, reactivate, change-requester, `/gc-appointment`, `/outgoing-gc/end`, `/erasure-requests`, `/requests/{id}` delete | M |
@@ -149,7 +149,7 @@ J7 for the GC.
 
 **Endpoints finalised.**
 `GET /oversight` with GC scope.
-`POST /notifications/{id}/read`.
+`POST /notifications/{id}/read` moved to phase 2 (phase 2 decision D4), since phase 2 created the first notification.
 
 **Exit criteria.**
 - Demo: with the clock pinned and moved forward, one request alerts its handler at 70%, the GC at breach, and the GC again one working day later, each once.

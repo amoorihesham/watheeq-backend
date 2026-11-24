@@ -255,7 +255,8 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-4.10.** The system must, on reassignment, remove the previous handler's access to the request.
 *Check:* the previous handler is refused when opening the request after reassignment.
 
-**FR-4.11.** The system must alert the assigned handler in-app, and email the requester when their request is accepted (with the handler's name) or rejected.
+**FR-4.11.** The system must alert the assigned handler in-app, and email the requester when their request is accepted or rejected.
+The email names only the request's reference and the event (NFR-2); the handler's name is on the request page behind its link, since who handles a request is itself sensitive when an email is forwarded (phase 2, D2).
 *Check:* each event produces exactly these notifications.
 
 **FR-4.12.** The system must show the stages of each service type exactly as follows, plus a final Rejected state:
@@ -365,6 +366,7 @@ Each requirement is written as "the system must", followed by its acceptance che
 *Check:* the link works once, and fails after use or after 60 minutes.
 
 **FR-8.2.** The system must give the same response to a reset request whether or not the email has an account.
+Accepted risk (phase 2 retro): the status, body, headers, and hourly limit are identical, but a registered address costs two extra database writes, so its reply can be a few milliseconds slower; that is below network noise, and the limit of 3 calls per email per hour caps how many samples anyone can take.
 *Check:* the response is identical for a registered and an unregistered address.
 
 **FR-8.3.** The system must end all other sessions of a user when their password is reset.
