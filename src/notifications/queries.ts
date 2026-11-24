@@ -1,5 +1,10 @@
 import type { Db } from '../platform/db/db.ts';
-import type { EmailTemplate, Locale, OutboxStatus } from '../platform/db/schema.ts';
+import type {
+  EmailTemplate,
+  Locale,
+  NotificationKind,
+  OutboxStatus,
+} from '../platform/db/schema.ts';
 
 export async function insertOutboxEmail(
   db: Db,
@@ -8,6 +13,7 @@ export async function insertOutboxEmail(
     userId: string;
     template: EmailTemplate;
     linkPath: string;
+    requestId: string | null;
     at: Date;
   },
 ) {
@@ -18,8 +24,31 @@ export async function insertOutboxEmail(
       user_id: email.userId,
       template: email.template,
       link_path: email.linkPath,
+      request_id: email.requestId,
       next_attempt_at: email.at,
       created_at: email.at,
+    })
+    .execute();
+}
+
+export async function insertNotification(
+  db: Db,
+  notification: {
+    tenantId: string;
+    userId: string;
+    kind: NotificationKind;
+    requestId: string | null;
+    at: Date;
+  },
+) {
+  await db
+    .insertInto('notifications')
+    .values({
+      tenant_id: notification.tenantId,
+      user_id: notification.userId,
+      kind: notification.kind,
+      request_id: notification.requestId,
+      created_at: notification.at,
     })
     .execute();
 }
@@ -41,6 +70,8 @@ export async function selectDueEmailIds(db: Db, now: Date, limit: number) {
 export type PendingEmail = {
   template: EmailTemplate;
   linkPath: string;
+  /** The reference of the request the email is about, read now; null for an account email. */
+  reference: string | null;
   attempts: number;
   status: OutboxStatus;
   /** Null once the person is erased. */
@@ -57,7 +88,18 @@ export async function findEmail(
     .innerJoin('users as u', (join) =>
       join.onRef('u.tenant_id', '=', 'e.tenant_id').onRef('u.id', '=', 'e.user_id'),
     )
-    .select(['e.template', 'e.link_path', 'e.attempts', 'e.status', 'u.email', 'u.locale'])
+    .leftJoin('requests as r', (join) =>
+      join.onRef('r.tenant_id', '=', 'e.tenant_id').onRef('r.id', '=', 'e.request_id'),
+    )
+    .select([
+      'e.template',
+      'e.link_path',
+      'e.attempts',
+      'e.status',
+      'r.reference',
+      'u.email',
+      'u.locale',
+    ])
     .where('e.tenant_id', '=', tenantId)
     .where('e.id', '=', id)
     .executeTakeFirst();
@@ -65,6 +107,7 @@ export async function findEmail(
   return {
     template: row.template,
     linkPath: row.link_path ?? '',
+    reference: row.reference,
     attempts: row.attempts,
     status: row.status,
     recipient: row.email === null ? null : { email: row.email, locale: row.locale },

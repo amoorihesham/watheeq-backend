@@ -7,7 +7,7 @@ import type { ColumnType } from "kysely";
 
 export type CalendarDayKind = "holiday" | "ramadan";
 
-export type EmailTemplate = "account_exists" | "verify_email";
+export type EmailTemplate = "account_exists" | "request_accepted" | "request_rejected" | "reset_password" | "verify_email";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
@@ -26,6 +26,8 @@ export type JsonPrimitive = boolean | number | string | null;
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Locale = "ar" | "en";
+
+export type NotificationKind = "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "work_reassigned_to_gc";
 
 export type OutboxStatus = "failed" | "pending" | "sent";
 
@@ -99,6 +101,16 @@ export interface LoginFailures {
   ip: string;
 }
 
+export interface Notifications {
+  created_at: Timestamp;
+  id: Generated<string>;
+  kind: NotificationKind;
+  read_at: Timestamp | null;
+  request_id: string | null;
+  tenant_id: string;
+  user_id: string;
+}
+
 export interface OutboxEmails {
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -106,6 +118,7 @@ export interface OutboxEmails {
   last_error_code: string | null;
   link_path: string | null;
   next_attempt_at: Timestamp;
+  request_id: string | null;
   sent_at: Timestamp | null;
   status: Generated<OutboxStatus>;
   template: EmailTemplate;
@@ -215,6 +228,7 @@ export interface DB {
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
   login_failures: LoginFailures;
+  notifications: Notifications;
   outbox_emails: OutboxEmails;
   request_counters: RequestCounters;
   requests: Requests;

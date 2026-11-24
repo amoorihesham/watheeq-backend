@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
+import { submitRequest } from '../../test/support/requests.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import type { Deps } from '../deps.ts';
 import { queueEmail } from '../notifications/commands/queue-email.ts';
@@ -87,6 +88,32 @@ describe('the sweep sends each email once', () => {
         sent_at: DEMO_INSTANT,
       }),
     ]);
+  });
+
+  it('sends request_accepted with the reference it reads from the request when it sends', async () => {
+    const request = await submitRequest(t.deps, tenant, 'Sara');
+    await t.deps.db.transaction().execute((tx) =>
+      queueEmail(
+        { db: tx, now: t.deps.now },
+        {
+          tenantId: tenant.tenantId,
+          userId: request.requester.id,
+          template: 'request_accepted',
+          requestId: request.id,
+          linkPath: `/requests/${request.id}`,
+        },
+      ),
+    );
+
+    await sweepWith({}).tick();
+
+    const [email] = await mailTo(request.requester.email);
+    expect(email?.subject).toContain(request.reference);
+    expect(email?.text).toContain(request.reference);
+    expect(email?.text).toContain(`http://localhost:5173/requests/${request.id}`);
+    // The requester's subject line and text are not in it (NFR-2).
+    expect(`${email?.subject}\n${email?.text}`).not.toContain('Overtime');
+    expect(await outbox()).toEqual([expect.objectContaining({ status: 'sent', link_path: null })]);
   });
 
   it('two loops running at once send every email exactly once', async () => {

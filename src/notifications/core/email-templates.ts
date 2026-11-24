@@ -1,12 +1,34 @@
-export type EmailTemplate = 'verify_email' | 'account_exists';
+/** Emails about the person's account: they carry a link and nothing else. */
+export type AccountTemplate = 'verify_email' | 'account_exists' | 'reset_password';
+/** Emails about one request: they carry its reference and a link to it. */
+export type RequestTemplate = 'request_accepted' | 'request_rejected';
+export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
+export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
+  'request_accepted',
+  'request_rejected',
+];
+
+export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
+  return (REQUEST_TEMPLATES as readonly EmailTemplate[]).includes(template);
+}
+
 /**
- * Each email says what happened and gives one link; the link is the only way to anything else.
- * No request title, party, or text ever goes in (NFR-2), so a forwarded or intercepted email
- * tells a stranger nothing about legal work.
+ * Everything an email may show (NFR-2): the link, and for a request email the reference.
+ * No request title, party, text, or person's name ever goes in, not even the handler's (D2), so
+ * a forwarded or intercepted email tells a stranger nothing about legal work. The reference is
+ * allowed because it means nothing without signing in.
  */
-const TEMPLATES: Record<EmailTemplate, Record<EmailLocale, (link: string) => EmailContent>> = {
+export type EmailInput =
+  | { template: AccountTemplate; link: string }
+  | { template: RequestTemplate; link: string; reference: string };
+
+export type EmailContent = { subject: string; text: string };
+
+type ByLocale<Render> = Record<EmailLocale, Render>;
+
+const ACCOUNT_TEMPLATES: Record<AccountTemplate, ByLocale<(link: string) => EmailContent>> = {
   verify_email: {
     en: (link) => ({
       subject: 'Verify your email address - Watheeq',
@@ -27,14 +49,61 @@ const TEMPLATES: Record<EmailTemplate, Record<EmailLocale, (link: string) => Ema
       text: `استُخدم هذا البريد الإلكتروني للتسجيل، لكن لديه حساب بالفعل. سجّل الدخول من هنا:\n${link}`,
     }),
   },
+  reset_password: {
+    en: (link) => ({
+      subject: 'Reset your password - Watheeq',
+      text: `Someone asked to reset the password of your Watheeq account. Set a new password here:\n${link}\n\nThe link works once and expires in 60 minutes. If you did not ask for this, ignore this email; your password stays the same.`,
+    }),
+    ar: (link) => ({
+      subject: 'إعادة تعيين كلمة المرور - وثيق',
+      text: `طُلبت إعادة تعيين كلمة مرور حسابك في وثيق. عيّن كلمة مرور جديدة من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد 60 دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة، وستبقى كلمة مرورك كما هي.`,
+    }),
+  },
 };
 
-export type EmailContent = { subject: string; text: string };
+const REQUEST_TEMPLATE_TEXTS: Record<
+  RequestTemplate,
+  ByLocale<(link: string, reference: string) => EmailContent>
+> = {
+  request_accepted: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} was accepted - Watheeq`,
+      text: `Your request ${reference} was accepted and work on it has started. Follow it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `قُبل الطلب ${reference} - وثيق`,
+      text: `قُبل طلبك رقم ${reference} وبدأ العمل عليه. تابعه من هنا:\n${link}`,
+    }),
+  },
+  request_rejected: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} was not accepted - Watheeq`,
+      text: `Your request ${reference} was not accepted. The reason is on the request page:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `لم يُقبل الطلب ${reference} - وثيق`,
+      text: `لم يُقبل طلبك رقم ${reference}. تجد السبب في صفحة الطلب:\n${link}`,
+    }),
+  },
+};
 
-export function renderEmail(
+export function renderEmail(locale: EmailLocale, input: EmailInput): EmailContent {
+  if (input.template === 'request_accepted' || input.template === 'request_rejected') {
+    return REQUEST_TEMPLATE_TEXTS[input.template][locale](input.link, input.reference);
+  }
+  return ACCOUNT_TEMPLATES[input.template][locale](input.link);
+}
+
+/**
+ * The input for an outbox row as the sweep reads it. A request email whose row has no reference
+ * is a defect, since the database requires a request on every request email.
+ */
+export function emailInputOf(
   template: EmailTemplate,
-  locale: EmailLocale,
   link: string,
-): EmailContent {
-  return TEMPLATES[template][locale](link);
+  reference: string | null,
+): EmailInput {
+  if (!isRequestTemplate(template)) return { template, link };
+  if (reference === null) throw new Error(`A ${template} email has no request`);
+  return { template, link, reference };
 }
