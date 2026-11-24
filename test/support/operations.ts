@@ -25,8 +25,6 @@ export const NOT_BUILT: ReadonlySet<string> = new Set([
   'listMessages',
   'postMessage',
   'downloadAttachment',
-  'listNotifications',
-  'markNotificationRead',
   'getOversight',
   'listEmailDomains',
   'addEmailDomain',

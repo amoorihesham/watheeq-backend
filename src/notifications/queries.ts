@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { Db } from '../platform/db/db.ts';
 import type {
   EmailTemplate,
@@ -158,4 +159,71 @@ export async function markFailed(
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
     .execute();
+}
+
+export type NotificationKey = { at: Date; id: string };
+
+/**
+ * One person's notifications, newest first, after the cursor's key.
+ * The reference is read from the request now, like the email sweep does, so the notification row
+ * never holds anything about the request (migration 0010). Same-instant rows, which one command
+ * writes together, are ordered by ID so a page boundary never splits or repeats them.
+ */
+export function findNotificationsPage(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  {
+    unreadOnly,
+    after,
+    limit,
+  }: { unreadOnly: boolean; after: NotificationKey | null; limit: number },
+) {
+  let rows = db
+    .selectFrom('notifications as n')
+    .leftJoin('requests as r', (join) =>
+      join.onRef('r.tenant_id', '=', 'n.tenant_id').onRef('r.id', '=', 'n.request_id'),
+    )
+    .select(['n.id', 'n.kind', 'n.request_id', 'r.reference', 'n.created_at', 'n.read_at'])
+    .where('n.tenant_id', '=', tenantId)
+    .where('n.user_id', '=', userId);
+  if (unreadOnly) rows = rows.where('n.read_at', 'is', null);
+  if (after) {
+    rows = rows.where(sql<boolean>`(n.created_at, n.id) < (${after.at}, ${after.id}::uuid)`);
+  }
+  return rows.orderBy('n.created_at', 'desc').orderBy('n.id', 'desc').limit(limit).execute();
+}
+
+/** How many of this person's notifications are unread, whatever page is being shown. */
+export async function countUnread(db: Db, tenantId: string, userId: string): Promise<number> {
+  const row = await db
+    .selectFrom('notifications')
+    .select((eb) => eb.fn.countAll<string>().as('count'))
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('read_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return Number(row.count);
+}
+
+/**
+ * Marks one of this person's notifications read; reading it again keeps the first time.
+ * Returns false when no such notification is theirs, so someone else's ID is indistinguishable
+ * from one that does not exist.
+ */
+export async function markRead(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  id: string,
+  at: Date,
+): Promise<boolean> {
+  const result = await db
+    .updateTable('notifications')
+    .set((eb) => ({ read_at: eb.fn.coalesce('read_at', eb.val(at)) }))
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
 }

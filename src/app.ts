@@ -5,6 +5,7 @@ import { registerAttachmentsRoutes } from './attachments/routes.ts';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
 import type { Deps } from './deps.ts';
+import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { createHttpApp } from './platform/http/http-app.ts';
 import { registerRequestsRoutes } from './requests/routes.ts';
 import { registerUsersRoutes } from './users/routes.ts';
@@ -29,6 +30,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerAttachmentsRoutes(app, deps);
   registerRequestsRoutes(app, deps);
   registerUsersRoutes(app, deps);
+  registerNotificationsRoutes(app, deps);
 
   return app;
 }

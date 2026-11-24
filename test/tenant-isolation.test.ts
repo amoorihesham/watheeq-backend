@@ -355,7 +355,52 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids('assignable=true')).toEqual([a.gc.id, a.handlerOne.id, a.handlerTwo.id]);
     expect(await ids(`q=${encodeURIComponent(b.domain)}`)).toEqual([]);
   },
+
+  async listNotifications() {
+    const theirs = await notificationOf(b, b.handlerOne.id);
+    const mine = await notificationOf(a, a.handlerOne.id);
+
+    const res = await call('GET', '/notifications', { cookie: await sessionOf(a.handlerOne) });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map((item: { id: string }) => item.id);
+    expect(ids).toContain(mine);
+    expect(ids).not.toContain(theirs);
+  },
+
+  async markNotificationRead() {
+    const theirs = await notificationOf(b, b.handlerOne.id);
+
+    const res = await call('POST', `/notifications/${theirs}/read`, {
+      cookie: await sessionOf(a.handlerOne),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const row = await t.deps.db
+      .selectFrom('notifications')
+      .select('read_at')
+      .where('id', '=', theirs)
+      .executeTakeFirstOrThrow();
+    expect(row.read_at).toBeNull();
+  },
 };
+
+/** A new unread `assigned` notification for this person about their tenant's request; its ID. */
+async function notificationOf(side: Side, userId: string): Promise<string> {
+  const row = await t.deps.db
+    .insertInto('notifications')
+    .values({
+      tenant_id: side.tenantId,
+      user_id: userId,
+      kind: 'assigned',
+      request_id: side.requestId,
+      created_at: t.deps.now(),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
 
 beforeAll(async () => {
   app = buildApp(t.deps);
