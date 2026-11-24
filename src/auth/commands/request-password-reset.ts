@@ -1,12 +1,7 @@
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
-import {
-  findTenantIdByDomain,
-  findUserByEmail,
-  replaceEmailVerification,
-  replacePasswordReset,
-} from '../queries.ts';
+import { findUserByEmail, replaceEmailVerification, replacePasswordReset } from '../queries.ts';
 import { newToken, VERIFICATION_LIFETIME_MS } from '../verification-token.ts';
 import { takeResendSlot } from './resend-verification.ts';
 
@@ -27,27 +22,20 @@ export async function requestPasswordReset(
   input: { email: string },
 ): Promise<void> {
   const email = input.email.toLowerCase();
-  const domain = email.slice(email.lastIndexOf('@') + 1);
   const { token, hash } = newToken();
 
   await db.transaction().execute(async (tx) => {
     const at = now();
-    const account = await findUserByEmail(tx, email);
-    // The count is kept under the domain's tenant, as resend and sign-up keep it, so all three
-    // share one limit. An account may sit outside every registered domain (`outside_domains`, or
-    // a domain removed after it joined), and its owner must still be able to reset, so it is
-    // counted under the account's tenant. An address with neither can never receive an email and
-    // is skipped without a count.
-    const countTenantId = (await findTenantIdByDomain(tx, domain)) ?? account?.tenantId;
-    if (!countTenantId) return;
-
-    const slot = await takeResendSlot(tx, countTenantId, email, at);
+    const slot = await takeResendSlot(tx, email, at);
     if (!slot.taken) {
       throw new Refusal('rate_limited', 'too_many_attempts', {
         retryAfterSeconds: slot.retryAfterSeconds,
       });
     }
 
+    // System-wide: the account may sit outside every registered domain (`outside_domains`, or a
+    // domain removed after it joined), and its owner must still be able to reset.
+    const account = await findUserByEmail(tx, email);
     if (account?.status === 'active') {
       const { tenantId, userId } = account;
       await replacePasswordReset(tx, {

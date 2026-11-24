@@ -85,10 +85,26 @@ describe('resendVerification', () => {
     expect(await tokensFor(gcEmail)).toEqual([]);
   });
 
-  it('ends quietly for an unregistered domain', async () => {
-    await expect(
-      resendVerification(t.deps, { email: `sara-${randomUUID()}@gmail.com` }),
-    ).resolves.toBeUndefined();
+  it('ends quietly for an unregistered domain, and limits it like any address', async () => {
+    const email = `sara-${randomUUID()}@gmail.com`;
+    for (let call = 0; call < 3; call++) {
+      await expect(resendVerification(t.deps, { email })).resolves.toBeUndefined();
+    }
+
+    await expect(resendVerification(t.deps, { email })).rejects.toMatchObject({
+      kind: 'rate_limited',
+    });
+  });
+
+  it('reaches an account waiting for verification whose domain is no longer registered', async () => {
+    const other = await makeTenant(t.deps, { domain: `removed-${randomUUID()}.sa` });
+    const email = `person-${randomUUID()}@${other.domain}`;
+    await signup(t.deps, { email, name: 'Sara', locale: 'ar' });
+    await t.deps.db.deleteFrom('email_domains').where('domain', '=', other.domain).execute();
+
+    await resendVerification(t.deps, { email });
+
+    expect(await tokensFor(email)).toHaveLength(2);
   });
 
   it('refuses the fourth call within an hour with the wait until the first leaves the window', async () => {

@@ -157,6 +157,19 @@ describe('requestPasswordReset', () => {
     });
   });
 
+  it('limits an unknown email on an unregistered domain like an account there, so the 429 reveals nothing', async () => {
+    const { email: held } = await accountIn('active', `outsider-${randomUUID()}@gmail.com`);
+    const unheld = `nobody-${randomUUID()}@gmail.com`;
+
+    for (const email of [held, unheld]) {
+      for (let call = 0; call < 3; call++) await requestPasswordReset(t.deps, { email });
+      await expect(requestPasswordReset(t.deps, { email })).rejects.toMatchObject({
+        kind: 'rate_limited',
+        retryAfterSeconds: 60 * 60,
+      });
+    }
+  });
+
   it('refuses the fourth call within an hour with the wait until the first leaves the window', async () => {
     const { id, email } = await accountIn('active');
     for (const offset of [0, 10, 20]) await requestPasswordReset(at(offset * minute), { email });

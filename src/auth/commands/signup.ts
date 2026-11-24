@@ -64,7 +64,7 @@ export async function signup(
     // emails go to the tenant that holds the account.
     const pending = await findPendingUserByEmail(tx, email);
     if (pending) {
-      const slot = await takeResendSlot(tx, tenantId, email, at);
+      const slot = await takeResendSlot(tx, email, at);
       if (!slot.taken) return; // past the limit: skip the email, the reply stays 202
       await refreshPendingProfile(tx, pending.tenantId, pending.userId, profile);
       await replaceEmailVerification(tx, { ...pending, tokenHash: hash, expiresAt, at });
@@ -77,7 +77,7 @@ export async function signup(
 
     const existing = await findUserByEmail(tx, email);
     if (!existing) throw new Error('signup: the email conflicted but no account holds it');
-    const slot = await takeResendSlot(tx, tenantId, email, at);
+    const slot = await takeResendSlot(tx, email, at);
     if (!slot.taken) return; // past the limit: skip the email, the reply stays 202
     await queueEmail(
       { db: tx, now },

@@ -221,7 +221,6 @@ export interface VerificationResends {
   called_at: Timestamp;
   email: string;
   id: Generated<string>;
-  tenant_id: string;
 }
 
 export interface WorkingCalendars {

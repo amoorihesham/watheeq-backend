@@ -223,31 +223,24 @@ export async function lockResendsOf(db: Db, email: string) {
 }
 
 /**
- * Forgets an email's resend calls from before `since`, then returns the times of the rest, oldest
- * first. Pruning here keeps the table at most a few rows per email without a cleanup job.
+ * Forgets every resend call from `since` or before, then returns the times of the email's
+ * remaining calls, oldest first. Pruning all emails keeps the table at most a few rows per email
+ * asked for in the last hour, without a cleanup job.
+ * System-wide: the count is per typed email, whether or not any tenant holds it (migration 0014).
  */
-export async function recentResendsOf(db: Db, tenantId: string, email: string, since: Date) {
-  await db
-    .deleteFrom('verification_resends')
-    .where('tenant_id', '=', tenantId)
-    .where('email', '=', email)
-    .where('called_at', '<=', since)
-    .execute();
+export async function recentResendsOf(db: Db, email: string, since: Date) {
+  await db.deleteFrom('verification_resends').where('called_at', '<=', since).execute();
   const rows = await db
     .selectFrom('verification_resends')
     .select('called_at')
-    .where('tenant_id', '=', tenantId)
     .where('email', '=', email)
     .orderBy('called_at')
     .execute();
   return rows.map((row) => row.called_at);
 }
 
-export async function insertResend(db: Db, tenantId: string, email: string, at: Date) {
-  await db
-    .insertInto('verification_resends')
-    .values({ tenant_id: tenantId, email, called_at: at })
-    .execute();
+export async function insertResend(db: Db, email: string, at: Date) {
+  await db.insertInto('verification_resends').values({ email, called_at: at }).execute();
 }
 
 /** A user with their tenant's name, or null when the tenant has no such user. */
