@@ -380,3 +380,115 @@ describe('reject columns', () => {
     ).rejects.toMatchObject({ code: '23514', constraint: 'requests_rejected_is_unaccepted' });
   });
 });
+
+describe('close columns', () => {
+  const ACCEPTED_AT = new Date(DEMO_INSTANT.getTime() + 60 * 60_000);
+  const CLOSED_AT = new Date(DEMO_INSTANT.getTime() + 2 * 60 * 60_000);
+
+  async function waitingRequest() {
+    const db = t.deps.db;
+    const acme = await makeTenant(t.deps);
+    const reference = await allocateReference(db, acme.tenantId, DEMO_INSTANT);
+    const request = await insertRequest(db, newRequest(acme.tenantId, acme.gc.id, reference));
+    const update = (values: {
+      state?: 'waiting_triage' | 'open' | 'closed';
+      stage_key?: string;
+      handler_id?: string;
+      accepted_at?: Date;
+      sla_minutes?: number;
+      closed_at?: Date | null;
+      outcome?: 'completed' | 'withdrawn' | null;
+    }) =>
+      db
+        .updateTable('requests')
+        .set(values)
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', request.id)
+        .execute();
+    const accepted = {
+      handler_id: acme.handlerOne.id,
+      accepted_at: ACCEPTED_AT,
+      sla_minutes: 5400,
+    };
+    return { update, accepted };
+  }
+
+  const closed = { state: 'closed', stage_key: 'closed', closed_at: CLOSED_AT } as const;
+
+  it.each(['completed', 'withdrawn'] as const)(
+    'accepts an accepted request closed as %s',
+    async (outcome) => {
+      const { update, accepted } = await waitingRequest();
+      await expect(update({ ...accepted, ...closed, outcome })).resolves.toBeDefined();
+    },
+  );
+
+  it('accepts a request withdrawn in triage, which was never accepted', async () => {
+    const { update } = await waitingRequest();
+    await expect(update({ ...closed, outcome: 'withdrawn' })).resolves.toBeDefined();
+  });
+
+  it('refuses a closed request without an outcome', async () => {
+    const { update, accepted } = await waitingRequest();
+    await expect(update({ ...accepted, ...closed })).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'requests_closed_has_outcome',
+    });
+  });
+
+  it('refuses a closed request without its closing time', async () => {
+    const { update, accepted } = await waitingRequest();
+    await expect(
+      update({ ...accepted, ...closed, closed_at: null, outcome: 'completed' }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_has_outcome' });
+  });
+
+  it('refuses an open request that has an outcome', async () => {
+    const { update, accepted } = await waitingRequest();
+    await expect(
+      update({ ...accepted, state: 'open', outcome: 'completed' }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_has_outcome' });
+  });
+
+  it('refuses a request waiting for triage that has a closing time', async () => {
+    const { update } = await waitingRequest();
+    await expect(update({ closed_at: CLOSED_AT })).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'requests_closed_has_outcome',
+    });
+  });
+
+  it('refuses completed on a request that was never accepted', async () => {
+    const { update } = await waitingRequest();
+    await expect(update({ ...closed, outcome: 'completed' })).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'requests_completed_was_accepted',
+    });
+  });
+
+  it('refuses a closed request whose stage is not closed', async () => {
+    const { update, accepted } = await waitingRequest();
+    await expect(
+      update({ ...accepted, ...closed, stage_key: 'approval', outcome: 'completed' }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_stage' });
+  });
+
+  it('refuses the closed stage on a request that is not closed', async () => {
+    const { update, accepted } = await waitingRequest();
+    await expect(update({ ...accepted, state: 'open', stage_key: 'closed' })).rejects.toMatchObject(
+      { code: '23514', constraint: 'requests_closed_stage' },
+    );
+  });
+
+  it('refuses a closing before the submission', async () => {
+    const { update, accepted } = await waitingRequest();
+    await expect(
+      update({
+        ...accepted,
+        ...closed,
+        closed_at: new Date(DEMO_INSTANT.getTime() - 60_000),
+        outcome: 'completed',
+      }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_after_submitted' });
+  });
+});

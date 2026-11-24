@@ -267,6 +267,48 @@ describe('GET /requests/{id}', () => {
     }
   });
 
+  it('shows a closed request with its closing time and outcome and no clock to everyone', async () => {
+    const withdrawer = await addRequester(t.deps, acme, 'Faisal');
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Withdrawn question',
+        description: 'Never mind.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(withdrawer.email) },
+    });
+    const id = created.json().id as string;
+    const closedAt = new Date('2026-11-08T08:00:00Z');
+    await t.deps.db
+      .updateTable('requests')
+      .set({ state: 'closed', stage_key: 'closed', closed_at: closedAt, outcome: 'withdrawn' })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+
+    for (const email of [acme.gc.email, withdrawer.email]) {
+      const res = await read(email, id);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('getRequest', res);
+      expect(res.json()).toMatchObject({
+        state: 'closed',
+        stageKey: 'closed',
+        closedAt: closedAt.toISOString(),
+        outcome: 'withdrawn',
+        clock: null,
+        allowedActions: [],
+      });
+    }
+  });
+
   it('answers 401 with no session', async () => {
     const res = await read(null);
 

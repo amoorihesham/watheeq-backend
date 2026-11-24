@@ -106,9 +106,9 @@ describe('requestClock after triage', () => {
     expect(requestClock({ ...facts, state: 'rejected' }, calendar, submittedAt)).toBeNull();
   });
 
-  it('refuses a closed request, whose clock is not defined yet', () => {
-    expect(() => requestClock({ ...facts, state: 'closed' }, calendar, submittedAt)).toThrow(
-      'No clock is defined yet for a request in state closed',
-    );
+  it.each(['completed', 'withdrawn'])('shows no clock on a request closed as %s', () => {
+    const closed = { ...facts, state: 'closed' as const, acceptedAt: submittedAt, slaMinutes: 60 };
+
+    expect(requestClock(closed, calendar, submittedAt)).toBeNull();
   });
 });

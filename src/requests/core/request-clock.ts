@@ -23,9 +23,8 @@ export type RequestClock = ClockReading & { kind: 'notice' | 'sla'; pause: null 
  * - Waiting for triage: the notice clock, from submission, with no pause (FR-4.7).
  * - Open: the SLA clock, from acceptance, for the duration snapshotted then (FR-4.6, FR-1.5).
  *   Its pauses arrive with the phase that adds them.
- * - Rejected: no clock, since nothing is owed any more.
- * - Closed: not defined until the phase that closes requests decides what it shows, so it
- *   throws rather than show a silently wrong clock.
+ * - Rejected or closed: no clock, since nothing is owed any more. Whether a closed request
+ *   finished late is read from its closing time and the stored facts when oversight needs it.
  */
 export function requestClock(
   request: ClockFacts,
@@ -58,8 +57,7 @@ export function requestClock(
       return { kind: 'sla', ...reading, pause: null };
     }
     case 'rejected':
-      return null;
     case 'closed':
-      throw new Error(`No clock is defined yet for a request in state ${request.state}`);
+      return null;
   }
 }

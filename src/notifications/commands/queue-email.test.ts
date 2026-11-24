@@ -114,7 +114,10 @@ describe('queueEmail', () => {
   it('refuses a request email without a request, and an account email with one, in the database', async () => {
     const request = await submitRequest(t.deps, tenant, 'Khalid');
     // Straight to the query: queueEmail's type already refuses both shapes.
-    const insert = (template: 'request_rejected' | 'reset_password', requestId: string | null) =>
+    const insert = (
+      template: 'request_rejected' | 'request_closed' | 'reset_password',
+      requestId: string | null,
+    ) =>
       insertOutboxEmail(t.deps.db, {
         tenantId: tenant.tenantId,
         userId: request.requester.id,
@@ -125,6 +128,9 @@ describe('queueEmail', () => {
       });
 
     await expect(insert('request_rejected', null)).rejects.toThrow(
+      /outbox_emails_request_matches_template/,
+    );
+    await expect(insert('request_closed', null)).rejects.toThrow(
       /outbox_emails_request_matches_template/,
     );
     await expect(insert('reset_password', request.id)).rejects.toThrow(
