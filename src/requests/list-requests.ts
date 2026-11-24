@@ -65,7 +65,14 @@ export async function listRequests(
   const clockOf = (row: { state: Row['state']; submitted_at: Date; notice_minutes: number }) =>
     calendar &&
     requestClock(
-      { state: row.state, submittedAt: row.submitted_at, noticeMinutes: row.notice_minutes },
+      {
+        state: row.state,
+        submittedAt: row.submitted_at,
+        noticeMinutes: row.notice_minutes,
+        // The columns arrive with the accept schema (T10a); no request is open before then.
+        acceptedAt: null,
+        slaMinutes: null,
+      },
       calendar,
       now(),
     );

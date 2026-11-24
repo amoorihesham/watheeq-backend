@@ -5,9 +5,18 @@ import { requestClock } from './request-clock.ts';
 // Sunday 2026-11-08 10:00 Riyadh, an urgent request with a 2-hour notice.
 const submittedAt = new Date('2026-11-08T07:00:00Z');
 const calendar = defaultCalendar(submittedAt);
-const facts = { state: 'waiting_triage' as const, submittedAt, noticeMinutes: 120 };
+const facts = {
+  state: 'waiting_triage' as const,
+  submittedAt,
+  noticeMinutes: 120,
+  acceptedAt: null,
+  slaMinutes: null,
+};
 
-describe('requestClock', () => {
+// An urgent contract_review has an SLA of 2 working days: 2 x 540 = 1080 working minutes.
+const URGENT_CONTRACT_REVIEW = 1080;
+
+describe('requestClock while waiting for triage', () => {
   it('runs the notice clock from submission', () => {
     expect(requestClock(facts, calendar, new Date('2026-11-08T08:30:00Z'))).toEqual({
       kind: 'notice',
@@ -22,8 +31,8 @@ describe('requestClock', () => {
   it('is overdue a minute after the deadline', () => {
     const clock = requestClock(facts, calendar, new Date('2026-11-08T09:01:00Z'));
 
-    expect(clock.status).toBe('overdue');
-    expect(clock.remainingWorkingMinutes).toBe(-1);
+    expect(clock?.status).toBe('overdue');
+    expect(clock?.remainingWorkingMinutes).toBe(-1);
   });
 
   it('moves with the calendar it is given, not the one at submission', () => {
@@ -35,12 +44,71 @@ describe('requestClock', () => {
     );
 
     // Monday opens at 08:00 Riyadh (05:00Z), so two working hours end at 10:00 Riyadh.
-    expect(clock.deadlineAt).toEqual(new Date('2026-11-09T07:00:00Z'));
+    expect(clock?.deadlineAt).toEqual(new Date('2026-11-09T07:00:00Z'));
+  });
+});
+
+describe('requestClock once accepted', () => {
+  it('runs the SLA clock from acceptance, an urgent contract_review accepted Sunday 10:00', () => {
+    // Submitted Sunday 09:00, accepted at 10:00, so the notice clock's start plays no part.
+    const open = {
+      ...facts,
+      state: 'open' as const,
+      submittedAt: new Date('2026-11-08T06:00:00Z'),
+      acceptedAt: submittedAt,
+      slaMinutes: URGENT_CONTRACT_REVIEW,
+    };
+
+    // Sun 10:00-17:00 = 420, Mon 08:00-17:00 = 540 (960), Tue 08:00-10:00 = 120 (1080).
+    expect(requestClock(open, calendar, submittedAt)).toEqual({
+      kind: 'sla',
+      deadlineAt: new Date('2026-11-10T10:00+03:00'),
+      remainingWorkingMinutes: 1080,
+      elapsedFraction: 0,
+      status: 'on_track',
+      pause: null,
+    });
   });
 
-  it('refuses a state whose clock is not defined yet', () => {
+  it('stretches over Ramadan hours when accepted the day before Ramadan (FR-1.7)', () => {
+    // Ramadan 1448 starts Monday 2027-02-08; the day before is a Sunday.
+    const acceptedAt = new Date('2027-02-07T10:00+03:00');
+    const open = {
+      ...facts,
+      state: 'open' as const,
+      submittedAt: acceptedAt,
+      acceptedAt,
+      slaMinutes: URGENT_CONTRACT_REVIEW,
+    };
+    const ramadanCalendar = defaultCalendar(acceptedAt);
+
+    // Sun 10:00-17:00 = 420, Mon (Ramadan) 10:00-16:00 = 360 (780), Tue 10:00-15:00 = 300 (1080).
+    // Outside Ramadan the same SLA would end Tuesday 10:00.
+    expect(requestClock(open, ramadanCalendar, new Date('2027-02-08T16:00+03:00'))).toEqual({
+      kind: 'sla',
+      deadlineAt: new Date('2027-02-09T15:00+03:00'),
+      remainingWorkingMinutes: 300,
+      elapsedFraction: 780 / 1080,
+      status: 'at_risk',
+      pause: null,
+    });
+  });
+
+  it('refuses an open request without its acceptance facts', () => {
     expect(() => requestClock({ ...facts, state: 'open' }, calendar, submittedAt)).toThrow(
-      'No clock is defined yet for a request in state open',
+      'An open request needs acceptedAt and slaMinutes',
+    );
+  });
+});
+
+describe('requestClock after triage', () => {
+  it('shows no clock on a rejected request', () => {
+    expect(requestClock({ ...facts, state: 'rejected' }, calendar, submittedAt)).toBeNull();
+  });
+
+  it('refuses a closed request, whose clock is not defined yet', () => {
+    expect(() => requestClock({ ...facts, state: 'closed' }, calendar, submittedAt)).toThrow(
+      'No clock is defined yet for a request in state closed',
     );
   });
 });
