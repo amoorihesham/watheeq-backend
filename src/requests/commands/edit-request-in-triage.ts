@@ -5,7 +5,7 @@ import type { Deps } from '../../deps.ts';
 import type { Priority } from '../../platform/db/schema.ts';
 import { canEdit } from '../core/policies.ts';
 import { currentDefinition, type ServiceTypeKey } from '../core/service-types.ts';
-import { requestFieldErrors } from '../core/submission.ts';
+import { triageEditErrors } from '../core/submission.ts';
 import { updateConfirmedFields } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
@@ -28,7 +28,8 @@ export type TriageEditInput = {
  *
  * The checks run after the row lock, in the order that tells the caller the truth:
  * 404 if they cannot see it, 409 if it left triage (a GC who lost a race to an accept),
- * 403 if they may not triage, then 422 for the field rules.
+ * 403 if they may not triage, then 422 for the field rules, including that the type cannot
+ * become `investigation`: the GC rejects the request and logs the investigation instead.
  */
 export async function editRequestInTriage(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -47,7 +48,11 @@ export async function editRequestInTriage(
       stageKey: request.stage_key,
     };
     if (!canEdit(actor, policyRequest)) throw new Refusal('forbidden', 'forbidden');
-    const errors = requestFieldErrors(input);
+    const errors = triageEditErrors(
+      currentDefinition(request.service_type),
+      currentDefinition(input.serviceType),
+      input,
+    );
     if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
 
     const typeChanged = input.serviceType !== request.service_type;

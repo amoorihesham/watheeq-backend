@@ -47,6 +47,25 @@ export function requestFieldErrors(fields: RequestFields): FieldError[] {
 }
 
 /**
+ * The business rules of a triage edit: the field rules, plus no new type that only the GC logs.
+ * An investigation exists only when the GC logs it and chooses its requester (FR-3.3, FR-R11);
+ * turning a submitted request into one would make whoever submitted it its requester without
+ * that choice. A request that is already of such a type keeps it, so the GC can still correct
+ * an investigation it logged. The type error comes first, as the type is the first field.
+ */
+export function triageEditErrors(
+  from: ServiceTypeDefinition,
+  to: ServiceTypeDefinition,
+  fields: RequestFields,
+): FieldError[] {
+  const becomesGcOnly = !to.requesterCanSubmit && to.key !== from.key;
+  return [
+    ...(becomesGcOnly ? [{ field: 'serviceType', code: 'invalid_value' }] : []),
+    ...requestFieldErrors(fields),
+  ];
+}
+
+/**
  * The business rules of a submission: the field rules, plus a file for the types that need one.
  * A triage edit skips the file rule, since the GC cannot attach files to someone else's request.
  */

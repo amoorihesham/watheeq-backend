@@ -157,6 +157,47 @@ describe('editRequestInTriage', () => {
     expect(refusal.errors).toEqual([{ field: 'urgentReason', code: 'invalid_value' }]);
   });
 
+  it("refuses turning Sara's request into an investigation, with the other field errors, leaving no change", async () => {
+    const id = await submit();
+
+    const refusal = await expectRefusedWithNoChange(
+      gc,
+      id,
+      downgrade({ serviceType: 'investigation', subject: ' ' }),
+    );
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([
+      { field: 'serviceType', code: 'invalid_value' },
+      { field: 'subject', code: 'required' },
+    ]);
+  });
+
+  it('lets the GC correct an investigation they logged, which keeps its type', async () => {
+    const id = await createRequest(t.deps, gc, {
+      serviceType: 'investigation',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Expense approvals in Finance',
+      description: 'Reported concerns about expense sign-offs.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+
+    await editRequestInTriage(
+      t.deps,
+      gc,
+      id,
+      downgrade({ serviceType: 'investigation', subject: 'Expense sign-offs in Finance' }),
+    );
+
+    expect(await requestRow(id)).toMatchObject({
+      service_type: 'investigation',
+      confirmed_subject: 'Expense sign-offs in Finance',
+    });
+  });
+
   it('refuses a request that left triage with 409 not_in_triage, leaving no change', async () => {
     const id = await submit();
     await rejectRequest(t.deps, gc, id, { reason: 'This is an HR question.' });
