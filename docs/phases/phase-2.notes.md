@@ -72,10 +72,15 @@ Two loops: 40 runs, then 200 runs, about 16.5 seconds each.
 
 ### Slice C review: left for the retro
 
-- Unauthenticated scrypt: `confirmPasswordReset` and `verifyEmail` hash the new password (about 250 ms of CPU) before they look at the token, and neither endpoint has a rate limit, so random tokens make the server do that work for free.
-  Decision needed: check the token cheaply before hashing, or add a per-IP limit to both, or both.
-- Prune contention: `recentResendsOf` deletes every email's expired rows while holding only one email's lock, so simultaneous sign-ups, resends, and reset requests for different emails wait on each other's row locks until the first commits.
-  Milliseconds today; the fix is pruning with `SKIP LOCKED` or in the sweep. `recentLoginFailures` has the same shape.
 - Timing on reset requests: an active or pending account costs an upsert and an outbox insert that an unknown email does not, so the 202 is slightly slower for a registered address (FR-8.2).
-  Accepted risk for now: a few milliseconds under network noise, and the hourly limit per email caps the samples; record it or equalise the work.
-- Login now refuses with `invalid_credentials` when a reset or deactivation commits while it checks the password; that attempt is not counted as a failure, since its row was already cleared. Accepted: the password was right when checked.
+  Accepted risk for now: a few milliseconds under network noise, and the hourly limit per email caps the samples.
+  Decision needed at the retro: record it as accepted in the PRD, or make every path do the same work.
+- Migration 0014 drops `verification_resends.tenant_id` in the same release as the code that stops using it, which codebase.md section 7 splits into expand, then contract.
+  Harmless today, since nothing is deployed before phase 9 (roadmap).
+  From the first deployment on, a removal waits one release.
+
+### One full run where 23 files timed out at once (2026-11-24, slice C review)
+
+- One `pnpm check` under `systemd-run` failed 23 of 72 files, every failure a 5 s test or hook timeout, in unrelated features (attachments, sweep, users, demos); the three full runs right after it all passed (1050 tests).
+- The one-minute load average was 11.6 on 12 cores just after; the failed run's log was not kept, so the cause is not known.
+- Looks like a machine-wide stall rather than a code fault, since every file has its own database and nothing in the change crosses files; if it happens again, keep the log (`test/support/loop-full-runs.sh` does) and check Postgres and container stats at that moment.
