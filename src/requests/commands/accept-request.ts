@@ -37,7 +37,6 @@ export type AcceptInput = {
  * notification, and the email commit together or not at all, and every row carries the same
  * time, read once before the transaction opens.
  */
-
 export async function acceptRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   actor: Actor,
