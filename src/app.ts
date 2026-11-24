@@ -7,6 +7,7 @@ import { registerSessionHook } from './auth/session-hook.ts';
 import type { Deps } from './deps.ts';
 import { createHttpApp } from './platform/http/http-app.ts';
 import { registerRequestsRoutes } from './requests/routes.ts';
+import { registerUsersRoutes } from './users/routes.ts';
 
 /** How this app runs, as opposed to the parts it runs with; the sweep and scripts have no logger rule. */
 export type AppOptions = {
@@ -27,6 +28,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerAuthRoutes(app, deps);
   registerAttachmentsRoutes(app, deps);
   registerRequestsRoutes(app, deps);
+  registerUsersRoutes(app, deps);
 
   return app;
 }

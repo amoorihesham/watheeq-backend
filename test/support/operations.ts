@@ -46,7 +46,6 @@ export const NOT_BUILT: ReadonlySet<string> = new Set([
   'createSection',
   'updateSection',
   'deleteSection',
-  'listUsers',
   'inviteUser',
   'getUser',
   'deactivateUser',

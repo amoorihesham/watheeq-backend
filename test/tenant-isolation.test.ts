@@ -265,6 +265,18 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids('queue=triage')).toEqual([a.requestId]);
     expect(await ids(`queue=triage&handlerId=${b.handlerOne.id}`)).toEqual([]);
   },
+
+  async listUsers() {
+    const cookie = await sessionOf(a.gc);
+    const ids = async (query: string) => {
+      const res = await call('GET', `/users?${query}`, { cookie });
+      expect(res.status).toBe(200);
+      return res.body.items.map((item: { id: string }) => item.id);
+    };
+
+    expect(await ids('assignable=true')).toEqual([a.gc.id, a.handlerOne.id, a.handlerTwo.id]);
+    expect(await ids(`q=${encodeURIComponent(b.domain)}`)).toEqual([]);
+  },
 };
 
 beforeAll(async () => {

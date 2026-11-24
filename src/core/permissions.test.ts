@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { PERMISSIONS, type Permission, permissionsOf, ROLES, type Role } from './permissions.ts';
+import {
+  PERMISSIONS,
+  type Permission,
+  permissionsOf,
+  ROLES,
+  type Role,
+  rolesWith,
+} from './permissions.ts';
 
 // The ADR 0008 catalogue copied as written there, permission to roles, the other way round from
 // the map in permissions.ts, so a slip in one does not hide in the other.
@@ -44,6 +51,12 @@ describe('permissionsOf', () => {
 
   it('gives no roles no permissions', () => {
     expect(permissionsOf([])).toEqual([]);
+  });
+});
+
+describe('rolesWith', () => {
+  it.each(PERMISSIONS)('gives the roles ADR 0008 lists for %s', (permission) => {
+    expect(rolesWith(permission)).toEqual(ROLES.filter((r) => ADR_0008[permission].includes(r)));
   });
 });
 
