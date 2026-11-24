@@ -79,12 +79,16 @@ export async function login(
   await deleteLoginFailure(db, attemptId);
 
   const { hash, token } = newToken();
-  await insertSession(db, {
+  const started = await insertSession(db, {
     idHash: hash,
     userId: account.userId,
     tenantId: account.tenantId,
+    passwordHash: account.passwordHash,
     at: now(),
   });
+  // The password was right a moment ago, but a reset or a deactivation committed while it was
+  // being checked: the answer is the one the account now gives.
+  if (!started) throw new Refusal('unauthenticated', 'invalid_credentials');
 
   return { sessionId: token, tenantId: account.tenantId, userId: account.userId };
 }

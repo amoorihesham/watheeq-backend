@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
+import { waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { verifyPassword } from '../password.ts';
-import { insertLoginFailure } from '../queries.ts';
+import {
+  deleteSessionsOf,
+  insertLoginFailure,
+  insertSession,
+  setPasswordOfActiveUser,
+} from '../queries.ts';
+import { newToken } from '../verification-token.ts';
 import { confirmPasswordReset } from './confirm-password-reset.ts';
 import { login } from './login.ts';
 import { RESET_LIFETIME_MS, requestPasswordReset } from './request-password-reset.ts';
@@ -180,5 +187,61 @@ describe('confirmPasswordReset', () => {
     ]);
 
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+  });
+});
+
+/**
+ * A login checks the password for a quarter second before it starts the session. A reset that
+ * commits in that gap must still leave the old password without a session (FR-8.3).
+ */
+describe('a login that checked the old password while a reset ran', () => {
+  /** Starts a session the way login does, after checking the password against `passwordHash`. */
+  const startSession = (user: { id: string }, passwordHash: string) =>
+    insertSession(t.deps.db, {
+      idHash: newToken().hash,
+      tenantId: tenant.tenantId,
+      userId: user.id,
+      passwordHash,
+      at: t.deps.now(),
+    });
+
+  it('gets no session once the reset has committed', async () => {
+    const user = await askedForReset();
+    const oldHash = await hashOf(user.id);
+
+    await confirmPasswordReset(t.deps, { token: user.token, password: NEW_PASSWORD });
+
+    expect(await startSession(user, oldHash)).toBe(false);
+    expect(await sessionsOf(user.id)).toEqual([]);
+  });
+
+  it('waits for a reset still in progress, then gets no session', async () => {
+    const user = await askedForReset();
+    const oldHash = await hashOf(user.id);
+    let resetHoldsRow!: () => void;
+    let resetMayCommit!: () => void;
+    const rowLocked = new Promise<void>((resolve) => (resetHoldsRow = resolve));
+    const commitAllowed = new Promise<void>((resolve) => (resetMayCommit = resolve));
+
+    // The reset's own writes, held open between its session delete and its commit.
+    const reset = t.deps.db.transaction().execute(async (tx) => {
+      await setPasswordOfActiveUser(tx, tenant.tenantId, user.id, 'scrypt$17$8$1$bmV3$aGFzaA');
+      await deleteSessionsOf(tx, tenant.tenantId, user.id);
+      resetHoldsRow();
+      await commitAllowed;
+    });
+    await rowLocked;
+
+    const login = startSession(user, oldHash);
+    try {
+      await waitForLockWaiters(t.deps.db, 1);
+    } finally {
+      // Commit even when the check fails, so a broken lock never leaves a transaction open.
+      resetMayCommit();
+    }
+    await reset;
+
+    expect(await login).toBe(false);
+    expect(await sessionsOf(user.id)).toEqual([]);
   });
 });

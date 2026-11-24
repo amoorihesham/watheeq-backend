@@ -331,23 +331,47 @@ export async function findLoginAccount(db: Db, email: string) {
 }
 
 /**
- * Starts a session, first seen at the moment it is created. Only the hash of the cookie's ID is
- * stored (migration 0005), so the caller keeps the ID itself to put in the cookie.
+ * Starts a session, first seen at the moment it is created, only if the account is still active
+ * and its password hash is still the one the caller checked the password against; false when not.
+ * Login checks the password for a quarter second before it gets here, and a password reset that
+ * commits in that gap has already ended every session, so without this check the old password
+ * would still open a new one (FR-8.3).
+ * `FOR SHARE` makes a reset that has changed the hash but not yet committed hold this insert
+ * until it does; the insert then sees the new hash and creates nothing. A reset that starts after
+ * waits for this insert instead, and its session delete removes the new session too.
+ * Only the hash of the cookie's ID is stored (migration 0005), so the caller keeps the ID itself.
  */
 export async function insertSession(
   db: Db,
-  { idHash, tenantId, userId, at }: { idHash: Buffer; tenantId: string; userId: string; at: Date },
-) {
-  await db
+  {
+    idHash,
+    tenantId,
+    userId,
+    passwordHash,
+    at,
+  }: { idHash: Buffer; tenantId: string; userId: string; passwordHash: string; at: Date },
+): Promise<boolean> {
+  const result = await db
     .insertInto('sessions')
-    .values({
-      id_hash: idHash,
-      tenant_id: tenantId,
-      user_id: userId,
-      created_at: at,
-      last_seen_at: at,
-    })
-    .execute();
+    .columns(['id_hash', 'tenant_id', 'user_id', 'created_at', 'last_seen_at'])
+    .expression(
+      db
+        .selectFrom('users')
+        .select([
+          sql<Buffer>`${idHash}::bytea`.as('id_hash'),
+          'tenant_id',
+          'id',
+          sql<Date>`${at}::timestamptz`.as('created_at'),
+          sql<Date>`${at}::timestamptz`.as('last_seen_at'),
+        ])
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', userId)
+        .where('status', '=', 'active')
+        .where('password_hash', '=', passwordHash)
+        .forShare(),
+    )
+    .executeTakeFirst();
+  return result.numInsertedOrUpdatedRows === 1n;
 }
 
 /**
