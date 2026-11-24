@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.4.0
+  version: 0.4.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -548,6 +548,9 @@ paths:
         The rules of `RequestFields` apply: urgent needs a reason, normal carries `urgentReason: null`, and text that is only spaces counts as missing.
         No attachment is required, even when the type becomes `contract_review`, since the GC cannot attach files to someone else's request.
         A new service type moves the request to that type's current definition, at its first stage `new`.
+        The type cannot become `investigation`: that is 422 with `serviceType: invalid_value`, reported with the other field errors.
+        An investigation exists only when the GC logs it and chooses its requester (FR-3.3, FR-R11); reclassifying would make whoever submitted the request its requester without that choice.
+        To turn a request into an investigation, the GC rejects it and logs the investigation. A request that is already an investigation keeps its type.
         The notice clock does not change: it keeps counting from the requester's original type and priority (FR-4.7); the SLA set at acceptance uses the confirmed ones (FR-4.6).
       requestBody:
         required: true
