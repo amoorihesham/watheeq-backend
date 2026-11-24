@@ -24,10 +24,10 @@ export async function findTenantIdByDomain(db: Db, domain: string): Promise<stri
 export async function findUserByEmail(db: Db, email: string) {
   const row = await db
     .selectFrom('users')
-    .select(['tenant_id', 'id'])
+    .select(['tenant_id', 'id', 'status'])
     .where('email', '=', email)
     .executeTakeFirst();
-  return row ? { tenantId: row.tenant_id, userId: row.id } : null;
+  return row ? { tenantId: row.tenant_id, userId: row.id, status: row.status } : null;
 }
 
 /**
@@ -148,6 +148,33 @@ export async function replaceEmailVerification(
         token_hash: verification.tokenHash,
         expires_at: verification.expiresAt,
         created_at: verification.at,
+      }),
+    )
+    .execute();
+}
+
+/**
+ * Replaces a user's reset link with a new token, so the previous link stops working (FR-8.1).
+ * One row per user, as for verification, so the upsert is the whole "invalidate the old one".
+ */
+export async function replacePasswordReset(
+  db: Db,
+  reset: { tenantId: string; userId: string; tokenHash: Buffer; expiresAt: Date; at: Date },
+) {
+  await db
+    .insertInto('password_resets')
+    .values({
+      tenant_id: reset.tenantId,
+      user_id: reset.userId,
+      token_hash: reset.tokenHash,
+      expires_at: reset.expiresAt,
+      created_at: reset.at,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'user_id']).doUpdateSet({
+        token_hash: reset.tokenHash,
+        expires_at: reset.expiresAt,
+        created_at: reset.at,
       }),
     )
     .execute();

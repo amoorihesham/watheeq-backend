@@ -168,6 +168,41 @@ describe('POST /auth/resend-verification', () => {
   });
 });
 
+describe('POST /auth/password-reset/request', () => {
+  const resetFor = (email: string) => post('/auth/password-reset/request', { email });
+
+  it('answers a registered and an unknown email identically (FR-8.2)', async () => {
+    const registered = await resetFor(tenant.gc.email);
+    const unknown = await resetFor(`none-${randomUUID()}@${domain}`);
+
+    expect(registered.statusCode).toBe(202);
+    expect({ headers: unknown.headers, body: unknown.body }).toEqual({
+      headers: registered.headers,
+      body: registered.body,
+    });
+    assertMatchesContract('requestPasswordReset', registered);
+  });
+
+  it('answers the fourth call within an hour with 429 too_many_attempts and Retry-After', async () => {
+    const email = `limited-${randomUUID()}@${domain}`;
+    for (let call = 0; call < 3; call++) await resetFor(email);
+
+    const res = await resetFor(email);
+
+    expect(res.statusCode).toBe(429);
+    expect(res.json().code).toBe('too_many_attempts');
+    expect(res.headers['retry-after']).toBe('3600');
+    assertMatchesContract('requestPasswordReset', res);
+  });
+
+  it('answers 422 for a body that is not an email', async () => {
+    const res = await resetFor('not-an-email');
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('requestPasswordReset', res);
+  });
+});
+
 /** The session cookie a response set, as `name=value` ready to send back. */
 function sessionCookieOf(res: { cookies: { name: string; value: string }[] }) {
   const cookie = res.cookies.find((c) => c.name === 'watheeq_session');

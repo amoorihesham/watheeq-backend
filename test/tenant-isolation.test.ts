@@ -152,6 +152,28 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(emails).toEqual([{ tenant_id: b.tenantId }, { tenant_id: b.tenantId }]);
   },
 
+  async requestPasswordReset() {
+    const res = await call('POST', '/auth/password-reset/request', {
+      cookie: await sessionOf(a.gc),
+      json: { email: b.gc.email },
+    });
+
+    expect(res.status).toBe(202);
+    const resets = await t.deps.db
+      .selectFrom('password_resets')
+      .select('tenant_id')
+      .where('user_id', '=', b.gc.id)
+      .execute();
+    expect(resets).toEqual([{ tenant_id: b.tenantId }]);
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('tenant_id')
+      .where('user_id', '=', b.gc.id)
+      .where('template', '=', 'reset_password')
+      .execute();
+    expect(emails).toEqual([{ tenant_id: b.tenantId }]);
+  },
+
   async login() {
     const res = await call('POST', '/auth/login', {
       cookie: await sessionOf(a.gc),
