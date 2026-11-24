@@ -35,7 +35,7 @@ export type AcceptInput = {
  *
  * Everything happens in one transaction at one instant: the request, the audit event, the
  * notification, and the email commit together or not at all, and every row carries the same
- * time, read once before the transaction opens.
+ * time, read once right after the row lock is taken.
  */
 export async function acceptRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -43,9 +43,10 @@ export async function acceptRequest(
   requestId: string,
   input: AcceptInput,
 ): Promise<void> {
-  const at = now();
   await db.transaction().execute(async (tx) => {
     const request = await findVisibleRequestForUpdate(tx, actor, requestId);
+    // Read after the lock, so an action that waited for another one is never stamped before it.
+    const at = now();
     if (!request) throw new Refusal('not_found', 'not_found');
     if (request.state !== 'waiting_triage') throw new Refusal('conflict', 'not_in_triage');
 

@@ -35,9 +35,10 @@ export async function rejectRequest(
   requestId: string,
   input: RejectInput,
 ): Promise<void> {
-  const at = now();
   await db.transaction().execute(async (tx) => {
     const request = await findVisibleRequestForUpdate(tx, actor, requestId);
+    // Read after the lock, so an action that waited for another one is never stamped before it.
+    const at = now();
     if (!request) throw new Refusal('not_found', 'not_found');
     if (request.state !== 'waiting_triage') throw new Refusal('conflict', 'not_in_triage');
     const policyRequest = {
