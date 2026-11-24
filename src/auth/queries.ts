@@ -180,6 +180,42 @@ export async function replacePasswordReset(
     .execute();
 }
 
+/**
+ * Deletes the reset a token belongs to, if it has not expired, and says whose it was.
+ * System-wide: the token is what identifies the tenant. As for verification, deleting in the
+ * statement that finds it is what makes the link work once.
+ */
+export async function takePasswordReset(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .deleteFrom('password_resets')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .returning(['tenant_id', 'user_id'])
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/**
+ * Replaces an active account's password and returns its email; null when the account is in any
+ * other state, so a link issued before a deactivation cannot set a password afterwards.
+ */
+export async function setPasswordOfActiveUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  passwordHash: string,
+): Promise<string | null> {
+  const row = await db
+    .updateTable('users')
+    .set({ password_hash: passwordHash })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'active')
+    .returning('email')
+    .executeTakeFirst();
+  return row?.email ?? null;
+}
+
 /** The account holding an email if it still waits for verification. System-wide, as above. */
 export async function findPendingUserByEmail(db: Db, email: string) {
   const row = await db
@@ -361,6 +397,15 @@ export async function deleteSession(db: Db, idHash: Buffer) {
   await db.deleteFrom('sessions').where('id_hash', '=', idHash).execute();
 }
 
+/** Ends every session of a user, in every browser, at once (password reset, FR-8.3). */
+export async function deleteSessionsOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('sessions')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
 /** Names the per-email and per-IP login locks (resend 7_291_003). */
 const LOGIN_LOCK_CLASS = 7_291_004;
 
@@ -418,6 +463,15 @@ export async function deleteLoginFailuresOfEmailBefore(db: Db, email: string, be
     .where('email', '=', email)
     .where('id', '<', beforeId)
     .execute();
+}
+
+/**
+ * Clears an account's whole failure count once its owner proves the inbox (password reset), so a
+ * locked-out person can sign in at once. Like a successful login's clear, the rows also leave
+ * their IP's count. The lowercase email is the key, as login stores it.
+ */
+export async function deleteLoginFailuresOfEmail(db: Db, email: string) {
+  await db.deleteFrom('login_failures').where('email', '=', email).execute();
 }
 
 /** Sets a user's own name and language; touches only that tenant's row for that user. */

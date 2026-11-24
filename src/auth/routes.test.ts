@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../test/support/tenant.ts';
+import {
+  addRequester,
+  makeTenant,
+  TEST_PASSWORD,
+  testPasswordHashOf,
+} from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { activatePendingUser, insertPendingRequester } from './queries.ts';
 
@@ -200,6 +205,83 @@ describe('POST /auth/password-reset/request', () => {
 
     expect(res.statusCode).toBe(422);
     assertMatchesContract('requestPasswordReset', res);
+  });
+});
+
+describe('POST /auth/password-reset/confirm', () => {
+  /** A new active user who asked for a reset, with the token from their email. */
+  async function askedForReset() {
+    const user = await addRequester(t.deps, tenant, `R${randomUUID().slice(0, 8)}`);
+    await post('/auth/password-reset/request', { email: user.email });
+    const { link_path } = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('link_path')
+      .where('user_id', '=', user.id)
+      .where('template', '=', 'reset_password')
+      .executeTakeFirstOrThrow();
+    const token = new URL(link_path ?? '', 'http://x').searchParams.get('token');
+    return { ...user, token };
+  }
+  const NEW_PASSWORD = 'another-long-passphrase';
+
+  it('answers 204 with no body, and a session opened before the reset is 401 after it', async () => {
+    const user = await askedForReset();
+    const cookie = sessionCookieOf(await logIn(user.email));
+    expect((await getMe(cookie)).statusCode).toBe(200);
+
+    const res = await post('/auth/password-reset/confirm', {
+      token: user.token,
+      password: NEW_PASSWORD,
+    });
+
+    expect(res.statusCode).toBe(204);
+    assertMatchesContract('confirmPasswordReset', res);
+    expect((await getMe(cookie)).statusCode).toBe(401);
+    expect((await logIn(user.email, NEW_PASSWORD)).statusCode).toBe(200);
+  });
+
+  it('answers 400 token_invalid the second time', async () => {
+    const user = await askedForReset();
+    await post('/auth/password-reset/confirm', { token: user.token, password: NEW_PASSWORD });
+
+    const res = await post('/auth/password-reset/confirm', {
+      token: user.token,
+      password: NEW_PASSWORD,
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('token_invalid');
+    assertMatchesContract('confirmPasswordReset', res);
+  });
+
+  it('answers 422 password_too_common and keeps the link usable', async () => {
+    const user = await askedForReset();
+
+    const res = await post('/auth/password-reset/confirm', {
+      token: user.token,
+      password: 'qwerty123456',
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'password', code: 'password_too_common' }]);
+    assertMatchesContract('confirmPasswordReset', res);
+    const retry = await post('/auth/password-reset/confirm', {
+      token: user.token,
+      password: NEW_PASSWORD,
+    });
+    expect(retry.statusCode).toBe(204);
+  });
+
+  it('answers 422 for a password shorter than 12 characters', async () => {
+    const user = await askedForReset();
+
+    const res = await post('/auth/password-reset/confirm', {
+      token: user.token,
+      password: 'short',
+    });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('confirmPasswordReset', res);
   });
 });
 

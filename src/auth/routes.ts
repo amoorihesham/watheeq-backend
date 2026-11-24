@@ -3,6 +3,10 @@ import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import type { Locale } from '../platform/db/schema.ts';
+import {
+  type ConfirmPasswordResetInput,
+  confirmPasswordReset,
+} from './commands/confirm-password-reset.ts';
 import { type LoginInput, login } from './commands/login.ts';
 import { logout } from './commands/logout.ts';
 import { requestPasswordReset } from './commands/request-password-reset.ts';
@@ -32,6 +36,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'requestPasswordReset', async (request, reply) => {
     await requestPasswordReset(deps, request.body as { email: string });
     return reply.code(202).send();
+  });
+
+  registerOperation(app, 'confirmPasswordReset', async (request, reply) => {
+    await confirmPasswordReset(deps, request.body as ConfirmPasswordResetInput);
+    return reply.code(204).send();
   });
 
   registerOperation(app, 'verifyEmail', async (request, reply) => {
