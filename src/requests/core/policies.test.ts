@@ -39,8 +39,11 @@ describe('allowedActionsFor', () => {
   });
 
   // Only actions with a live endpoint are offered; each later triage task adds its own here.
-  it('offers the GC edit while the request waits for triage', () => {
-    expect(allowedActionsFor(actorWith(['gc']), request('waiting_triage'))).toEqual(['edit']);
+  it('offers the GC accept and edit while the request waits for triage', () => {
+    expect(allowedActionsFor(actorWith(['gc']), request('waiting_triage'))).toEqual([
+      'accept',
+      'edit',
+    ]);
   });
 
   it('offers the GC nothing once the request left triage', () => {

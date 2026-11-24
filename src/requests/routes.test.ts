@@ -232,7 +232,7 @@ describe('GET /requests/{id}', () => {
         status: 'on_track',
         pause: null,
       },
-      allowedActions: ['edit'],
+      allowedActions: ['accept', 'edit'],
     });
   });
 
@@ -416,7 +416,7 @@ describe('POST /requests/{id}/edit', () => {
       },
       // FR-4.7: still the urgent notice, 2 working hours after submission, 12:00 Riyadh.
       clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
-      allowedActions: ['edit'],
+      allowedActions: ['accept', 'edit'],
     });
   });
 
@@ -482,6 +482,144 @@ describe('POST /requests/{id}/edit', () => {
     const id = await submitted();
 
     const res = await edit(id, null);
+
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests/{id}/accept', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { name: 'Accept Co', domain: `accept-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  /** Noura's urgent legal_opinion, submitted at 10:00 Riyadh on Sunday 2026-11-08. */
+  async function submitted() {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'urgent',
+        urgentReason: 'Board meets on Monday.',
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    return res.json().id as string;
+  }
+
+  const accept = async (id: string, email: string | null, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the request open, its handler, and the SLA clock', async () => {
+    const id = await submitted();
+
+    const res = await accept(id, acme.gc.email, { handlerId: acme.handlerOne.id });
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('acceptRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'open',
+      stageKey: 'assigned',
+      handler: { id: acme.handlerOne.id, name: 'Accept Co Handler 1', erased: false },
+      acceptedAt: '2026-11-08T07:00:00.000Z',
+      // Urgent legal_opinion: 4 working days (2160 minutes) from 10:00 Riyadh on Sunday ends at
+      // 10:00 Riyadh on Thursday.
+      clock: { kind: 'sla', deadlineAt: '2026-11-12T07:00:00.000Z' },
+      allowedActions: [],
+    });
+  });
+
+  it("shows the requester the handler's name and no clock", async () => {
+    const id = await submitted();
+    await accept(id, acme.gc.email, { handlerId: acme.handlerOne.id });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/requests/${id}`,
+      headers: { cookie: await cookieFor(noura.email) },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      state: 'open',
+      handler: { id: acme.handlerOne.id, name: 'Accept Co Handler 1' },
+      clock: null,
+    });
+  });
+
+  it('answers 422 for a missing handlerId, before any rule runs', async () => {
+    const id = await submitted();
+
+    const res = await accept(id, acme.gc.email, {});
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('acceptRequest', res);
+    expect(res.json().code).toBe('validation_failed');
+  });
+
+  it('answers 422 handler_not_eligible for a requester as the handler', async () => {
+    const id = await submitted();
+
+    const res = await accept(id, acme.gc.email, { handlerId: noura.id });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('acceptRequest', res);
+    expect(res.json().errors).toEqual([{ field: 'handlerId', code: 'handler_not_eligible' }]);
+  });
+
+  it('answers 403 to the requester of the request', async () => {
+    const id = await submitted();
+
+    const res = await accept(id, noura.email, { handlerId: acme.handlerOne.id });
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('acceptRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 404 to a handler, who cannot see a request in triage', async () => {
+    const id = await submitted();
+
+    const res = await accept(id, acme.handlerOne.email, { handlerId: acme.handlerOne.id });
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('acceptRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 409 not_in_triage to a second accept', async () => {
+    const id = await submitted();
+    await accept(id, acme.gc.email, { handlerId: acme.handlerOne.id });
+
+    const res = await accept(id, acme.gc.email, { handlerId: acme.handlerTwo.id });
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('acceptRequest', res);
+    expect(res.json().code).toBe('not_in_triage');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await submitted();
+
+    const res = await accept(id, null, { handlerId: acme.handlerOne.id });
 
     expect(res.statusCode).toBe(401);
   });

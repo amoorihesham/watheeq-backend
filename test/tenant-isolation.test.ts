@@ -282,6 +282,34 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(after).toEqual(before);
   },
 
+  async acceptRequest() {
+    const requestOf = (id: string) =>
+      t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    const before = { a: await requestOf(a.requestId), b: await requestOf(b.requestId) };
+    const cookie = await sessionOf(a.gc);
+
+    // B's request in A's session: invisible, so 404.
+    const theirs = await call('POST', `/requests/${b.requestId}/accept`, {
+      cookie,
+      json: { handlerId: a.handlerOne.id },
+    });
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+
+    // A's own request handed to B's handler: not a user A may assign, so 422, never a 500
+    // from the composite foreign key.
+    const foreignHandler = await call('POST', `/requests/${a.requestId}/accept`, {
+      cookie,
+      json: { handlerId: b.handlerOne.id },
+    });
+    expect(foreignHandler.status).toBe(422);
+    expect(foreignHandler.body.errors).toEqual([
+      { field: 'handlerId', code: 'handler_not_eligible' },
+    ]);
+
+    expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
+  },
+
   async listRequests() {
     const cookie = await sessionOf(a.gc);
     const ids = async (query: string) => {

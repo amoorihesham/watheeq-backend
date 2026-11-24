@@ -13,7 +13,6 @@ export const NOT_BUILT: ReadonlySet<string> = new Set([
   'confirmPasswordReset',
   'deleteRequest',
   'getRequestHistory',
-  'acceptRequest',
   'rejectRequest',
   'reassignRequest',
   'moveRequestStage',

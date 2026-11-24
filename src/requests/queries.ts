@@ -62,6 +62,14 @@ export type NewRequest = {
   submittedAt: Date;
 };
 
+export type Acceptance = {
+  handlerId: string;
+  acceptedAt: Date;
+  slaMinutes: number;
+  state: 'open';
+  stageKey: string;
+};
+
 /**
  * Stores a new request. Its confirmed values start equal to what the requester asked for;
  * triage changes only the confirmed ones (FR-4.3). The composite foreign keys prove the people
@@ -186,4 +194,31 @@ export function findAssignableUser(
       )`,
     )
     .executeTakeFirst();
+}
+
+/**
+ * Writes what accepting records (FR-4.5, FR-4.6): the handler, the instant the SLA clock starts,
+ * the SLA duration copied from the policy (FR-1.5), the `open` state, and the stage.
+ * The caller holds the row lock and has made every check. The database refuses an acceptance
+ * with any of handler, `accepted_at`, or `sla_minutes` missing (migration 0011), so a mistake
+ * here fails loudly instead of leaving a half-accepted request.
+ */
+export async function updateAcceptedRequest(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  fields: Acceptance,
+) {
+  await db
+    .updateTable('requests')
+    .set({
+      handler_id: fields.handlerId,
+      accepted_at: fields.acceptedAt,
+      stage_key: fields.stageKey,
+      state: fields.state,
+      sla_minutes: fields.slaMinutes,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
 }
