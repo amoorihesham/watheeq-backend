@@ -12,3 +12,4 @@
 - Went wrong: a write policy reused a "may read legal data" helper, letting the outgoing GC and a lawyer-requester post or read internal notes; caught in the branch review, fixed by relationship-based policies.
 - Owner tasks: the owner wrote the move command; the T3 and T5 tests went to Claude. T12 keeps the owner on the test names, act, and assert, with Claude writing the arrange part.
 - Carry to slice B: T10 uses `canReadInternalNotes`; T12 must cover the requester-who-is-a-lawyer case; watch for the load-related test timeouts.
+- 2026-11-25 T10: a full run at load 5.3 failed 5 tests in `src/requests/routes.test.ts` (reject section and the move, close, withdraw, messages describes); the file passed alone and the full rerun passed. Third flake sighting this phase, now at moderate load; to investigate before slice B's review.
