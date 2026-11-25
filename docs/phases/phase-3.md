@@ -116,10 +116,10 @@ Contract (v0.5, T1):
 - [x] T10 Thread and internal notes - done when: `postMessage` accepts `thread` and `internal_note`, checks the matching policy, links the author's own unlinked uploads to the message, and writes `message.posted`; `listMessages` reads through the visibility builder, oldest first with the T8 cursor, and filters `internal_note` in the query for a caller without `request.work` or `request.read_all`; both leave `NOT_BUILT`; the "is live" handoff is opened / test: one integration test per outcome; a requester posting an internal note is 403; `question` is 403; a closed request refuses posts with 409; the requester's list has the thread and no note / learn: yes / owner: claude / needs: T8, T9, T4
 - [x] T11 Download link - done when: `downloadAttachment` finds the file through its request's visibility, refuses an internal note's file to a caller who cannot read notes and an unlinked upload to everyone (404 both), and returns a 5-minute signed link that forces download; the presigner is added (ADR 0010) / test: the link fetches the file from the local S3 store and fails after 5 minutes of real time is skipped by signing at a pinned past instant; the requester gets 404 for a note's file; cross-tenant case / learn: yes / owner: claude / needs: T10
 - [x] T12 Internal note guard - done when: `test/internal-note-guard.test.ts` builds a request with an internal note carrying a file, then calls every endpoint a requester can reach and asserts that no reply and no outbox row holds the note's ID, body, or file ID / test: the guard fails when the `internal_note` filter in `listMessages` or the note check in `downloadAttachment` is removed (shown in the review), and passes with both / learn: yes / owner: claude (handed over by the owner 2026-11-25, who reads it to learn the pattern) / needs: T11
-- [ ] T13 Approve - done when: `approveRequest` locks, checks `canApprove` (GC only, Approval stage), closes as `completed`, writes `request.approved` with `selfApproval` true when the GC is also the handler (FR-5.11), sends `request_closed`, and returns the detail; route, `NOT_BUILT`, cross-tenant case, and handoff as in T5 / test: one integration test per outcome; a section manager is refused; a request not in Approval is 409 `not_in_approval`; a GC self-approval appears in the audit row / learn: yes / owner: claude / needs: T6, Q2
-- [ ] T14 Send back - done when: `sendBackRequest` locks, checks `canSendBack`, moves the request to the stage T3 names, posts the required reason as an internal note by the approver with `sendBack` set (Q3, Q3.2), writes `request.sent_back` with both stage keys and the note ID, notifies the handler in-app with `request_sent_back` (no email), and returns the detail; route, `NOT_BUILT`, cross-tenant case, and handoff as in T5 / test: a contract_review returns from Approval to Negotiation; the handler sees the note with its `sendBack` stages and the requester does not; the handler gets one `request_sent_back` notification and no outbox row is written; a missing or blank reason is 422 and changes nothing; a send-back racing an approve gives one 200 and one 409 / learn: no / owner: claude / needs: T10, T13, Q3
-- [ ] T15 Request history - done when: `getRequestHistory` returns the request's audit events oldest first with the actor as a `PersonRef`, pages with the T8 cursor, and is 403 for the requester and 404 for anyone who cannot see the request; it leaves `NOT_BUILT` and gets its handoff / test: after a submit, accept, move, send-back, approve sequence the history lists those events in order with actor and time (FR-5.3); the requester gets 403; the reply validates; cross-tenant case / learn: no / owner: claude / needs: T14
-- [ ] T16 Phase demo - done when: `test/demo/phase-3.test.ts` runs the exit demos end to end against a listening server with the clock pinned, reading the `request_closed` email from Mailpit, as part of `pnpm check`; `NOT_BUILT` holds no phase 3 operation / test: the demo passes in CI, and you run it once yourself / learn: no / owner: claude / needs: T7, T12, T15, Q1
+- [x] T13 Approve - done when: `approveRequest` locks, checks `canApprove` (GC only, Approval stage), closes as `completed`, writes `request.approved` with `selfApproval` true when the GC is also the handler (FR-5.11), sends `request_closed`, and returns the detail; route, `NOT_BUILT`, cross-tenant case, and handoff as in T5 / test: one integration test per outcome; a section manager is refused; a request not in Approval is 409 `not_in_approval`; a GC self-approval appears in the audit row / learn: yes / owner: claude / needs: T6, Q2
+- [x] T14 Send back - done when: `sendBackRequest` locks, checks `canSendBack`, moves the request to the stage T3 names, posts the required reason as an internal note by the approver with `sendBack` set (Q3, Q3.2), writes `request.sent_back` with both stage keys and the note ID, notifies the handler in-app with `request_sent_back` (no email), and returns the detail; route, `NOT_BUILT`, cross-tenant case, and handoff as in T5 / test: a contract_review returns from Approval to Negotiation; the handler sees the note with its `sendBack` stages and the requester does not; the handler gets one `request_sent_back` notification and no outbox row is written; a missing or blank reason is 422 and changes nothing; a send-back racing an approve gives one 200 and one 409 / learn: no / owner: claude / needs: T10, T13, Q3
+- [x] T15 Request history - done when: `getRequestHistory` returns the request's audit events oldest first with the actor as a `PersonRef`, pages with the T8 cursor, and is 403 for the requester and 404 for anyone who cannot see the request; it leaves `NOT_BUILT` and gets its handoff / test: after a submit, accept, move, send-back, approve sequence the history lists those events in order with actor and time (FR-5.3); the requester gets 403; the reply validates; cross-tenant case / learn: no / owner: claude / needs: T14
+- [x] T16 Phase demo - done when: `test/demo/phase-3.test.ts` runs the exit demos end to end against a listening server with the clock pinned, reading the `request_closed` email from Mailpit, as part of `pnpm check`; `NOT_BUILT` holds no phase 3 operation / test: the demo passes in CI, and you run it once yourself / learn: no / owner: claude / needs: T7, T12, T15, Q1
 
 ## Slices
 
@@ -181,3 +181,39 @@ The second spot is `postMessage` with `question`: the schema allows it, but phas
 - Phase size: 16 tasks against the roadmap's M after T17 moved to phase 4; the cursor move (T8) is the remaining carry-over.
 - An internal note can leak through a path nobody thinks of (a file, a history event, a notification, an email); T12 is the only proof, so its mutation check is part of slice B's review.
 - The signed link's host must be one the browser reaches; locally the API and the browser both use `127.0.0.1:58333`, but production may need a separate public storage address, which goes on the "before the first deployment" list if T11 confirms it.
+
+## Retro (2026-11-25)
+
+### Exit criteria
+
+- Litigation demo (Judgment straight to Enforcement, closed as completed): met, `test/demo/phase-3.test.ts`, 15 of 15 looped runs green.
+- Send-back demo on a contract_review (back to Negotiation, then a second approval): met, same file.
+- Withdraw demo (closed, withdrawn, `clock: null`, seen by both sides, no email): met, same file.
+- Stage table test over every pair of stages for all five types, plus the FR-5.1 and FR-5.2 checks by hand: met, T3.
+- The requester never receives an internal note, its body, ID, or file, nor a send-back reason, from any endpoint or email: met, `test/internal-note-guard.test.ts`, mutation-checked on the message filter, the download check, and visibility, with a completeness check over every built operation.
+- Every phase 3 endpoint refuses other tenants, and every reply validates against the contract: met, the cross-tenant sweep and the route tests.
+
+### Changes versus plan
+
+- T3, T5, and T12 were handed from the owner to Claude; the owner read T12 to learn the guard pattern and asked for the unassigned-handler case.
+- The dropped-database flake was found and fixed: each test run now holds a Postgres advisory lock (`b106ef7`).
+- Contract went from v0.5.2 to v0.5.6, wording plus D1: the unassigned-handler 404, the send-back note recorded only by `request.sent_back`, empty text answering `too_short`, D1, and D2.
+- The slice B and C reviews found no must-fix in the code; the two must-fixes in slice C were contract text.
+
+### Decisions
+
+- D1: a request's requester can never be its handler (`handler_not_eligible` at accept), and `selfApproval` counts the requester as well as the handler.
+- D2: one refusal order for every command (404, state 409, 403, input 409, 422), written into codebase.md section 5.
+- One action writes one audit event: a send-back note gets no `message.posted`.
+
+### Carry-overs
+
+- Phase 4: T17, the sweep clean-up of expired sessions and stale uploads (moved here 2026-11-24).
+- When the picker gets request context: `GET /users?assignable=true` still lists a request's requester; the frontend leaves them out (contract v0.5.6).
+- Before the first deployment: a browser-reachable storage host for presigned links.
+- Watch: load-related test timeouts, and one phase 3 demo run that read an empty verification link (not reproduced in 15 runs).
+
+### Issues
+
+- Opened on the frontend this phase: #12 to #21 (contract, the "is live" handoffs), plus the v0.5.4 to v0.5.6 handoff with this PR; none answered yet.
+- No issues from the frontend on this repo; nothing to close.
