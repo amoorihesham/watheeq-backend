@@ -199,7 +199,10 @@ describe('phase 3 exit demos, against a running server with the clock pinned', (
     const alerts = await handler.call('listNotifications', '/notifications');
     const sentBackAlerts = alerts
       .json()
-      .items.filter((n: { kind: string }) => n.kind === 'request_sent_back');
+      .items.filter(
+        (n: { kind: string; requestId: string }) =>
+          n.kind === 'request_sent_back' && n.requestId === id,
+      );
     expect(sentBackAlerts).toHaveLength(1);
     expect(sentBackAlerts[0]).toMatchObject({ requestId: id, readAt: null });
 
