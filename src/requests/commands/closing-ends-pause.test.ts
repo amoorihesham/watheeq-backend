@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { insertMessage, insertRequesterPause } from '../queries.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { acceptRequest } from './accept-request.ts';
 import { approveRequest } from './approve-request.ts';
@@ -119,13 +121,15 @@ describe('closing a request ends its open pause', () => {
         const id = await atApproval();
         await pause(id);
         expect(await pausesOf(id)).toHaveLength(1);
+        // The requester's own clock is always null, so the clock is read as the handler.
+        expect((await getRequestDetail(t.deps, handler, id)).clock).not.toBeNull();
 
         await run(id);
 
         const rows = await pausesOf(id);
         expect(rows).toHaveLength(1);
         expect(rows.every((row) => row.ended_at !== null)).toBe(true);
-        const detail = await getRequestDetail(t.deps, sara, id);
+        const detail = await getRequestDetail(t.deps, handler, id);
         expect(detail.clock).toBeNull();
         expect(detail.openQuestion).toBeNull();
       });
@@ -150,4 +154,48 @@ describe('closing a request ends its open pause', () => {
     expect(pause?.ended_at).toEqual(event.at);
     expect(pause?.started_at).toEqual(ASKED_AT);
   });
+
+  for (const [command, run] of Object.entries(commands)) {
+    it(`${command} that waits behind a question holding the request lock still ends that question's pause`, async () => {
+      const id = await atApproval();
+
+      // The question has the request lock and its pause inserted but not committed, so the close
+      // cannot see the pause until the question commits. The close must end the pause only after
+      // that: the row lock and the request update both queue it behind the question, and ending
+      // the pause before either would miss it and leave an open pause on a closed request.
+      const question = await heldOpen(t.deps.db, async (tx) => {
+        await tx
+          .selectFrom('requests')
+          .select('id')
+          .where('tenant_id', '=', acme.tenantId)
+          .where('id', '=', id)
+          .forUpdate()
+          .execute();
+        const questionMessageId = await insertMessage(tx, {
+          tenantId: acme.tenantId,
+          requestId: id,
+          authorId: handler.userId,
+          kind: 'question',
+          body: 'Which entity signed the offer?',
+          createdAt: ASKED_AT,
+        });
+        await insertRequesterPause(tx, {
+          tenantId: acme.tenantId,
+          requestId: id,
+          questionMessageId,
+          startedAt: ASKED_AT,
+        });
+      });
+      const closing = run(id);
+      await waitForLockWaiters(t.deps.db, 1);
+      question.release();
+      await question.done;
+      await closing;
+
+      const rows = await pausesOf(id);
+      expect(rows).toHaveLength(1);
+      expect(rows.filter((row) => row.ended_at === null)).toEqual([]);
+      expect(rows[0]?.ended_at).toEqual(CLOSED_AT);
+    });
+  }
 });
