@@ -310,6 +310,108 @@ describe('internal note guard', () => {
     });
   });
 
+  // A handler (request.work) on someone else's request, where they are neither its requester nor
+  // its assigned handler. The rule that decides the answer is the visibility builder (ADR 0003,
+  // design.md "need-to-know", FR-R9 to FR-R11): without request.read_all, a request is visible
+  // only to its requester and its assigned handler. So the request is invisible to them, and
+  // every door that takes its ID is 404, the same as a request that does not exist. The note
+  // never gets as far as the note filter. The positive control above already proved the note exists.
+  describe('requester who is a lawyer, on the plain requester request (not theirs, not assigned)', () => {
+    const noMessage = (kind: 'thread' | 'internal_note') => ({
+      kind,
+      body: 'A stranger tries to post.',
+      attachmentIds: [],
+      answersMessageId: null,
+    });
+
+    it('listMessages: 404 and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}/messages`,
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('listMessages', res);
+      expect(res.statusCode).toBe(404);
+      expectNoTraceOf(res.body, secretsOf(plain));
+    });
+
+    it('getRequest: 404 and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}`,
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('getRequest', res);
+      expect(res.statusCode).toBe(404);
+      expectNoTraceOf(res.body, secretsOf(plain));
+    });
+
+    it('listRequests: their own request is listed, the plain one is not, and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/requests',
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('listRequests', res);
+      expect(res.statusCode).toBe(200);
+      const ids = res.json().items.map((r: { id: string }) => r.id);
+      // Control: the list is not empty for a wrong reason, their own request is in it.
+      expect(ids).toContain(lawyer.requestId);
+      expect(ids).not.toContain(plain.requestId);
+      expectNoTraceOf(res.body, secretsOf(plain));
+    });
+
+    it("downloadAttachment: the note's file is 404 and the error holds no trace", async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/attachments/${plain.noteFileId}/download-link`,
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('downloadAttachment', res);
+      expect(res.statusCode).toBe(404);
+      // The file ID is left out: it is in the URL they sent. The note's ID and body would be a leak.
+      expectNoTraceOf(res.body, [plain.noteId, plain.noteBody]);
+    });
+
+    it.each(['internal_note', 'thread'] as const)(
+      'postMessage: kind %s is 404 and nothing is stored',
+      async (kind) => {
+        const before = await t.deps.db
+          .selectFrom('messages')
+          .select('id')
+          .where('request_id', '=', plain.requestId)
+          .execute();
+        const res = await app.inject({
+          method: 'POST',
+          url: `/requests/${plain.requestId}/messages`,
+          payload: noMessage(kind),
+          headers: lawyerRequester.headers,
+        });
+        assertMatchesContract('postMessage', res);
+        expect(res.statusCode).toBe(404);
+        expectNoTraceOf(res.body, secretsOf(plain));
+        // A refused post must leave no message behind on someone else's request.
+        const after = await t.deps.db
+          .selectFrom('messages')
+          .select('id')
+          .where('request_id', '=', plain.requestId)
+          .execute();
+        expect(after).toHaveLength(before.length);
+      },
+    );
+
+    it('listNotifications: the alerts hold no trace of the plain note', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('listNotifications', res);
+      expect(res.statusCode).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(plain));
+    });
+  });
+
   // Not built yet, so there is nothing to call. The completeness test below fails the day each one
   // gets a route, which is the reminder to turn the todo into a case.
   it.todo('getRequestHistory (T15): 403 for both requesters, and the error holds no trace');
