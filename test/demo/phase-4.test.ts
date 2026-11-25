@@ -309,13 +309,17 @@ describe('phase 4 exit demos, against a running server with the clock pinned', (
       `/requests/${filed.id}/court-wait`,
       requester.json('POST', { nextHearingDate: '2026-12-14' }),
     );
-    expect([403, 409]).toContain(waited.status);
+    // The request is a legal_opinion, so a court wait is impossible whoever asks: 409 comes first.
+    expect(waited.status).toBe(409);
+    expect(waited.json().code).toBe('invalid_transition');
     const resumedByRequester = await requester.call(
       'endCourtWait',
       `/requests/${filed.id}/court-resume`,
       { method: 'POST' },
     );
-    expect([403, 409]).toContain(resumedByRequester.status);
+    // An open request, so the state is fine; the policy refuses before the pause is looked at.
+    expect(resumedByRequester.status).toBe(403);
+    expect(resumedByRequester.json().code).toBe('forbidden');
 
     // A thread message from the requester does not pause a running clock.
     expect((await post(requester, filed.id, 'thread', 'Any news?')).status).toBe(201);
