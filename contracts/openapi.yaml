@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.5.6
+  version: 0.6.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -17,6 +17,7 @@ info:
     - Every response key is always present; an absent value is `null`, never omitted.
     - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
     - Requester responses never contain deadlines (`clock` is null); `clock` is also null for every caller once a request is rejected or closed.
+    - While a request is paused, a legal caller's `clock.deadlineAt` is null and `clock.pause` says why; the requester learns of a question waiting on them from `RequestDetail.openQuestion`, never from `clock`.
     - Field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
     - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
     - Every operation that takes a body or query parameters answers 422 `validation_failed` when they break its schema, and lists that 422.
@@ -29,7 +30,7 @@ info:
     - `/accept-invite?token=<token>`: complete an invited account (FR-2.2); the page calls `POST /auth/accept-invite`.
     - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
-    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", and "request closed" emails link here.
+    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", and "question asked" emails link here.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
 servers:
   - url: /
@@ -438,6 +439,8 @@ paths:
               examples:
                 asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
                 asHandler: { $ref: '#/components/examples/RequestDetailHandler' }
+                askedOfRequester: { $ref: '#/components/examples/RequestDetailRequesterAsked' }
+                waitingOnCourt: { $ref: '#/components/examples/RequestDetailHandlerCourtWait' }
                 closed: { $ref: '#/components/examples/RequestDetailClosed' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -655,6 +658,7 @@ paths:
         The GC may approve a request they handle or filed themselves (FR-5.11); it succeeds and the record shows `selfApproval: true`.
         409 `self_approval` is reserved for the section path and is not returned yet.
         The request closes: `state` `closed`, `stageKey` `closed`, `outcome` `completed`, `closedAt` set, and `clock` null.
+        Any open pause ends at that instant, so a closed request has no open pause and `openQuestion` is null.
         The requester gets an email naming only the reference and the event.
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
@@ -710,6 +714,7 @@ paths:
         `completed` from any other stage is 409 `invalid_transition`; every other service type ends through `approve`.
         `withdrawn` is allowed from any open stage, for when the requester withdraws through another channel.
         The request closes: `state` `closed`, `stageKey` `closed`, `outcome` as sent, `closedAt` set, and `clock` null.
+        Any open pause ends at that instant, so a closed request has no open pause and `openQuestion` is null.
         The requester gets an email naming only the reference and the event.
       requestBody:
         required: true
@@ -739,6 +744,7 @@ paths:
         Allowed while the request waits for triage and from any open stage.
         A request that is already closed or rejected is 409 `invalid_transition`.
         The request closes with `outcome` `withdrawn`, `state` `closed`, `stageKey` `closed`, `closedAt` set, and `clock` null for everyone.
+        Any open pause ends at that instant, so a closed request has no open pause and `openQuestion` is null.
         A request withdrawn while waiting for triage keeps `acceptedAt` null and `handler` null: it was never accepted.
         The requester gets no email about their own action.
       responses:
@@ -756,6 +762,19 @@ paths:
       tags: [work]
       operationId: startCourtWait
       summary: Handler pauses a litigation_case clock until the next hearing (FR-5.7)
+      description: |
+        Needs `request.work` and the assigned handler; the GC may act only on a request assigned to them, and the outgoing GC writes nothing.
+        Refusals come in the order 404, 409, 403, 422, like every command.
+        The request must be `open` and a litigation_case, otherwise 409 `invalid_transition`, whoever asks: a request waiting for triage, closed, or rejected, and every other service type, are refused (the notice clock never pauses, FR-4.7).
+        A request that already has a question open is 409 `already_paused`: a request has at most one open pause, and the handler uses a thread message meanwhile, which costs no SLA time because the clock is already stopped.
+        Someone else who can see the request is 403 `forbidden`.
+        `nextHearingDate` is a calendar date in Riyadh time; a missing or badly formed date is 422 with `{ field: nextHearingDate, code: required }` or `invalid_format`, and a date before today in Riyadh is `invalid_value`.
+        Today is allowed.
+        On success the clock pauses at that instant: `clock.deadlineAt` is null and `clock.pause` is `{ kind: court, since, nextHearingDate }`; `allowedActions` for the handler then lists `court_wait` and `court_resume`.
+        Calling it again while the request already waits on the court is not an error: it changes `nextHearingDate` on the open pause, leaves `since` and the clock untouched, and answers 200 with the request, because courts move hearings (Q4).
+        Reaching the hearing date does not resume the clock; only `court-resume` does (FR-5.7).
+        The record holds `request.court_wait_started` the first time and `request.court_wait_updated` for each later call.
+        Nobody is emailed.
       requestBody:
         required: true
         content:
@@ -778,6 +797,13 @@ paths:
       tags: [work]
       operationId: endCourtWait
       summary: Handler resumes a litigation_case clock (FR-5.7)
+      description: |
+        Takes no body.
+        Needs `request.work` and the assigned handler, with the same refusal order as `court-wait`: 404, 409, 403.
+        A request that is not `open`, or that has no open court wait (no pause at all, or a question open instead), is 409 `invalid_transition`; the handler cannot end a question, since only the requester's answer does.
+        Someone else who can see the request is 403 `forbidden`.
+        On success the pause ends at that instant, the clock runs again, and `clock.deadlineAt` is the old deadline moved later by the working time spent waiting; the time before and after the pause both count, the paused time does not.
+        The record holds `request.court_wait_ended`.
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -845,16 +871,30 @@ paths:
       operationId: postMessage
       summary: Post a thread message, internal note, question, or answer (FR-5.4, FR-5.5, FR-5.8)
       description: |
-        In this version only `thread` and `internal_note` can be posted.
-        `question` and `answer` stay in the schema for the pause feature of a later phase and are answered 403 `forbidden` until then; hide the question box and `ask_question` and `answer` are never in `allowedActions`.
+        All four kinds can be posted.
+        Refusals come in the order 404, 409, 403, then 422, like every command.
         Who may write follows the caller's relationship to this request: `thread` is for the requester of the request, its assigned handler, and the GC; `internal_note` is for the assigned handler and the GC only, and the requester of this request is 403 `forbidden` whatever their role.
         A caller who only reads (`request.read_all` alone, the outgoing GC) writes neither and is 403 `forbidden`.
         A request that is closed or rejected refuses new messages with 409 `invalid_transition`; while it waits for triage or is open they are accepted.
         `attachmentIds` must be the caller's own unlinked uploads, otherwise 422 with `{ field: attachmentIds.N, code: attachment_not_usable }`; the files then belong to the message.
         `answersMessageId` must be null for `thread` and `internal_note`, otherwise 422 `invalid_value` on that field.
         A missing or all-spaces body is 422 `required`, an empty string is `too_short`.
-        `question` is for the assigned handler only; it pauses the SLA clock and emails the requester.
-        `answer` is for the requester only, needs `answersMessageId` of the open question, and resumes the clock.
+        `question` is for the assigned handler only (the GC only on a request assigned to them); anyone else who can see the request is 403 `forbidden`, the requester of the request included, whatever their role.
+        A question needs the request to be `open`: while it waits for triage the notice clock never pauses (FR-4.7), so it is 409 `invalid_transition`, as it is on a closed or rejected request.
+        It stops the SLA clock at that instant and the requester gets a `question_asked` email naming only the reference and the event (NFR-2); the clock then shows `deadlineAt` null and `pause` `{ kind: requester, since, nextHearingDate: null }` to legal, and the requester's `RequestDetail.openQuestion` is the new message.
+        A request has at most one open pause.
+        A question while a question is already open is 409 `question_already_open`; a question while the request waits on the court is 409 `already_paused`.
+        Two questions at once give one 201 and one 409.
+        A question may carry the handler's own uploads like any message; `answersMessageId` must be null.
+        `answer` is for the requester of the request only; the handler and the GC are 403 `forbidden` even when they can see the request.
+        It needs `answersMessageId` set to `openQuestion.messageId` of the request.
+        With no question open the answer is 409 `invalid_transition`; with an `answersMessageId` that is not the open question (another request's message, a thread message, or an earlier answered question) it is 422 with `{ field: answersMessageId, code: invalid_value }`, and a missing id on an answer is `required`.
+        The answer may carry the requester's own uploads (`attachmentIds`).
+        It ends the pause at the answer's instant and resumes the clock with no action from the handler (FR-5.5); the handler gets one in-app notification of kind `question_answered` and no email.
+        Only an `answer` resumes the clock: a `thread` message from the requester, however long, does not.
+        The handler cannot cancel a question, and no endpoint resumes a requester pause by hand.
+        A question or an answer writes one `message.posted` event with `kind` `question` or `answer`.
+        Stage moves, send-back, and approval stay allowed while a question is open.
       requestBody:
         required: true
         content:
@@ -1791,7 +1831,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes include `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (reserved for the section path), `question_already_open`.'
+      description: 'The action breaks a state rule. Codes include `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (reserved for the section path), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1907,7 +1947,10 @@ components:
         Computed by the same rules the commands use, so a listed action is accepted.
         `move` is listed for the assigned handler of an open request outside Approval, and `close` for the assigned handler of an open request; `approve` and `send_back` for a caller with `request.approve_any` while the request is in Approval; `withdraw` for the requester until the request is closed or rejected.
         `post_message` is listed for anyone who may post a thread message now (the requester, the assigned handler, the GC), and `post_internal_note` for the assigned handler and the GC, never for the requester of the request.
-        `ask_question` and `answer` are never listed until the pause feature ships.
+        `ask_question` is listed for the assigned handler (or the GC on a request assigned to them) of an open request with no open pause.
+        `answer` is listed for the requester of the request while a question is open on it, and `post_message` stays listed beside it.
+        `court_wait` is listed for the assigned handler of an open litigation_case that has no question open, including while it already waits on the court (the call then changes the hearing date), and never on another service type.
+        `court_resume` is listed for the assigned handler while the request waits on the court.
         A closed request lists no work action.
       enum:
         - accept
@@ -2236,6 +2279,8 @@ components:
       description: |
         Derived on every read from stored facts and the live calendar (design.md section 3).
         Null in every requester response (FR-2.9), and for every caller on a rejected or a closed request.
+        Paused working time never counts: when a pause ends, the deadline is the one the request would have had, moved later by exactly the working time between the pause's start and end.
+        While a pause is open `deadlineAt` is null and `pause` holds the reason.
       required: [kind, deadlineAt, remainingWorkingMinutes, elapsedFraction, status, pause]
       properties:
         kind: { type: string, enum: [notice, sla], description: 'notice while waiting for triage, sla once accepted.' }
@@ -2262,9 +2307,9 @@ components:
             - type: object
               required: [kind, since, nextHearingDate]
               properties:
-                kind: { type: string, enum: [requester, court] }
+                kind: { type: string, enum: [requester, court], description: '`requester` while a question is open, `court` during a court wait.' }
                 since: { type: string, format: date-time }
-                nextHearingDate: { type: [string, 'null'], format: date }
+                nextHearingDate: { type: [string, 'null'], format: date, description: 'The date legal gave for the next hearing; only for `court`, null for `requester`.' }
     RequestSummary:
       type: object
       required: [id, reference, serviceType, stageKey, state, priority, subject, requester, handler, submittedAt, clock]
@@ -2303,6 +2348,7 @@ components:
             - rejectionReason
             - attachments
             - allowedActions
+            - openQuestion
           properties:
             definitionVersion: { type: integer }
             urgentReason: { type: [string, 'null'] }
@@ -2324,6 +2370,19 @@ components:
               type: array
               description: Only the files sent with the request; a message's files are on the message.
               items: { $ref: '#/components/schemas/Attachment' }
+            openQuestion:
+              description: |
+                The question the requester is being asked now, or `null` when no question is open.
+                The same value for the requester and for legal, so the requester's page can say "legal is waiting on you" without loading messages, and the answer form takes `messageId` as `answersMessageId`.
+                Always null on a closed or rejected request.
+                A court wait is not a question: `openQuestion` stays null while the request waits on the court.
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [messageId, askedAt]
+                  properties:
+                    messageId: { $ref: '#/components/schemas/Id' }
+                    askedAt: { type: string, format: date-time }
             allowedActions:
               type: array
               description: What the caller may do now; the frontend shows buttons from this list only.
@@ -2352,13 +2411,19 @@ components:
       required: [id, kind, author, body, attachments, answersMessageId, sendBack, createdAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
-        kind: { type: string, enum: [thread, internal_note, question, answer], description: 'Only `thread` and `internal_note` exist until the pause feature ships.' }
+        kind:
+          type: string
+          enum: [thread, internal_note, question, answer]
+          description: |
+            `question` is the handler's question to the requester; it pauses the clock while it is open.
+            `answer` is the requester's reply, with `answersMessageId` set to the question; it resumes the clock.
+            Both are visible to the requester and to legal, unlike `internal_note`.
         author: { $ref: '#/components/schemas/PersonRef' }
         body: { type: [string, 'null'], description: Null when the author was erased (FR-8.13). }
         attachments:
           type: array
           items: { $ref: '#/components/schemas/Attachment' }
-        answersMessageId: { type: [string, 'null'], format: uuid }
+        answersMessageId: { type: [string, 'null'], format: uuid, description: 'The question this message answers; set only on an `answer`, null on every other kind.' }
         sendBack:
           description: |
             Set on the internal note that holds a send-back reason, naming the stage the request left and the stage it returned to; `null` on every other message.
@@ -2400,7 +2465,8 @@ components:
           type: string
           description: |
             `request_sent_back` goes to the handler, in-app only with no email, when the GC sends their request back from Approval.
-            Its payload is the same as every kind: `requestId` and `reference`; the reason is in the request's messages, never in the notification.
+            `question_answered` goes to the request's assigned handler, in-app only with no email, when the requester answers their question; the clock has already resumed, so it tells the handler their time is running again.
+            Its payload is the same as every kind: `requestId` and `reference`; the reason or the answer is in the request's messages, never in the notification.
           enum:
             - assigned
             - sla_at_risk
@@ -2412,6 +2478,7 @@ components:
             - role_granted_by_other
             - gc_replaced
             - request_sent_back
+            - question_answered
         requestId: { type: [string, 'null'], format: uuid }
         reference: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }
@@ -2563,7 +2630,10 @@ components:
         - `request.sent_back`: `fromStageKey`, `toStageKey`, `messageId` (the ID of the internal note that holds the reason; the text is never in the record).
         - `request.closed`: `outcome` (`completed` or `withdrawn`), written by `POST /requests/{id}/close`.
         - `request.withdrawn`: no keys, written by `POST /requests/{id}/withdraw`.
-        - `message.posted`: `kind` and `messageId`; `targetType` is `request` and `targetId` is the request's ID. It is written for every message posted through `POST /requests/{id}/messages`, including internal notes, which is why the requester is refused the history. A send-back note is recorded only by `request.sent_back`, whose data holds its `messageId`.
+        - `request.court_wait_started`: `nextHearingDate`, written by `POST /requests/{id}/court-wait` when the clock stops.
+        - `request.court_wait_updated`: `nextHearingDate` (the new date), written when `court-wait` is called again on a request already waiting on the court.
+        - `request.court_wait_ended`: no keys, written by `POST /requests/{id}/court-resume`.
+        - `message.posted`: `kind` and `messageId`; `targetType` is `request` and `targetId` is the request's ID. It is written for every message posted through `POST /requests/{id}/messages`, including internal notes, questions (`kind` `question`), and answers (`kind` `answer`), which is why the requester is refused the history; a question or an answer is one event, with no separate pause event. A send-back note is recorded only by `request.sent_back`, whose data holds its `messageId`.
         Later phases add codes; a client shows an unknown code as its raw text.
       required: [id, action, actor, targetType, targetId, data, at]
       properties:
@@ -2675,6 +2745,7 @@ components:
             contentType: application/pdf
             sizeBytes: 284113
             uploadedAt: '2026-11-04T07:09:30Z'
+        openQuestion: null
         allowedActions: [withdraw, post_message]
     RequestDetailHandler:
       summary: The assigned handler's view while waiting on the requester
@@ -2712,7 +2783,83 @@ components:
         outcome: null
         rejectionReason: null
         attachments: []
+        openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
         allowedActions: [move, post_message, post_internal_note]
+    RequestDetailRequesterAsked:
+      summary: The requester of the same request after the handler asked a question; still no clock, but `openQuestion` says legal is waiting and `answer` is offered
+      value:
+        id: 01933b6e-5555-7000-8000-000000000b01
+        reference: 2026-0042
+        serviceType: contract_review
+        stageKey: in_review
+        state: open
+        priority: urgent
+        subject: NDA with Gulf Logistics
+        requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+        handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+        submittedAt: '2026-11-04T07:10:00Z'
+        clock: null
+        definitionVersion: 1
+        urgentReason: Supplier signs on Thursday.
+        description: Please review the attached NDA before signing.
+        requested:
+          serviceType: contract_review
+          priority: urgent
+          urgentReason: Supplier signs on Thursday.
+          subject: NDA with Gulf Logistics
+          description: Please review the attached NDA before signing.
+        channel: null
+        loggedBy: null
+        acceptedAt: '2026-11-04T08:30:00Z'
+        closedAt: null
+        outcome: null
+        rejectionReason: null
+        attachments:
+          - id: 01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e80
+            filename: nda-gulf-logistics.pdf
+            contentType: application/pdf
+            sizeBytes: 284113
+            uploadedAt: '2026-11-04T07:09:30Z'
+        openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
+        allowedActions: [withdraw, post_message, answer]
+    RequestDetailHandlerCourtWait:
+      summary: A litigation_case while the handler waits on the court; no question is open, and `court_wait` and `court_resume` are both offered
+      value:
+        id: 01933b6e-5555-7000-8000-000000000b01
+        reference: 2026-0042
+        serviceType: litigation_case
+        stageKey: hearings
+        state: open
+        priority: normal
+        subject: Claim against Najd Foods
+        requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+        handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+        submittedAt: '2026-11-04T07:10:00Z'
+        clock:
+          kind: sla
+          deadlineAt: null
+          remainingWorkingMinutes: 1980
+          elapsedFraction: 0.27
+          status: on_track
+          pause: { kind: court, since: '2026-11-05T11:00:00Z', nextHearingDate: '2026-12-14' }
+        definitionVersion: 1
+        urgentReason: Supplier signs on Thursday.
+        description: Please review the attached NDA before signing.
+        requested:
+          serviceType: litigation_case
+          priority: urgent
+          urgentReason: Supplier signs on Thursday.
+          subject: Claim against Najd Foods
+          description: Please review the attached NDA before signing.
+        channel: null
+        loggedBy: null
+        acceptedAt: '2026-11-04T08:30:00Z'
+        closedAt: null
+        outcome: null
+        rejectionReason: null
+        attachments: []
+        openQuestion: null
+        allowedActions: [move, close, court_wait, court_resume, post_message, post_internal_note]
     RequestDetailClosed:
       summary: A draft_contract the requester withdrew after acceptance; every caller sees this shape, with no clock
       value:
@@ -2743,9 +2890,10 @@ components:
         outcome: withdrawn
         rejectionReason: null
         attachments: []
+        openQuestion: null
         allowedActions: []
     MessagePageHandler:
-      summary: The handler's list on a contract_review sent back from Approval; the note carries `sendBack` and the thread message carries a file
+      summary: The handler's list on a contract_review sent back from Approval, with a question and its answer; the note carries `sendBack` and the thread message carries a file
       value:
         items:
           - id: 01933b6f-1111-7000-8000-0000000000e1
@@ -2769,9 +2917,25 @@ components:
             answersMessageId: null
             sendBack: { fromStageKey: approval, toStageKey: negotiation }
             createdAt: '2026-11-06T10:00:00Z'
+          - id: 01933b6f-1111-7000-8000-0000000000e3
+            kind: question
+            author: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+            body: Please send the signed commercial offer this NDA belongs to.
+            attachments: []
+            answersMessageId: null
+            sendBack: null
+            createdAt: '2026-11-05T11:00:00Z'
+          - id: 01933b6f-1111-7000-8000-0000000000e4
+            kind: answer
+            author: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            body: Attached.
+            attachments: []
+            answersMessageId: 01933b6f-1111-7000-8000-0000000000e3
+            sendBack: null
+            createdAt: '2026-11-05T15:00:00Z'
         nextCursor: null
     MessagePageRequester:
-      summary: The requester's list of the same request; the internal note is absent
+      summary: The requester's list of the same request; the internal note is absent and the question and its answer are present
       value:
         items:
           - id: 01933b6f-1111-7000-8000-0000000000e1
@@ -2787,6 +2951,22 @@ components:
             answersMessageId: null
             sendBack: null
             createdAt: '2026-11-05T09:01:00Z'
+          - id: 01933b6f-1111-7000-8000-0000000000e3
+            kind: question
+            author: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+            body: Please send the signed commercial offer this NDA belongs to.
+            attachments: []
+            answersMessageId: null
+            sendBack: null
+            createdAt: '2026-11-05T11:00:00Z'
+          - id: 01933b6f-1111-7000-8000-0000000000e4
+            kind: answer
+            author: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            body: Attached.
+            attachments: []
+            answersMessageId: 01933b6f-1111-7000-8000-0000000000e3
+            sendBack: null
+            createdAt: '2026-11-05T15:00:00Z'
         nextCursor: null
     RequestHistory:
       summary: A contract_review after submit, accept, move, send-back (as the GC sees it)

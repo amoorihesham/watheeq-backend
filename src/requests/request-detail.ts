@@ -96,6 +96,8 @@ export async function getRequestDetail(
       sizeBytes: file.size_bytes,
       uploadedAt: file.uploaded_at.toISOString(),
     })),
+    // No pause is stored yet; T3 reads the open question from the pauses.
+    openQuestion: null,
     allowedActions: allowedActionsFor(actor, {
       requesterId: request.requester_id,
       handlerId: request.handler_id,
