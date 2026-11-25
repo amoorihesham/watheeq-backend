@@ -1213,6 +1213,245 @@ describe('POST /requests/{id}/withdraw', () => {
   });
 });
 
+describe('POST /requests/{id}/court-wait and /court-resume', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `court-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `court-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  const headers = async (email: string | null) => ({
+    origin: t.deps.config.APP_BASE_URL,
+    ...(email ? { cookie: await cookieFor(email) } : {}),
+  });
+
+  /** Noura's request of `serviceType`, confirmed by the GC and accepted for handler one. */
+  async function assigned(serviceType: 'litigation_case' | 'legal_opinion' = 'litigation_case') {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: await headers(noura.email),
+    });
+    const id = created.json().id as string;
+    if (serviceType !== 'legal_opinion')
+      await app.inject({
+        method: 'POST',
+        url: `/requests/${id}/edit`,
+        payload: {
+          serviceType,
+          priority: 'normal',
+          urgentReason: null,
+          subject: 'Overtime policy for Ramadan',
+          description: 'Does the new overtime policy comply with the labour law?',
+        },
+        headers: await headers(acme.gc.email),
+      });
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId: acme.handlerOne.id },
+      headers: await headers(acme.gc.email),
+    });
+    return id;
+  }
+
+  const wait = async (id: string, email: string | null, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/court-wait`,
+      payload,
+      headers: await headers(email),
+    });
+
+  const resume = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/court-resume`,
+      headers: await headers(email),
+    });
+
+  const HEARING = { nextHearingDate: '2099-12-14' };
+
+  it('court-wait answers 200 with the clock paused on the court and both court actions offered', async () => {
+    const id = await assigned();
+
+    const res = await wait(id, acme.handlerOne.email, HEARING);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('startCourtWait', res);
+    const body = res.json();
+    expect(body.clock).toMatchObject({
+      deadlineAt: null,
+      pause: { kind: 'court', since: expect.any(String), nextHearingDate: '2099-12-14' },
+    });
+    expect(body.allowedActions).toEqual(expect.arrayContaining(['court_wait', 'court_resume']));
+  });
+
+  it('court-wait again answers 200, moving the date and keeping since', async () => {
+    const id = await assigned();
+    const first = await wait(id, acme.handlerOne.email, HEARING);
+
+    const res = await wait(id, acme.handlerOne.email, { nextHearingDate: '2100-01-20' });
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('startCourtWait', res);
+    expect(res.json().clock.pause).toEqual({
+      ...first.json().clock.pause,
+      nextHearingDate: '2100-01-20',
+    });
+  });
+
+  it('allowedActions offers court_wait on a litigation_case and not on a legal_opinion', async () => {
+    const litigation = await assigned();
+    const opinion = await assigned('legal_opinion');
+    const detail = async (id: string) =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/requests/${id}`,
+          headers: await headers(acme.handlerOne.email),
+        })
+      ).json();
+
+    expect((await detail(litigation)).allowedActions).toContain('court_wait');
+    expect((await detail(litigation)).allowedActions).not.toContain('court_resume');
+    expect((await detail(opinion)).allowedActions).not.toContain('court_wait');
+  });
+
+  it('court-wait answers 409 invalid_transition on a legal_opinion', async () => {
+    const id = await assigned('legal_opinion');
+
+    const res = await wait(id, acme.handlerOne.email, HEARING);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('startCourtWait', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('court-wait answers 409 already_paused while a question is open', async () => {
+    const id = await assigned();
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/messages`,
+      payload: {
+        kind: 'question',
+        body: 'Which court?',
+        attachmentIds: [],
+        answersMessageId: null,
+      },
+      headers: await headers(acme.handlerOne.email),
+    });
+
+    const res = await wait(id, acme.handlerOne.email, HEARING);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('startCourtWait', res);
+    expect(res.json().code).toBe('already_paused');
+  });
+
+  it.each([
+    ['a missing date', {}, 'required'],
+    ['a badly formed date', { nextHearingDate: '14/12/2099' }, 'invalid_format'],
+    ['a date before today', { nextHearingDate: '2000-01-01' }, 'invalid_value'],
+  ])('court-wait answers 422 for %s', async (_label, payload, code) => {
+    const id = await assigned();
+
+    const res = await wait(id, acme.handlerOne.email, payload);
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('startCourtWait', res);
+    expect(res.json().errors).toEqual([{ field: 'nextHearingDate', code }]);
+  });
+
+  it('court-wait answers 403 to the GC, who can see the request but is not its handler', async () => {
+    const id = await assigned();
+
+    const res = await wait(id, acme.gc.email, HEARING);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('startCourtWait', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("court-wait answers 404 to another tenant's GC", async () => {
+    const id = await assigned();
+
+    const res = await wait(id, globex.gc.email, HEARING);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('startCourtWait', res);
+  });
+
+  it('court-wait answers 401 with no session', async () => {
+    const id = await assigned();
+
+    expect((await wait(id, null, HEARING)).statusCode).toBe(401);
+  });
+
+  it('court-resume answers 200 with the clock running again', async () => {
+    const id = await assigned();
+    await wait(id, acme.handlerOne.email, HEARING);
+
+    const res = await resume(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('endCourtWait', res);
+    expect(res.json().clock.pause).toBeNull();
+    expect(res.json().clock.deadlineAt).not.toBeNull();
+    expect(res.json().allowedActions).not.toContain('court_resume');
+  });
+
+  it('court-resume answers 409 invalid_transition with no court wait open', async () => {
+    const id = await assigned();
+
+    const res = await resume(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('endCourtWait', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('court-resume answers 403 to the GC, whether or not a court wait is open', async () => {
+    const id = await assigned();
+    await wait(id, acme.handlerOne.email, HEARING);
+
+    const res = await resume(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('endCourtWait', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("court-resume answers 404 to another tenant's GC", async () => {
+    const id = await assigned();
+
+    const res = await resume(id, globex.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('endCourtWait', res);
+  });
+
+  it('court-resume answers 401 with no session', async () => {
+    const id = await assigned();
+
+    expect((await resume(id, null)).statusCode).toBe(401);
+  });
+});
+
 describe('messages routes', () => {
   let acme: Awaited<ReturnType<typeof makeTenant>>;
   let globex: Awaited<ReturnType<typeof makeTenant>>;

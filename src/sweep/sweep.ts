@@ -1,3 +1,5 @@
+import { findStaleUploads, removeStaleUpload } from '../attachments/commands/clean-up-uploads.ts';
+import { purgeDeadSessions, purgeLoginFailures } from '../auth/commands/purge-expired.ts';
 import type { Deps } from '../deps.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
 import { findDueEmails } from '../notifications/due-emails.ts';
@@ -29,7 +31,7 @@ export type Sweep = {
  * try/catch, so one defect never stops the rest. Features add their work to `pass` as they arrive.
  */
 export function createSweep(
-  deps: Pick<Deps, 'db' | 'now' | 'mail' | 'config'>,
+  deps: Pick<Deps, 'db' | 'now' | 'mail' | 'config' | 'storage'>,
   { log }: { log: SweepLog },
 ): Sweep {
   async function pass() {
@@ -42,6 +44,38 @@ export function createSweep(
         log.error(
           { emailId: email.id, tenantId: email.tenantId, err: serializeError(error) },
           'sweep: sending an email failed',
+        );
+      }
+    }
+    await cleanUp();
+  }
+
+  /**
+   * Housekeeping after the emails, so a slow clean-up never delays one. Each kind is separate, so
+   * one failing never stops the others; whatever fails stays in its table and is tried next pass.
+   */
+  async function cleanUp() {
+    for (const purge of [purgeDeadSessions, purgeLoginFailures]) {
+      try {
+        await purge(deps);
+      } catch (error) {
+        log.error({ task: purge.name, err: serializeError(error) }, 'sweep: a purge failed');
+      }
+    }
+    let stale: Awaited<ReturnType<typeof findStaleUploads>> = [];
+    try {
+      stale = await findStaleUploads(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing stale uploads failed');
+    }
+    for (const upload of stale) {
+      try {
+        await removeStaleUpload(deps, upload);
+      } catch (error) {
+        // Most likely storage is down; the row is still there, so the next pass tries again.
+        log.error(
+          { attachmentId: upload.id, tenantId: upload.tenantId, err: serializeError(error) },
+          'sweep: removing a stale upload failed',
         );
       }
     }

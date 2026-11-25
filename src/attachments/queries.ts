@@ -91,3 +91,51 @@ export function findVisibleAttachment(db: Db, actor: Actor, attachmentId: string
     ])
     .executeTakeFirst();
 }
+
+export type StaleUpload = { tenantId: string; id: string };
+
+/** Uploads that belong to nothing and are `cutoff` or older, oldest first; takes no locks. */
+export async function selectStaleUploads(
+  db: Db,
+  cutoff: Date,
+  limit: number,
+): Promise<StaleUpload[]> {
+  const rows = await db
+    .selectFrom('attachments')
+    .select(['tenant_id', 'id'])
+    .where('request_id', 'is', null)
+    .where('uploaded_at', '<=', cutoff)
+    .orderBy('uploaded_at')
+    .limit(limit)
+    .execute();
+  return rows.map((row) => ({ tenantId: row.tenant_id, id: row.id }));
+}
+
+/**
+ * Locks one upload for deletion, only if it is still unlinked and old enough, and returns its
+ * storage key. Another transaction holding the row (a submit linking it) makes this return
+ * nothing at once instead of waiting.
+ */
+export async function lockStaleUpload(db: Db, upload: StaleUpload, cutoff: Date) {
+  const row = await db
+    .selectFrom('attachments')
+    .select('storage_key')
+    .where('tenant_id', '=', upload.tenantId)
+    .where('id', '=', upload.id)
+    .where('request_id', 'is', null)
+    .where('uploaded_at', '<=', cutoff)
+    .forUpdate()
+    .skipLocked()
+    .executeTakeFirst();
+  return row?.storage_key;
+}
+
+/** Deletes an upload row only while it is still unlinked. */
+export async function deleteUnlinkedUpload(db: Db, upload: StaleUpload) {
+  await db
+    .deleteFrom('attachments')
+    .where('tenant_id', '=', upload.tenantId)
+    .where('id', '=', upload.id)
+    .where('request_id', 'is', null)
+    .execute();
+}

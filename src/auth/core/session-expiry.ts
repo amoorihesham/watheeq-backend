@@ -1,5 +1,5 @@
-const IDLE_MS = 30 * 60_000;
-const ABSOLUTE_MS = 12 * 60 * 60_000;
+export const IDLE_MS = 30 * 60_000;
+export const ABSOLUTE_MS = 12 * 60 * 60_000;
 
 export function isSessionAlive(s: { createdAt: Date; lastSeenAt: Date }, now: Date): boolean {
   return (

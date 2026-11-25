@@ -567,3 +567,41 @@ export async function updateUserProfile(
     .where('id', '=', userId)
     .execute();
 }
+
+/**
+ * Deletes sessions that `isSessionAlive` would refuse: idle since `idleBefore` or older, or created
+ * at `oldestAlive` or older. SKIP LOCKED leaves a row another transaction is touching to the next pass.
+ * Returns how many it deleted.
+ */
+export async function deleteDeadSessions(db: Db, idleBefore: Date, createdBefore: Date) {
+  const result = await db
+    .deleteFrom('sessions')
+    .where('id_hash', 'in', (eb) =>
+      eb
+        .selectFrom('sessions')
+        .select('id_hash')
+        .where((w) =>
+          w.or([w('last_seen_at', '<=', idleBefore), w('created_at', '<=', createdBefore)]),
+        )
+        .forUpdate()
+        .skipLocked(),
+    )
+    .executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
+/** Deletes failure rows from `since` or before, the same cut `recentLoginFailures` makes; returns the count. */
+export async function deleteOldLoginFailures(db: Db, since: Date) {
+  const result = await db
+    .deleteFrom('login_failures')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('login_failures')
+        .select('id')
+        .where('failed_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .executeTakeFirst();
+  return Number(result.numDeletedRows);
+}

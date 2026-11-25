@@ -36,6 +36,9 @@ Before the first deployment (collected during the build; each phase retro adds t
 - Add an abort-incomplete-multipart-uploads lifecycle rule on the attachments bucket, since a crash mid-upload leaves parts behind (phase 1, T17).
 - Size instance memory for scrypt: up to four 128 MiB hashes at once per instance during a burst of logins or sign-ups (phase 1, T11).
 - Add SMTP credentials to config if the production relay needs them (phase 1, T10).
+- Expose a storage host the browser can reach for presigned links, if production storage sits on a private address (phase 3, T11).
+- Leave `SWEEP_ENABLED` unset or true in production; false stops escalations, emails, and every clean-up, and exists only for the demo tests (phase 4, T12).
+- Check the fixed 5-second S3 timeouts (`S3_TIMEOUT_MS`) against the real store's latency, since a slow in-region store would fail sweep clean-ups that a local one passes (phase 4, T10).
 
 ## 3. Phase details
 

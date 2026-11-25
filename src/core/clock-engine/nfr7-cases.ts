@@ -300,6 +300,56 @@ export const nfr7Cases: readonly DeadlineCase[] = [
     // Mon (Ramadan) 10:00-13:00 = 3h
     expectedDeadline: '2026-02-23T13:00+03:00',
   },
+  {
+    id: 'Q25',
+    covers: 'question asked before Eid al-Adha and answered after it',
+    start: '2026-05-25T10:00+03:00',
+    durationMinutes: 2 * DAY,
+    calendar: calendar2026,
+    pauses: [{ from: '2026-05-26T11:00+03:00', to: '2026-05-31T09:30+03:00' }],
+    // Worked by hand. Duration 2 days = 1080 min. Eid al-Adha is Wed 27 to Sat 30 May; the rest is
+    // normal hours (08:00-17:00), none of it Ramadan.
+    //
+    //  day          window       counted before pause  paused   left after
+    //  Mon 25 May   10:00-17:00  420 (start 10:00)     0        660
+    //  Tue 26 May   08:00-17:00  180 (08:00-11:00)     360      480   <- asked 11:00; 11:00-17:00 paused
+    //  Wed 27 May   Eid          0                     0        480
+    //  Thu 28 May   Eid          0                     0        480
+    //  Fri 29 May   Eid+weekend  0                     0        480
+    //  Sat 30 May   Eid+weekend  0                     0        480
+    //  Sun 31 May   08:00-17:00  0                     90       480   <- answered 09:30; 08:00-09:30 paused
+    //               09:30-17:00  450 counted after the pause           30 left
+    //  Mon 1 Jun    08:00-17:00  30 (08:00-08:30)                      0     <- deadline
+    //
+    // Check: 420 + 180 + 450 + 30 = 1080. Paused working minutes: 360 + 90 = 450; the 4 Eid days
+    // add nothing because they hold no working minutes, paused or not.
+    expectedDeadline: '2026-06-01T08:30+03:00',
+  },
+  {
+    id: 'Q26',
+    covers: 'pause starting in Ramadan hours and ending on a normal day, inside normal hours only',
+    start: '2026-03-18T11:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: calendar2026,
+    pauses: [{ from: '2026-03-19T12:00+03:00', to: '2026-03-24T09:00+03:00' }],
+    // Worked by hand. Duration 1 day = 540 min. Ramadan ends Thu 19 Mar (hours 10:00-16:00); Eid
+    // al-Fitr is Fri 20 to Mon 23 Mar; Tue 24 Mar is a normal day (08:00-17:00). The answer at
+    // 09:00 is before Ramadan opening (10:00) but inside normal hours, so it must count as a
+    // normal-day minute: an engine that kept the Ramadan window would restart at 10:00.
+    //
+    //  day          window       counted before pause  paused   left after
+    //  Wed 18 Mar   10:00-16:00  300 (11:00-16:00)     0        240
+    //  Thu 19 Mar   10:00-16:00  120 (10:00-12:00)     240      120   <- asked 12:00; 12:00-16:00 paused
+    //  Fri 20 Mar   Eid          0                     0        120
+    //  Sat 21 Mar   Eid          0                     0        120
+    //  Sun 22 Mar   Eid          0                     0        120
+    //  Mon 23 Mar   Eid          0                     0        120
+    //  Tue 24 Mar   08:00-17:00  0                     60       120   <- answered 09:00; 08:00-09:00 paused
+    //               09:00-11:00  120 counted after the pause           0     <- deadline
+    //
+    // Check: 300 + 120 + 120 = 540. Paused working minutes: 240 + 60 = 300.
+    expectedDeadline: '2026-03-24T11:00+03:00',
+  },
 
   // --- A holiday added while the request runs ---
   {
