@@ -765,7 +765,9 @@ describe('internal note guard', () => {
       // mail was queued, including a request_closed row for it (also checked when it was built).
       expect(rows.length).toBeGreaterThan(0);
       expect(
-        rows.some((row) => row.template === 'request_closed' && row.request_id === approved.requestId),
+        rows.some(
+          (row) => row.template === 'request_closed' && row.request_id === approved.requestId,
+        ),
       ).toBe(true);
       // The send-back's note too: its closing email is in the scan, and the reason is in none.
       const everySecret = [
