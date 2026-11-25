@@ -293,14 +293,16 @@ export type NewMessage = {
   tenantId: string;
   requestId: string;
   authorId: string;
-  kind: 'thread' | 'internal_note' | 'question';
+  kind: 'thread' | 'internal_note' | 'question' | 'answer';
   body: string;
   createdAt: Date;
+  /** Set only on an answer: the question it answers (migration 0017 refuses any other mix). */
+  answersMessageId?: string;
   /** Set only on the internal note a send-back posts; both stages are stored or neither (migration 0017). */
   sendBack?: { fromStageKey: string; toStageKey: string };
 };
 
-/** Inserts a thread message, internal note, or question and returns its ID. */
+/** Inserts a thread message, internal note, question, or answer and returns its ID. */
 export async function insertMessage(db: Db, row: NewMessage) {
   const { id } = await db
     .insertInto('messages')
@@ -311,6 +313,7 @@ export async function insertMessage(db: Db, row: NewMessage) {
       kind: row.kind,
       body: row.body,
       created_at: row.createdAt,
+      answers_message_id: row.answersMessageId ?? null,
       send_back_from_stage_key: row.sendBack?.fromStageKey ?? null,
       send_back_to_stage_key: row.sendBack?.toStageKey ?? null,
     })
@@ -411,7 +414,7 @@ export async function findRequestHistory(
 export function findOpenPause(db: Db, tenantId: string, requestId: string) {
   return db
     .selectFrom('clock_pauses')
-    .select('kind')
+    .select(['kind', 'question_message_id'])
     .where('tenant_id', '=', tenantId)
     .where('request_id', '=', requestId)
     .where('ended_at', 'is', null)
@@ -437,6 +440,24 @@ export async function insertRequesterPause(
       next_hearing_date: null,
       question_message_id: row.questionMessageId,
     })
+    .execute();
+}
+
+/**
+ * Ends the request's open requester pause at `endedAt`, the instant of the answer. Called under
+ * the request row lock, after the command has seen that this pause is the one being answered.
+ */
+export async function endRequesterPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; questionMessageId: string; endedAt: Date },
+) {
+  await db
+    .updateTable('clock_pauses')
+    .set({ ended_at: row.endedAt })
+    .where('tenant_id', '=', row.tenantId)
+    .where('request_id', '=', row.requestId)
+    .where('question_message_id', '=', row.questionMessageId)
+    .where('ended_at', 'is', null)
     .execute();
 }
 

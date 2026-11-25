@@ -8,8 +8,10 @@ import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Db } from '../../platform/db/db.ts';
+import { fixedNow } from '../../platform/time/now.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { acceptRequest } from './accept-request.ts';
+import { closeRequest } from './close-request.ts';
 import { createRequest } from './create-request.ts';
 import { type PostMessageInput, postMessage } from './post-message.ts';
 import { withdrawRequest } from './withdraw-request.ts';
@@ -184,11 +186,6 @@ describe('postMessage', () => {
     const id = await submitFor(handler);
     await acceptRequest(t.deps, gc, id, { handlerId: otherHandler.userId });
     await expectRefused(id, handler, post({ kind: 'internal_note' }), 'forbidden', 'forbidden');
-  });
-
-  it('refuses an answer with 403 until the answer is built', async () => {
-    const id = await open();
-    await expectRefused(id, sara, post({ kind: 'answer' }), 'forbidden', 'forbidden');
   });
 
   it('refuses a closed request with 409 invalid_transition, to every caller', async () => {
@@ -607,5 +604,434 @@ describe('postMessage, asking a question', () => {
     expect(await auditOf(id)).toEqual([]);
     expect(await emailsOf(id)).toEqual([]);
     expect((await pausesOf(id)).map((pause) => pause.kind)).toEqual(['court']);
+  });
+});
+
+describe('postMessage, answering a question', () => {
+  const ask = () => post({ kind: 'question', body: 'Which entity signed the offer?' });
+  const answer = (questionId: string, overrides: Partial<PostMessageInput> = {}) =>
+    post({ kind: 'answer', body: 'Acme Holding.', answersMessageId: questionId, ...overrides });
+
+  /** The same deps with the clock pinned to `at`, so the answer comes later than the question. */
+  const depsAt = (at: string) => ({ ...t.deps, now: fixedNow(new Date(at)) });
+
+  /** An open request with a question asked at the demo instant; returns both IDs. */
+  async function asked() {
+    const id = await open();
+    const questionId = await postMessage(t.deps, handler, id, ask());
+    return { id, questionId };
+  }
+
+  const pausesOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('clock_pauses')
+      .selectAll()
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', requestId)
+      .orderBy('id')
+      .execute();
+
+  const notificationsOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('notifications')
+      .select(['user_id', 'kind', 'created_at'])
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', requestId)
+      .where('kind', '=', 'question_answered')
+      .orderBy('id')
+      .execute();
+
+  const emailsOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('outbox_emails')
+      .select(['user_id', 'template'])
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', requestId)
+      .orderBy('id')
+      .execute();
+
+  const eventsOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('audit_events')
+      .select(['actor_id', 'action', 'data', 'at'])
+      .where('tenant_id', '=', acme.tenantId)
+      .where('target_id', '=', requestId)
+      .orderBy('id')
+      .execute();
+
+  const attachmentsOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('attachments')
+      .select(['id', 'request_id', 'message_id'])
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', requestId)
+      .execute();
+
+  /** Everything an answer could write, read in one go, so "no rows changed" is one comparison. */
+  const rowsOf = async (requestId: string) => ({
+    messages: await messagesOf(requestId),
+    pauses: await pausesOf(requestId),
+    notifications: await notificationsOf(requestId),
+    emails: await emailsOf(requestId),
+    events: await eventsOf(requestId),
+    attachments: await attachmentsOf(requestId),
+  });
+
+  async function expectAnswerRefused(
+    requestId: string,
+    actor: Actor,
+    input: PostMessageInput,
+    kind: Refusal['kind'],
+    code: string,
+  ) {
+    const before = await rowsOf(requestId);
+    const refusal = await postMessage(t.deps, actor, requestId, input).catch((e) => e);
+    expect(refusal).toBeInstanceOf(Refusal);
+    expect(refusal).toMatchObject({ kind, code });
+    expect(await rowsOf(requestId)).toEqual(before);
+    return refusal as Refusal;
+  }
+
+  it('lets the requester answer: the message, the pause ended at the same instant, an audit event, a notification', async () => {
+    const { id, questionId } = await asked();
+
+    const answerId = await postMessage(
+      depsAt('2026-11-08T10:00:00Z'),
+      sara,
+      id,
+      answer(questionId),
+    );
+
+    const rows = await messagesOf(id);
+    const message = rows.find((row) => row.id === answerId);
+    expect(message).toMatchObject({
+      kind: 'answer',
+      author_id: sara.userId,
+      body: 'Acme Holding.',
+      answers_message_id: questionId,
+      created_at: new Date('2026-11-08T10:00:00Z'),
+    });
+    // One instant: the clock restarts exactly when the answer exists.
+    const [pause] = await pausesOf(id);
+    expect(pause).toMatchObject({ question_message_id: questionId });
+    expect(pause?.ended_at).toEqual(message?.created_at);
+    const answerEvents = (await eventsOf(id)).filter(
+      (event) => event.action === 'message.posted' && event.actor_id === sara.userId,
+    );
+    expect(answerEvents).toHaveLength(1);
+    expect(answerEvents[0]).toMatchObject({
+      data: { kind: 'answer', messageId: answerId },
+      at: message?.created_at,
+    });
+    expect(JSON.stringify(answerEvents[0]?.data)).not.toContain('Acme');
+  });
+
+  it('resumes the clock at the answer with no action from the handler, and the requester no longer has an open question', async () => {
+    const { id, questionId } = await asked();
+    const paused = await getRequestDetail(t.deps, handler, id);
+    expect(paused.clock).toMatchObject({ deadlineAt: null, pause: { kind: 'requester' } });
+
+    await postMessage(depsAt('2026-11-08T10:00:00Z'), sara, id, answer(questionId));
+
+    const legal = await getRequestDetail(depsAt('2026-11-08T10:00:00Z'), handler, id);
+    expect(legal.clock?.pause).toBeNull();
+    expect(legal.clock?.deadlineAt).not.toBeNull();
+    const requester = await getRequestDetail(t.deps, sara, id);
+    expect(requester.openQuestion).toBeNull();
+  });
+
+  it('moves the deadline by exactly the paused working time, clock pinned', async () => {
+    // Sunday 2026-11-08, working hours 08:00 to 17:00 Riyadh (UTC+3). The request is accepted at
+    // 10:00, the question is asked at 10:00 and answered at 13:00: 180 working minutes paused.
+    const control = await open();
+    const noQuestion = await getRequestDetail(t.deps, handler, control);
+    const { id, questionId } = await asked();
+
+    await postMessage(depsAt('2026-11-08T10:00:00Z'), sara, id, answer(questionId));
+
+    const resumed = await getRequestDetail(depsAt('2026-11-08T10:00:00Z'), handler, id);
+    const before = new Date(noQuestion.clock?.deadlineAt ?? '').getTime();
+    const after = new Date(resumed.clock?.deadlineAt ?? '').getTime();
+    // Asked and answered at the demo instant 07:00 UTC to 10:00 UTC: 180 minutes, inside one day.
+    expect(after - before).toBe(180 * 60_000);
+  });
+
+  it('does not move the deadline when the pause holds no working time', async () => {
+    // Question asked Thursday 2026-11-12 17:00 Riyadh (end of the day), answered Sunday 08:00
+    // (start of the day): the Friday, the Saturday, and the night between hold no working minutes.
+    const control = await open();
+    const noQuestion = await getRequestDetail(t.deps, handler, control);
+    const id = await open();
+    const questionId = await postMessage(depsAt('2026-11-12T14:00:00Z'), handler, id, ask());
+
+    await postMessage(depsAt('2026-11-15T05:00:00Z'), sara, id, answer(questionId));
+
+    const resumed = await getRequestDetail(depsAt('2026-11-15T05:00:00Z'), handler, id);
+    expect(resumed.clock?.deadlineAt).toBe(noQuestion.clock?.deadlineAt);
+  });
+
+  it('lets the answer carry the requester’s own uploads', async () => {
+    const { id, questionId } = await asked();
+    const file = await upload(acme.tenantId, sara.userId);
+
+    const answerId = await postMessage(
+      t.deps,
+      sara,
+      id,
+      answer(questionId, { attachmentIds: [file] }),
+    );
+
+    expect(await attachmentsOf(id)).toEqual([{ id: file, request_id: id, message_id: answerId }]);
+  });
+
+  it('notifies the assigned handler in the app and queues no email', async () => {
+    const { id, questionId } = await asked();
+    const emailsBefore = await emailsOf(id);
+
+    await postMessage(t.deps, sara, id, answer(questionId));
+
+    expect(await notificationsOf(id)).toEqual([
+      { user_id: handler.userId, kind: 'question_answered', created_at: DEMO_INSTANT },
+    ]);
+    expect(await emailsOf(id)).toEqual(emailsBefore);
+  });
+
+  it('lets a handler who filed the request answer its question', async () => {
+    const id = await submitFor(handler);
+    await acceptRequest(t.deps, gc, id, { handlerId: otherHandler.userId });
+    const questionId = await postMessage(t.deps, otherHandler, id, ask());
+
+    await postMessage(t.deps, handler, id, answer(questionId));
+
+    expect((await pausesOf(id))[0]?.ended_at).not.toBeNull();
+  });
+
+  it('never resumes the clock for a thread message from the requester', async () => {
+    const { id } = await asked();
+    const before = await pausesOf(id);
+
+    await postMessage(depsAt('2026-11-08T10:00:00Z'), sara, id, post());
+
+    expect(await pausesOf(id)).toEqual(before);
+    expect(await notificationsOf(id)).toEqual([]);
+    const detail = await getRequestDetail(depsAt('2026-11-08T10:00:00Z'), handler, id);
+    expect(detail.clock).toMatchObject({ deadlineAt: null, pause: { kind: 'requester' } });
+  });
+
+  it('refuses a request waiting for triage with 409 invalid_transition', async () => {
+    const id = await waiting();
+    await expectAnswerRefused(id, sara, answer(randomUUID()), 'conflict', 'invalid_transition');
+  });
+
+  it('refuses a closed request with 409 invalid_transition', async () => {
+    const { id, questionId } = await asked();
+    await withdrawRequest(t.deps, sara, id);
+    await expectAnswerRefused(id, sara, answer(questionId), 'conflict', 'invalid_transition');
+  });
+
+  it('answers 404 to another tenant and to a handler who is not assigned', async () => {
+    const { id, questionId } = await asked();
+    const stranger = actorOf(globex.tenantId, globex.gc.id, ['gc']);
+    await expectAnswerRefused(id, stranger, answer(questionId), 'not_found', 'not_found');
+    await expectAnswerRefused(id, otherHandler, answer(questionId), 'not_found', 'not_found');
+  });
+
+  it('refuses the assigned handler, the GC, and the outgoing GC with 403', async () => {
+    const { id, questionId } = await asked();
+    await expectAnswerRefused(id, handler, answer(questionId), 'forbidden', 'forbidden');
+    await expectAnswerRefused(id, gc, answer(questionId), 'forbidden', 'forbidden');
+    await expectAnswerRefused(id, outgoingGc, answer(questionId), 'forbidden', 'forbidden');
+  });
+
+  it('answers 403, not 409, to someone who may not answer, even with no question open', async () => {
+    const id = await open();
+    await expectAnswerRefused(id, handler, answer(randomUUID()), 'forbidden', 'forbidden');
+  });
+
+  it('refuses an answer with no question open with 409 invalid_transition', async () => {
+    const id = await open();
+    await expectAnswerRefused(id, sara, answer(randomUUID()), 'conflict', 'invalid_transition');
+  });
+
+  it('refuses an answer to a question that was already answered with 409 invalid_transition', async () => {
+    const { id, questionId } = await asked();
+    await postMessage(t.deps, sara, id, answer(questionId));
+    await expectAnswerRefused(id, sara, answer(questionId), 'conflict', 'invalid_transition');
+  });
+
+  it('refuses an answer during a court wait with 409 invalid_transition, since no question is open', async () => {
+    const id = await open();
+    await t.deps.db
+      .insertInto('clock_pauses')
+      .values({
+        tenant_id: acme.tenantId,
+        request_id: id,
+        kind: 'court',
+        started_at: DEMO_INSTANT,
+        ended_at: null,
+        next_hearing_date: '2026-12-01',
+        question_message_id: null,
+      })
+      .execute();
+    await expectAnswerRefused(id, sara, answer(randomUUID()), 'conflict', 'invalid_transition');
+  });
+
+  it('refuses an answer to a message that is not the open question with 422 invalid_value', async () => {
+    const { id, questionId } = await asked();
+    const thread = await postMessage(t.deps, sara, id, post());
+    const other = await open();
+    const otherQuestion = await postMessage(t.deps, handler, other, ask());
+    for (const answersMessageId of [thread, questionId.replace(/.$/, '0'), otherQuestion]) {
+      const refusal = await expectAnswerRefused(
+        id,
+        sara,
+        answer(answersMessageId),
+        'invalid',
+        'validation_failed',
+      );
+      expect(refusal.errors).toEqual([{ field: 'answersMessageId', code: 'invalid_value' }]);
+    }
+  });
+
+  it('refuses an answer with no answersMessageId with 422 required', async () => {
+    const { id } = await asked();
+    const refusal = await expectAnswerRefused(
+      id,
+      sara,
+      post({ kind: 'answer', body: 'Acme.', answersMessageId: null }),
+      'invalid',
+      'validation_failed',
+    );
+    expect(refusal.errors).toEqual([{ field: 'answersMessageId', code: 'required' }]);
+  });
+
+  it('refuses a blank body with 422 required, leaving the question open', async () => {
+    const { id, questionId } = await asked();
+    const refusal = await expectAnswerRefused(
+      id,
+      sara,
+      answer(questionId, { body: ' \n ' }),
+      'invalid',
+      'validation_failed',
+    );
+    expect(refusal.errors).toEqual([{ field: 'body', code: 'required' }]);
+  });
+
+  it("refuses someone else's upload with 422, rolling back the message and the pause end", async () => {
+    const { id, questionId } = await asked();
+    const others = await upload(acme.tenantId, handler.userId);
+    const refusal = await expectAnswerRefused(
+      id,
+      sara,
+      answer(questionId, { attachmentIds: [others] }),
+      'invalid',
+      'validation_failed',
+    );
+    expect(refusal.errors).toEqual([{ field: 'attachmentIds.0', code: 'attachment_not_usable' }]);
+  });
+
+  /** Locks the request row in a held-open transaction, then adds what `work` does under that lock. */
+  const holdRequestLock = (id: string, work: (tx: Db) => Promise<unknown> = async () => {}) =>
+    heldOpen(t.deps.db, async (tx) => {
+      await tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute();
+      await work(tx);
+    });
+
+  it('refuses an answer that waited behind a close with 409, leaving no message and no notification', async () => {
+    const { id, questionId } = await asked();
+    const before = await rowsOf(id);
+
+    // The competing transaction is the close having won: it holds the request lock and commits
+    // the closed state last. The answer waits for the lock, then reads a closed request and is
+    // refused. Without the lock it would read "open" and write an answer onto a closed request.
+    const close = await holdRequestLock(id, (tx) =>
+      tx
+        .updateTable('requests')
+        .set({
+          state: 'closed',
+          stage_key: 'closed',
+          outcome: 'withdrawn',
+          closed_at: DEMO_INSTANT,
+        })
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .execute(),
+    );
+    const outcome = postMessage(t.deps, sara, id, answer(questionId)).catch((e) => e);
+    await waitForLockWaiters(t.deps.db, 1);
+    close.release();
+    await close.done;
+
+    expect(await outcome).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    expect(await rowsOf(id)).toEqual(before);
+  });
+
+  it('gives one winner when an answer and a close of the same request race, whichever wins', async () => {
+    const { id, questionId } = await asked();
+
+    // The gate holds the lock until both are queued on it; Postgres then picks who goes first.
+    // Close does not end pauses until T7, so the pause is judged by who won: if the close won,
+    // the answer is refused 409 and nothing of it exists; if the answer won, the pause is ended,
+    // the handler is told once, and the close then proceeds. Both orders are valid; a message
+    // written onto a request already closed, or a half-written answer, is not.
+    const gate = await holdRequestLock(id);
+    const settled = Promise.allSettled([
+      postMessage(t.deps, sara, id, answer(questionId)),
+      closeRequest(t.deps, handler, id, { outcome: 'withdrawn' }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const [answered, closed] = await settled;
+
+    const messages = await messagesOf(id);
+    const pause = (await pausesOf(id))[0];
+    const request = await t.deps.db
+      .selectFrom('requests')
+      .select('state')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    if (answered?.status === 'fulfilled') {
+      expect(closed?.status).toBe('fulfilled');
+      expect(messages.filter((row) => row.kind === 'answer')).toHaveLength(1);
+      expect(pause?.ended_at).not.toBeNull();
+      expect(await notificationsOf(id)).toHaveLength(1);
+    } else {
+      expect(closed?.status).toBe('fulfilled');
+      expect(answered?.reason).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+      expect(messages.filter((row) => row.kind === 'answer')).toHaveLength(0);
+      expect(pause?.ended_at).toBeNull();
+      expect(await notificationsOf(id)).toEqual([]);
+    }
+    expect(request.state).toBe('closed');
+  });
+
+  it('lets only one of two answers at once through', async () => {
+    const { id, questionId } = await asked();
+
+    const gate = await holdRequestLock(id);
+    const outcomes = Promise.allSettled([
+      postMessage(t.deps, sara, id, answer(questionId, { body: 'First.' })),
+      postMessage(t.deps, sara, id, answer(questionId, { body: 'Second.' })),
+    ]);
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const settled = await outcomes;
+
+    expect(settled.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    const lost = settled.find((outcome) => outcome.status === 'rejected');
+    expect(lost?.status === 'rejected' && lost.reason).toMatchObject({
+      kind: 'conflict',
+      code: 'invalid_transition',
+    });
+    expect((await messagesOf(id)).filter((row) => row.kind === 'answer')).toHaveLength(1);
+    expect(await notificationsOf(id)).toHaveLength(1);
   });
 });
