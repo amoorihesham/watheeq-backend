@@ -8,6 +8,7 @@ import type {
   ServiceType,
 } from '../platform/db/schema.ts';
 import { referenceYear } from './core/reference-year.ts';
+import type { StoredPause } from './core/request-clock.ts';
 
 /**
  * Hands out the next reference number of a tenant for the Riyadh year of `at`.
@@ -404,4 +405,41 @@ export async function findRequestHistory(
     rows = rows.where((eb) => eb(eb.refTuple('at', 'id'), '>', eb.tuple(after.at, after.id)));
   }
   return rows.orderBy('at').orderBy('id').limit(query.limit).execute();
+}
+
+/**
+ * The pauses of a set of requests in one query, grouped by request, oldest first. A list page
+ * passes its whole page of IDs here, so a page costs one pause query, not one per row.
+ */
+export async function findPausesByRequest(db: Db, tenantId: string, requestIds: string[]) {
+  const byRequest = new Map<string, StoredPause[]>();
+  // `IN ()` with nothing in it is not valid SQL, and there is nothing to read anyway.
+  if (requestIds.length === 0) return byRequest;
+
+  const rows = await db
+    .selectFrom('clock_pauses')
+    .select([
+      'request_id',
+      'kind',
+      'started_at',
+      'ended_at',
+      'next_hearing_date',
+      'question_message_id',
+    ])
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', 'in', requestIds)
+    .orderBy('started_at')
+    .execute();
+  for (const row of rows) {
+    const list = byRequest.get(row.request_id) ?? [];
+    list.push({
+      kind: row.kind,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      nextHearingDate: row.next_hearing_date,
+      questionMessageId: row.question_message_id,
+    });
+    byRequest.set(row.request_id, list);
+  }
+  return byRequest;
 }

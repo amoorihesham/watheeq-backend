@@ -11,6 +11,7 @@ const facts = {
   noticeMinutes: 120,
   acceptedAt: null,
   slaMinutes: null,
+  pauses: [],
 };
 
 // An urgent contract_review has an SLA of 2 working days: 2 x 540 = 1080 working minutes.
@@ -98,6 +99,67 @@ describe('requestClock once accepted', () => {
     expect(() => requestClock({ ...facts, state: 'open' }, calendar, submittedAt)).toThrow(
       'An open request needs acceptedAt and slaMinutes',
     );
+  });
+});
+
+describe('requestClock with pauses', () => {
+  // Accepted Sunday 10:00 Riyadh with an SLA of 1080 working minutes: due Tuesday 10:00 unpaused.
+  const open = {
+    ...facts,
+    state: 'open' as const,
+    acceptedAt: submittedAt,
+    slaMinutes: URGENT_CONTRACT_REVIEW,
+  };
+  const startedAt = new Date('2026-11-08T12:00+03:00');
+  const court = { kind: 'court' as const, nextHearingDate: '2026-12-01', questionMessageId: null };
+
+  it('moves the deadline by the working time of an ended pause and shows no pause', () => {
+    // Paused Sunday 12:00 to Monday 08:00: 300 working minutes (Sunday 12:00-17:00) do not count.
+    const endedAt = new Date('2026-11-09T08:00+03:00');
+    const clock = requestClock(
+      { ...open, pauses: [{ ...court, startedAt, endedAt }] },
+      calendar,
+      new Date('2026-11-09T12:00+03:00'),
+    );
+
+    expect(clock?.deadlineAt).toEqual(new Date('2026-11-10T15:00+03:00'));
+    expect(clock?.pause).toBeNull();
+  });
+
+  it('has no deadline while a pause is open, and reports the pause', () => {
+    const clock = requestClock(
+      { ...open, pauses: [{ ...court, startedAt, endedAt: null }] },
+      calendar,
+      new Date('2026-11-09T12:00+03:00'),
+    );
+
+    expect(clock?.deadlineAt).toBeNull();
+    expect(clock?.pause).toEqual({
+      kind: 'court',
+      since: startedAt,
+      nextHearingDate: '2026-12-01',
+    });
+  });
+
+  it('reports the question of a requester pause as a pause with no hearing date', () => {
+    const clock = requestClock(
+      {
+        ...open,
+        pauses: [
+          {
+            kind: 'requester',
+            startedAt,
+            endedAt: null,
+            nextHearingDate: null,
+            questionMessageId: 'q',
+          },
+        ],
+      },
+      calendar,
+      startedAt,
+    );
+
+    expect(clock?.pause).toEqual({ kind: 'requester', since: startedAt, nextHearingDate: null });
   });
 });
 

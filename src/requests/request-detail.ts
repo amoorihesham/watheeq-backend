@@ -4,7 +4,7 @@ import type { Deps } from '../deps.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import { allowedActionsFor, seesDeadlines } from './core/policies.ts';
 import { type RequestClock, requestClock } from './core/request-clock.ts';
-import { findPeople, findRequestAttachments } from './queries.ts';
+import { findPausesByRequest, findPeople, findRequestAttachments } from './queries.ts';
 import { visibleRequests } from './visibility.ts';
 
 export type PersonRef = { id: string; name: string | null; erased: boolean };
@@ -47,6 +47,13 @@ export async function getRequestDetail(
     return { id, name: erased ? null : person.name, erased };
   };
   const attachments = await findRequestAttachments(db, actor.tenantId, request.id);
+  // The requester needs the pauses too, for `openQuestion`, though they never see a clock.
+  const pauses =
+    (await findPausesByRequest(db, actor.tenantId, [request.id])).get(request.id) ?? [];
+  const open = pauses.find((p) => p.endedAt === null);
+  const openQuestion = open?.questionMessageId
+    ? { messageId: open.questionMessageId, askedAt: open.startedAt.toISOString() }
+    : null;
   const clock = seesDeadlines(actor.permissions)
     ? requestClock(
         {
@@ -55,6 +62,7 @@ export async function getRequestDetail(
           noticeMinutes: request.notice_minutes,
           acceptedAt: request.accepted_at,
           slaMinutes: request.sla_minutes,
+          pauses,
         },
         await getWorkingCalendar(db, actor.tenantId),
         now(),
@@ -96,8 +104,7 @@ export async function getRequestDetail(
       sizeBytes: file.size_bytes,
       uploadedAt: file.uploaded_at.toISOString(),
     })),
-    // No pause is stored yet; T3 reads the open question from the pauses.
-    openQuestion: null,
+    openQuestion,
     allowedActions: allowedActionsFor(actor, {
       requesterId: request.requester_id,
       handlerId: request.handler_id,
@@ -107,14 +114,18 @@ export async function getRequestDetail(
   };
 }
 
-/** The contract's `Clock`: instants as ISO text. */
-function clockReply(clock: RequestClock) {
+/** The contract's `Clock`: instants as ISO text. Shared with the list's `RequestSummary`. */
+export function clockReply(clock: RequestClock) {
   return {
     kind: clock.kind,
     deadlineAt: clock.deadlineAt?.toISOString() ?? null,
     remainingWorkingMinutes: clock.remainingWorkingMinutes,
     elapsedFraction: clock.elapsedFraction,
     status: clock.status,
-    pause: clock.pause,
+    pause: clock.pause && {
+      kind: clock.pause.kind,
+      since: clock.pause.since.toISOString(),
+      nextHearingDate: clock.pause.nextHearingDate,
+    },
   };
 }
