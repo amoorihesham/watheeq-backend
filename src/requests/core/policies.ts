@@ -102,6 +102,15 @@ function isRequesterOf(actor: Actor, request: RequestFacts): boolean {
 }
 
 /**
+ * The requester's side of a conversation: `request.submit` (the permission) and having filed this
+ * request (the relationship). An outgoing GC or an IT admin who somehow filed one holds no
+ * `request.submit`, so they write nothing (FR-8.9).
+ */
+function isWritingRequester(actor: Actor, request: RequestFacts): boolean {
+  return actor.permissions.includes('request.submit') && isRequesterOf(actor, request);
+}
+
+/**
  * Move one stage, forward or back. Whether this particular target is allowed is `checkMove`'s
  * question, since it needs the definition; this only answers "may this person move this request".
  * Not offered in Approval: it is left only by approve or send-back, so a move button there
@@ -146,12 +155,12 @@ function acceptsMessages(request: RequestFacts): boolean {
 
 /**
  * A thread message: the requester of this request, its assigned handler, or the GC. Writing
- * follows the relationship to this request, never `request.read_all`: the outgoing GC reads
- * everything and writes nothing (FR-8.9).
+ * takes a permission and then the relationship to this request, never `request.read_all`: the
+ * outgoing GC reads everything and writes nothing (FR-8.9).
  */
 export const canPostMessage: FactsPolicy = (actor, request) =>
   acceptsMessages(request) &&
-  (isRequesterOf(actor, request) || isAssignedHandler(actor, request) || isTriager(actor));
+  (isWritingRequester(actor, request) || isAssignedHandler(actor, request) || isTriager(actor));
 
 /**
  * An internal note: the assigned handler or the GC, never the requester of this request, even
@@ -189,11 +198,11 @@ export const canAskQuestion: RequestPolicy = (actor, request) =>
   canWork(actor, request) && request.openPause === null;
 
 /**
- * Answer the open question: the requester of this request, whatever their role, while a
- * requester pause is open. Only an answer ends it, and no one else may answer for them.
+ * Answer the open question: `request.submit` and having filed this request, whatever the role,
+ * while a requester pause is open. Only an answer ends it, and no one else may answer for them.
  */
 export const canAnswer: RequestPolicy = (actor, request) =>
-  isRequesterOf(actor, request) &&
+  isWritingRequester(actor, request) &&
   request.state === 'open' &&
   request.openPause?.kind === 'requester';
 

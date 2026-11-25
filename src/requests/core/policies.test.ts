@@ -207,6 +207,15 @@ describe('work policies', () => {
     tenant_admin: false,
     outgoing_gc: false,
   };
+  const SUBMITS: Record<Role, boolean> = {
+    requester: true,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
   const TRIAGES: Record<Role, boolean> = {
     requester: false,
     handler: false,
@@ -271,7 +280,7 @@ describe('work policies', () => {
       // Writing follows the relationship: the requester, the assigned handler, or the GC.
       // The outgoing GC and a legal user who is only a bystander write nothing.
       expect(canPostMessage(actor, request)).toBe(
-        accepts && (relation === 'requester' || isHandler || TRIAGES[role]),
+        accepts && ((SUBMITS[role] && relation === 'requester') || isHandler || TRIAGES[role]),
       );
       expect(canPostInternalNote(actor, request)).toBe(
         accepts && notRequester && (isHandler || TRIAGES[role]),
@@ -299,6 +308,25 @@ describe('work policies', () => {
     expect(canPostMessage(actor, mine)).toBe(true);
     expect(canWithdraw(actor, mine)).toBe(true);
   });
+
+  it.each<Role>(['outgoing_gc', 'it_admin'])(
+    'refuses a %s who filed the request any message and any answer',
+    (role) => {
+      const roles: Role[] = [role];
+      const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+      const own: PolicyRequest = {
+        requesterId: 'me',
+        handlerId: 'y',
+        state: 'open',
+        stageKey: 'assigned',
+        serviceType: 'litigation_case',
+        openPause: { kind: 'requester' },
+      };
+      expect(canPostMessage(actor, own)).toBe(false);
+      expect(canAnswer(actor, own)).toBe(false);
+      expect(allowedActionsFor(actor, own)).toEqual([]);
+    },
+  );
 
   it('lets the outgoing GC read notes and history but write nothing', () => {
     const roles: Role[] = ['outgoing_gc'];
@@ -381,6 +409,16 @@ describe('pause policies: ask, answer, court wait, court resume', () => {
     outgoing_gc: false,
   };
 
+  const SUBMITS: Record<Role, boolean> = {
+    requester: true,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+
   const cases = ROLES.flatMap((role) =>
     STATES.flatMap((state) =>
       RELATIONS.flatMap((relation) =>
@@ -415,7 +453,10 @@ describe('pause policies: ask, answer, court wait, court resume', () => {
 
       expect(canAskQuestion(actor, request)).toBe(works && openPause === null);
       expect(canAnswer(actor, request)).toBe(
-        relation === 'requester' && state === 'open' && openPause?.kind === 'requester',
+        SUBMITS[role] &&
+          relation === 'requester' &&
+          state === 'open' &&
+          openPause?.kind === 'requester',
       );
       expect(canStartCourtWait(actor, request)).toBe(
         works && serviceType === 'litigation_case' && openPause?.kind !== 'requester',
