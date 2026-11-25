@@ -150,6 +150,7 @@ J7 for the GC.
 
 **Endpoints finalised.**
 `GET /oversight` with GC scope.
+`GET /requests?queue=paused_requester|paused_court`, moved from phase 4 (phase 4 Q5).
 `POST /notifications/{id}/read` moved to phase 2 (phase 2 decision D4), since phase 2 created the first notification.
 
 **Exit criteria.**
