@@ -7,7 +7,7 @@ import { fixedNow } from '../../platform/time/now.ts';
 import { canClose, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { canCloseCompleted } from '../core/stage-rules.ts';
-import { updateRequestClosed } from '../queries.ts';
+import { endOpenPause, updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 export type CloseInput = {
@@ -62,6 +62,7 @@ export async function closeRequest(
       outcome: input.outcome,
       closedAt: at,
     });
+    await endOpenPause(tx, { tenantId: actor.tenantId, requestId: request.id, endedAt: at });
 
     await recordAuditEvent(
       { db: tx, now: fixedNow(at) },

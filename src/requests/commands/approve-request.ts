@@ -5,7 +5,7 @@ import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canApprove, inApproval, type RequestFacts } from '../core/policies.ts';
-import { updateRequestClosed } from '../queries.ts';
+import { endOpenPause, updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 /**
@@ -46,6 +46,7 @@ export async function approveRequest(
       outcome: 'completed',
       closedAt: at,
     });
+    await endOpenPause(tx, { tenantId: actor.tenantId, requestId: request.id, endedAt: at });
 
     await recordAuditEvent(
       { db: tx, now: fixedNow(at) },

@@ -462,6 +462,24 @@ export async function endRequesterPause(
 }
 
 /**
+ * Ends the request's open pause, of either kind, at `endedAt`, the instant the request closes.
+ * Close, withdraw, and approve all call this in their transaction, under the request row lock, so
+ * a closed request never keeps an open pause. No open pause is a no-op.
+ */
+export async function endOpenPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; endedAt: Date },
+) {
+  await db
+    .updateTable('clock_pauses')
+    .set({ ended_at: row.endedAt })
+    .where('tenant_id', '=', row.tenantId)
+    .where('request_id', '=', row.requestId)
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/**
  * The pauses of a set of requests in one query, grouped by request, oldest first. A list page
  * passes its whole page of IDs here, so a page costs one pause query, not one per row.
  */
