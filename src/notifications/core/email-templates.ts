@@ -1,13 +1,14 @@
 /** Emails about the person's account: they carry a link and nothing else. */
 export type AccountTemplate = 'verify_email' | 'account_exists' | 'reset_password';
 /** Emails about one request: they carry its reference and a link to it. */
-export type RequestTemplate = 'request_accepted' | 'request_rejected';
+export type RequestTemplate = 'request_accepted' | 'request_rejected' | 'request_closed';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
 export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'request_accepted',
   'request_rejected',
+  'request_closed',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -85,10 +86,21 @@ const REQUEST_TEMPLATE_TEXTS: Record<
       text: `لم يُقبل طلبك رقم ${reference}. تجد السبب في صفحة الطلب:\n${link}`,
     }),
   },
+  // Says that it closed, never how (completed or withdrawn) or why: the outcome is on the page.
+  request_closed: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} was closed - Watheeq`,
+      text: `Your request ${reference} was closed. See it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `أُغلق الطلب ${reference} - وثيق`,
+      text: `أُغلق طلبك رقم ${reference}. اطّلع عليه من هنا:\n${link}`,
+    }),
+  },
 };
 
 export function renderEmail(locale: EmailLocale, input: EmailInput): EmailContent {
-  if (input.template === 'request_accepted' || input.template === 'request_rejected') {
+  if ('reference' in input) {
     return REQUEST_TEMPLATE_TEXTS[input.template][locale](input.link, input.reference);
   }
   return ACCOUNT_TEMPLATES[input.template][locale](input.link);

@@ -3,9 +3,12 @@ import { actorOf } from '../auth/session-hook.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { type AcceptInput, acceptRequest } from './commands/accept-request.ts';
+import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
+import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
+import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getRequestDetail } from './request-detail.ts';
@@ -49,6 +52,27 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
     await rejectRequest(deps, actor, id, request.body as RejectInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'moveRequestStage', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await moveRequestStage(deps, actor, id, request.body as MoveStageInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'closeRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await closeRequest(deps, actor, id, request.body as CloseInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'withdrawRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await withdrawRequest(deps, actor, id);
     return getRequestDetail(deps, actor, id);
   });
 }

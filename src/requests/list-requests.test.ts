@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { addRequester, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
+import { acceptRequest } from './commands/accept-request.ts';
+import { closeRequest } from './commands/close-request.ts';
 import { listRequests } from './list-requests.ts';
 import { allocateReference, insertRequest } from './queries.ts';
 
@@ -214,5 +217,24 @@ describe('listRequests filters and access', () => {
     for (const queue of ['at_risk', 'overdue', 'paused_requester', 'paused_court'] as const) {
       expect(await listRequests(t.deps, gc, { queue })).toEqual({ items: [], nextCursor: null });
     }
+  });
+
+  it('lists a closed request to the GC with no clock, in the shape the contract declares', async () => {
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler');
+    const id = await submit(tenant.tenantId, sara.id);
+    await acceptRequest(t.deps, gc, id, { handlerId: handler.userId });
+    await closeRequest(t.deps, handler, id, { outcome: 'withdrawn' });
+
+    const page = await listRequests(t.deps, gc, { queue: 'closed' });
+
+    expect(page.items.map((item) => [item.id, item.state, item.clock])).toEqual([
+      [id, 'closed', null],
+    ]);
+    assertMatchesContract('listRequests', {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(page),
+    });
   });
 });

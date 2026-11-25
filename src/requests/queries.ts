@@ -1,7 +1,12 @@
 import { sql } from 'kysely';
 import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
-import type { Priority, RequestChannel, ServiceType } from '../platform/db/schema.ts';
+import type {
+  Priority,
+  RequestChannel,
+  RequestOutcome,
+  ServiceType,
+} from '../platform/db/schema.ts';
 import { referenceYear } from './core/reference-year.ts';
 
 /**
@@ -159,6 +164,41 @@ export async function updateConfirmedFields(
       confirmed_urgent_reason: fields.urgentReason,
       confirmed_subject: fields.subject,
       confirmed_description: fields.description,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
+/** Sets the stage of a request; the command has already checked the move is allowed. */
+export async function updateRequestStage(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  stageKey: string,
+) {
+  await db
+    .updateTable('requests')
+    .set({ stage_key: stageKey })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
+/** Closes the request: state, stage, outcome, and time together, as the closed checks require (migration 0015). */
+export async function updateRequestClosed(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  closed: { outcome: RequestOutcome; closedAt: Date },
+) {
+  await db
+    .updateTable('requests')
+    .set({
+      state: 'closed',
+      stage_key: 'closed',
+      outcome: closed.outcome,
+      closed_at: closed.closedAt,
     })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)

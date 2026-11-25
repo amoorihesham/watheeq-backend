@@ -7,7 +7,7 @@ import type { ColumnType } from "kysely";
 
 export type CalendarDayKind = "holiday" | "ramadan";
 
-export type EmailTemplate = "account_exists" | "request_accepted" | "request_rejected" | "reset_password" | "verify_email";
+export type EmailTemplate = "account_exists" | "request_accepted" | "request_closed" | "request_rejected" | "reset_password" | "verify_email";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
@@ -27,13 +27,15 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Locale = "ar" | "en";
 
-export type NotificationKind = "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "work_reassigned_to_gc";
+export type NotificationKind = "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "request_sent_back" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "work_reassigned_to_gc";
 
 export type OutboxStatus = "failed" | "pending" | "sent";
 
 export type Priority = "normal" | "urgent";
 
 export type RequestChannel = "call" | "email" | "internal_correspondence" | "whatsapp";
+
+export type RequestOutcome = "completed" | "withdrawn";
 
 export type RequestState = "closed" | "open" | "rejected" | "waiting_triage";
 
@@ -143,6 +145,7 @@ export interface RequestCounters {
 export interface Requests {
   accepted_at: Timestamp | null;
   channel: RequestChannel | null;
+  closed_at: Timestamp | null;
   confirmed_description: string;
   confirmed_priority: Priority;
   confirmed_subject: string;
@@ -152,6 +155,7 @@ export interface Requests {
   id: Generated<string>;
   logged_by: string | null;
   notice_minutes: number;
+  outcome: RequestOutcome | null;
   reference: Generated<string | null>;
   reference_number: number;
   reference_year: number;

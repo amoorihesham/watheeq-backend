@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.4.1
+  version: 0.5.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -16,7 +16,7 @@ info:
     - Errors are RFC 9457 problem details with a stable `code`; the API never sends display text.
     - Every response key is always present; an absent value is `null`, never omitted.
     - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
-    - Requester responses never contain deadlines (`clock` is null).
+    - Requester responses never contain deadlines (`clock` is null); `clock` is also null for every caller once a request is rejected or closed.
     - Field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
     - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
     - Every operation that takes a body or query parameters answers 422 `validation_failed` when they break its schema, and lists that 422.
@@ -29,7 +29,7 @@ info:
     - `/accept-invite?token=<token>`: complete an invited account (FR-2.2); the page calls `POST /auth/accept-invite`.
     - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
-    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted" and "request rejected" emails link here.
+    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", and "request closed" emails link here.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
 servers:
   - url: /
@@ -438,6 +438,7 @@ paths:
               examples:
                 asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
                 asHandler: { $ref: '#/components/examples/RequestDetailHandler' }
+                closed: { $ref: '#/components/examples/RequestDetailClosed' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -461,6 +462,12 @@ paths:
       tags: [requests]
       operationId: getRequestHistory
       summary: The record of changes for one request (FR-5.3, FR-4.9), for legal roles
+      description: |
+        Audience: a caller who holds `request.work` or `request.read_all` (so the outgoing GC reads it), may see the request, and is not its requester.
+        The requester of this request is 403 `forbidden` even though the request is visible to them, whatever their role (a handler who filed the request is its requester), since the record is for legal.
+        A request the caller may not see, such as an investigation outside their access, is 404.
+        Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`.
+        The action codes and the `data` keys of each are listed under `AuditEvent`.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -470,8 +477,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuditEventPage' }
+              examples:
+                afterSendBack: { $ref: '#/components/examples/RequestHistory' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -603,7 +613,16 @@ paths:
       tags: [work]
       operationId: moveRequestStage
       summary: Handler moves one stage forward (skipping only optional stages) or back to any stage after New (FR-5.1, FR-5.2)
-      description: Approval is left by `approve` or `send-back`; Closed is reached by `approve`, `close`, or `withdraw`.
+      description: |
+        Needs `request.work` and the assigned handler (FR-5.1); the GC may move only a request assigned to them.
+        Someone else who can see the request is 403 `forbidden`.
+        The request must be `open`; a request waiting for triage, closed, or rejected is 409 `invalid_transition`.
+        Allowed: the next stage in the definition, the stage after it when the next one is optional (Appeal in litigation_case), or any earlier stage except New.
+        A move into Approval is allowed (not from In review straight to Approval, which skips a required stage).
+        Refused with 409 `invalid_transition`, changing nothing: the stage the request is already at, a required stage skipped, New, Closed, and any move out of Approval.
+        Approval is left only by `approve` or `send-back`; Closed is reached only by `approve`, `close`, or `withdraw`.
+        A `toStageKey` that is not a stage of the request's definition is 422 `validation_failed` with `{ field: toStageKey, code: invalid_value }`; a real stage that cannot be reached from here is 409, not 422.
+        Two moves at once are decided by a lock: one succeeds, and the other sees the new stage and is answered by the same rules.
       requestBody:
         required: true
         content:
@@ -626,6 +645,15 @@ paths:
       tags: [work]
       operationId: approveRequest
       summary: Approver approves a request in Approval; it closes as completed (FR-5.9 to FR-5.11)
+      description: |
+        Takes no body: approve is one action, and the approver writes an internal note if they want to say more.
+        Needs `request.approve_any`, which only the GC holds in this version; a section manager's approval (`request.approve`) arrives with the section path in a later phase.
+        A caller without it who can see the request is 403 `forbidden`, including the requester.
+        The request must be in the Approval stage, otherwise 409 `not_in_approval` (this includes a closed request).
+        The GC may approve a request they handle themselves (FR-5.11); it succeeds and the record shows `selfApproval: true`.
+        409 `self_approval` is reserved for the section path and is not returned yet.
+        The request closes: `state` `closed`, `stageKey` `closed`, `outcome` `completed`, `closedAt` set, and `clock` null.
+        The requester gets an email naming only the reference and the event.
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -641,11 +669,21 @@ paths:
       tags: [work]
       operationId: sendBackRequest
       summary: Approver returns a request in Approval to the previous stage (FR-5.9)
+      description: |
+        Needs `request.approve_any`, the stage and refusal rules of `approve` (403, 409 `not_in_approval`).
+        The request returns to the stage listed immediately before Approval in its definition (Negotiation for a contract_review, Requester review for a draft_contract).
+        `reason` is required: a missing, empty, or all-spaces reason is 422 `validation_failed` with `{ field: reason, code: required }`, and over 10000 characters is `too_long`; nothing changes.
+        The reason is stored trimmed as an internal note by the approver, created in the same transaction as the stage change, so the thread's rules for internal notes apply.
+        Only legal reads it; the requester never receives it, even when the request returns to a stage that waits on them.
+        The handler tells the requester what they need in the thread, in their own words.
+        The note appears in `GET /requests/{id}/messages` with `sendBack` set to the two stage keys.
+        The handler gets one in-app notification of kind `request_sent_back` and no email; they also see the note in the messages and the request back at the earlier stage.
+        The record holds a `request.sent_back` event with the note's ID.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/OptionalReasonInput' }
+            schema: { $ref: '#/components/schemas/SendBackInput' }
             example: { reason: The liability clause still needs a cap. }
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
@@ -664,8 +702,13 @@ paths:
       operationId: closeRequest
       summary: Handler closes a request (FR-5.12)
       description: |
-        `completed` is allowed only from the last stage before Closed when that stage is not Approval (litigation_case from Enforcement).
+        Needs `request.work` and the assigned handler; the GC may close only a request assigned to them.
+        Someone else who can see the request is 403 `forbidden`; a request that is not `open` is 409 `invalid_transition`.
+        `completed` is allowed only from the last stage before Closed when that stage is not Approval, which is litigation_case from Enforcement; litigation_case has no Approval stage, so it closes from here.
+        `completed` from any other stage is 409 `invalid_transition`; every other service type ends through `approve`.
         `withdrawn` is allowed from any open stage, for when the requester withdraws through another channel.
+        The request closes: `state` `closed`, `stageKey` `closed`, `outcome` as sent, `closedAt` set, and `clock` null.
+        The requester gets an email naming only the reference and the event.
       requestBody:
         required: true
         content:
@@ -688,6 +731,14 @@ paths:
       tags: [work]
       operationId: withdrawRequest
       summary: Requester withdraws their own request before it is closed (FR-2.10)
+      description: |
+        Takes no body.
+        Needs `request.withdraw_own` and the caller to be the request's requester; anyone else who can see it, handler and GC included, is 403 `forbidden`.
+        Allowed while the request waits for triage and from any open stage.
+        A request that is already closed or rejected is 409 `invalid_transition`.
+        The request closes with `outcome` `withdrawn`, `state` `closed`, `stageKey` `closed`, `closedAt` set, and `clock` null for everyone.
+        A request withdrawn while waiting for triage keeps `acceptedAt` null and `handler` null: it was never accepted.
+        The requester gets no email about their own action.
       responses:
         '200': { $ref: '#/components/responses/RequestUpdated' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -764,6 +815,12 @@ paths:
       tags: [messages]
       operationId: listMessages
       summary: Thread and internal notes; requesters never receive internal notes (FR-5.8)
+      description: |
+        Messages are oldest first.
+        Only the request's assigned handler, the GC, and a caller who holds `request.read_all` (the outgoing GC) receive messages of kind `internal_note`; the requester of this request never does, whatever their role (a handler who filed a request is its requester).
+        The filter is applied before paging, so a requester's page is full and `nextCursor` never points at a hidden note.
+        A message's files are on that message's `attachments`; `RequestDetail.attachments` lists only the files sent with the request itself.
+        `sendBack` is `{ fromStageKey, toStageKey }` on the internal note that holds a send-back reason, and `null` on every other message.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -773,6 +830,9 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MessagePage' }
+              examples:
+                asHandler: { $ref: '#/components/examples/MessagePageHandler' }
+                asRequester: { $ref: '#/components/examples/MessagePageRequester' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -783,15 +843,34 @@ paths:
       operationId: postMessage
       summary: Post a thread message, internal note, question, or answer (FR-5.4, FR-5.5, FR-5.8)
       description: |
+        In this version only `thread` and `internal_note` can be posted.
+        `question` and `answer` stay in the schema for the pause feature of a later phase and are answered 403 `forbidden` until then; hide the question box and `ask_question` and `answer` are never in `allowedActions`.
+        Who may write follows the caller's relationship to this request: `thread` is for the requester of the request, its assigned handler, and the GC; `internal_note` is for the assigned handler and the GC only, and the requester of this request is 403 `forbidden` whatever their role.
+        A caller who only reads (`request.read_all` alone, the outgoing GC) writes neither and is 403 `forbidden`.
+        A request that is closed or rejected refuses new messages with 409 `invalid_transition`; while it waits for triage or is open they are accepted.
+        `attachmentIds` must be the caller's own unlinked uploads, otherwise 422 with `{ field: attachmentIds.N, code: attachment_not_usable }`; the files then belong to the message.
+        `answersMessageId` must be null for `thread` and `internal_note`, otherwise 422 `invalid_value` on that field.
+        A body that is empty or only spaces is 422 `required`.
         `question` is for the assigned handler only; it pauses the SLA clock and emails the requester.
         `answer` is for the requester only, needs `answersMessageId` of the open question, and resumes the clock.
-        `internal_note` is for legal roles only.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/PostMessageInput' }
             examples:
+              threadWithFile:
+                value:
+                  kind: thread
+                  body: The signed offer is attached.
+                  attachmentIds: [01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e82]
+                  answersMessageId: null
+              internalNote:
+                value:
+                  kind: internal_note
+                  body: Counterparty asked for a 30-day payment term; checking with finance.
+                  attachmentIds: []
+                  answersMessageId: null
               question:
                 value:
                   kind: question
@@ -806,7 +885,7 @@ paths:
                   answersMessageId: 01933b6f-1111-7000-8000-0000000000e1
       responses:
         '201':
-          description: Posted.
+          description: Posted; `sendBack` is always null here, since only a send-back creates a note with it.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Message' }
@@ -864,6 +943,11 @@ paths:
       tags: [attachments]
       operationId: downloadAttachment
       summary: A short-lived download link, if the caller may see the request the file belongs to
+      description: |
+        The link lives 5 minutes: `expiresAt` is 5 minutes after the reply.
+        It forces a download (`Content-Disposition: attachment` with the original filename) and carries its own permission, so the browser opens it without the session cookie.
+        Ask for a link when the user clicks, and never store one.
+        404 `not_found` for: a file on a request the caller may not see; a file of an internal note when the caller holds neither `request.work` nor `request.read_all`; and an upload that is not yet linked to a request or message, for everyone including the uploader.
       responses:
         '200':
           description: Signed link to the file in storage.
@@ -873,8 +957,8 @@ paths:
                 type: object
                 required: [url, expiresAt]
                 properties:
-                  url: { type: string, format: uri }
-                  expiresAt: { type: string, format: date-time }
+                  url: { type: string, format: uri, description: Signed address in the file store; valid until `expiresAt`. }
+                  expiresAt: { type: string, format: date-time, description: 5 minutes after the link was issued. }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1705,7 +1789,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes include `invalid_transition`, `not_in_triage`, `not_in_approval`, `self_approval`, `question_already_open`.'
+      description: 'The action breaks a state rule. Codes include `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (reserved for the section path), `question_already_open`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1803,14 +1887,26 @@ components:
     RequestState:
       type: string
       enum: [waiting_triage, open, closed, rejected]
+      description: |
+        A closed request has `stageKey` `closed`, `closedAt` and `outcome` set, and `clock` null for every caller.
+        Nothing else has `closedAt` or `outcome`, and `closed` is the only state with `stageKey` `closed`.
     Outcome:
       type: [string, 'null']
       enum: [completed, withdrawn, null]
+      description: |
+        Null unless the request is closed.
+        `completed` only for a request that was accepted; `withdrawn` also for one withdrawn while waiting for triage.
     RequestQueue:
       type: string
       enum: [mine, triage, open, at_risk, overdue, paused_requester, paused_court, assigned_to_me, closed, rejected]
     RequestAction:
       type: string
+      description: |
+        Computed by the same rules the commands use, so a listed action is accepted.
+        `move` is listed for the assigned handler of an open request outside Approval, and `close` for the assigned handler of an open request; `approve` and `send_back` for a caller with `request.approve_any` while the request is in Approval; `withdraw` for the requester until the request is closed or rejected.
+        `post_message` is listed for anyone who may post a thread message now (the requester, the assigned handler, the GC), and `post_internal_note` for the assigned handler and the GC, never for the requester of the request.
+        `ask_question` and `answer` are never listed until the pause feature ships.
+        A closed request lists no work action.
       enum:
         - accept
         - reject
@@ -1839,12 +1935,16 @@ components:
       example: '08:00'
     Permission:
       type: string
+      description: |
+        `request.approve_any` is the power to approve or send back any request in Approval, including an investigation and the holder's own; only the GC holds it (ADR 0008).
+        `request.approve` is the section manager's path.
       enum:
         - request.submit
         - request.withdraw_own
         - request.log_on_behalf
         - request.work
         - request.approve
+        - request.approve_any
         - request.triage
         - request.read_all
         - oversight.section
@@ -2108,11 +2208,11 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1, maxLength: 2000 }
-    OptionalReasonInput:
+    SendBackInput:
       type: object
       required: [reason]
       properties:
-        reason: { type: [string, 'null'], maxLength: 2000 }
+        reason: { type: string, minLength: 1, maxLength: 10000, description: Required; the same limit as a message body. }
     MoveInput:
       type: object
       required: [toStageKey]
@@ -2133,7 +2233,7 @@ components:
       type: object
       description: |
         Derived on every read from stored facts and the live calendar (design.md section 3).
-        Null in every requester response (FR-2.9), and for a rejected request.
+        Null in every requester response (FR-2.9), and for every caller on a rejected or a closed request.
       required: [kind, deadlineAt, remainingWorkingMinutes, elapsedFraction, status, pause]
       properties:
         kind: { type: string, enum: [notice, sla], description: 'notice while waiting for triage, sla once accepted.' }
@@ -2215,11 +2315,12 @@ components:
               description: Null when the requester submitted it themselves.
             loggedBy: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }] }
             acceptedAt: { type: [string, 'null'], format: date-time }
-            closedAt: { type: [string, 'null'], format: date-time }
+            closedAt: { type: [string, 'null'], format: date-time, description: Null unless the request is closed; never before `submittedAt`. }
             outcome: { $ref: '#/components/schemas/Outcome' }
             rejectionReason: { type: [string, 'null'] }
             attachments:
               type: array
+              description: Only the files sent with the request; a message's files are on the message.
               items: { $ref: '#/components/schemas/Attachment' }
             allowedActions:
               type: array
@@ -2246,16 +2347,27 @@ components:
         uploadedAt: { type: string, format: date-time }
     Message:
       type: object
-      required: [id, kind, author, body, attachments, answersMessageId, createdAt]
+      required: [id, kind, author, body, attachments, answersMessageId, sendBack, createdAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
-        kind: { type: string, enum: [thread, internal_note, question, answer] }
+        kind: { type: string, enum: [thread, internal_note, question, answer], description: 'Only `thread` and `internal_note` exist until the pause feature ships.' }
         author: { $ref: '#/components/schemas/PersonRef' }
         body: { type: [string, 'null'], description: Null when the author was erased (FR-8.13). }
         attachments:
           type: array
           items: { $ref: '#/components/schemas/Attachment' }
         answersMessageId: { type: [string, 'null'], format: uuid }
+        sendBack:
+          description: |
+            Set on the internal note that holds a send-back reason, naming the stage the request left and the stage it returned to; `null` on every other message.
+            Show it as "Sent back from Approval to Negotiation: ...".
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [fromStageKey, toStageKey]
+              properties:
+                fromStageKey: { $ref: '#/components/schemas/StageKey' }
+                toStageKey: { $ref: '#/components/schemas/StageKey' }
         createdAt: { type: string, format: date-time }
     PostMessageInput:
       type: object
@@ -2284,6 +2396,9 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         kind:
           type: string
+          description: |
+            `request_sent_back` goes to the handler, in-app only with no email, when the GC sends their request back from Approval.
+            Its payload is the same as every kind: `requestId` and `reference`; the reason is in the request's messages, never in the notification.
           enum:
             - assigned
             - sla_at_risk
@@ -2294,6 +2409,7 @@ components:
             - work_reassigned_to_gc
             - role_granted_by_other
             - gc_replaced
+            - request_sent_back
         requestId: { type: [string, 'null'], format: uuid }
         reference: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }
@@ -2433,11 +2549,24 @@ components:
     # -------------------------------------------------------------- audit and privacy
     AuditEvent:
       type: object
-      description: IDs and codes only, never names or free text (ADR 0005).
+      description: |
+        IDs and codes only, never names or free text (ADR 0005).
+        Request events (`targetType` `request`, read through `GET /requests/{id}/history`) and the `data` keys each carries; every key is always present:
+        - `request.submitted`: `serviceType`, `priority`, `attachmentIds`.
+        - `request.edited`: `serviceType`, `priority`, `changedFields`.
+        - `request.accepted`: `handlerId`, `slaMinutes`.
+        - `request.rejected`: no keys.
+        - `request.moved`: `fromStageKey`, `toStageKey`.
+        - `request.approved`: `selfApproval`, true when the approver is also the request's handler (FR-5.11). Approving closes the request and writes no separate `request.closed`.
+        - `request.sent_back`: `fromStageKey`, `toStageKey`, `messageId` (the ID of the internal note that holds the reason; the text is never in the record).
+        - `request.closed`: `outcome` (`completed` or `withdrawn`), written by `POST /requests/{id}/close`.
+        - `request.withdrawn`: no keys, written by `POST /requests/{id}/withdraw`.
+        - `message.posted`: `kind` and `messageId`; `targetType` is `request` and `targetId` is the request's ID. It is written for every message including internal notes, which is why the requester is refused the history.
+        Later phases add codes; a client shows an unknown code as its raw text.
       required: [id, action, actor, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }
-        action: { type: string, example: request.reassigned }
+        action: { type: string, example: request.moved }
         actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: Null for system actions such as the sweep. }
         targetType: { type: string, example: request }
         targetId: { $ref: '#/components/schemas/Id' }
@@ -2445,7 +2574,7 @@ components:
           type: object
           description: IDs, enums, numbers, and dates only.
           additionalProperties: true
-          example: { fromHandlerId: 01933b6e-0000-7000-8000-00000000a002, toHandlerId: 01933b6e-0000-7000-8000-00000000a003 }
+          example: { fromStageKey: in_review, toStageKey: negotiation }
         at: { type: string, format: date-time }
     AuditEventPage:
       type: object
@@ -2486,7 +2615,7 @@ components:
         user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
         tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
         roles: [gc, tenant_admin, handler]
-        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.triage, request.read_all, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read]
+        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read]
         sectionId: null
     TriageQueuePage:
       value:
@@ -2582,3 +2711,104 @@ components:
         rejectionReason: null
         attachments: []
         allowedActions: [move, post_message, post_internal_note]
+    RequestDetailClosed:
+      summary: A draft_contract the requester withdrew after acceptance; every caller sees this shape, with no clock
+      value:
+        id: 01933b6e-5555-7000-8000-000000000b02
+        reference: 2026-0043
+        serviceType: draft_contract
+        stageKey: closed
+        state: closed
+        priority: normal
+        subject: Supply agreement with Najd Foods
+        requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+        handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+        submittedAt: '2026-11-08T07:00:00Z'
+        clock: null
+        definitionVersion: 1
+        urgentReason: null
+        description: Please draft a one-year supply agreement.
+        requested:
+          serviceType: draft_contract
+          priority: normal
+          urgentReason: null
+          subject: Supply agreement with Najd Foods
+          description: Please draft a one-year supply agreement.
+        channel: null
+        loggedBy: null
+        acceptedAt: '2026-11-08T08:00:00Z'
+        closedAt: '2026-11-10T09:30:00Z'
+        outcome: withdrawn
+        rejectionReason: null
+        attachments: []
+        allowedActions: []
+    MessagePageHandler:
+      summary: The handler's list on a contract_review sent back from Approval; the note carries `sendBack` and the thread message carries a file
+      value:
+        items:
+          - id: 01933b6f-1111-7000-8000-0000000000e1
+            kind: thread
+            author: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            body: The signed offer is attached.
+            attachments:
+              - id: 01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e82
+                filename: signed-offer.pdf
+                contentType: application/pdf
+                sizeBytes: 120344
+                uploadedAt: '2026-11-05T09:00:00Z'
+            answersMessageId: null
+            sendBack: null
+            createdAt: '2026-11-05T09:01:00Z'
+          - id: 01933b6f-1111-7000-8000-0000000000e2
+            kind: internal_note
+            author: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false }
+            body: The liability clause still needs a cap.
+            attachments: []
+            answersMessageId: null
+            sendBack: { fromStageKey: approval, toStageKey: negotiation }
+            createdAt: '2026-11-06T10:00:00Z'
+        nextCursor: null
+    MessagePageRequester:
+      summary: The requester's list of the same request; the internal note is absent
+      value:
+        items:
+          - id: 01933b6f-1111-7000-8000-0000000000e1
+            kind: thread
+            author: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            body: The signed offer is attached.
+            attachments:
+              - id: 01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e82
+                filename: signed-offer.pdf
+                contentType: application/pdf
+                sizeBytes: 120344
+                uploadedAt: '2026-11-05T09:00:00Z'
+            answersMessageId: null
+            sendBack: null
+            createdAt: '2026-11-05T09:01:00Z'
+        nextCursor: null
+    RequestHistory:
+      summary: A contract_review after submit, accept, move, send-back (as the GC sees it)
+      value:
+        items:
+          - id: 01933b6f-2222-7000-8000-0000000000f1
+            action: request.accepted
+            actor: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false }
+            targetType: request
+            targetId: 01933b6e-5555-7000-8000-000000000b01
+            data: { handlerId: 01933b6e-0000-7000-8000-00000000a002, slaMinutes: 2400 }
+            at: '2026-11-04T08:30:00Z'
+          - id: 01933b6f-2222-7000-8000-0000000000f2
+            action: request.moved
+            actor: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+            targetType: request
+            targetId: 01933b6e-5555-7000-8000-000000000b01
+            data: { fromStageKey: negotiation, toStageKey: approval }
+            at: '2026-11-05T12:00:00Z'
+          - id: 01933b6f-2222-7000-8000-0000000000f3
+            action: request.sent_back
+            actor: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false }
+            targetType: request
+            targetId: 01933b6e-5555-7000-8000-000000000b01
+            data: { fromStageKey: approval, toStageKey: negotiation, messageId: 01933b6f-1111-7000-8000-0000000000e2 }
+            at: '2026-11-06T10:00:00Z'
+        nextCursor: null

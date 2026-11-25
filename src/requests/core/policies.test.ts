@@ -3,8 +3,17 @@ import { permissionsOf, ROLES, type Role } from '../../core/permissions.ts';
 import {
   allowedActionsFor,
   canAccept,
+  canApprove,
+  canClose,
   canEdit,
+  canMove,
+  canPostInternalNote,
+  canPostMessage,
+  canReadHistory,
+  canReadInternalNotes,
   canReject,
+  canSendBack,
+  canWithdraw,
   type PolicyRequest,
   seesDeadlines,
 } from './policies.ts';
@@ -31,8 +40,8 @@ describe('allowedActionsFor', () => {
     roles,
     permissions: permissionsOf(roles),
   });
-  const request = (state: RequestState): PolicyRequest => ({
-    requesterId: 'u',
+  const request = (state: RequestState, requesterId = 'someone'): PolicyRequest => ({
+    requesterId,
     handlerId: null,
     state,
     stageKey: 'new',
@@ -51,8 +60,28 @@ describe('allowedActionsFor', () => {
     expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([]);
   });
 
-  it('offers the requester nothing on their own request in triage', () => {
-    expect(allowedActionsFor(actorWith(['requester']), request('waiting_triage'))).toEqual([]);
+  it('offers the assigned handler move and close at a working stage, and no move in Approval', () => {
+    const assigned = (stageKey: string): PolicyRequest => ({
+      requesterId: 'someone',
+      handlerId: 'u',
+      state: 'open',
+      stageKey,
+    });
+    expect(allowedActionsFor(actorWith(['handler']), assigned('in_review'))).toEqual([
+      'move',
+      'close',
+    ]);
+    expect(allowedActionsFor(actorWith(['handler']), assigned('approval'))).toEqual(['close']);
+  });
+
+  it('offers the requester only withdraw on their own request in triage or open', () => {
+    const mine = (state: RequestState) => request(state, 'u');
+    expect(allowedActionsFor(actorWith(['requester']), mine('waiting_triage'))).toEqual([
+      'withdraw',
+    ]);
+    expect(allowedActionsFor(actorWith(['requester']), mine('open'))).toEqual(['withdraw']);
+    expect(allowedActionsFor(actorWith(['requester']), mine('closed'))).toEqual([]);
+    expect(allowedActionsFor(actorWith(['requester']), request('open'))).toEqual([]);
   });
 });
 
@@ -94,5 +123,178 @@ describe('triage policies: canAccept, canReject, canEdit', () => {
     expect(canAccept(actor, request)).toBe(expected);
     expect(canReject(actor, request)).toBe(expected);
     expect(canEdit(actor, request)).toBe(expected);
+  });
+});
+
+describe('work policies', () => {
+  const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
+  const STAGES = ['new', 'assigned', 'approval', 'closed'];
+  const RELATIONS = ['requester', 'handler', 'stranger'] as const;
+
+  // Written out by hand per role, not derived from the permission map, so a wrong map shows up.
+  const WORKS: Record<Role, boolean> = {
+    requester: false,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+  const APPROVES_ANY: Record<Role, boolean> = {
+    requester: false,
+    handler: false,
+    section_manager: false,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+  const WITHDRAWS_OWN: Record<Role, boolean> = {
+    requester: true,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+  const TRIAGES: Record<Role, boolean> = {
+    requester: false,
+    handler: false,
+    section_manager: false,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+  const READS_ALL: Record<Role, boolean> = {
+    requester: false,
+    handler: false,
+    section_manager: false,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: true,
+  };
+  const LEGAL: Record<Role, boolean> = {
+    requester: false,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: true,
+  };
+
+  const cases = ROLES.flatMap((role) =>
+    STATES.flatMap((state) =>
+      STAGES.flatMap((stageKey) =>
+        RELATIONS.map((relation) => ({ role, state, stageKey, relation })),
+      ),
+    ),
+  );
+
+  it.each(cases)(
+    '$role as $relation, $state at $stageKey',
+    ({ role, state, stageKey, relation }) => {
+      const roles: Role[] = [role];
+      const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+      const request: PolicyRequest = {
+        requesterId: relation === 'requester' ? 'me' : 'someone',
+        handlerId: relation === 'handler' ? 'me' : null,
+        state,
+        stageKey,
+      };
+      const open = state === 'open';
+      const accepts = state === 'waiting_triage' || open;
+      const works = WORKS[role] && relation === 'handler' && open;
+      const isHandler = WORKS[role] && relation === 'handler';
+      const notRequester = relation !== 'requester';
+      const approves = APPROVES_ANY[role] && open && stageKey === 'approval';
+
+      expect(canMove(actor, request)).toBe(works && stageKey !== 'approval');
+      expect(canClose(actor, request)).toBe(works);
+      expect(canWithdraw(actor, request)).toBe(
+        WITHDRAWS_OWN[role] && relation === 'requester' && accepts,
+      );
+      expect(canApprove(actor, request)).toBe(approves);
+      expect(canSendBack(actor, request)).toBe(approves);
+      // Writing follows the relationship: the requester, the assigned handler, or the GC.
+      // The outgoing GC and a legal user who is only a bystander write nothing.
+      expect(canPostMessage(actor, request)).toBe(
+        accepts && (relation === 'requester' || isHandler || TRIAGES[role]),
+      );
+      expect(canPostInternalNote(actor, request)).toBe(
+        accepts && notRequester && (isHandler || TRIAGES[role]),
+      );
+      expect(canReadInternalNotes(actor, request)).toBe(
+        notRequester && (isHandler || TRIAGES[role] || READS_ALL[role]),
+      );
+      expect(canReadHistory(actor, request)).toBe(notRequester && LEGAL[role]);
+    },
+  );
+
+  it('gives a handler who is the requester of a request assigned to someone else no note and no history', () => {
+    const roles: Role[] = ['handler'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const mine: PolicyRequest = {
+      requesterId: 'me',
+      handlerId: 'someone',
+      state: 'open',
+      stageKey: 'assigned',
+    };
+    expect(canPostInternalNote(actor, mine)).toBe(false);
+    expect(canReadInternalNotes(actor, mine)).toBe(false);
+    expect(canReadHistory(actor, mine)).toBe(false);
+    // Their own request is still theirs to talk about and to withdraw.
+    expect(canPostMessage(actor, mine)).toBe(true);
+    expect(canWithdraw(actor, mine)).toBe(true);
+  });
+
+  it('lets the outgoing GC read notes and history but write nothing', () => {
+    const roles: Role[] = ['outgoing_gc'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const closed: PolicyRequest = {
+      requesterId: 'x',
+      handlerId: 'y',
+      state: 'closed',
+      stageKey: 'closed',
+    };
+    expect(canReadInternalNotes(actor, closed)).toBe(true);
+    expect(canReadHistory(actor, closed)).toBe(true);
+    const open = { ...closed, state: 'open' as const, stageKey: 'assigned' };
+    expect(canPostMessage(actor, open)).toBe(false);
+    expect(canPostInternalNote(actor, open)).toBe(false);
+  });
+
+  it('lets the GC approve a request they handle themselves', () => {
+    const actor = {
+      tenantId: 't',
+      userId: 'me',
+      roles: ['gc' as Role],
+      permissions: permissionsOf(['gc']),
+    };
+    const own: PolicyRequest = {
+      requesterId: 'x',
+      handlerId: 'me',
+      state: 'open',
+      stageKey: 'approval',
+    };
+    expect(canApprove(actor, own)).toBe(true);
+  });
+
+  it('lets a section manager move their own request outside Approval but not approve it', () => {
+    const roles: Role[] = ['section_manager'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const own: PolicyRequest = {
+      requesterId: 'x',
+      handlerId: 'me',
+      state: 'open',
+      stageKey: 'approval',
+    };
+    expect(canMove(actor, own)).toBe(false);
+    expect(canMove(actor, { ...own, stageKey: 'in_review' })).toBe(true);
+    expect(canApprove(actor, own)).toBe(false);
   });
 });

@@ -10,7 +10,11 @@ import {
 } from './email-templates.ts';
 
 const accountTemplates: AccountTemplate[] = ['verify_email', 'account_exists', 'reset_password'];
-const requestTemplates: RequestTemplate[] = ['request_accepted', 'request_rejected'];
+const requestTemplates: RequestTemplate[] = [
+  'request_accepted',
+  'request_rejected',
+  'request_closed',
+];
 const templates: EmailTemplate[] = [...accountTemplates, ...requestTemplates];
 const locales: EmailLocale[] = ['ar', 'en'];
 

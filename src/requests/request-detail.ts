@@ -19,7 +19,6 @@ type PersonRef = { id: string; name: string | null; erased: boolean };
  * anyone else, the requester included (FR-2.9). `allowedActions` lists the actions whose policies,
  * the same ones the commands call, pass for this caller and request; an action enters it only
  * once its endpoint is live (`ACTION_POLICIES`).
- * Fields whose columns arrive in later phases (`closedAt`, `outcome`) are null until then.
  */
 export async function getRequestDetail(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -87,8 +86,8 @@ export async function getRequestDetail(
     channel: request.channel,
     loggedBy: request.logged_by ? personRef(request.logged_by) : null,
     acceptedAt: request.accepted_at?.toISOString() ?? null,
-    closedAt: null,
-    outcome: null,
+    closedAt: request.closed_at?.toISOString() ?? null,
+    outcome: request.outcome,
     rejectionReason: request.rejection_reason,
     attachments: attachments.map((file) => ({
       id: file.id,

@@ -98,7 +98,8 @@ Approval is by the GC only, the no-section path of FR-5.9; section managers come
 `GET /attachments/{id}/download-link`.
 
 **Exit criteria.**
-- Demo: a litigation_case goes from Assigned to Closed through Judgment straight to Enforcement, with a send-back from Approval on the way.
+- Demo: a litigation_case goes from Assigned to Closed through Judgment straight to Enforcement, closing as completed from Enforcement (litigation has no Approval stage, FR-4.12).
+- Demo: on a contract_review, a send-back from Approval returns it to Negotiation, and a second approval closes it.
 - Demo: the requester withdraws a draft_contract and sees it closed as withdrawn.
 - Rules: every allowed and refused move for all five service types; the requester never receives an internal note from any endpoint.
 

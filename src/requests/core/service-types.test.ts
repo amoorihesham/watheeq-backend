@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { permissionsOf } from '../../core/permissions.ts';
-import { SERVICE_TYPES, serviceTypesFor } from './service-types.ts';
+import { definitionOf, SERVICE_TYPES, serviceTypesFor } from './service-types.ts';
 
 const stageKeysOf = (key: string) =>
   SERVICE_TYPES.find((type) => type.key === key)?.stages.map((stage) => stage.key);
@@ -58,5 +58,20 @@ describe('serviceTypesFor', () => {
 
   it('gives the GC all five', () => {
     expect(serviceTypesFor(permissionsOf(['gc']))).toHaveLength(5);
+  });
+});
+
+describe('definitionOf', () => {
+  it('returns the definition of that type and version', () => {
+    expect(definitionOf('contract_review', 1)).toBe(
+      SERVICE_TYPES.find((type) => type.key === 'contract_review'),
+    );
+  });
+
+  it('throws a plain Error for a version that does not exist', () => {
+    expect(() => definitionOf('contract_review', 2)).toThrow(Error);
+    expect(() => definitionOf('contract_review', 2)).toThrow(
+      'No definition for contract_review version 2',
+    );
   });
 });

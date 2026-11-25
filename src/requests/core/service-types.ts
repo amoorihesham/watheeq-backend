@@ -99,3 +99,14 @@ export function currentDefinition(key: ServiceTypeKey): ServiceTypeDefinition {
   if (!definition) throw new Error(`No definition for ${key}`);
   return definition;
 }
+
+/**
+ * The definition a stored request was made under (ADR 0004): its rules are read from its own
+ * version, so a later version never reinterprets it. Today only version 1 exists; an unknown
+ * pair is a defect (a row the code cannot read), so it throws a plain Error, not a Refusal.
+ */
+export function definitionOf(key: ServiceTypeKey, version: number): ServiceTypeDefinition {
+  const definition = SERVICE_TYPES.find((type) => type.key === key && type.version === version);
+  if (!definition) throw new Error(`No definition for ${key} version ${version}`);
+  return definition;
+}

@@ -1,0 +1,14 @@
+# Phase 3 notes for the retro
+
+- 2026-11-25 T5: one full-suite run under `systemd-run --user` showed 7 failed test files that the next two runs did not reproduce; cause not found. Watch for it in every later full run and capture the failing file names.
+- 2026-11-25 T3 and T5: the owner handed the tests of both tasks to Claude; T12 is rebriefed so Claude writes the arrange part and the owner writes the test names, act, and assert.
+- 2026-11-25 T6: three full runs failed on timeouts (5000 ms tests, 10000 ms hooks) in `test/demo/phase-1.test.ts`, `test/demo/phase-2.test.ts`, `test/signup-verification.test.ts`, `src/auth/commands/login.test.ts`, `src/auth/routes.test.ts`, while load average was about 19 and another project's vitest ran; a run at load about 2 passed. Likely CPU contention on password hashing; if it reproduces on a quiet machine, it is a real flake to fix (not by raising timeouts without a cause).
+- 2026-11-25 T6: the close-vs-move race passes without the row lock, so only close-vs-close guards it; keep that in mind when reading race tests.
+
+## Slice A retro (2026-11-25, PR #11)
+
+- Built: contract v0.5.2 for the whole phase, migrations 0015 and 0016, stage rules, eight work policies, and move, close, withdraw; handoffs #12 to #15 on the frontend.
+- Went well: the hand-written allowed-moves table found that `checkMove` let a closed request move back; every command's race test was mutation-checked by removing the row lock.
+- Went wrong: a write policy reused a "may read legal data" helper, letting the outgoing GC and a lawyer-requester post or read internal notes; caught in the branch review, fixed by relationship-based policies.
+- Owner tasks: the owner wrote the move command; the T3 and T5 tests went to Claude. T12 keeps the owner on the test names, act, and assert, with Claude writing the arrange part.
+- Carry to slice B: T10 uses `canReadInternalNotes`; T12 must cover the requester-who-is-a-lawyer case; watch for the load-related test timeouts.
