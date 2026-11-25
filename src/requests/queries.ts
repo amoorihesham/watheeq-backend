@@ -165,6 +165,21 @@ export async function updateConfirmedFields(
     .executeTakeFirstOrThrow();
 }
 
+/** Sets the stage of a request; the command has already checked the move is allowed. */
+export async function updateRequestStage(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  stageKey: string,
+) {
+  await db
+    .updateTable('requests')
+    .set({ stage_key: stageKey })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
 /**
  * The user, if they can be given a request now: an active user of the tenant holding one of
  * `roles` through a live grant (one past its `ends_at` no longer counts).

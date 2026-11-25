@@ -138,6 +138,7 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   edit: canEdit,
   accept: canAccept,
   reject: canReject,
+  move: canMove,
 };
 
 /** The actions this actor may take on this request, in the contract's order. */
