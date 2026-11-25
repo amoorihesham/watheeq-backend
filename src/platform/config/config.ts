@@ -20,6 +20,11 @@ export type Config = {
   /** The dev-only clock pin, or null for the real clock; refused in production. */
   WATHEEQ_NOW: Date | null;
   /**
+   * Whether this process runs the every-minute sweep (default true). Off lets a test or a one-off
+   * run own the sweep's work itself; with several instances, any one running it is enough.
+   */
+  SWEEP_ENABLED: boolean;
+  /**
    * True only when NODE_ENV is development or test: the one answer to "may a development-only
    * shortcut run here?" (the clock pin, the demo seed). It only ever forbids; it never changes
    * how the app behaves (codebase.md section 6).
@@ -62,6 +67,15 @@ function reader(env: Env, problems: string[]) {
         problems.push(`${name} must be a whole number from 1 to 65535, got "${value}"`);
       }
       return port;
+    },
+
+    /** `true` or `false`, so a typo such as `yes` is refused instead of silently meaning one of them. */
+    flag(name: string, fallback: boolean): boolean {
+      const value = read(name, String(fallback));
+      if (value !== 'true' && value !== 'false') {
+        problems.push(`${name} must be true or false, got "${value}"`);
+      }
+      return value === 'true' || (value !== 'false' && fallback);
     },
 
     url(name: string, protocols: readonly string[]): string {
@@ -125,6 +139,7 @@ export function loadConfig(env: Env = process.env): Config {
     MAIL_FROM: check.text('MAIL_FROM'),
     APP_BASE_URL: check.url('APP_BASE_URL', ['http:', 'https:']),
     WATHEEQ_NOW: check.pin('WATHEEQ_NOW', devShortcutsAllowed),
+    SWEEP_ENABLED: check.flag('SWEEP_ENABLED', true),
     devShortcutsAllowed,
   };
 

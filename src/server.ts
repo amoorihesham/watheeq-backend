@@ -43,4 +43,4 @@ process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);
 
 await app.listen({ port: config.PORT, host: config.HOST });
-sweep.start();
+if (config.SWEEP_ENABLED) sweep.start();

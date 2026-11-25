@@ -21,6 +21,7 @@ describe('loadConfig', () => {
       PORT: 3000,
       SMTP_PORT: 51025,
       WATHEEQ_NOW: null,
+      SWEEP_ENABLED: true,
       devShortcutsAllowed: false,
     });
   });
@@ -29,6 +30,14 @@ describe('loadConfig', () => {
     const config = loadConfig({ ...valid, HOST: undefined, PORT: '' });
 
     expect(config).toMatchObject({ HOST: '127.0.0.1', PORT: 3000 });
+  });
+
+  it('runs the sweep unless SWEEP_ENABLED says false, and refuses any other word', () => {
+    expect(loadConfig({ ...valid, SWEEP_ENABLED: 'false' }).SWEEP_ENABLED).toBe(false);
+    expect(loadConfig({ ...valid, SWEEP_ENABLED: 'true' }).SWEEP_ENABLED).toBe(true);
+    expect(problemsOf({ ...valid, SWEEP_ENABLED: 'no' })).toEqual([
+      'SWEEP_ENABLED must be true or false, got "no"',
+    ]);
   });
 
   it('reports two missing and one malformed variable together in one error', () => {

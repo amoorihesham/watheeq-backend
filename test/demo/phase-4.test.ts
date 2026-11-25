@@ -26,26 +26,22 @@ let server: DemoServer | undefined;
 
 async function serverAt(pinned: string) {
   await server?.stop();
-  server = await startDemoServer(t.url, pinned);
+  server = await startDemoServer(t.url, pinned, { sweep: false });
 }
 
 afterAll(() => server?.stop());
 
 type Person = ReturnType<typeof browserOn>;
 /**
- * Runs the sweep's pass once. The server runs its own sweep, which holds the pass lock while it
- * works right after it starts (and would send with its own pinned clock), so a pass that finds
- * the lock taken is tried again; each try is a database round trip, not a sleep.
+ * Runs the sweep's pass once. The demo servers start without their own sweep, so nothing else
+ * holds the pass lock and the pass always runs, with this file's pinned clock.
  */
 async function sendEmails(at: string) {
   const sweep = createSweep(
     { ...t.deps, now: fixedNow(new Date(at)) },
     { log: { info: () => {}, error: () => {} } },
   );
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if ((await sweep.tick()).ran) return;
-  }
-  throw new Error('The sweep lock stayed taken');
+  if (!(await sweep.tick()).ran) throw new Error('The sweep lock was taken');
 }
 
 async function loggedIn(email: string, password = DEMO_PASSWORD) {

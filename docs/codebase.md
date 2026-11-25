@@ -130,7 +130,7 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - Nothing else reads `process.env`; Biome's `noProcessEnv` rule enforces it.
 - `server.ts` is the composition root: it builds `deps = { config, db, now, mail, storage }` and passes it down.
 - Routes receive `deps` when registered; commands take the part of `deps` they use as their first argument; the sweep and scripts get the same `deps`.
-- Startup order: config, then pool, mailer, storage, and clock, then the app, then listen, then the sweep.
+- Startup order: config, then pool, mailer, storage, and clock, then the app, then listen, then the sweep (skipped when `SWEEP_ENABLED=false`, which a demo test uses to run the pass itself).
 - Migrations never run at boot; they are a deploy step (section 7).
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
 - Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
