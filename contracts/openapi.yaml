@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.6.0
+  version: 0.6.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2784,7 +2784,7 @@ components:
         rejectionReason: null
         attachments: []
         openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
-        allowedActions: [move, post_message, post_internal_note]
+        allowedActions: [move, close, post_message, post_internal_note]
     RequestDetailRequesterAsked:
       summary: The requester of the same request after the handler asked a question; still no clock, but `openQuestion` says legal is waiting and `answer` is offered
       value:
@@ -2821,12 +2821,12 @@ components:
             sizeBytes: 284113
             uploadedAt: '2026-11-04T07:09:30Z'
         openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
-        allowedActions: [withdraw, post_message, answer]
+        allowedActions: [withdraw, answer, post_message]
     RequestDetailHandlerCourtWait:
       summary: A litigation_case while the handler waits on the court; no question is open, and `court_wait` and `court_resume` are both offered
       value:
-        id: 01933b6e-5555-7000-8000-000000000b01
-        reference: 2026-0042
+        id: 01933b6e-5555-7000-8000-000000000b03
+        reference: 2026-0044
         serviceType: litigation_case
         stageKey: hearings
         state: open
@@ -2843,14 +2843,14 @@ components:
           status: on_track
           pause: { kind: court, since: '2026-11-05T11:00:00Z', nextHearingDate: '2026-12-14' }
         definitionVersion: 1
-        urgentReason: Supplier signs on Thursday.
-        description: Please review the attached NDA before signing.
+        urgentReason: null
+        description: Please file a claim against Najd Foods for the unpaid Q3 invoices and represent us at the hearings.
         requested:
           serviceType: litigation_case
-          priority: urgent
-          urgentReason: Supplier signs on Thursday.
+          priority: normal
+          urgentReason: null
           subject: Claim against Najd Foods
-          description: Please review the attached NDA before signing.
+          description: Please file a claim against Najd Foods for the unpaid Q3 invoices and represent us at the hearings.
         channel: null
         loggedBy: null
         acceptedAt: '2026-11-04T08:30:00Z'
