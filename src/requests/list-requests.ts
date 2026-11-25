@@ -3,6 +3,7 @@ import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import type { ServiceType } from '../platform/db/schema.ts';
+import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
 import { seesDeadlines } from './core/policies.ts';
 import { defaultQueue, mayUseQueue, type RequestQueue } from './core/queues.ts';
 import { requestClock } from './core/request-clock.ts';
@@ -46,7 +47,7 @@ export async function listRequests(
 
   const limit = query.limit ?? DEFAULT_LIMIT;
   const order = queue === 'triage' ? 'deadline' : 'newest';
-  const after = query.cursor === undefined ? null : decodeCursor(query.cursor, order);
+  const after = query.cursor === undefined ? null : decodeTimeCursor(query.cursor, order);
 
   if (queue && UNBUILT_QUEUES.has(queue)) return { items: [], nextCursor: null };
 
@@ -177,7 +178,7 @@ function pageOf(
   const last = page.at(-1);
   return {
     items: page.map(({ row, clock }) => summaryOf(row, clock)),
-    nextCursor: rest.length > limit && last ? encodeCursor(order, last.key) : null,
+    nextCursor: rest.length > limit && last ? encodeTimeCursor(order, last.key) : null,
   };
 }
 
@@ -211,40 +212,4 @@ function summaryOf(row: Row, clock: ReturnType<typeof requestClock> | null) {
 function personRef(id: string, name: string | null, erasedAt: Date | null) {
   const erased = erasedAt !== null;
   return { id, name: erased ? null : name, erased };
-}
-
-/**
- * The cursor is opaque to the client: base64url of the order it belongs to and the last key.
- * The order is inside it so a cursor from one queue cannot be replayed against another.
- */
-function encodeCursor(order: Order, key: Key): string {
-  return Buffer.from(JSON.stringify({ o: order, at: key.at.toISOString(), id: key.id })).toString(
-    'base64url',
-  );
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-/**
- * Reads a cursor this API wrote for the same order; anything else is the field error
- * `cursor: invalid_value`, never a 500 from Postgres reading a bad UUID or date.
- */
-function decodeCursor(cursor: string, order: Order): Key {
-  const invalid = new Refusal('invalid', 'validation_failed', {
-    errors: [{ field: 'cursor', code: 'invalid_value' }],
-  });
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-  } catch {
-    throw invalid;
-  }
-  if (typeof parsed !== 'object' || parsed === null) throw invalid;
-  const { o, at, id } = parsed as Record<string, unknown>;
-  if (o !== order || typeof at !== 'string' || typeof id !== 'string' || !UUID.test(id)) {
-    throw invalid;
-  }
-  const instant = new Date(at);
-  if (Number.isNaN(instant.getTime())) throw invalid;
-  return { at: instant, id };
 }

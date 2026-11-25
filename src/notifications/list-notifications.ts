@@ -1,7 +1,7 @@
 import type { Actor } from '../core/actor.ts';
-import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
-import { countUnread, findNotificationsPage, type NotificationKey } from './queries.ts';
+import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
+import { countUnread, findNotificationsPage } from './queries.ts';
 
 export type ListNotificationsQuery = {
   unreadOnly?: boolean;
@@ -22,7 +22,7 @@ export async function listNotifications(
   query: ListNotificationsQuery,
 ) {
   const limit = query.limit ?? DEFAULT_LIMIT;
-  const after = query.cursor === undefined ? null : decodeCursor(query.cursor);
+  const after = query.cursor === undefined ? null : decodeTimeCursor(query.cursor, 'notifications');
 
   const rows = await findNotificationsPage(db, actor.tenantId, actor.userId, {
     unreadOnly: query.unreadOnly ?? false,
@@ -43,35 +43,8 @@ export async function listNotifications(
     })),
     unreadCount: await countUnread(db, actor.tenantId, actor.userId),
     nextCursor:
-      rows.length > limit && last ? encodeCursor({ at: last.created_at, id: last.id }) : null,
+      rows.length > limit && last
+        ? encodeTimeCursor('notifications', { at: last.created_at, id: last.id })
+        : null,
   };
-}
-
-/** Opaque to the client: base64url of the last item's sort key, tagged so no other list's cursor fits. */
-function encodeCursor(key: NotificationKey): string {
-  return Buffer.from(
-    JSON.stringify({ o: 'notifications', at: key.at.toISOString(), id: key.id }),
-  ).toString('base64url');
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-/** Reads a cursor this list wrote; anything else is the field error `cursor: invalid_value`. */
-function decodeCursor(cursor: string): NotificationKey {
-  const invalid = new Refusal('invalid', 'validation_failed', {
-    errors: [{ field: 'cursor', code: 'invalid_value' }],
-  });
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-  } catch {
-    throw invalid;
-  }
-  if (typeof parsed !== 'object' || parsed === null) throw invalid;
-  const { o, at, id } = parsed as Record<string, unknown>;
-  if (o !== 'notifications' || typeof at !== 'string') throw invalid;
-  if (typeof id !== 'string' || !UUID.test(id)) throw invalid;
-  const instant = new Date(at);
-  if (Number.isNaN(instant.getTime())) throw invalid;
-  return { at: instant, id };
 }
