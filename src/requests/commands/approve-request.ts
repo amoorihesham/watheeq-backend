@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canApprove, inApproval, type PolicyRequest } from '../core/policies.ts';
+import { canApprove, inApproval, type RequestFacts } from '../core/policies.ts';
 import { updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
@@ -33,7 +33,7 @@ export async function approveRequest(
     const at = now();
     if (!request) throw new Refusal('not_found', 'not_found');
 
-    const requestPolicy: PolicyRequest = {
+    const requestPolicy: RequestFacts = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
       stageKey: request.stage_key,

@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canClose, type PolicyRequest } from '../core/policies.ts';
+import { canClose, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { canCloseCompleted } from '../core/stage-rules.ts';
 import { updateRequestClosed } from '../queries.ts';
@@ -41,7 +41,7 @@ export async function closeRequest(
     if (!request) throw new Refusal('not_found', 'not_found');
     if (request.state !== 'open') throw new Refusal('conflict', 'invalid_transition');
 
-    const requestPolicy: PolicyRequest = {
+    const requestPolicy: RequestFacts = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
       stageKey: request.stage_key,

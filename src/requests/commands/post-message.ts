@@ -4,7 +4,7 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canPostInternalNote, canPostMessage, type PolicyRequest } from '../core/policies.ts';
+import { canPostInternalNote, canPostMessage, type RequestFacts } from '../core/policies.ts';
 import { insertMessage } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
@@ -40,7 +40,7 @@ export async function postMessage(
     if (request.state !== 'waiting_triage' && request.state !== 'open')
       throw new Refusal('conflict', 'invalid_transition');
 
-    const policyRequest: PolicyRequest = {
+    const policyRequest: RequestFacts = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
       stageKey: request.stage_key,

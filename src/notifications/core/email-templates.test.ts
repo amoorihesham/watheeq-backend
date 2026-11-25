@@ -14,6 +14,7 @@ const requestTemplates: RequestTemplate[] = [
   'request_accepted',
   'request_rejected',
   'request_closed',
+  'question_asked',
 ];
 const templates: EmailTemplate[] = [...accountTemplates, ...requestTemplates];
 const locales: EmailLocale[] = ['ar', 'en'];

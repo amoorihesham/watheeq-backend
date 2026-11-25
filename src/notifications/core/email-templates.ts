@@ -1,7 +1,11 @@
 /** Emails about the person's account: they carry a link and nothing else. */
 export type AccountTemplate = 'verify_email' | 'account_exists' | 'reset_password';
 /** Emails about one request: they carry its reference and a link to it. */
-export type RequestTemplate = 'request_accepted' | 'request_rejected' | 'request_closed';
+export type RequestTemplate =
+  | 'request_accepted'
+  | 'request_rejected'
+  | 'request_closed'
+  | 'question_asked';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
@@ -9,6 +13,7 @@ export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'request_accepted',
   'request_rejected',
   'request_closed',
+  'question_asked',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -95,6 +100,17 @@ const REQUEST_TEMPLATE_TEXTS: Record<
     ar: (link, reference) => ({
       subject: `أُغلق الطلب ${reference} - وثيق`,
       text: `أُغلق طلبك رقم ${reference}. اطّلع عليه من هنا:\n${link}`,
+    }),
+  },
+  // Says that legal asked something, never what: the question is on the page (NFR-2).
+  question_asked: {
+    en: (link, reference) => ({
+      subject: `Legal has a question on request ${reference} - Watheeq`,
+      text: `Legal asked a question on your request ${reference}. Answer it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `لدى الشؤون القانونية سؤال على الطلب ${reference} - وثيق`,
+      text: `طرحت الشؤون القانونية سؤالًا على طلبك رقم ${reference}. أجب عنه من هنا:\n${link}`,
     }),
   },
 };

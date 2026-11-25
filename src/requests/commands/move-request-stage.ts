@@ -3,7 +3,7 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canMove, type PolicyRequest } from '../core/policies.ts';
+import { canMove, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { checkMove } from '../core/stage-rules.ts';
 import { updateRequestStage } from '../queries.ts';
@@ -46,7 +46,7 @@ export async function moveRequestStage(
     // move; the policy hides the button there, and the contract's answer stays 409.
     if (request.stage_key === 'approval') throw new Refusal('conflict', 'invalid_transition');
 
-    const requestPolicy: PolicyRequest = {
+    const requestPolicy: RequestFacts = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
       stageKey: request.stage_key,

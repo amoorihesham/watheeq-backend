@@ -6,7 +6,9 @@ import type { ServiceType } from '../platform/db/schema.ts';
 import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
 import { seesDeadlines } from './core/policies.ts';
 import { defaultQueue, mayUseQueue, type RequestQueue } from './core/queues.ts';
-import { requestClock } from './core/request-clock.ts';
+import { requestClock, type StoredPause } from './core/request-clock.ts';
+import { findPausesByRequest } from './queries.ts';
+import { clockReply } from './request-detail.ts';
 import { visibleRequests } from './visibility.ts';
 
 export type ListRequestsQuery = {
@@ -63,8 +65,13 @@ export async function listRequests(
   const calendar = seesDeadlines(actor.permissions)
     ? await getWorkingCalendar(db, actor.tenantId)
     : null;
+  // Filled once per page, below, for the queues that can hold a paused request.
+  let pauses = new Map<string, StoredPause[]>();
   const clockOf = (
-    row: Pick<Row, 'state' | 'submitted_at' | 'notice_minutes' | 'accepted_at' | 'sla_minutes'>,
+    row: Pick<
+      Row,
+      'id' | 'state' | 'submitted_at' | 'notice_minutes' | 'accepted_at' | 'sla_minutes'
+    >,
   ) =>
     calendar &&
     requestClock(
@@ -74,12 +81,15 @@ export async function listRequests(
         noticeMinutes: row.notice_minutes,
         acceptedAt: row.accepted_at,
         slaMinutes: row.sla_minutes,
+        pauses: pauses.get(row.id) ?? [],
       },
       calendar,
       now(),
     );
 
   if (order === 'deadline') {
+    // The triage queue holds only waiting requests, and the notice clock never pauses, so no
+    // pauses are loaded here.
     const all = (await rows.execute()).map((row) => {
       const clock = clockOf(row);
       // Only legal users reach triage, and a notice clock has no pause, so it always has a deadline.
@@ -101,6 +111,15 @@ export async function listRequests(
     .orderBy('requests.id', 'desc')
     .limit(limit + 1)
     .execute();
+  // One query for the whole page, not one per row: 20 paused requests must not cost 20 reads.
+  // Only legal users see a clock, so a requester's page needs no pauses.
+  if (calendar) {
+    pauses = await findPausesByRequest(
+      db,
+      actor.tenantId,
+      newest.map((row) => row.id),
+    );
+  }
   return pageOf(
     newest.map((row) => ({ row, clock: clockOf(row), key: { at: row.submitted_at, id: row.id } })),
     limit,
@@ -197,14 +216,7 @@ function summaryOf(row: Row, clock: ReturnType<typeof requestClock> | null) {
       ? personRef(row.handler_id, row.handler_name, row.handler_erased_at)
       : null,
     submittedAt: row.submitted_at.toISOString(),
-    clock: clock && {
-      kind: clock.kind,
-      deadlineAt: clock.deadlineAt?.toISOString() ?? null,
-      remainingWorkingMinutes: clock.remainingWorkingMinutes,
-      elapsedFraction: clock.elapsedFraction,
-      status: clock.status,
-      pause: clock.pause,
-    },
+    clock: clock && clockReply(clock),
   };
 }
 

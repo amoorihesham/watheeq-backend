@@ -3,9 +3,12 @@ import { permissionsOf, ROLES, type Role } from '../../core/permissions.ts';
 import {
   allowedActionsFor,
   canAccept,
+  canAnswer,
   canApprove,
+  canAskQuestion,
   canClose,
   canEdit,
+  canEndCourtWait,
   canMove,
   canPostInternalNote,
   canPostMessage,
@@ -13,8 +16,10 @@ import {
   canReadInternalNotes,
   canReject,
   canSendBack,
+  canStartCourtWait,
   canWithdraw,
   type PolicyRequest,
+  type RequestFacts,
   seesDeadlines,
 } from './policies.ts';
 import type { RequestState } from './request-state.ts';
@@ -45,6 +50,8 @@ describe('allowedActionsFor', () => {
     handlerId: null,
     state,
     stageKey: 'new',
+    serviceType: 'legal_opinion',
+    openPause: null,
   });
 
   // Only actions with a live endpoint are offered; each later triage task adds its own here.
@@ -71,6 +78,8 @@ describe('allowedActionsFor', () => {
       handlerId: 'someone-else',
       state: 'open',
       stageKey,
+      serviceType: 'legal_opinion',
+      openPause: null,
     });
     expect(allowedActionsFor(actorWith(['gc']), inApproval('approval'))).toEqual([
       'approve',
@@ -92,6 +101,8 @@ describe('allowedActionsFor', () => {
       handlerId: 'u',
       state: 'open',
       stageKey,
+      serviceType: 'legal_opinion',
+      openPause: null,
     });
     expect(allowedActionsFor(actorWith(['handler']), assigned('in_review'))).toEqual([
       'move',
@@ -149,7 +160,7 @@ describe('triage policies: canAccept, canReject, canEdit', () => {
   it.each(cases)('$role as $relation, $state: $expected', ({ role, state, relation, expected }) => {
     const roles: Role[] = [role];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const request: PolicyRequest = {
+    const request: RequestFacts = {
       requesterId: relation === 'requester' ? 'me' : 'someone',
       handlerId: relation === 'handler' ? 'me' : null,
       state,
@@ -187,6 +198,15 @@ describe('work policies', () => {
     outgoing_gc: false,
   };
   const WITHDRAWS_OWN: Record<Role, boolean> = {
+    requester: true,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+  const SUBMITS: Record<Role, boolean> = {
     requester: true,
     handler: true,
     section_manager: true,
@@ -236,7 +256,7 @@ describe('work policies', () => {
     ({ role, state, stageKey, relation }) => {
       const roles: Role[] = [role];
       const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-      const request: PolicyRequest = {
+      const request: RequestFacts = {
         requesterId: relation === 'requester' ? 'me' : 'someone',
         handlerId: relation === 'handler' ? 'me' : null,
         state,
@@ -259,7 +279,7 @@ describe('work policies', () => {
       // Writing follows the relationship: the requester, the assigned handler, or the GC.
       // The outgoing GC and a legal user who is only a bystander write nothing.
       expect(canPostMessage(actor, request)).toBe(
-        accepts && (relation === 'requester' || isHandler || TRIAGES[role]),
+        accepts && ((SUBMITS[role] && relation === 'requester') || isHandler || TRIAGES[role]),
       );
       expect(canPostInternalNote(actor, request)).toBe(
         accepts && notRequester && (isHandler || TRIAGES[role]),
@@ -274,7 +294,7 @@ describe('work policies', () => {
   it('gives a handler who is the requester of a request assigned to someone else no note and no history', () => {
     const roles: Role[] = ['handler'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const mine: PolicyRequest = {
+    const mine: RequestFacts = {
       requesterId: 'me',
       handlerId: 'someone',
       state: 'open',
@@ -288,10 +308,29 @@ describe('work policies', () => {
     expect(canWithdraw(actor, mine)).toBe(true);
   });
 
+  it.each<Role>(['outgoing_gc', 'it_admin'])(
+    'refuses a %s who filed the request any message and any answer',
+    (role) => {
+      const roles: Role[] = [role];
+      const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+      const own: PolicyRequest = {
+        requesterId: 'me',
+        handlerId: 'y',
+        state: 'open',
+        stageKey: 'assigned',
+        serviceType: 'litigation_case',
+        openPause: { kind: 'requester' },
+      };
+      expect(canPostMessage(actor, own)).toBe(false);
+      expect(canAnswer(actor, own)).toBe(false);
+      expect(allowedActionsFor(actor, own)).toEqual([]);
+    },
+  );
+
   it('lets the outgoing GC read notes and history but write nothing', () => {
     const roles: Role[] = ['outgoing_gc'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const closed: PolicyRequest = {
+    const closed: RequestFacts = {
       requesterId: 'x',
       handlerId: 'y',
       state: 'closed',
@@ -311,7 +350,7 @@ describe('work policies', () => {
       roles: ['gc' as Role],
       permissions: permissionsOf(['gc']),
     };
-    const own: PolicyRequest = {
+    const own: RequestFacts = {
       requesterId: 'x',
       handlerId: 'me',
       state: 'open',
@@ -327,7 +366,7 @@ describe('work policies', () => {
       roles: ['gc' as Role],
       permissions: permissionsOf(['gc']),
     };
-    const own: PolicyRequest = {
+    const own: RequestFacts = {
       requesterId: 'me',
       handlerId: 'x',
       state: 'open',
@@ -340,7 +379,7 @@ describe('work policies', () => {
   it('lets a section manager move their own request outside Approval but not approve it', () => {
     const roles: Role[] = ['section_manager'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const own: PolicyRequest = {
+    const own: RequestFacts = {
       requesterId: 'x',
       handlerId: 'me',
       state: 'open',
@@ -349,5 +388,282 @@ describe('work policies', () => {
     expect(canMove(actor, own)).toBe(false);
     expect(canMove(actor, { ...own, stageKey: 'in_review' })).toBe(true);
     expect(canApprove(actor, own)).toBe(false);
+  });
+});
+
+describe('pause policies: ask, answer, court wait, court resume', () => {
+  type Relation = 'requester' | 'handler' | 'stranger';
+  type Combo = {
+    role: Role;
+    relation: Relation;
+    state: RequestState;
+    serviceType: string;
+    pause: 'none' | 'requester' | 'court';
+  };
+  const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
+  const RELATIONS: Relation[] = ['requester', 'handler', 'stranger'];
+  const SERVICE_TYPES = ['litigation_case', 'legal_opinion'];
+  const PAUSES = ['none', 'requester', 'court'] as const;
+
+  // The whole policy, written out by hand: every combination NOT listed here must be refused.
+  // Only holders of request.work (handler, section manager, GC) act as the assigned handler;
+  // only holders of request.submit (those three and the requester) answer as the requester.
+  const ALLOWED: Record<'ask_question' | 'answer' | 'court_wait' | 'court_resume', Combo[]> = {
+    ask_question: [
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'none',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'none',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'none',
+      },
+    ],
+    answer: [
+      {
+        role: 'requester',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'requester',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+      {
+        role: 'handler',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'handler',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+      {
+        role: 'section_manager',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'section_manager',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+      {
+        role: 'gc',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'gc',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+    ],
+    court_wait: [
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+    ],
+    court_resume: [
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'court',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'court',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'court',
+      },
+    ],
+  };
+
+  const POLICIES = {
+    ask_question: canAskQuestion,
+    answer: canAnswer,
+    court_wait: canStartCourtWait,
+    court_resume: canEndCourtWait,
+  };
+
+  function listed(action: keyof typeof ALLOWED, combo: Combo): boolean {
+    return ALLOWED[action].some(
+      (c) =>
+        c.role === combo.role &&
+        c.relation === combo.relation &&
+        c.state === combo.state &&
+        c.serviceType === combo.serviceType &&
+        c.pause === combo.pause,
+    );
+  }
+
+  const cases: Combo[] = ROLES.flatMap((role) =>
+    STATES.flatMap((state) =>
+      RELATIONS.flatMap((relation) =>
+        SERVICE_TYPES.flatMap((serviceType) =>
+          PAUSES.map((pause) => ({ role, state, relation, serviceType, pause })),
+        ),
+      ),
+    ),
+  );
+
+  it.each(cases)('$role as $relation, $state, $serviceType, pause $pause', (combo) => {
+    const roles: Role[] = [combo.role];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const request: PolicyRequest = {
+      requesterId: combo.relation === 'requester' ? 'me' : 'someone',
+      handlerId: combo.relation === 'handler' ? 'me' : null,
+      state: combo.state,
+      stageKey: 'assigned',
+      serviceType: combo.serviceType,
+      openPause: combo.pause === 'none' ? null : { kind: combo.pause },
+    };
+    for (const action of Object.keys(POLICIES) as (keyof typeof POLICIES)[]) {
+      expect(POLICIES[action](actor, request), action).toBe(listed(action, combo));
+    }
+  });
+
+  it('keeps the hand-written list free of duplicates', () => {
+    for (const rows of Object.values(ALLOWED)) {
+      const keys = rows.map((c) => JSON.stringify(c));
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+  });
+
+  it('lets a handler who filed the request answer its question but never ask on it', () => {
+    const roles: Role[] = ['handler'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const own: PolicyRequest = {
+      requesterId: 'me',
+      handlerId: 'x',
+      state: 'open',
+      stageKey: 'assigned',
+      serviceType: 'litigation_case',
+      openPause: { kind: 'requester' },
+    };
+    expect(canAnswer(actor, own)).toBe(true);
+    expect(canAskQuestion(actor, { ...own, openPause: null })).toBe(false);
   });
 });

@@ -7,7 +7,9 @@ import type { ColumnType } from "kysely";
 
 export type CalendarDayKind = "holiday" | "ramadan";
 
-export type EmailTemplate = "account_exists" | "request_accepted" | "request_closed" | "request_rejected" | "reset_password" | "verify_email";
+export type ClockPauseKind = "court" | "requester";
+
+export type EmailTemplate = "account_exists" | "question_asked" | "request_accepted" | "request_closed" | "request_rejected" | "reset_password" | "verify_email";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
@@ -29,7 +31,7 @@ export type Locale = "ar" | "en";
 
 export type MessageKind = "answer" | "internal_note" | "question" | "thread";
 
-export type NotificationKind = "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "request_sent_back" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "work_reassigned_to_gc";
+export type NotificationKind = "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "question_answered" | "request_sent_back" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "work_reassigned_to_gc";
 
 export type OutboxStatus = "failed" | "pending" | "sent";
 
@@ -81,6 +83,18 @@ export interface CalendarDays {
   kind: CalendarDayKind;
   label: string;
   start_date: string;
+  tenant_id: string;
+}
+
+export interface ClockPauses {
+  ended_at: Timestamp | null;
+  id: Generated<string>;
+  kind: ClockPauseKind;
+  next_hearing_date: string | null;
+  question_kind: Generated<MessageKind | null>;
+  question_message_id: string | null;
+  request_id: string;
+  started_at: Timestamp;
   tenant_id: string;
 }
 
@@ -256,6 +270,7 @@ export interface DB {
   attachments: Attachments;
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
+  clock_pauses: ClockPauses;
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
   login_failures: LoginFailures;
