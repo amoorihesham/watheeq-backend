@@ -18,7 +18,6 @@ import {
   canSendBack,
   canStartCourtWait,
   canWithdraw,
-  type OpenPause,
   type PolicyRequest,
   type RequestFacts,
   seesDeadlines,
@@ -393,77 +392,265 @@ describe('work policies', () => {
 });
 
 describe('pause policies: ask, answer, court wait, court resume', () => {
+  type Relation = 'requester' | 'handler' | 'stranger';
+  type Combo = {
+    role: Role;
+    relation: Relation;
+    state: RequestState;
+    serviceType: string;
+    pause: 'none' | 'requester' | 'court';
+  };
   const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
-  const RELATIONS = ['requester', 'handler', 'stranger'] as const;
+  const RELATIONS: Relation[] = ['requester', 'handler', 'stranger'];
   const SERVICE_TYPES = ['litigation_case', 'legal_opinion'];
-  const PAUSES: (OpenPause | null)[] = [null, { kind: 'requester' }, { kind: 'court' }];
+  const PAUSES = ['none', 'requester', 'court'] as const;
 
-  // Written out by hand per role; only a holder of request.work can be a working handler.
-  const WORKS: Record<Role, boolean> = {
-    requester: false,
-    handler: true,
-    section_manager: true,
-    gc: true,
-    it_admin: false,
-    tenant_admin: false,
-    outgoing_gc: false,
+  // The whole policy, written out by hand: every combination NOT listed here must be refused.
+  // Only holders of request.work (handler, section manager, GC) act as the assigned handler;
+  // only holders of request.submit (those three and the requester) answer as the requester.
+  const ALLOWED: Record<'ask_question' | 'answer' | 'court_wait' | 'court_resume', Combo[]> = {
+    ask_question: [
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'none',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'none',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'none',
+      },
+    ],
+    answer: [
+      {
+        role: 'requester',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'requester',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+      {
+        role: 'handler',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'handler',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+      {
+        role: 'section_manager',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'section_manager',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+      {
+        role: 'gc',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'requester',
+      },
+      {
+        role: 'gc',
+        relation: 'requester',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'requester',
+      },
+    ],
+    court_wait: [
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'none',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+    ],
+    court_resume: [
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'handler',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'court',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'section_manager',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'court',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'litigation_case',
+        pause: 'court',
+      },
+      {
+        role: 'gc',
+        relation: 'handler',
+        state: 'open',
+        serviceType: 'legal_opinion',
+        pause: 'court',
+      },
+    ],
   };
 
-  const SUBMITS: Record<Role, boolean> = {
-    requester: true,
-    handler: true,
-    section_manager: true,
-    gc: true,
-    it_admin: false,
-    tenant_admin: false,
-    outgoing_gc: false,
+  const POLICIES = {
+    ask_question: canAskQuestion,
+    answer: canAnswer,
+    court_wait: canStartCourtWait,
+    court_resume: canEndCourtWait,
   };
 
-  const cases = ROLES.flatMap((role) =>
+  function listed(action: keyof typeof ALLOWED, combo: Combo): boolean {
+    return ALLOWED[action].some(
+      (c) =>
+        c.role === combo.role &&
+        c.relation === combo.relation &&
+        c.state === combo.state &&
+        c.serviceType === combo.serviceType &&
+        c.pause === combo.pause,
+    );
+  }
+
+  const cases: Combo[] = ROLES.flatMap((role) =>
     STATES.flatMap((state) =>
       RELATIONS.flatMap((relation) =>
         SERVICE_TYPES.flatMap((serviceType) =>
-          PAUSES.map((openPause) => ({
-            role,
-            state,
-            relation,
-            serviceType,
-            openPause,
-            pauseName: openPause?.kind ?? 'none',
-          })),
+          PAUSES.map((pause) => ({ role, state, relation, serviceType, pause })),
         ),
       ),
     ),
   );
 
-  it.each(cases)(
-    '$role as $relation, $state, $serviceType, pause $pauseName',
-    ({ role, state, relation, serviceType, openPause }) => {
-      const roles: Role[] = [role];
-      const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-      const request: PolicyRequest = {
-        requesterId: relation === 'requester' ? 'me' : 'someone',
-        handlerId: relation === 'handler' ? 'me' : null,
-        state,
-        stageKey: 'assigned',
-        serviceType,
-        openPause,
-      };
-      const works = WORKS[role] && relation === 'handler' && state === 'open';
+  it.each(cases)('$role as $relation, $state, $serviceType, pause $pause', (combo) => {
+    const roles: Role[] = [combo.role];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const request: PolicyRequest = {
+      requesterId: combo.relation === 'requester' ? 'me' : 'someone',
+      handlerId: combo.relation === 'handler' ? 'me' : null,
+      state: combo.state,
+      stageKey: 'assigned',
+      serviceType: combo.serviceType,
+      openPause: combo.pause === 'none' ? null : { kind: combo.pause },
+    };
+    for (const action of Object.keys(POLICIES) as (keyof typeof POLICIES)[]) {
+      expect(POLICIES[action](actor, request), action).toBe(listed(action, combo));
+    }
+  });
 
-      expect(canAskQuestion(actor, request)).toBe(works && openPause === null);
-      expect(canAnswer(actor, request)).toBe(
-        SUBMITS[role] &&
-          relation === 'requester' &&
-          state === 'open' &&
-          openPause?.kind === 'requester',
-      );
-      expect(canStartCourtWait(actor, request)).toBe(
-        works && serviceType === 'litigation_case' && openPause?.kind !== 'requester',
-      );
-      expect(canEndCourtWait(actor, request)).toBe(works && openPause?.kind === 'court');
-    },
-  );
+  it('keeps the hand-written list free of duplicates', () => {
+    for (const rows of Object.values(ALLOWED)) {
+      const keys = rows.map((c) => JSON.stringify(c));
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+  });
 
   it('lets a handler who filed the request answer its question but never ask on it', () => {
     const roles: Role[] = ['handler'];
