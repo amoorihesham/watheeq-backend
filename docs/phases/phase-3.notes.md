@@ -13,3 +13,6 @@
 - Owner tasks: the owner wrote the move command; the T3 and T5 tests went to Claude. T12 keeps the owner on the test names, act, and assert, with Claude writing the arrange part.
 - Carry to slice B: T10 uses `canReadInternalNotes`; T12 must cover the requester-who-is-a-lawyer case; watch for the load-related test timeouts.
 - 2026-11-25 T10: a full run at load 5.3 failed 5 tests in `src/requests/routes.test.ts` (reject section and the move, close, withdraw, messages describes); the file passed alone and the full rerun passed. Third flake sighting this phase, now at moderate load; to investigate before slice B's review.
+- 2026-11-25 T11: before the first deployment, production needs a browser-reachable storage address for presigned download links (the host is part of the signature): either `S3_ENDPOINT` is public, or a separate public endpoint setting is used for signing.
+- 2026-11-25 T11: the flake now has evidence: `error: database "watheeq_test_f_<id>" does not exist` (3D000) from `makeTenant` at `test/support/tenant.ts:37`, and a login 500 in tenant-isolation; a per-file test database is missing while a worker still uses it, under load or after a crashed run.
+- 2026-11-25 T10: the messages handoff was opened twice (#16 and #17) after a session restart; #16 closed as a duplicate of #17.
