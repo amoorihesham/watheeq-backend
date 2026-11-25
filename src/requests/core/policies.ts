@@ -3,7 +3,7 @@ import type { Permission } from '../../core/permissions.ts';
 import type { RequestState } from './request-state.ts';
 
 /** The one open pause of a request, as far as a policy cares: which kind (Q1: at most one at a time). */
-export type OpenPause = { kind: 'requester' | 'court' };
+export type PolicyPause = { kind: 'requester' | 'court' };
 
 /** Everything a caller may do to a request, in the order of the contract's `RequestAction`. */
 export const REQUEST_ACTIONS = [
@@ -45,7 +45,7 @@ export type PolicyRequest = RequestFacts & {
   /** The service type key; court waits exist only on `litigation_case`. */
   serviceType: string;
   /** The request's open pause, or `null` for none. */
-  openPause: OpenPause | null;
+  openPause: PolicyPause | null;
 };
 
 /** May this actor do this action to this request? Checks a permission, then the relationship (ADR 0008). */
