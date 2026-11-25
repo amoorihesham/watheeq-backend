@@ -7,7 +7,7 @@ import { type RequestClock, requestClock } from './core/request-clock.ts';
 import { findPeople, findRequestAttachments } from './queries.ts';
 import { visibleRequests } from './visibility.ts';
 
-type PersonRef = { id: string; name: string | null; erased: boolean };
+export type PersonRef = { id: string; name: string | null; erased: boolean };
 
 /**
  * The one read behind every `RequestDetail` reply (codebase.md section 2): commands return an ID,

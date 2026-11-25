@@ -4,7 +4,8 @@ import type { DB } from '../../platform/db/schema.ts';
 import { linkUnlinkedUploads } from '../queries.ts';
 
 /**
- * Attaches a person's uploads to the request they are submitting.
+ * Attaches a person's uploads to the request they are submitting, or to the message they are posting on it
+ * (`messageId`, a message already inserted in the same transaction).
  * Only the person's own uploads that belong to nothing yet can be linked; any other ID (someone
  * else's file, another tenant's, one already on a request, or one that does not exist) is
  * refused as `attachment_not_usable` at its position, and the caller's whole transaction rolls back.
@@ -16,6 +17,7 @@ export async function linkAttachments(
     tenantId: string;
     uploadedBy: string;
     requestId: string;
+    messageId?: string | undefined;
     attachmentIds: readonly string[];
   },
 ): Promise<void> {

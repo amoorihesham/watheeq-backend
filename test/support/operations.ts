@@ -17,8 +17,6 @@ export const NOT_BUILT: ReadonlySet<string> = new Set([
   'startCourtWait',
   'endCourtWait',
   'changeRequester',
-  'listMessages',
-  'postMessage',
   'downloadAttachment',
   'getOversight',
   'listEmailDomains',
