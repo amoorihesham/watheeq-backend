@@ -50,7 +50,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         │     │    stage: (service_type, definition_version, stage_key)
         │     │    snapshots: notice_minutes (at submit), sla_minutes (at accept)
         │     │    requested_* and confirmed_* (priority, type, subject, description)
-        │     ├─< ClockPause         (requester | court, started_at, ended_at, hearing_date)
+        │     ├─< ClockPause         (requester → question | court → next_hearing_date, started_at, ended_at)
         │     ├─< Message            (thread | internal_note | question | answer)
         │     │     └─< Attachment   (object key in S3 storage)
         │     └─< EscalationFired    (unique: request × level)
@@ -66,6 +66,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
 - The tenant owns every request; requester and handler are links, which is why the requester on record can change (FR-8.8) and requests survive a person's erasure (FR-8.13).
 - Settings that apply "from now on" are copied onto the request (SLA and notice durations, FR-1.5); settings that apply "everywhere" are read live (the calendar, FR-1.6).
 - Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
+- One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
 - Fire-once escalation is a unique rule on `EscalationFired (request, level)`, so a repeated sweep cannot double-alert (FR-6.5).
 - Emails are written to `OutboxEmail` in the same transaction as the change that causes them.
 

@@ -180,3 +180,41 @@ Check early: T1's handoff includes a paused handler detail, a requester detail w
 - List cost: every list item now needs its pauses; a per-row load would slow the triage and open lists, so T3's one-query test is part of slice A's review.
 - Race windows: question against court wait, answer against close, and sweep against link are all new; each race test must be mutation-checked, since phase 3 showed a race test can pass without the lock it claims to test.
 - Load-related test timeouts from phase 3 remain open; capture the failing file names on any sighting.
+
+## Retro (2026-11-26)
+
+### Exit criteria
+
+- Question demo (asked on working day 2, answered on day 5, `deadlineAt` moves by exactly the paused working minutes, `deadlineAt: null` and `pause: { kind: requester }` while paused, `question_asked` read from Mailpit): met, `test/demo/phase-4.test.ts`.
+- Court demo (`court_wait` offered on a litigation_case and not on a legal_opinion, the legal_opinion refused, a court wait with a hearing date holds until `court-resume`): met, same file; the refusals are asserted exactly (409 `invalid_transition`, 403 for the requester's resume).
+- NFR-7 on real requests: met, `test/nfr7-real-requests.test.ts` replays every answer-key case with pauses through the real commands, including the two new cases (a question across Eid, a pause from Ramadan hours into a normal day), and checks that every holiday and Ramadan range the case touches is seeded.
+- A requester pause cannot exist without a question: met, `src/requests/clock-pauses-schema.test.ts` (no question, a message that is not a question, a question from another request, a second pause on one question) and the demo's "pausing without a question is impossible" case.
+- At most one open pause per request: met, the partial unique index in `clock-pauses-schema.test.ts`, with races in `post-message.test.ts` (two questions, question against court wait, two answers, each order of answer against close) and `start-court-wait.test.ts` (each order of question against court wait), and `end-court-wait.test.ts` (two resumes).
+- Tenancy, contract replies, and the note guard: met, `test/tenant-isolation.test.ts` covers `startCourtWait` and `endCourtWait`, `test/internal-note-guard.test.ts` covers question, answer, court wait, and resume, and `test/contract-coverage.test.ts` holds `NOT_BUILT` free of phase 4 operations.
+- Carry-over sweep clean-up (phase 3 T17): met, `src/attachments/commands/clean-up-uploads.test.ts` (linked during the pass, a hung or failing store, two sweeps at once) and `src/auth/commands/purge-expired.test.ts`.
+
+### Changes versus plan
+
+- T9 moved to phase 6 by Q5 (b); the paused queues still answer an empty page.
+- T5 and T11 were handed from the owner to Claude, and the owner asked for the phase to ship without further gates.
+- Contract went from v0.5.6 to v0.6.0, then v0.6.1 (examples only); `contract_sha` is `0c5bc40`.
+- Slice A review fixes: `canAnswer` and `canPostMessage` lacked the permission check of ADR 0008, so an outgoing GC who filed a request could write and resume its clock; the pause's question is now held by a generated `question_kind` column and a unique question, so a pause points at a real question used once; `openQuestion` shows only on open requests; the policy table test computed its expected values with the policy's own formula and now lists the allowed combinations by hand.
+- Slice B review fixes: a race test had a dead "close wins" branch, because Postgres grants row locks in arrival order, so each order is now forced; a test flaked one run in 16 because `replace(/.$/, '0')` sometimes returned the same ID; the close's lock on the pause is redundant, because `updateRequestClosed` already queues behind the question's request lock, so a test guards that `endOpenPause` runs after the row update instead.
+- Slice C review fixes: the S3 client had no timeout while the sweep held a row lock, a transaction, and the sweep lock, and smithy's `requestTimeout` only warns unless `throwOnRequestTimeout` is set, so both are now 5 seconds and throw; a `SWEEP_ENABLED` switch lets the demo run the pass itself instead of racing the server's own first pass.
+
+### Decisions
+
+- Q1 to Q4 (a) and Q5 (b), as written under each question above.
+- A command that forgets the row lock surfaces as a 500 (unique violation `23505` from the partial unique index), not a mapped 409, so the defect stays visible; written into codebase.md section 5.
+
+### Carry-overs
+
+- Phase 6, owner question: a request already overdue when a pause opens shows status `overdue` with `deadlineAt: null`; the alerts need a rule for whether such a request still alerts, counts as overdue, or shows "paused" first.
+- Phase 6: the paused queues (former T9).
+- Before the first deployment: `SWEEP_ENABLED` must stay true in production, and the S3 timeouts are fixed constants to check against the real store (added to roadmap.md).
+- Watch: load-related test timeouts; none were sighted this phase.
+
+### Issues
+
+- Opened on the frontend this phase: #23 (contract v0.6.0 handoff, with a comment for v0.6.1) and #24 to #27 (the "is live" handoffs); none answered yet.
+- No issues from the frontend on this repo; nothing to close.
