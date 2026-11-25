@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createServer, type Socket } from 'node:net';
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
@@ -128,6 +129,29 @@ describe('unlinked uploads older than 24 hours', () => {
     expect(await removeStaleUpload(t.deps, stuck.ref)).toBe(true);
     expect(await rowExists(stuck.ref.id)).toBe(false);
     expect(await stored(stuck.storageKey)).toBe(false);
+  });
+
+  it('gives up on storage that accepts the connection and never answers, leaving the row for the next pass', async () => {
+    const stuck = await upload(OLD);
+    // A socket that accepts and stays silent: without a request timeout the delete never ends.
+    const sockets = new Set<Socket>();
+    const silent = createServer((socket) => sockets.add(socket));
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const { port } = silent.address() as { port: number };
+    const hung = s3({ ...t.deps.config, S3_ENDPOINT: `http://127.0.0.1:${port}` }, 300);
+    try {
+      const started = Date.now();
+      await expect(removeStaleUpload({ ...t.deps, storage: hung }, stuck.ref)).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      hung.client.destroy();
+      for (const socket of sockets) socket.destroy();
+      silent.close();
+    }
+
+    expect(await rowExists(stuck.ref.id)).toBe(true);
+    expect(await stored(stuck.storageKey)).toBe(true);
+    expect(await removeStaleUpload(t.deps, stuck.ref)).toBe(true);
   });
 
   it('two sweeps at once remove each upload exactly once, the second not waiting for the first', async () => {
