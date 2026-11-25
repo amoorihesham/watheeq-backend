@@ -1,7 +1,12 @@
 import { sql } from 'kysely';
 import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
-import type { Priority, RequestChannel, ServiceType } from '../platform/db/schema.ts';
+import type {
+  Priority,
+  RequestChannel,
+  RequestOutcome,
+  ServiceType,
+} from '../platform/db/schema.ts';
 import { referenceYear } from './core/reference-year.ts';
 
 /**
@@ -175,6 +180,26 @@ export async function updateRequestStage(
   await db
     .updateTable('requests')
     .set({ stage_key: stageKey })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
+/** Closes the request: state, stage, outcome, and time together, as the closed checks require (migration 0015). */
+export async function updateRequestClosed(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  closed: { outcome: RequestOutcome; closedAt: Date },
+) {
+  await db
+    .updateTable('requests')
+    .set({
+      state: 'closed',
+      stage_key: 'closed',
+      outcome: closed.outcome,
+      closed_at: closed.closedAt,
+    })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)
     .executeTakeFirstOrThrow();

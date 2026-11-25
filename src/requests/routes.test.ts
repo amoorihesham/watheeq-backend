@@ -941,3 +941,129 @@ describe('POST /requests/{id}/move', () => {
     expect(res.statusCode).toBe(401);
   });
 });
+
+describe('POST /requests/{id}/close', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `close-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `close-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  /** Noura's legal_opinion, accepted for handler one, so it is open at Assigned. */
+  async function assigned() {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    const id = created.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId: acme.handlerOne.id },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
+    return id;
+  }
+
+  const close = async (id: string, email: string | null, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/close`,
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the closed request, no clock, and the outcome', async () => {
+    const id = await assigned();
+
+    const res = await close(id, acme.handlerOne.email, { outcome: 'withdrawn' });
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('closeRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'closed',
+      stageKey: 'closed',
+      outcome: 'withdrawn',
+      closedAt: expect.any(String),
+      clock: null,
+      allowedActions: [],
+    });
+  });
+
+  it('answers 409 invalid_transition to completed from a stage that does not allow it', async () => {
+    const id = await assigned();
+
+    const res = await close(id, acme.handlerOne.email, { outcome: 'completed' });
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('closeRequest', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 409 invalid_transition to a request that is already closed', async () => {
+    const id = await assigned();
+    await close(id, acme.handlerOne.email, { outcome: 'withdrawn' });
+
+    const res = await close(id, acme.handlerOne.email, { outcome: 'withdrawn' });
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('closeRequest', res);
+  });
+
+  it('answers 400 to an outcome the contract does not list', async () => {
+    const id = await assigned();
+
+    const res = await close(id, acme.handlerOne.email, { outcome: 'cancelled' });
+
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBeLessThan(500);
+    assertMatchesContract('closeRequest', res);
+  });
+
+  it('answers 403 to the GC, who can see the request but is not its handler', async () => {
+    const id = await assigned();
+
+    const res = await close(id, acme.gc.email, { outcome: 'withdrawn' });
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('closeRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await assigned();
+
+    const res = await close(id, globex.gc.email, { outcome: 'withdrawn' });
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('closeRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await assigned();
+
+    const res = await close(id, null, { outcome: 'withdrawn' });
+
+    expect(res.statusCode).toBe(401);
+  });
+});

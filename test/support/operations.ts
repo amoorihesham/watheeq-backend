@@ -14,7 +14,6 @@ export const NOT_BUILT: ReadonlySet<string> = new Set([
   'reassignRequest',
   'approveRequest',
   'sendBackRequest',
-  'closeRequest',
   'withdrawRequest',
   'startCourtWait',
   'endCourtWait',
