@@ -382,3 +382,26 @@ export async function findMessageAttachments(db: Db, tenantId: string, messageId
     .orderBy('id')
     .execute();
 }
+
+/** One request's audit events, oldest first, ties broken by event ID; `after` is the cursor's key. */
+export async function findRequestHistory(
+  db: Db,
+  query: {
+    tenantId: string;
+    requestId: string;
+    after: { at: Date; id: string } | null;
+    limit: number;
+  },
+) {
+  let rows = db
+    .selectFrom('audit_events')
+    .select(['id', 'actor_id', 'action', 'target_type', 'target_id', 'data', 'at'])
+    .where('tenant_id', '=', query.tenantId)
+    .where('target_type', '=', 'request')
+    .where('target_id', '=', query.requestId);
+  const { after } = query;
+  if (after) {
+    rows = rows.where((eb) => eb(eb.refTuple('at', 'id'), '>', eb.tuple(after.at, after.id)));
+  }
+  return rows.orderBy('at').orderBy('id').limit(query.limit).execute();
+}

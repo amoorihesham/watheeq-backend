@@ -568,9 +568,91 @@ describe('internal note guard', () => {
     });
   });
 
-  // Not built yet, so there is nothing to call. The completeness test below fails the day each one
-  // gets a route, which is the reminder to turn the todo into a case.
-  it.todo('getRequestHistory (T15): 403 for both requesters, and the error holds no trace');
+  // The record of changes is a door of its own: it lists `message.posted` for every note, so it is
+  // for legal only. ADR 0005 keeps text out of it, so even legal sees the note's ID there and
+  // never its body, its reason, or its file.
+  describe('getRequestHistory', () => {
+    // The control: legal reads the history and finds the note's event, so the cases below that
+    // find nothing for the requesters are not empty for a wrong reason.
+    it('positive control: the handler finds the note as an event of IDs only', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}/history`,
+        headers: handler.headers,
+      });
+      assertMatchesContract('getRequestHistory', res);
+      expect(res.statusCode).toBe(200);
+      const events: { action: string; data: { messageId?: string } }[] = res.json().items;
+      const noteEvent = events.find(
+        (e) => e.action === 'message.posted' && e.data.messageId === plain.noteId,
+      );
+      // Only the kind and the ID: the shape is the whole of what the record says about the note.
+      expect(noteEvent?.data).toEqual({ kind: 'internal_note', messageId: plain.noteId });
+      // The ID is the whole trace: no body and no file ID anywhere in the record.
+      expectNoTraceOf(res.body, [plain.noteBody, plain.noteFileId]);
+    });
+
+    describe.each([
+      ['plain requester', 'plain'],
+      ['requester who is a lawyer', 'lawyer'],
+    ] as const)('%s, on their own request', (_name, label) => {
+      it('is 403 and the error holds no trace', async () => {
+        const { agent, c } = personOf(label);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${c.requestId}/history`,
+          headers: agent.headers,
+        });
+        assertMatchesContract('getRequestHistory', res);
+        expect(res.statusCode).toBe(403);
+        expectNoTraceOf(res.body, secretsOf(c));
+      });
+    });
+
+    it('requester who is a lawyer, on the plain requester request: 404 and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}/history`,
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('getRequestHistory', res);
+      expect(res.statusCode).toBe(404);
+      expectNoTraceOf(res.body, secretsOf(plain));
+    });
+
+    describe('after a send-back, on the request of the plain requester', () => {
+      it('the plain requester is 403 and the error holds no trace', async () => {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${sentBack.requestId}/history`,
+          headers: plainRequester.headers,
+        });
+        assertMatchesContract('getRequestHistory', res);
+        expect(res.statusCode).toBe(403);
+        expectNoTraceOf(res.body, [sentBack.noteId, sentBack.reason]);
+      });
+
+      it('the handler finds the send-back as IDs only: the note ID, never the reason', async () => {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${sentBack.requestId}/history`,
+          headers: handler.headers,
+        });
+        assertMatchesContract('getRequestHistory', res);
+        expect(res.statusCode).toBe(200);
+        const event = res
+          .json()
+          .items.find((e: { action: string }) => e.action === 'request.sent_back');
+        expect(event.data).toEqual({
+          fromStageKey: 'approval',
+          toStageKey: 'requester_review',
+          messageId: sentBack.noteId,
+        });
+        expectNoTraceOf(res.body, [sentBack.reason]);
+      });
+    });
+  });
+
   it.todo('listAuditEvents (phase 7): 403 for both requesters, and the error holds no trace');
 
   // The rule is "every endpoint", so the list of endpoints is read from the contract and a new
@@ -584,6 +666,7 @@ describe('internal note guard', () => {
       'postMessage',
       'listNotifications',
       'withdrawRequest',
+      'getRequestHistory',
     ];
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [

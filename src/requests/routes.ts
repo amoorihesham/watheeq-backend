@@ -13,6 +13,7 @@ import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
 import { type SendBackInput, sendBackRequest } from './commands/send-back-request.ts';
 import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
+import { getRequestHistory, type RequestHistoryQuery } from './history.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getMessage, type ListMessagesQuery, listMessages } from './messages.ts';
 import { getRequestDetail } from './request-detail.ts';
@@ -97,6 +98,11 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'listMessages', async (request) => {
     const { id } = request.params as { id: string };
     return listMessages(deps, actorOf(request), id, request.query as ListMessagesQuery);
+  });
+
+  registerOperation(app, 'getRequestHistory', async (request) => {
+    const { id } = request.params as { id: string };
+    return getRequestHistory(deps, actorOf(request), id, request.query as RequestHistoryQuery);
   });
 
   registerOperation(app, 'postMessage', async (request, reply) => {

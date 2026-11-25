@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.5.3
+  version: 0.5.4
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -465,7 +465,7 @@ paths:
       description: |
         Audience: a caller who holds `request.work` or `request.read_all` (so the outgoing GC reads it), may see the request, and is not its requester.
         The requester of this request is 403 `forbidden` even though the request is visible to them, whatever their role (a handler who filed the request is its requester), since the record is for legal.
-        A request the caller may not see, such as an investigation outside their access, is 404.
+        A request the caller may not see, such as an investigation outside their access, is 404; so is another handler's request for a handler who is not assigned to it and holds no `request.read_all`, since they cannot see it at all.
         Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`.
         The action codes and the `data` keys of each are listed under `AuditEvent`.
       parameters:
