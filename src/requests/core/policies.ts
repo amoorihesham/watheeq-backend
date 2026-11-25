@@ -59,29 +59,38 @@ export const canReject: RequestPolicy = canTriage;
 /** Confirm or correct the type, priority, and text before accepting. */
 export const canEdit: RequestPolicy = canTriage;
 
-/** A legal user: holds `request.work` or `request.read_all` (the same test as `seesDeadlines`). */
-function isLegal(actor: Actor): boolean {
-  return seesDeadlines(actor.permissions);
-}
-
 /**
  * Work on a request (FR-5.1): `request.work` (the permission) and being its assigned handler
  * (the relationship), on an open request. The GC is no exception: they work only requests
  * assigned to them. Someone who merely sees the request is refused.
  */
 function canWork(actor: Actor, request: PolicyRequest): boolean {
-  return (
-    actor.permissions.includes('request.work') &&
-    request.handlerId === actor.userId &&
-    request.state === 'open'
-  );
+  return isAssignedHandler(actor, request) && request.state === 'open';
+}
+
+/** The relationship behind work: `request.work` (the permission) and being the assigned handler. */
+function isAssignedHandler(actor: Actor, request: PolicyRequest): boolean {
+  return actor.permissions.includes('request.work') && request.handlerId === actor.userId;
+}
+
+/** The GC's part in a request: triaging holds for every request, whoever handles it. */
+function isTriager(actor: Actor): boolean {
+  return actor.permissions.includes('request.triage');
+}
+
+/** The requester of this request, whatever their role: a handler who filed it is its requester too. */
+function isRequesterOf(actor: Actor, request: PolicyRequest): boolean {
+  return request.requesterId === actor.userId;
 }
 
 /**
  * Move one stage, forward or back. Whether this particular target is allowed is `checkMove`'s
  * question, since it needs the definition; this only answers "may this person move this request".
+ * Not offered in Approval: it is left only by approve or send-back, so a move button there
+ * would be one the server always refuses.
  */
-export const canMove: RequestPolicy = canWork;
+export const canMove: RequestPolicy = (actor, request) =>
+  canWork(actor, request) && request.stageKey !== 'approval';
 
 /** Close as completed or withdrawn by the handler; which outcome fits the stage is `canCloseCompleted`'s. */
 export const canClose: RequestPolicy = canWork;
@@ -114,18 +123,40 @@ function acceptsMessages(request: PolicyRequest): boolean {
 }
 
 /**
- * A thread message: the requester on their own request, or a legal user. Whether a legal user
- * sees this request at all is the visibility builder's question, asked before the policy.
+ * A thread message: the requester of this request, its assigned handler, or the GC. Writing
+ * follows the relationship to this request, never `request.read_all`: the outgoing GC reads
+ * everything and writes nothing (FR-8.9).
  */
 export const canPostMessage: RequestPolicy = (actor, request) =>
-  acceptsMessages(request) && (request.requesterId === actor.userId || isLegal(actor));
+  acceptsMessages(request) &&
+  (isRequesterOf(actor, request) || isAssignedHandler(actor, request) || isTriager(actor));
 
-/** An internal note: legal users only, so a requester is refused even on their own request. */
+/**
+ * An internal note: the assigned handler or the GC, never the requester of this request, even
+ * when their role would otherwise allow it (a handler who filed the request is refused on it).
+ */
 export const canPostInternalNote: RequestPolicy = (actor, request) =>
-  acceptsMessages(request) && isLegal(actor);
+  acceptsMessages(request) &&
+  !isRequesterOf(actor, request) &&
+  (isAssignedHandler(actor, request) || isTriager(actor));
 
-/** The record of changes is for legal users, in any state, including a closed request. */
-export const canReadHistory: RequestPolicy = (actor) => isLegal(actor);
+/**
+ * Reading internal notes, in any state: the assigned handler, the GC, or whoever reads every
+ * request (the outgoing GC, FR-8.9). The requester of this request never does.
+ */
+export const canReadInternalNotes: RequestPolicy = (actor, request) =>
+  !isRequesterOf(actor, request) &&
+  (isAssignedHandler(actor, request) ||
+    isTriager(actor) ||
+    actor.permissions.includes('request.read_all'));
+
+/**
+ * The record of changes is for legal users (`request.work` or `request.read_all`, so the outgoing
+ * GC may read it), in any state, and never the requester of this request, even a handler who
+ * filed it. Which requests a legal user sees at all is the visibility builder's question, asked before.
+ */
+export const canReadHistory: RequestPolicy = (actor, request) =>
+  !isRequesterOf(actor, request) && seesDeadlines(actor.permissions);
 
 /**
  * One policy per action whose endpoint is live. Each command calls its policy before acting,

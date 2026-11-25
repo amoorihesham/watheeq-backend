@@ -8,6 +8,7 @@ import { Refusal } from '../../core/refusal.ts';
 import { acceptRequest } from './accept-request.ts';
 import { closeRequest } from './close-request.ts';
 import { createRequest } from './create-request.ts';
+import { moveRequestStage } from './move-request-stage.ts';
 import { rejectRequest } from './reject-request.ts';
 import { withdrawRequest } from './withdraw-request.ts';
 
@@ -245,5 +246,70 @@ describe('withdrawRequest', () => {
     });
     expect(await eventsOf(id)).toHaveLength(1);
     expect(await requestRow(id)).toMatchObject({ state: 'closed', outcome: 'withdrawn' });
+  });
+
+  it('leaves a final state that one ordering of a simultaneous withdraw and move explains', async () => {
+    const id = await openAt('research');
+
+    // Both are in flight behind the row lock, so the lock decides the order, not the test.
+    // Move first: it succeeds, then the withdraw closes the request from the new stage.
+    // Withdraw first: the move then reads a closed request and is refused.
+    // Either way the request ends withdrawn, and the audit trail agrees with who won.
+    let rowLocked = () => {};
+    const locked = new Promise<void>((resolve) => {
+      rowLocked = resolve;
+    });
+    let openGate = () => {};
+    const gateOpened = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    const gate = t.deps.db.transaction().execute(async (tx) => {
+      await tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute();
+      rowLocked();
+      await gateOpened;
+    });
+    await locked;
+    const [withdrawn, moved] = [
+      withdrawRequest(t.deps, sara, id),
+      moveRequestStage(t.deps, handler, id, { toStageKey: 'drafting' }),
+    ].map((promise) =>
+      promise.then(
+        () => 'ok',
+        (error: unknown) => error,
+      ),
+    );
+    await waitForLockWaiters(t.deps.db, 2);
+    openGate();
+    await gate;
+    const [withdrawResult, moveResult] = await Promise.all([withdrawn, moved]);
+
+    const trail = await t.deps.db
+      .selectFrom('audit_events')
+      .select('action')
+      .where('tenant_id', '=', acme.tenantId)
+      .where('target_id', '=', id)
+      .where('action', 'in', ['request.moved', 'request.withdrawn'])
+      .orderBy('id')
+      .execute();
+    const actions = trail.map((event) => event.action);
+
+    expect(withdrawResult).toBe('ok');
+    expect(await requestRow(id)).toMatchObject({
+      state: 'closed',
+      stage_key: 'closed',
+      outcome: 'withdrawn',
+    });
+    if (moveResult === 'ok') {
+      expect(actions).toEqual(['request.moved', 'request.withdrawn']);
+    } else {
+      expect(moveResult).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+      expect(actions).toEqual(['request.withdrawn']);
+    }
   });
 });

@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canMove, type PolicyRequest } from '../core/policies.ts';
-import { currentDefinition } from '../core/service-types.ts';
+import { definitionOf } from '../core/service-types.ts';
 import { checkMove } from '../core/stage-rules.ts';
 import { updateRequestStage } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
@@ -42,6 +42,9 @@ export async function moveRequestStage(
     const at = now();
     if (!request) throw new Refusal('not_found', 'not_found');
     if (request.state !== 'open') throw new Refusal('conflict', 'invalid_transition');
+    // Approval is left only by approve or send-back, so like a closed request it is nobody's to
+    // move; the policy hides the button there, and the contract's answer stays 409.
+    if (request.stage_key === 'approval') throw new Refusal('conflict', 'invalid_transition');
 
     const requestPolicy: PolicyRequest = {
       handlerId: request.handler_id,
@@ -53,7 +56,7 @@ export async function moveRequestStage(
     if (!canMove(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
 
     const check = checkMove(
-      currentDefinition(request.service_type),
+      definitionOf(request.service_type, request.definition_version),
       request.stage_key,
       input.toStageKey,
     );

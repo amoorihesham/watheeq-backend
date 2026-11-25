@@ -5,7 +5,7 @@ import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canClose, type PolicyRequest } from '../core/policies.ts';
-import { currentDefinition } from '../core/service-types.ts';
+import { definitionOf } from '../core/service-types.ts';
 import { canCloseCompleted } from '../core/stage-rules.ts';
 import { updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
@@ -51,7 +51,10 @@ export async function closeRequest(
 
     if (
       input.outcome === 'completed' &&
-      !canCloseCompleted(currentDefinition(request.service_type), request.stage_key)
+      !canCloseCompleted(
+        definitionOf(request.service_type, request.definition_version),
+        request.stage_key,
+      )
     )
       throw new Refusal('conflict', 'invalid_transition');
 
