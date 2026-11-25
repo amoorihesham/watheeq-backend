@@ -297,4 +297,35 @@ describe('postMessage', () => {
       .executeTakeFirstOrThrow();
     expect(row.message_id).toBe(first);
   });
+
+  it('lets only one of two parallel posts on different requests take the same upload', async () => {
+    // Different requests lock different request rows, so only the upload's own row lock
+    // (the `request_id IS NULL` check in the linking UPDATE) can make the second post lose.
+    const first = await open();
+    const second = await open();
+    const file = await upload(acme.tenantId, sara.userId);
+
+    const results = await Promise.allSettled([
+      postMessage(t.deps, sara, first, post({ attachmentIds: [file] })),
+      postMessage(t.deps, sara, second, post({ attachmentIds: [file] })),
+    ]);
+
+    const won = results.filter((result) => result.status === 'fulfilled');
+    const lost = results.filter((result) => result.status === 'rejected');
+    expect(won).toHaveLength(1);
+    expect(lost).toHaveLength(1);
+    const refusal = lost[0]?.reason as Refusal;
+    expect(refusal).toBeInstanceOf(Refusal);
+    expect(refusal.code).toBe('validation_failed');
+    expect(refusal.errors).toEqual([{ field: 'attachmentIds.0', code: 'attachment_not_usable' }]);
+
+    const messages = [...(await messagesOf(first)), ...(await messagesOf(second))];
+    expect(messages).toHaveLength(1);
+    const row = await t.deps.db
+      .selectFrom('attachments')
+      .select(['request_id', 'message_id'])
+      .where('id', '=', file)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ request_id: messages[0]?.request_id, message_id: messages[0]?.id });
+  });
 });
