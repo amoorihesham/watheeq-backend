@@ -130,14 +130,23 @@ describe('NFR-7 answer key replayed through the real commands', () => {
       const { tenant, deadlineAt } = await replay(c, way);
 
       // The seeded calendar must be the key's calendar for the days this case touches, or the
-      // match below would be luck. Every key holiday and Ramadan range has to be in it.
+      // match below would be luck. Every key holiday and Ramadan range that overlaps the days
+      // from the start to the expected deadline has to be in it, with the same dates.
       const seeded = await getWorkingCalendar(t.deps.db, tenant.tenantId);
-      for (const date of c.calendar.holidays) {
+      const first = c.start.slice(0, 10);
+      const last = c.expectedDeadline.slice(0, 10);
+      const touched = (from: string, to: string) => from <= last && first <= to;
+      for (const date of c.calendar.holidays.filter((d) => touched(d, d))) {
         const day = seeded.days.find(
           (d) => d.kind === 'holiday' && d.startDate <= date && date <= d.endDate,
         );
-        const near = Math.abs(Date.parse(date) - Date.parse(c.start)) < 120 * 24 * 3600 * 1000;
-        if (near) expect(day, `holiday ${date} is seeded`).toBeDefined();
+        expect(day, `holiday ${date} is seeded`).toBeDefined();
+      }
+      for (const { from, to } of c.calendar.ramadan.filter((r) => touched(r.from, r.to))) {
+        const range = seeded.days.find(
+          (d) => d.kind === 'ramadan' && d.startDate === from && d.endDate === to,
+        );
+        expect(range, `Ramadan ${from} to ${to} is seeded`).toBeDefined();
       }
 
       expect(deadlineAt).toBe(new Date(c.expectedDeadline).toISOString());
