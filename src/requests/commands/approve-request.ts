@@ -10,8 +10,8 @@ import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 /**
  * The GC approves a request in Approval (FR-5.9): it closes as `completed` and the requester gets
- * the `request_closed` email. The GC may approve a request they handle themselves (FR-5.11); the
- * audit event then says `selfApproval: true`, so the record shows it without blocking it.
+ * the `request_closed` email. The GC may approve a request they handle or filed themselves (FR-5.11);
+ * the audit event then says `selfApproval: true`, so the record shows it without blocking it.
  * Approving writes `request.approved` only, never a second `request.closed`. Returns nothing;
  * the route answers with `getRequestDetail`.
  *
@@ -59,7 +59,10 @@ export async function approveRequest(
         targetId: request.id,
         actorId: actor.userId,
         tenantId: actor.tenantId,
-        data: { selfApproval: request.handler_id === actor.userId },
+        data: {
+          selfApproval:
+            request.handler_id === actor.userId || request.requester_id === actor.userId,
+        },
       },
     );
 

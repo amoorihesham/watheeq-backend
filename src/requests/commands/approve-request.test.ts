@@ -171,6 +171,33 @@ describe('approveRequest', () => {
     ]);
   });
 
+  it('records selfApproval true when the GC is the requester and another user handles it (FR-5.11)', async () => {
+    const id = await createRequest(t.deps, gc, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Our own vendor agreement',
+      description: 'The GC files this request themselves.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    await acceptRequest(t.deps, gc, id, { handlerId: handler.userId });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+
+    await approveRequest(t.deps, gc, id);
+
+    expect(await requestRow(id)).toMatchObject({ state: 'closed', outcome: 'completed' });
+    expect(await eventsOf(id)).toMatchObject([
+      { actor_id: gc.userId, action: 'request.approved', data: { selfApproval: true } },
+    ]);
+  });
+
   it('refuses a section manager, who holds request.approve but not approve_any, with 403, leaving no change', async () => {
     const id = await openAt('contract_review', 'approval');
 

@@ -320,6 +320,23 @@ describe('work policies', () => {
     expect(canApprove(actor, own)).toBe(true);
   });
 
+  it('lets the GC approve a request they filed themselves, handled by someone else', () => {
+    const actor = {
+      tenantId: 't',
+      userId: 'me',
+      roles: ['gc' as Role],
+      permissions: permissionsOf(['gc']),
+    };
+    const own: PolicyRequest = {
+      requesterId: 'me',
+      handlerId: 'x',
+      state: 'open',
+      stageKey: 'approval',
+    };
+    expect(canApprove(actor, own)).toBe(true);
+    expect(canSendBack(actor, own)).toBe(true);
+  });
+
   it('lets a section manager move their own request outside Approval but not approve it', () => {
     const roles: Role[] = ['section_manager'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
