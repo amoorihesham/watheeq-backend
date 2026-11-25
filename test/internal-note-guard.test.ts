@@ -27,6 +27,7 @@ const everyCase: Case[] = []; // every case built, so the outbox check knows all
 /** A send-back's note: the request, the note's ID, and the reason text the GC wrote. */
 type SentBack = { requestId: string; noteId: string; reason: string };
 let sentBack: SentBack; // the plain requester's draft_contract, sent back by the GC to Requester review
+let approved: SentBack & { reply: string }; // another one, sent back, then returned to Approval and approved
 
 /** Every outbox row of the test tenant, oldest first; nothing else shares its tenant. */
 function outboxRows() {
@@ -187,6 +188,36 @@ async function buildSentBack(requester: Agent): Promise<SentBack> {
   return { requestId, noteId: note.id, reason };
 }
 
+/**
+ * Takes a sent-back request the rest of the way: the handler moves it back to Approval and the GC
+ * approves, which closes it and emails the requester. The outbox scan then has a mail that was
+ * written after the note, so it cannot pass for having nothing to look at.
+ */
+async function approveAfterSendBack(sb: SentBack): Promise<SentBack & { reply: string }> {
+  const gc = await agentOf(tenant.gc);
+  const moved = await app.inject({
+    method: 'POST',
+    url: `/requests/${sb.requestId}/move`,
+    payload: { toStageKey: 'approval' },
+    headers: handler.headers,
+  });
+  expect(moved.statusCode, `move back to approval: ${moved.body}`).toBe(200);
+  const reply = await app.inject({
+    method: 'POST',
+    url: `/requests/${sb.requestId}/approve`,
+    headers: gc.headers,
+  });
+  expect(reply.statusCode, `approve: ${reply.body}`).toBe(200);
+  const mail = await t.deps.db
+    .selectFrom('outbox_emails')
+    .select('id')
+    .where('request_id', '=', sb.requestId)
+    .where('template', '=', 'request_closed')
+    .execute();
+  expect(mail).toHaveLength(1);
+  return { ...sb, reply: reply.body };
+}
+
 beforeAll(async () => {
   app = buildApp(t.deps);
   tenant = await makeTenant(t.deps, { domain: `note-guard-${randomUUID()}.sa` });
@@ -196,6 +227,7 @@ beforeAll(async () => {
   plain = await buildCase(plainRequester, 'plain');
   lawyer = await buildCase(lawyerRequester, 'lawyer');
   sentBack = await buildSentBack(plainRequester);
+  approved = await approveAfterSendBack(await buildSentBack(plainRequester));
 });
 afterAll(() => app.close());
 
@@ -653,6 +685,25 @@ describe('internal note guard', () => {
     });
   });
 
+  // Approving is for the GC, so the requester can only be refused; the GC's own reply, from the
+  // approval that closed the sent-back request, is scanned too.
+  describe('approveRequest', () => {
+    it('the plain requester is 403 and the error holds no trace', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${sentBack.requestId}/approve`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('approveRequest', res);
+      expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, [sentBack.noteId, sentBack.reason]);
+    });
+
+    it("the GC's reply holds no trace of the note", () => {
+      expectNoTraceOf(approved.reply, [approved.noteId, approved.reason]);
+    });
+  });
+
   it.todo('listAuditEvents (phase 7): 403 for both requesters, and the error holds no trace');
 
   // The rule is "every endpoint", so the list of endpoints is read from the contract and a new
@@ -667,6 +718,9 @@ describe('internal note guard', () => {
       'listNotifications',
       'withdrawRequest',
       'getRequestHistory',
+      // GC only, so it stays a non-requester action; it is a door for the email it causes (see
+      // the email block) and for the requester's refusal and the GC's reply, read below.
+      'approveRequest',
     ];
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [
@@ -691,9 +745,6 @@ describe('internal note guard', () => {
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
       'closeRequest',
-      // GC only, so a requester gets 403 before anything is read (the policy has its own table
-      // test); the reply is the same request detail as getRequest, which is a door above.
-      'approveRequest',
       // GC only, like approve. The note and the alert it creates are not covered by its reply but
       // by the send-back cases above, which read every door as the requester afterwards.
       'sendBackRequest',
@@ -710,10 +761,17 @@ describe('internal note guard', () => {
   describe('email', () => {
     it('no outbox row of the tenant holds the ID, body, or file of any note', async () => {
       const rows = await outboxRows();
-      // Not vacuous: the guard's requests were accepted and one withdrawn, so mail was queued.
+      // Not vacuous: the guard's requests were accepted, and the sent-back one was approved, so
+      // mail was queued, including a request_closed row for it (also checked when it was built).
       expect(rows.length).toBeGreaterThan(0);
-      // The send-back's note too: it queued no email, and this proves the reason is in none.
-      const everySecret = [...everyCase.flatMap(secretsOf), sentBack.noteId, sentBack.reason];
+      expect(
+        rows.some((row) => row.template === 'request_closed' && row.request_id === approved.requestId),
+      ).toBe(true);
+      // The send-back's note too: its closing email is in the scan, and the reason is in none.
+      const everySecret = [
+        ...everyCase.flatMap(secretsOf),
+        ...[sentBack, approved].flatMap((sb) => [sb.noteId, sb.reason]),
+      ];
       for (const row of rows) expectNoTraceOf(JSON.stringify(row), everySecret);
     });
   });
