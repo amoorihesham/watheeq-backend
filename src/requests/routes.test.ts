@@ -1424,9 +1424,9 @@ describe('messages routes', () => {
   it.each(['-010000-01-01T00:00:00.000Z', '2020'])(
     'answers 422, not 500, for a cursor of the right list with the date %s',
     async (at) => {
-      const forged = Buffer.from(
-        JSON.stringify({ o: 'messages', at, id: randomUUID() }),
-      ).toString('base64url');
+      const forged = Buffer.from(JSON.stringify({ o: 'messages', at, id: randomUUID() })).toString(
+        'base64url',
+      );
 
       const res = await listAs(requestId, acme.gc.email, `?cursor=${forged}`);
 
