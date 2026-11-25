@@ -24,6 +24,10 @@ let lawyer: Case; // the lawyer's own request, thread message, and internal note
 const threadMessageIds: Record<string, string> = {}; // by label
 const everyCase: Case[] = []; // every case built, so the outbox check knows all the secrets
 
+/** A send-back's note: the request, the note's ID, and the reason text the GC wrote. */
+type SentBack = { requestId: string; noteId: string; reason: string };
+let sentBack: SentBack; // the plain requester's draft_contract, sent back by the GC to Requester review
+
 /** Every outbox row of the test tenant, oldest first; nothing else shares its tenant. */
 function outboxRows() {
   return t.deps.db
@@ -126,6 +130,63 @@ async function buildCase(requester: Agent, label: string): Promise<Case> {
   return built;
 }
 
+/**
+ * The plain requester's draft_contract, accepted by `handler`, put in Approval, and sent back by
+ * the GC. A draft_contract returns to Requester review, the stage that waits on the requester, so
+ * it is the case where the requester would most expect to see the reason. The request reaches
+ * Approval by a direct update: moving there is not what this guard tests.
+ */
+async function buildSentBack(requester: Agent): Promise<SentBack> {
+  const created = await app.inject({
+    method: 'POST',
+    url: '/requests',
+    payload: {
+      serviceType: 'draft_contract',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Guard case sent back',
+      description: 'A request that the GC sends back from Approval.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    },
+    headers: requester.headers,
+  });
+  expect(created.statusCode, `create sent back: ${created.body}`).toBe(201);
+  const requestId = created.json().id as string;
+  const gc = await agentOf(tenant.gc);
+  const accepted = await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/accept`,
+    payload: { handlerId: handler.id },
+    headers: gc.headers,
+  });
+  expect(accepted.statusCode, `accept sent back: ${accepted.body}`).toBe(200);
+  await t.deps.db
+    .updateTable('requests')
+    .set({ stage_key: 'approval' })
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('id', '=', requestId)
+    .execute();
+
+  const reason = `SEND-BACK-REASON-${randomUUID()}`;
+  const sent = await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/send-back`,
+    payload: { reason },
+    headers: gc.headers,
+  });
+  expect(sent.statusCode, `send back: ${sent.body}`).toBe(200);
+  // The send-back must really have happened, or "the requester cannot see it" proves nothing.
+  const note = await t.deps.db
+    .selectFrom('messages')
+    .select(['id', 'body', 'send_back_to_stage_key'])
+    .where('request_id', '=', requestId)
+    .executeTakeFirstOrThrow();
+  expect(note).toMatchObject({ body: reason, send_back_to_stage_key: 'requester_review' });
+  return { requestId, noteId: note.id, reason };
+}
+
 beforeAll(async () => {
   app = buildApp(t.deps);
   tenant = await makeTenant(t.deps, { domain: `note-guard-${randomUUID()}.sa` });
@@ -134,6 +195,7 @@ beforeAll(async () => {
   lawyerRequester = await agentOf(tenant.handlerTwo);
   plain = await buildCase(plainRequester, 'plain');
   lawyer = await buildCase(lawyerRequester, 'lawyer');
+  sentBack = await buildSentBack(plainRequester);
 });
 afterAll(() => app.close());
 
@@ -412,6 +474,100 @@ describe('internal note guard', () => {
     });
   });
 
+  // A send-back creates an internal note and a notification, a new way out for the GC's criticism
+  // (Q3.1: legal only, even when the request returns to a stage that waits on the requester).
+  // Its secrets are the note's ID and the reason text. The requester's request is the plain one.
+  describe('after a send-back, on the request of the plain requester', () => {
+    const secrets = () => [sentBack.noteId, sentBack.reason];
+
+    // The control: the handler sees the note and its alert, so the "no trace" cases below have
+    // something real to miss.
+    it('positive control: the handler lists the note with sendBack set, and gets one alert', async () => {
+      const messages = await app.inject({
+        method: 'GET',
+        url: `/requests/${sentBack.requestId}/messages`,
+        headers: handler.headers,
+      });
+      assertMatchesContract('listMessages', messages);
+      expect(messages.statusCode).toBe(200);
+      expect(messages.json().items).toMatchObject([
+        {
+          id: sentBack.noteId,
+          kind: 'internal_note',
+          body: sentBack.reason,
+          sendBack: { fromStageKey: 'approval', toStageKey: 'requester_review' },
+        },
+      ]);
+
+      const alerts = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: handler.headers,
+      });
+      assertMatchesContract('listNotifications', alerts);
+      // The handler also has the `assigned` alert for this request, so only the send-back kind counts.
+      const sentBackAlerts = alerts
+        .json()
+        .items.filter(
+          (n: { requestId: string; kind: string }) =>
+            n.requestId === sentBack.requestId && n.kind === 'request_sent_back',
+        );
+      expect(sentBackAlerts).toHaveLength(1);
+      // The alert names the request only; the reason lives in the messages.
+      expectNoTraceOf(alerts.body, secrets());
+    });
+
+    it('listMessages: no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${sentBack.requestId}/messages`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('listMessages', res);
+      expect(res.statusCode).toBe(200);
+      expectNoTraceOf(res.body, secrets());
+    });
+
+    it('getRequest: the request is back at Requester review, with no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${sentBack.requestId}`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('getRequest', res);
+      expect(res.statusCode).toBe(200);
+      // Control: the requester sees the stage change, so the detail was read after the send-back.
+      expect(res.json().stageKey).toBe('requester_review');
+      expectNoTraceOf(res.body, secrets());
+    });
+
+    it('listRequests: the request is listed, with no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/requests',
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('listRequests', res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().items.map((r: { id: string }) => r.id)).toContain(sentBack.requestId);
+      expectNoTraceOf(res.body, secrets());
+    });
+
+    it('listNotifications: no request_sent_back alert and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('listNotifications', res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().items.map((n: { kind: string }) => n.kind)).not.toContain(
+        'request_sent_back',
+      );
+      expectNoTraceOf(res.body, secrets());
+    });
+  });
+
   // Not built yet, so there is nothing to call. The completeness test below fails the day each one
   // gets a route, which is the reminder to turn the todo into a case.
   it.todo('getRequestHistory (T15): 403 for both requesters, and the error holds no trace');
@@ -455,6 +611,9 @@ describe('internal note guard', () => {
       // GC only, so a requester gets 403 before anything is read (the policy has its own table
       // test); the reply is the same request detail as getRequest, which is a door above.
       'approveRequest',
+      // GC only, like approve. The note and the alert it creates are not covered by its reply but
+      // by the send-back cases above, which read every door as the requester afterwards.
+      'sendBackRequest',
     ];
 
     it('every built operation is a door above or a skipped one with a reason', () => {
@@ -470,7 +629,8 @@ describe('internal note guard', () => {
       const rows = await outboxRows();
       // Not vacuous: the guard's requests were accepted and one withdrawn, so mail was queued.
       expect(rows.length).toBeGreaterThan(0);
-      const everySecret = everyCase.flatMap(secretsOf);
+      // The send-back's note too: it queued no email, and this proves the reason is in none.
+      const everySecret = [...everyCase.flatMap(secretsOf), sentBack.noteId, sentBack.reason];
       for (const row of rows) expectNoTraceOf(JSON.stringify(row), everySecret);
     });
   });

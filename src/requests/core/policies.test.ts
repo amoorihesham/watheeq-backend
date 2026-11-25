@@ -65,7 +65,7 @@ describe('allowedActionsFor', () => {
     ]);
   });
 
-  it('offers the GC approve only on an open request in Approval, and a section manager never', () => {
+  it('offers the GC approve and send_back only on an open request in Approval, and a section manager never', () => {
     const inApproval = (stageKey: string): PolicyRequest => ({
       requesterId: 'someone',
       handlerId: 'someone-else',
@@ -74,15 +74,16 @@ describe('allowedActionsFor', () => {
     });
     expect(allowedActionsFor(actorWith(['gc']), inApproval('approval'))).toEqual([
       'approve',
+      'send_back',
       'post_message',
       'post_internal_note',
     ]);
-    expect(allowedActionsFor(actorWith(['gc']), inApproval('negotiation'))).not.toContain(
-      'approve',
-    );
-    expect(allowedActionsFor(actorWith(['section_manager']), inApproval('approval'))).not.toContain(
-      'approve',
-    );
+    for (const action of ['approve', 'send_back'] as const) {
+      expect(allowedActionsFor(actorWith(['gc']), inApproval('negotiation'))).not.toContain(action);
+      expect(
+        allowedActionsFor(actorWith(['section_manager']), inApproval('approval')),
+      ).not.toContain(action);
+    }
   });
 
   it('offers the assigned handler move and close at a working stage, and no move in Approval', () => {

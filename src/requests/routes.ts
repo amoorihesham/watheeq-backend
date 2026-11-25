@@ -10,6 +10,7 @@ import { editRequestInTriage, type TriageEditInput } from './commands/edit-reque
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type PostMessageInput, postMessage } from './commands/post-message.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
+import { type SendBackInput, sendBackRequest } from './commands/send-back-request.ts';
 import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
@@ -76,6 +77,13 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
     await approveRequest(deps, actor, id);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'sendBackRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await sendBackRequest(deps, actor, id, request.body as SendBackInput);
     return getRequestDetail(deps, actor, id);
   });
 

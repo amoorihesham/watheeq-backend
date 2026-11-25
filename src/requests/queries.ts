@@ -295,9 +295,11 @@ export type NewMessage = {
   kind: 'thread' | 'internal_note';
   body: string;
   createdAt: Date;
+  /** Set only on the internal note a send-back posts; both stages are stored or neither (migration 0017). */
+  sendBack?: { fromStageKey: string; toStageKey: string };
 };
 
-/** Inserts a thread message or internal note and returns its ID. Send-back stages are never set here. */
+/** Inserts a thread message or internal note and returns its ID. */
 export async function insertMessage(db: Db, row: NewMessage) {
   const { id } = await db
     .insertInto('messages')
@@ -308,6 +310,8 @@ export async function insertMessage(db: Db, row: NewMessage) {
       kind: row.kind,
       body: row.body,
       created_at: row.createdAt,
+      send_back_from_stage_key: row.sendBack?.fromStageKey ?? null,
+      send_back_to_stage_key: row.sendBack?.toStageKey ?? null,
     })
     .returning('id')
     .executeTakeFirstOrThrow();

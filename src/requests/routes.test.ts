@@ -1606,3 +1606,224 @@ describe('POST /requests/{id}/approve', () => {
     expect(res.statusCode).toBe(401);
   });
 });
+
+describe('POST /requests/{id}/send-back', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  let outgoing: Awaited<ReturnType<typeof addUser>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `send-back-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `send-back-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+    // An outgoing GC is a GC whose grant has an end date (FR-8.10); a handler stands in for the base role.
+    outgoing = await addUser(t.deps, acme, 'Salma', 'handler');
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: acme.tenantId,
+        user_id: outgoing.id,
+        role: 'outgoing_gc',
+        granted_at: new Date(),
+        ends_at: new Date(Date.now() + 24 * 3_600_000),
+      })
+      .execute();
+  });
+
+  /**
+   * Noura's request, accepted for `handlerId`, made a contract_review and put at `stageKey`.
+   * A contract_review needs an attachment to submit, so it starts as a legal_opinion.
+   */
+  async function reviewAt(stageKey: string, handlerId = acme.handlerOne.id) {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Supply contract with Najd Foods',
+        description: 'Please review the liability clause before we sign.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    const id = created.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ service_type: 'contract_review', stage_key: stageKey })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+    return id;
+  }
+
+  const REASON = 'The liability clause still needs a cap.';
+  const sendBack = async (
+    id: string,
+    email: string | null,
+    payload: unknown = { reason: REASON },
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/send-back`,
+      payload: payload as Record<string, unknown>,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the request back at Negotiation, still open, with its clock', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'open',
+      stageKey: 'negotiation',
+      outcome: null,
+      closedAt: null,
+    });
+  });
+
+  it('offers the GC send_back in Approval, and the handler not', async () => {
+    const id = await reviewAt('approval');
+    const detail = async (email: string) =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/requests/${id}`,
+          headers: { cookie: await cookieFor(email) },
+        })
+      ).json().allowedActions as string[];
+
+    expect(await detail(acme.gc.email)).toContain('send_back');
+    expect(await detail(acme.handlerOne.email)).not.toContain('send_back');
+  });
+
+  it('lets the GC send back a request they handle themselves', async () => {
+    const id = await reviewAt('approval', acme.gc.id);
+
+    const res = await sendBack(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('sendBackRequest', res);
+  });
+
+  it('shows the handler the note with its sendBack stages, and the requester a thread without it', async () => {
+    const id = await reviewAt('approval');
+    await sendBack(id, acme.gc.email);
+    const messages = async (email: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/requests/${id}/messages`,
+        headers: { cookie: await cookieFor(email) },
+      });
+
+    const forHandler = await messages(acme.handlerOne.email);
+    const forRequester = await messages(noura.email);
+
+    assertMatchesContract('listMessages', forHandler);
+    assertMatchesContract('listMessages', forRequester);
+    expect(forHandler.json().items).toMatchObject([
+      {
+        kind: 'internal_note',
+        body: REASON,
+        sendBack: { fromStageKey: 'approval', toStageKey: 'negotiation' },
+      },
+    ]);
+    expect(forRequester.json().items).toEqual([]);
+  });
+
+  it.each([
+    ['a missing reason', {}, 'required'],
+    ['an empty reason', { reason: '' }, 'too_short'],
+    ['a reason of only spaces', { reason: '   ' }, 'required'],
+    ['a reason over 10000 characters', { reason: 'x'.repeat(10001) }, 'too_long'],
+  ])('answers 422 for %s and changes nothing', async (_name, payload, code) => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, acme.gc.email, payload);
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('validation_failed');
+    expect(res.json().errors).toEqual([{ field: 'reason', code }]);
+    const row = await t.deps.db
+      .selectFrom('requests')
+      .select('stage_key')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(row.stage_key).toBe('approval');
+  });
+
+  it('answers 409 not_in_approval to a request at another stage', async () => {
+    const id = await reviewAt('negotiation');
+
+    const res = await sendBack(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('not_in_approval');
+  });
+
+  it('answers 403 to the assigned handler', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 403 to the requester', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, noura.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('sendBackRequest', res);
+  });
+
+  it('answers 403 to the outgoing GC', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, outgoing.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, globex.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, null);
+
+    expect(res.statusCode).toBe(401);
+  });
+});
