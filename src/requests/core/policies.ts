@@ -2,6 +2,9 @@ import type { Actor } from '../../core/actor.ts';
 import type { Permission } from '../../core/permissions.ts';
 import type { RequestState } from './request-state.ts';
 
+/** The one open pause of a request, as far as a policy cares: which kind (Q1: at most one at a time). */
+export type OpenPause = { kind: 'requester' | 'court' };
+
 /** Everything a caller may do to a request, in the order of the contract's `RequestAction`. */
 export const REQUEST_ACTIONS = [
   'accept',
@@ -31,6 +34,13 @@ export type PolicyRequest = {
   handlerId: string | null;
   state: RequestState;
   stageKey: string;
+  /** The service type key; court waits exist only on `litigation_case`. */
+  serviceType?: string;
+  /**
+   * The request's open pause, or `null` for none. Left out means "not loaded": the pause policies
+   * then refuse, so a call site that forgot to load it fails closed instead of offering a button.
+   */
+  openPause?: OpenPause | null;
 };
 
 /** May this actor do this action to this request? Checks a permission, then the relationship (ADR 0008). */
@@ -161,6 +171,37 @@ export const canReadInternalNotes: RequestPolicy = (actor, request) =>
  */
 export const canReadHistory: RequestPolicy = (actor, request) =>
   !isRequesterOf(actor, request) && seesDeadlines(actor.permissions);
+
+/**
+ * Ask the requester a question (FR-5.5): the assigned handler of an open request with no pause
+ * open. One open pause per request (Q1), so a court wait blocks a question too. The state and the
+ * open pause are the command's 409s, checked before this 403.
+ */
+export const canAskQuestion: RequestPolicy = (actor, request) =>
+  canWork(actor, request) && request.openPause === null;
+
+/**
+ * Answer the open question: the requester of this request, whatever their role, while a
+ * requester pause is open. Only an answer ends it, and no one else may answer for them.
+ */
+export const canAnswer: RequestPolicy = (actor, request) =>
+  isRequesterOf(actor, request) &&
+  request.state === 'open' &&
+  request.openPause?.kind === 'requester';
+
+/**
+ * Wait on the court (FR-5.7): the assigned handler of an open litigation case with no question
+ * open. Allowed while already waiting on the court, since the call then moves the hearing date (Q4).
+ */
+export const canStartCourtWait: RequestPolicy = (actor, request) =>
+  canWork(actor, request) &&
+  request.serviceType === 'litigation_case' &&
+  request.openPause !== undefined &&
+  (request.openPause === null || request.openPause.kind === 'court');
+
+/** Resume after the court: the assigned handler, while the request waits on the court. */
+export const canEndCourtWait: RequestPolicy = (actor, request) =>
+  canWork(actor, request) && request.openPause?.kind === 'court';
 
 /**
  * `ask_question` and `answer` share `postMessage`, which has a route, but their commands are

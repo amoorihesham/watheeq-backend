@@ -3,9 +3,12 @@ import { permissionsOf, ROLES, type Role } from '../../core/permissions.ts';
 import {
   allowedActionsFor,
   canAccept,
+  canAnswer,
   canApprove,
+  canAskQuestion,
   canClose,
   canEdit,
+  canEndCourtWait,
   canMove,
   canPostInternalNote,
   canPostMessage,
@@ -13,7 +16,9 @@ import {
   canReadInternalNotes,
   canReject,
   canSendBack,
+  canStartCourtWait,
   canWithdraw,
+  type OpenPause,
   type PolicyRequest,
   seesDeadlines,
 } from './policies.ts';
@@ -349,5 +354,97 @@ describe('work policies', () => {
     expect(canMove(actor, own)).toBe(false);
     expect(canMove(actor, { ...own, stageKey: 'in_review' })).toBe(true);
     expect(canApprove(actor, own)).toBe(false);
+  });
+});
+
+describe('pause policies: ask, answer, court wait, court resume', () => {
+  const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
+  const RELATIONS = ['requester', 'handler', 'stranger'] as const;
+  const SERVICE_TYPES = ['litigation_case', 'legal_opinion'];
+  const PAUSES: (OpenPause | null)[] = [null, { kind: 'requester' }, { kind: 'court' }];
+
+  // Written out by hand per role; only a holder of request.work can be a working handler.
+  const WORKS: Record<Role, boolean> = {
+    requester: false,
+    handler: true,
+    section_manager: true,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+
+  const cases = ROLES.flatMap((role) =>
+    STATES.flatMap((state) =>
+      RELATIONS.flatMap((relation) =>
+        SERVICE_TYPES.flatMap((serviceType) =>
+          PAUSES.map((openPause) => ({
+            role,
+            state,
+            relation,
+            serviceType,
+            openPause,
+            pauseName: openPause?.kind ?? 'none',
+          })),
+        ),
+      ),
+    ),
+  );
+
+  it.each(cases)(
+    '$role as $relation, $state, $serviceType, pause $pauseName',
+    ({ role, state, relation, serviceType, openPause }) => {
+      const roles: Role[] = [role];
+      const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+      const request: PolicyRequest = {
+        requesterId: relation === 'requester' ? 'me' : 'someone',
+        handlerId: relation === 'handler' ? 'me' : null,
+        state,
+        stageKey: 'assigned',
+        serviceType,
+        openPause,
+      };
+      const works = WORKS[role] && relation === 'handler' && state === 'open';
+
+      expect(canAskQuestion(actor, request)).toBe(works && openPause === null);
+      expect(canAnswer(actor, request)).toBe(
+        relation === 'requester' && state === 'open' && openPause?.kind === 'requester',
+      );
+      expect(canStartCourtWait(actor, request)).toBe(
+        works && serviceType === 'litigation_case' && openPause?.kind !== 'requester',
+      );
+      expect(canEndCourtWait(actor, request)).toBe(works && openPause?.kind === 'court');
+    },
+  );
+
+  it('refuses all four when the open pause was not loaded, instead of offering a button', () => {
+    const roles: Role[] = ['handler'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const unloaded: PolicyRequest = {
+      requesterId: 'x',
+      handlerId: 'me',
+      state: 'open',
+      stageKey: 'assigned',
+      serviceType: 'litigation_case',
+    };
+    expect(canAskQuestion(actor, unloaded)).toBe(false);
+    expect(canAnswer(actor, unloaded)).toBe(false);
+    expect(canStartCourtWait(actor, unloaded)).toBe(false);
+    expect(canEndCourtWait(actor, unloaded)).toBe(false);
+  });
+
+  it('lets a handler who filed the request answer its question but never ask on it', () => {
+    const roles: Role[] = ['handler'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const own: PolicyRequest = {
+      requesterId: 'me',
+      handlerId: 'x',
+      state: 'open',
+      stageKey: 'assigned',
+      serviceType: 'litigation_case',
+      openPause: { kind: 'requester' },
+    };
+    expect(canAnswer(actor, own)).toBe(true);
+    expect(canAskQuestion(actor, { ...own, openPause: null })).toBe(false);
   });
 });
