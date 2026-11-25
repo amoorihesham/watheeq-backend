@@ -46,6 +46,11 @@ describe('time cursor', () => {
     ['null', raw(null)],
     ['missing at', raw({ o: 'newest', id: ID })],
     ['bad date', raw({ o: 'newest', at: 'yesterday', id: ID })],
+    ['a year Postgres refuses', raw({ o: 'newest', at: '-010000-01-01T00:00:00.000Z', id: ID })],
+    ['a year past 9999', raw({ o: 'newest', at: '+010000-01-01T00:00:00.000Z', id: ID })],
+    ['a loose date', raw({ o: 'newest', at: '2020', id: ID })],
+    ['a date without milliseconds', raw({ o: 'newest', at: '2026-03-04T05:06:07Z', id: ID })],
+    ['an impossible date', raw({ o: 'newest', at: '2026-02-30T05:06:07.890Z', id: ID })],
     ['bad id', raw({ o: 'newest', at: '2026-03-04T05:06:07.890Z', id: 'nope' })],
     ['id of the wrong type', raw({ o: 'newest', at: '2026-03-04T05:06:07.890Z', id: 7 })],
   ])('refuses %s', (_name, cursor) => {

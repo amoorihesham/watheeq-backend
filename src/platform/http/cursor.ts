@@ -1,6 +1,7 @@
 import { Refusal } from '../../core/refusal.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** The sort key of the last item shown, for lists ordered by a time. */
 export type TimeKey = { at: Date; id: string };
@@ -50,8 +51,13 @@ function open(cursor: string, list: string): Record<string, unknown> {
 export function decodeTimeCursor(cursor: string, list: string): TimeKey {
   const { at, id } = open(cursor, list);
   if (typeof at !== 'string') throw invalidCursor();
+  // Only the exact text the encoder writes: `new Date` also takes "2020" and years Postgres
+  // refuses (22008), which would answer 500. Four-digit years only; the round trip rejects
+  // impossible dates such as February 30.
   const instant = new Date(at);
-  if (Number.isNaN(instant.getTime())) throw invalidCursor();
+  if (!ISO_INSTANT.test(at) || Number.isNaN(instant.getTime()) || instant.toISOString() !== at) {
+    throw invalidCursor();
+  }
   return { at: instant, id: id as string };
 }
 
