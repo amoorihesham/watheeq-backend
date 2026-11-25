@@ -41,8 +41,8 @@ const LEGAL_OPINION_SLA = { normal: 5400, urgent: 2160 };
  * Sara's legal_opinion, waiting for triage. legal_opinion needs no attachment at submission,
  * which keeps these tests about accepting.
  */
-const submit = (priority: Priority = 'normal') =>
-  createRequest(t.deps, sara, {
+const submit = (priority: Priority = 'normal', filedBy: Actor = sara) =>
+  createRequest(t.deps, filedBy, {
     serviceType: 'legal_opinion',
     priority,
     urgentReason: priority === 'urgent' ? 'The board meets on Monday.' : null,
@@ -154,6 +154,37 @@ describe('acceptRequest', () => {
     await acceptRequest(t.deps, gc, id, { handlerId: gc.userId });
 
     expect(await requestRow(id)).toMatchObject({ state: 'open', handler_id: gc.userId });
+  });
+
+  it.each<[string, () => Actor]>([
+    ['a lawyer who filed it', () => actorOf(acme.tenantId, acme.handlerOne.id, ['handler'])],
+    ['a GC who filed it and assigns it to themselves', () => gc],
+  ])(
+    'refuses %s as its handler with 422 handler_not_eligible, leaving no change',
+    async (_who, requesterOf) => {
+      const requester = requesterOf();
+      const id = await submit('normal', requester);
+
+      const refusal = await expectRefusedWithNoChange(gc, id, requester.userId);
+
+      expect(refusal).toMatchObject({
+        kind: 'invalid',
+        code: 'validation_failed',
+        errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
+      });
+      expect(await requestRow(id)).toMatchObject({ state: 'waiting_triage', handler_id: null });
+    },
+  );
+
+  it('lets the GC assign a request they filed to another handler', async () => {
+    const id = await submit('normal', gc);
+
+    await acceptRequest(t.deps, gc, id, { handlerId: acme.handlerOne.id });
+
+    expect(await requestRow(id)).toMatchObject({
+      state: 'open',
+      handler_id: acme.handlerOne.id,
+    });
   });
 
   it('snapshots the SLA of the confirmed priority, not the requested one (FR-4.6)', async () => {

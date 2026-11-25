@@ -5,6 +5,7 @@ import { useTestDeps } from '../../test/support/deps.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { insertAttachment } from '../attachments/queries.ts';
+import { insertAuditEvent } from '../audit/queries.ts';
 
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -1337,6 +1338,7 @@ describe('messages routes', () => {
     const empty = await postAs(requestId, noura.email, thread(''));
     expect(empty.statusCode).toBe(422);
     assertMatchesContract('postMessage', empty);
+    expect(empty.json().errors).toEqual([{ field: 'body', code: 'too_short' }]);
 
     const bad = await postAs(requestId, noura.email, thread('Hi', [randomUUID()]));
     expect(bad.statusCode).toBe(422);
@@ -1435,4 +1437,676 @@ describe('messages routes', () => {
       expect(res.json().errors).toEqual([{ field: 'cursor', code: 'invalid_value' }]);
     },
   );
+});
+
+describe('POST /requests/{id}/approve', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  let outgoing: Awaited<ReturnType<typeof addUser>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `approve-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `approve-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+    // An outgoing GC is a GC whose grant has an end date (FR-8.10); a handler stands in for the base role.
+    outgoing = await addUser(t.deps, acme, 'Salma', 'handler');
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: acme.tenantId,
+        user_id: outgoing.id,
+        role: 'outgoing_gc',
+        granted_at: new Date(),
+        ends_at: new Date(Date.now() + 24 * 3_600_000),
+      })
+      .execute();
+  });
+
+  /**
+   * Noura's request, accepted for `handlerId`, made a contract_review and put at `stageKey`.
+   * A contract_review needs an attachment to submit, so it starts as a legal_opinion.
+   */
+  async function reviewAt(stageKey: string, handlerId = acme.handlerOne.id) {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Supply contract with Najd Foods',
+        description: 'Please review the liability clause before we sign.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    const id = created.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ service_type: 'contract_review', stage_key: stageKey })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+    return id;
+  }
+
+  const approve = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/approve`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the closed, completed request and no clock', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await approve(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('approveRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'closed',
+      stageKey: 'closed',
+      outcome: 'completed',
+      closedAt: expect.any(String),
+      clock: null,
+      allowedActions: [],
+    });
+  });
+
+  it('offers the GC approve in Approval, and the handler not', async () => {
+    const id = await reviewAt('approval');
+    const detail = async (email: string) =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/requests/${id}`,
+          headers: { cookie: await cookieFor(email) },
+        })
+      ).json().allowedActions as string[];
+
+    expect(await detail(acme.gc.email)).toContain('approve');
+    expect(await detail(acme.handlerOne.email)).not.toContain('approve');
+  });
+
+  it('lets the GC approve a request they handle themselves', async () => {
+    const id = await reviewAt('approval', acme.gc.id);
+
+    const res = await approve(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('approveRequest', res);
+  });
+
+  it('answers 409 not_in_approval to a request at another stage', async () => {
+    const id = await reviewAt('negotiation');
+
+    const res = await approve(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('approveRequest', res);
+    expect(res.json().code).toBe('not_in_approval');
+  });
+
+  it('answers 403 to the assigned handler', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await approve(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('approveRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 403 to the requester', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await approve(id, noura.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('approveRequest', res);
+  });
+
+  it('answers 403 to the outgoing GC', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await approve(id, outgoing.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('approveRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await reviewAt('approval');
+
+    const res = await approve(id, globex.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('approveRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await approve(id, null);
+
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests/{id}/send-back', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  let outgoing: Awaited<ReturnType<typeof addUser>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `send-back-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `send-back-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+    // An outgoing GC is a GC whose grant has an end date (FR-8.10); a handler stands in for the base role.
+    outgoing = await addUser(t.deps, acme, 'Salma', 'handler');
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: acme.tenantId,
+        user_id: outgoing.id,
+        role: 'outgoing_gc',
+        granted_at: new Date(),
+        ends_at: new Date(Date.now() + 24 * 3_600_000),
+      })
+      .execute();
+  });
+
+  /**
+   * Noura's request, accepted for `handlerId`, made a contract_review and put at `stageKey`.
+   * A contract_review needs an attachment to submit, so it starts as a legal_opinion.
+   */
+  async function reviewAt(stageKey: string, handlerId = acme.handlerOne.id) {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Supply contract with Najd Foods',
+        description: 'Please review the liability clause before we sign.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    const id = created.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ service_type: 'contract_review', stage_key: stageKey })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+    return id;
+  }
+
+  const REASON = 'The liability clause still needs a cap.';
+  const sendBack = async (
+    id: string,
+    email: string | null,
+    payload: unknown = { reason: REASON },
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/send-back`,
+      payload: payload as Record<string, unknown>,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the request back at Negotiation, still open, with its clock', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'open',
+      stageKey: 'negotiation',
+      outcome: null,
+      closedAt: null,
+    });
+  });
+
+  it('offers the GC send_back in Approval, and the handler not', async () => {
+    const id = await reviewAt('approval');
+    const detail = async (email: string) =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/requests/${id}`,
+          headers: { cookie: await cookieFor(email) },
+        })
+      ).json().allowedActions as string[];
+
+    expect(await detail(acme.gc.email)).toContain('send_back');
+    expect(await detail(acme.handlerOne.email)).not.toContain('send_back');
+  });
+
+  it('lets the GC send back a request they handle themselves', async () => {
+    const id = await reviewAt('approval', acme.gc.id);
+
+    const res = await sendBack(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('sendBackRequest', res);
+  });
+
+  it('shows the handler the note with its sendBack stages, and the requester a thread without it', async () => {
+    const id = await reviewAt('approval');
+    await sendBack(id, acme.gc.email);
+    const messages = async (email: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/requests/${id}/messages`,
+        headers: { cookie: await cookieFor(email) },
+      });
+
+    const forHandler = await messages(acme.handlerOne.email);
+    const forRequester = await messages(noura.email);
+
+    assertMatchesContract('listMessages', forHandler);
+    assertMatchesContract('listMessages', forRequester);
+    expect(forHandler.json().items).toMatchObject([
+      {
+        kind: 'internal_note',
+        body: REASON,
+        sendBack: { fromStageKey: 'approval', toStageKey: 'negotiation' },
+      },
+    ]);
+    expect(forRequester.json().items).toEqual([]);
+  });
+
+  it.each([
+    ['a missing reason', {}, 'required'],
+    ['an empty reason', { reason: '' }, 'too_short'],
+    ['a reason of only spaces', { reason: '   ' }, 'required'],
+    ['a reason over 10000 characters', { reason: 'x'.repeat(10001) }, 'too_long'],
+  ])('answers 422 for %s and changes nothing', async (_name, payload, code) => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, acme.gc.email, payload);
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('validation_failed');
+    expect(res.json().errors).toEqual([{ field: 'reason', code }]);
+    const row = await t.deps.db
+      .selectFrom('requests')
+      .select('stage_key')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(row.stage_key).toBe('approval');
+  });
+
+  it('answers 409 not_in_approval to a request at another stage', async () => {
+    const id = await reviewAt('negotiation');
+
+    const res = await sendBack(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('not_in_approval');
+  });
+
+  it('answers 403 to the assigned handler', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 403 to the requester', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, noura.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('sendBackRequest', res);
+  });
+
+  it('answers 403 to the outgoing GC', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, outgoing.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, globex.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('sendBackRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await reviewAt('approval');
+
+    const res = await sendBack(id, null);
+
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('GET /requests/{id}/history', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  let outgoing: Awaited<ReturnType<typeof addUser>>;
+  // The same app, with a clock the test moves, so each event has its own time.
+  let clock: Date;
+  let timedApp: ReturnType<typeof buildApp>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `history-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `history-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+    // An outgoing GC is a GC whose grant has an end date (FR-8.10); a handler stands in for the base role.
+    outgoing = await addUser(t.deps, acme, 'Salma', 'handler');
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: acme.tenantId,
+        user_id: outgoing.id,
+        role: 'outgoing_gc',
+        granted_at: new Date(),
+        ends_at: new Date(Date.now() + 24 * 3_600_000),
+      })
+      .execute();
+    clock = t.deps.now();
+    timedApp = buildApp({ ...t.deps, now: () => clock });
+  });
+  afterAll(() => timedApp.close());
+
+  /** One call as `email`, one minute after the last, so events are told apart by time. */
+  async function act(
+    email: string,
+    method: 'GET' | 'POST',
+    url: string,
+    payload?: Record<string, unknown>,
+  ) {
+    const login = await timedApp.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email, password: TEST_PASSWORD },
+      headers: { origin: t.deps.config.APP_BASE_URL },
+    });
+    const session = login.cookies[0];
+    clock = new Date(clock.getTime() + 60_000);
+    const res = await timedApp.inject({
+      method,
+      url,
+      ...(payload ? { payload } : {}),
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        cookie: `${session?.name}=${session?.value}`,
+      },
+    });
+    expect(res.statusCode, `${method} ${url}: ${res.body}`).toBeLessThan(300);
+    return res;
+  }
+
+  /**
+   * Noura's legal_opinion through its whole life: submit, accept, three moves into Approval, a
+   * send-back to Drafting, a second move into Approval, and approve.
+   */
+  async function lifeOfARequest() {
+    const created = await act(noura.email, 'POST', '/requests', {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    const id = created.json().id as string;
+    await act(acme.gc.email, 'POST', `/requests/${id}/accept`, { handlerId: acme.handlerOne.id });
+    for (const stageKey of ['research', 'drafting', 'approval']) {
+      await act(acme.handlerOne.email, 'POST', `/requests/${id}/move`, { toStageKey: stageKey });
+    }
+    await act(acme.gc.email, 'POST', `/requests/${id}/send-back`, {
+      reason: 'The opinion needs a section on end-of-service pay.',
+    });
+    await act(acme.handlerOne.email, 'POST', `/requests/${id}/move`, { toStageKey: 'approval' });
+    await act(acme.gc.email, 'POST', `/requests/${id}/approve`);
+    return id;
+  }
+
+  const historyAs = async (id: string, email: string | null, query = '') =>
+    app.inject({
+      method: 'GET',
+      url: `/requests/${id}/history${query}`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('lists a request life in order, each event with its actor and its time (FR-5.3)', async () => {
+    const id = await lifeOfARequest();
+
+    const res = await historyAs(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequestHistory', res);
+    const { items, nextCursor } = res.json();
+    expect(nextCursor).toBeNull();
+    expect(
+      items.map((e: { action: string; actor: { id: string } }) => [e.action, e.actor.id]),
+    ).toEqual([
+      ['request.submitted', noura.id],
+      ['request.accepted', acme.gc.id],
+      ['request.moved', acme.handlerOne.id],
+      ['request.moved', acme.handlerOne.id],
+      ['request.moved', acme.handlerOne.id],
+      ['request.sent_back', acme.gc.id],
+      ['request.moved', acme.handlerOne.id],
+      ['request.approved', acme.gc.id],
+    ]);
+    const times = items.map((e: { at: string }) => e.at);
+    expect(new Set(times).size).toBe(items.length);
+    expect(times).toEqual([...times].sort());
+    expect(items[0]).toMatchObject({
+      actor: { id: noura.id, erased: false },
+      targetType: 'request',
+      targetId: id,
+    });
+    expect(items[5].data).toEqual({
+      fromStageKey: 'approval',
+      toStageKey: 'drafting',
+      messageId: expect.any(String),
+    });
+    expect(items[7].data).toEqual({ selfApproval: false });
+  });
+
+  it('answers 200 to the assigned handler and to the outgoing GC, who reads and writes nothing', async () => {
+    const id = await lifeOfARequest();
+
+    for (const email of [acme.handlerOne.email, outgoing.email]) {
+      const res = await historyAs(id, email);
+      expect(res.statusCode, email).toBe(200);
+      assertMatchesContract('getRequestHistory', res);
+      expect(res.json().items).toHaveLength(8);
+    }
+  });
+
+  it('answers 403 to the requester, who sees the request', async () => {
+    const id = await lifeOfARequest();
+
+    const res = await historyAs(id, noura.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('getRequestHistory', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it('answers 403 to a lawyer on their own request, and 404 to an unassigned handler on another', async () => {
+    // Handler two files a request of their own: they hold request.work, but are its requester.
+    const created = await act(acme.handlerTwo.email, 'POST', '/requests', {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Our own office lease',
+      description: 'Can we sublet part of the office?',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    const own = created.json().id as string;
+    const others = await lifeOfARequest();
+
+    const forbidden = await historyAs(own, acme.handlerTwo.email);
+    const notFound = await historyAs(others, acme.handlerTwo.email);
+
+    expect(forbidden.statusCode).toBe(403);
+    assertMatchesContract('getRequestHistory', forbidden);
+    expect(forbidden.json().code).toBe('forbidden');
+    expect(notFound.statusCode).toBe(404);
+    assertMatchesContract('getRequestHistory', notFound);
+    expect(notFound.json().code).toBe('not_found');
+  });
+
+  it('pages across a boundary with the cursor, with no event twice or missed', async () => {
+    const id = await lifeOfARequest();
+    const everything = (await historyAs(id, acme.gc.email)).json().items;
+
+    const first = await historyAs(id, acme.gc.email, '?limit=3');
+    const second = await historyAs(id, acme.gc.email, `?limit=3&cursor=${first.json().nextCursor}`);
+    const third = await historyAs(id, acme.gc.email, `?limit=3&cursor=${second.json().nextCursor}`);
+
+    for (const page of [first, second, third]) {
+      expect(page.statusCode).toBe(200);
+      assertMatchesContract('getRequestHistory', page);
+    }
+    expect(first.json().items).toHaveLength(3);
+    expect(second.json().items).toHaveLength(3);
+    expect(third.json().items).toHaveLength(2);
+    expect(third.json().nextCursor).toBeNull();
+    expect([...first.json().items, ...second.json().items, ...third.json().items]).toEqual(
+      everything,
+    );
+  });
+
+  it('breaks a tie of the same instant by event ID, also across a page boundary', async () => {
+    const id = await lifeOfARequest();
+    const sameInstant = new Date('2030-01-01T00:00:00Z');
+    for (let i = 0; i < 3; i++) {
+      await insertAuditEvent(t.deps.db, {
+        tenantId: acme.tenantId,
+        actorId: acme.gc.id,
+        action: 'request.moved',
+        targetType: 'request',
+        targetId: id,
+        data: { fromStageKey: 'research', toStageKey: 'drafting' },
+        at: sameInstant,
+      });
+    }
+    const all = (await historyAs(id, acme.gc.email)).json().items as { id: string; at: string }[];
+    const tied = all.filter((e) => e.at === sameInstant.toISOString());
+
+    const page = await historyAs(id, acme.gc.email, `?limit=${all.length - 1}`);
+    const rest = await historyAs(
+      id,
+      acme.gc.email,
+      `?limit=${all.length - 1}&cursor=${page.json().nextCursor}`,
+    );
+
+    expect(tied).toHaveLength(3);
+    expect(tied.map((e) => e.id)).toEqual([...tied.map((e) => e.id)].sort());
+    expect(rest.json().items).toEqual(all.slice(-1));
+  });
+
+  it('answers 422 to a cursor that was not made by this list', async () => {
+    const id = await lifeOfARequest();
+
+    const res = await historyAs(id, acme.gc.email, '?cursor=not-a-cursor');
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('getRequestHistory', res);
+    expect(res.json().errors).toEqual([{ field: 'cursor', code: 'invalid_value' }]);
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await lifeOfARequest();
+
+    const res = await historyAs(id, globex.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('getRequestHistory', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await lifeOfARequest();
+
+    const res = await historyAs(id, null);
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  // Last in the history block: erasing handler one removes their email, so no later test could
+  // log in as them.
+  it('shows an erased actor as { id, name: null, erased: true }, keeping the event', async () => {
+    const id = await lifeOfARequest();
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: new Date() })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', acme.handlerOne.id)
+      .execute();
+
+    const res = await historyAs(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequestHistory', res);
+    const moved = res.json().items.filter((e: { action: string }) => e.action === 'request.moved');
+    expect(moved).toHaveLength(4);
+    for (const event of moved) {
+      expect(event.actor).toEqual({ id: acme.handlerOne.id, name: null, erased: true });
+    }
+  });
 });

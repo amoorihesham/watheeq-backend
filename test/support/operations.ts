@@ -10,10 +10,7 @@ import { loadContract } from '../../src/platform/contract/contract.ts';
 export const NOT_BUILT: ReadonlySet<string> = new Set([
   'acceptInvite',
   'deleteRequest',
-  'getRequestHistory',
   'reassignRequest',
-  'approveRequest',
-  'sendBackRequest',
   'startCourtWait',
   'endCourtWait',
   'changeRequester',

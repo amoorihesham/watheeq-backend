@@ -24,6 +24,11 @@ let lawyer: Case; // the lawyer's own request, thread message, and internal note
 const threadMessageIds: Record<string, string> = {}; // by label
 const everyCase: Case[] = []; // every case built, so the outbox check knows all the secrets
 
+/** A send-back's note: the request, the note's ID, and the reason text the GC wrote. */
+type SentBack = { requestId: string; noteId: string; reason: string };
+let sentBack: SentBack; // the plain requester's draft_contract, sent back by the GC to Requester review
+let approved: SentBack & { reply: string }; // another one, sent back, then returned to Approval and approved
+
 /** Every outbox row of the test tenant, oldest first; nothing else shares its tenant. */
 function outboxRows() {
   return t.deps.db
@@ -126,6 +131,93 @@ async function buildCase(requester: Agent, label: string): Promise<Case> {
   return built;
 }
 
+/**
+ * The plain requester's draft_contract, accepted by `handler`, put in Approval, and sent back by
+ * the GC. A draft_contract returns to Requester review, the stage that waits on the requester, so
+ * it is the case where the requester would most expect to see the reason. The request reaches
+ * Approval by a direct update: moving there is not what this guard tests.
+ */
+async function buildSentBack(requester: Agent): Promise<SentBack> {
+  const created = await app.inject({
+    method: 'POST',
+    url: '/requests',
+    payload: {
+      serviceType: 'draft_contract',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Guard case sent back',
+      description: 'A request that the GC sends back from Approval.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    },
+    headers: requester.headers,
+  });
+  expect(created.statusCode, `create sent back: ${created.body}`).toBe(201);
+  const requestId = created.json().id as string;
+  const gc = await agentOf(tenant.gc);
+  const accepted = await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/accept`,
+    payload: { handlerId: handler.id },
+    headers: gc.headers,
+  });
+  expect(accepted.statusCode, `accept sent back: ${accepted.body}`).toBe(200);
+  await t.deps.db
+    .updateTable('requests')
+    .set({ stage_key: 'approval' })
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('id', '=', requestId)
+    .execute();
+
+  const reason = `SEND-BACK-REASON-${randomUUID()}`;
+  const sent = await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/send-back`,
+    payload: { reason },
+    headers: gc.headers,
+  });
+  expect(sent.statusCode, `send back: ${sent.body}`).toBe(200);
+  // The send-back must really have happened, or "the requester cannot see it" proves nothing.
+  const note = await t.deps.db
+    .selectFrom('messages')
+    .select(['id', 'body', 'send_back_to_stage_key'])
+    .where('request_id', '=', requestId)
+    .executeTakeFirstOrThrow();
+  expect(note).toMatchObject({ body: reason, send_back_to_stage_key: 'requester_review' });
+  return { requestId, noteId: note.id, reason };
+}
+
+/**
+ * Takes a sent-back request the rest of the way: the handler moves it back to Approval and the GC
+ * approves, which closes it and emails the requester. The outbox scan then has a mail that was
+ * written after the note, so it cannot pass for having nothing to look at.
+ */
+async function approveAfterSendBack(sb: SentBack): Promise<SentBack & { reply: string }> {
+  const gc = await agentOf(tenant.gc);
+  const moved = await app.inject({
+    method: 'POST',
+    url: `/requests/${sb.requestId}/move`,
+    payload: { toStageKey: 'approval' },
+    headers: handler.headers,
+  });
+  expect(moved.statusCode, `move back to approval: ${moved.body}`).toBe(200);
+  const reply = await app.inject({
+    method: 'POST',
+    url: `/requests/${sb.requestId}/approve`,
+    headers: gc.headers,
+  });
+  expect(reply.statusCode, `approve: ${reply.body}`).toBe(200);
+  const mail = await t.deps.db
+    .selectFrom('outbox_emails')
+    .select('id')
+    .where('request_id', '=', sb.requestId)
+    .where('template', '=', 'request_closed')
+    .execute();
+  expect(mail).toHaveLength(1);
+  return { ...sb, reply: reply.body };
+}
+
 beforeAll(async () => {
   app = buildApp(t.deps);
   tenant = await makeTenant(t.deps, { domain: `note-guard-${randomUUID()}.sa` });
@@ -134,6 +226,8 @@ beforeAll(async () => {
   lawyerRequester = await agentOf(tenant.handlerTwo);
   plain = await buildCase(plainRequester, 'plain');
   lawyer = await buildCase(lawyerRequester, 'lawyer');
+  sentBack = await buildSentBack(plainRequester);
+  approved = await approveAfterSendBack(await buildSentBack(plainRequester));
 });
 afterAll(() => app.close());
 
@@ -412,9 +506,224 @@ describe('internal note guard', () => {
     });
   });
 
-  // Not built yet, so there is nothing to call. The completeness test below fails the day each one
-  // gets a route, which is the reminder to turn the todo into a case.
-  it.todo('getRequestHistory (T15): 403 for both requesters, and the error holds no trace');
+  // A send-back creates an internal note and a notification, a new way out for the GC's criticism
+  // (Q3.1: legal only, even when the request returns to a stage that waits on the requester).
+  // Its secrets are the note's ID and the reason text. The requester's request is the plain one.
+  describe('after a send-back, on the request of the plain requester', () => {
+    const secrets = () => [sentBack.noteId, sentBack.reason];
+
+    // The control: the handler sees the note and its alert, so the "no trace" cases below have
+    // something real to miss.
+    it('positive control: the handler lists the note with sendBack set, and gets one alert', async () => {
+      const messages = await app.inject({
+        method: 'GET',
+        url: `/requests/${sentBack.requestId}/messages`,
+        headers: handler.headers,
+      });
+      assertMatchesContract('listMessages', messages);
+      expect(messages.statusCode).toBe(200);
+      expect(messages.json().items).toMatchObject([
+        {
+          id: sentBack.noteId,
+          kind: 'internal_note',
+          body: sentBack.reason,
+          sendBack: { fromStageKey: 'approval', toStageKey: 'requester_review' },
+        },
+      ]);
+
+      const alerts = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: handler.headers,
+      });
+      assertMatchesContract('listNotifications', alerts);
+      // The handler also has the `assigned` alert for this request, so only the send-back kind counts.
+      const sentBackAlerts = alerts
+        .json()
+        .items.filter(
+          (n: { requestId: string; kind: string }) =>
+            n.requestId === sentBack.requestId && n.kind === 'request_sent_back',
+        );
+      expect(sentBackAlerts).toHaveLength(1);
+      // The alert names the request only; the reason lives in the messages.
+      expectNoTraceOf(alerts.body, secrets());
+    });
+
+    it('listMessages: no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${sentBack.requestId}/messages`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('listMessages', res);
+      expect(res.statusCode).toBe(200);
+      expectNoTraceOf(res.body, secrets());
+    });
+
+    it('getRequest: the request is back at Requester review, with no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${sentBack.requestId}`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('getRequest', res);
+      expect(res.statusCode).toBe(200);
+      // Control: the requester sees the stage change, so the detail was read after the send-back.
+      expect(res.json().stageKey).toBe('requester_review');
+      expectNoTraceOf(res.body, secrets());
+    });
+
+    it('listRequests: the request is listed, with no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/requests',
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('listRequests', res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().items.map((r: { id: string }) => r.id)).toContain(sentBack.requestId);
+      expectNoTraceOf(res.body, secrets());
+    });
+
+    it('listNotifications: no request_sent_back alert and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('listNotifications', res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().items.map((n: { kind: string }) => n.kind)).not.toContain(
+        'request_sent_back',
+      );
+      expectNoTraceOf(res.body, secrets());
+    });
+  });
+
+  // The record of changes is a door of its own: it lists `message.posted` for every note, so it is
+  // for legal only. ADR 0005 keeps text out of it, so even legal sees the note's ID there and
+  // never its body, its reason, or its file.
+  describe('getRequestHistory', () => {
+    // The control: legal reads the history and finds the note's event, so the cases below that
+    // find nothing for the requesters are not empty for a wrong reason.
+    it('positive control: the handler finds the note as an event of IDs only', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}/history`,
+        headers: handler.headers,
+      });
+      assertMatchesContract('getRequestHistory', res);
+      expect(res.statusCode).toBe(200);
+      const events: { action: string; data: { messageId?: string } }[] = res.json().items;
+      const noteEvent = events.find(
+        (e) => e.action === 'message.posted' && e.data.messageId === plain.noteId,
+      );
+      // Only the kind and the ID: the shape is the whole of what the record says about the note.
+      expect(noteEvent?.data).toEqual({ kind: 'internal_note', messageId: plain.noteId });
+      // The ID is the whole trace: no body and no file ID anywhere in the record.
+      expectNoTraceOf(res.body, [plain.noteBody, plain.noteFileId]);
+    });
+
+    describe.each([
+      ['plain requester', 'plain'],
+      ['requester who is a lawyer', 'lawyer'],
+    ] as const)('%s, on their own request', (_name, label) => {
+      it('is 403 and the error holds no trace', async () => {
+        const { agent, c } = personOf(label);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${c.requestId}/history`,
+          headers: agent.headers,
+        });
+        assertMatchesContract('getRequestHistory', res);
+        expect(res.statusCode).toBe(403);
+        expectNoTraceOf(res.body, secretsOf(c));
+      });
+    });
+
+    it('requester who is a lawyer, on the plain requester request: 404 and no trace', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}/history`,
+        headers: lawyerRequester.headers,
+      });
+      assertMatchesContract('getRequestHistory', res);
+      expect(res.statusCode).toBe(404);
+      expectNoTraceOf(res.body, secretsOf(plain));
+    });
+
+    describe('after a send-back, on the request of the plain requester', () => {
+      it('the plain requester is 403 and the error holds no trace', async () => {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${sentBack.requestId}/history`,
+          headers: plainRequester.headers,
+        });
+        assertMatchesContract('getRequestHistory', res);
+        expect(res.statusCode).toBe(403);
+        expectNoTraceOf(res.body, [sentBack.noteId, sentBack.reason]);
+      });
+
+      it('the handler finds the send-back as IDs only: the note ID, never the reason', async () => {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${sentBack.requestId}/history`,
+          headers: handler.headers,
+        });
+        assertMatchesContract('getRequestHistory', res);
+        expect(res.statusCode).toBe(200);
+        const event = res
+          .json()
+          .items.find((e: { action: string }) => e.action === 'request.sent_back');
+        expect(event.data).toEqual({
+          fromStageKey: 'approval',
+          toStageKey: 'requester_review',
+          messageId: sentBack.noteId,
+        });
+        expectNoTraceOf(res.body, [sentBack.reason]);
+      });
+    });
+  });
+
+  // Approving is for the GC, so the requester can only be refused; the GC's own reply, from the
+  // approval that closed the sent-back request, is scanned too. Refusals run 404, 409, 403: the
+  // sent-back request is back at Requester review, so the requester gets 409 there, and 403 only
+  // on a request that sits in Approval.
+  describe('approveRequest', () => {
+    it('the plain requester is 409 on the sent-back request and the error holds no trace', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${sentBack.requestId}/approve`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('approveRequest', res);
+      expect(res.statusCode).toBe(409);
+      expectNoTraceOf(res.body, [sentBack.noteId, sentBack.reason]);
+    });
+
+    it('the plain requester is 403 on a request in Approval and the error holds no trace', async () => {
+      const inApproval = await buildCase(plainRequester, 'approve door');
+      await t.deps.db
+        .updateTable('requests')
+        .set({ stage_key: 'approval' })
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('id', '=', inApproval.requestId)
+        .execute();
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${inApproval.requestId}/approve`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('approveRequest', res);
+      expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, [inApproval.noteId, inApproval.noteBody]);
+    });
+
+    it("the GC's reply holds no trace of the note", () => {
+      expectNoTraceOf(approved.reply, [approved.noteId, approved.reason]);
+    });
+  });
+
   it.todo('listAuditEvents (phase 7): 403 for both requesters, and the error holds no trace');
 
   // The rule is "every endpoint", so the list of endpoints is read from the contract and a new
@@ -428,6 +737,10 @@ describe('internal note guard', () => {
       'postMessage',
       'listNotifications',
       'withdrawRequest',
+      'getRequestHistory',
+      // GC only, so it stays a non-requester action; it is a door for the email it causes (see
+      // the email block) and for the requester's refusal and the GC's reply, read below.
+      'approveRequest',
     ];
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [
@@ -452,6 +765,9 @@ describe('internal note guard', () => {
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
       'closeRequest',
+      // GC only, like approve. The note and the alert it creates are not covered by its reply but
+      // by the send-back cases above, which read every door as the requester afterwards.
+      'sendBackRequest',
     ];
 
     it('every built operation is a door above or a skipped one with a reason', () => {
@@ -465,9 +781,19 @@ describe('internal note guard', () => {
   describe('email', () => {
     it('no outbox row of the tenant holds the ID, body, or file of any note', async () => {
       const rows = await outboxRows();
-      // Not vacuous: the guard's requests were accepted and one withdrawn, so mail was queued.
+      // Not vacuous: the guard's requests were accepted, and the sent-back one was approved, so
+      // mail was queued, including a request_closed row for it (also checked when it was built).
       expect(rows.length).toBeGreaterThan(0);
-      const everySecret = everyCase.flatMap(secretsOf);
+      expect(
+        rows.some(
+          (row) => row.template === 'request_closed' && row.request_id === approved.requestId,
+        ),
+      ).toBe(true);
+      // The send-back's note too: its closing email is in the scan, and the reason is in none.
+      const everySecret = [
+        ...everyCase.flatMap(secretsOf),
+        ...[sentBack, approved].flatMap((sb) => [sb.noteId, sb.reason]),
+      ];
       for (const row of rows) expectNoTraceOf(JSON.stringify(row), everySecret);
     });
   });

@@ -475,8 +475,71 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(after).toEqual(before);
   },
 
+  async approveRequest() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('POST', `/requests/${b.requestId}/approve`, {
+      cookie: await sessionOf(a.gc),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+  },
+
+  async sendBackRequest() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    const messagesBefore = await t.deps.db
+      .selectFrom('messages')
+      .select('id')
+      .where('request_id', '=', b.requestId)
+      .execute();
+
+    const res = await call('POST', `/requests/${b.requestId}/send-back`, {
+      cookie: await sessionOf(a.gc),
+      json: { reason: 'The liability clause still needs a cap.' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+    const messagesAfter = await t.deps.db
+      .selectFrom('messages')
+      .select('id')
+      .where('request_id', '=', b.requestId)
+      .execute();
+    expect(messagesAfter).toEqual(messagesBefore);
+  },
+
   async listMessages() {
     const res = await call('GET', `/requests/${b.requestId}/messages`, {
+      cookie: await sessionOf(a.gc),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+  },
+
+  async getRequestHistory() {
+    const res = await call('GET', `/requests/${b.requestId}/history`, {
       cookie: await sessionOf(a.gc),
     });
 

@@ -65,6 +65,27 @@ describe('allowedActionsFor', () => {
     ]);
   });
 
+  it('offers the GC approve and send_back only on an open request in Approval, and a section manager never', () => {
+    const inApproval = (stageKey: string): PolicyRequest => ({
+      requesterId: 'someone',
+      handlerId: 'someone-else',
+      state: 'open',
+      stageKey,
+    });
+    expect(allowedActionsFor(actorWith(['gc']), inApproval('approval'))).toEqual([
+      'approve',
+      'send_back',
+      'post_message',
+      'post_internal_note',
+    ]);
+    for (const action of ['approve', 'send_back'] as const) {
+      expect(allowedActionsFor(actorWith(['gc']), inApproval('negotiation'))).not.toContain(action);
+      expect(
+        allowedActionsFor(actorWith(['section_manager']), inApproval('approval')),
+      ).not.toContain(action);
+    }
+  });
+
   it('offers the assigned handler move and close at a working stage, and no move in Approval', () => {
     const assigned = (stageKey: string): PolicyRequest => ({
       requesterId: 'someone',
@@ -297,6 +318,23 @@ describe('work policies', () => {
       stageKey: 'approval',
     };
     expect(canApprove(actor, own)).toBe(true);
+  });
+
+  it('lets the GC approve a request they filed themselves, handled by someone else', () => {
+    const actor = {
+      tenantId: 't',
+      userId: 'me',
+      roles: ['gc' as Role],
+      permissions: permissionsOf(['gc']),
+    };
+    const own: PolicyRequest = {
+      requesterId: 'me',
+      handlerId: 'x',
+      state: 'open',
+      stageKey: 'approval',
+    };
+    expect(canApprove(actor, own)).toBe(true);
+    expect(canSendBack(actor, own)).toBe(true);
   });
 
   it('lets a section manager move their own request outside Approval but not approve it', () => {

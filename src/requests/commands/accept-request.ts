@@ -18,17 +18,18 @@ export type AcceptInput = {
 /**
  * The GC accepts a request in triage and assigns it in one step (FR-4.5): the request becomes
  * `open` at stage `assigned`, and its SLA clock starts (FR-4.6). The GC may assign to themselves
- * (FR-4.8); the requester gets the `request_accepted` email and the handler an `assigned`
- * notification. Returns nothing; the route answers with `getRequestDetail` (codebase.md section 2).
+ * (FR-4.8), but never to the requester of the request, even when that is themselves. The
+ * requester gets the `request_accepted` email and the handler an `assigned` notification. Returns nothing; the route answers with `getRequestDetail` (codebase.md section 2).
  *
  * The row lock comes first, so two GCs accepting at once run one after the other: the second
  * waits, then reads the request as the first left it and is refused 409 `not_in_triage`,
  * instead of overwriting the first one's handler (lost update).
  *
  * The checks then run in the order that tells the caller the truth: 404 if they cannot see it,
- * 409 if it left triage, 403 if they may not triage, and only then 422 `handler_not_eligible`.
- * The handler is checked after the policy so that someone who may not accept cannot use this
- * endpoint to learn which user IDs may work requests.
+ * 409 if it left triage, 403 if they may not triage, and only then 422 `handler_not_eligible`
+ * (not an eligible user, or the requester of this request). The handler is checked after the
+ * policy so that someone who may not accept cannot use this endpoint to learn which user IDs may
+ * work requests.
  *
  * `sla_minutes` is copied now from the policy for the confirmed type and priority, which a
  * triage edit may have changed, so a later policy change never moves this deadline (FR-1.5).
@@ -58,13 +59,16 @@ export async function acceptRequest(
     };
     if (!canAccept(actor, policyRequest)) throw new Refusal('forbidden', 'forbidden');
 
-    const assignable = await findAssignableUser(
-      tx,
-      actor.tenantId,
-      input.handlerId,
-      rolesWith('request.work'),
-      at,
-    );
+    // A requester never handles their own request, even a GC or lawyer who filed it (D1, phase 3).
+    const assignable =
+      input.handlerId !== request.requester_id &&
+      (await findAssignableUser(
+        tx,
+        actor.tenantId,
+        input.handlerId,
+        rolesWith('request.work'),
+        at,
+      ));
     if (!assignable)
       throw new Refusal('invalid', 'validation_failed', {
         errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],

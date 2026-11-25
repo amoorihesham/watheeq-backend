@@ -3,14 +3,17 @@ import { actorOf } from '../auth/session-hook.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { type AcceptInput, acceptRequest } from './commands/accept-request.ts';
+import { approveRequest } from './commands/approve-request.ts';
 import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type PostMessageInput, postMessage } from './commands/post-message.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
+import { type SendBackInput, sendBackRequest } from './commands/send-back-request.ts';
 import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
+import { getRequestHistory, type RequestHistoryQuery } from './history.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getMessage, type ListMessagesQuery, listMessages } from './messages.ts';
 import { getRequestDetail } from './request-detail.ts';
@@ -71,6 +74,20 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     return getRequestDetail(deps, actor, id);
   });
 
+  registerOperation(app, 'approveRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await approveRequest(deps, actor, id);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'sendBackRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await sendBackRequest(deps, actor, id, request.body as SendBackInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
   registerOperation(app, 'withdrawRequest', async (request) => {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
@@ -81,6 +98,11 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'listMessages', async (request) => {
     const { id } = request.params as { id: string };
     return listMessages(deps, actorOf(request), id, request.query as ListMessagesQuery);
+  });
+
+  registerOperation(app, 'getRequestHistory', async (request) => {
+    const { id } = request.params as { id: string };
+    return getRequestHistory(deps, actorOf(request), id, request.query as RequestHistoryQuery);
   });
 
   registerOperation(app, 'postMessage', async (request, reply) => {

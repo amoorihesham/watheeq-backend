@@ -111,6 +111,10 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
 | `invalid` | 422 | `validation_failed` with field errors, `domain_not_registered` |
 | `rate_limited` | 429 | `too_many_attempts`, with the wait in `Retry-After` |
 
+- Every command refuses in one order: 404 (the caller cannot see it), 409 (wrong state), 403 (not allowed), then the checks that depend on the input: 409 for a conflict the body causes (a target stage the rules refuse, `completed` outside a closing stage), then 422 (input refused after the lock, such as an all-spaces reason).
+  The first 409 is the request's state alone ("this action is impossible here, whoever asks"); a 409 that needs the body is judged only for a caller allowed to act.
+  Schema 422s come before all of these, because they run before the handler.
+  Why: the caller already reads the stage through `GET /requests/{id}`, so answering 403 first hides nothing, and one order lets the client handle refusals in one place.
 - A body the server cannot read (malformed JSON, wrong content type) is also 400, with the code `bad_request`; Fastify raises it before our code runs, and the error handler answers it from the same table.
 - Anything else thrown is a defect: the reply is `500 internal_error` with no detail, and the log holds the stack.
 - Errors are caught in exactly two places: the Fastify error handler, and the sweep loop around each item.
