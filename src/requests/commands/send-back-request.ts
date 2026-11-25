@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canSendBack, inApproval, type PolicyRequest } from '../core/policies.ts';
+import { canSendBack, inApproval, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { sendBackTarget } from '../core/stage-rules.ts';
 import { insertMessage, updateRequestStage } from '../queries.ts';
@@ -45,7 +45,7 @@ export async function sendBackRequest(
     const at = now();
     if (!request) throw new Refusal('not_found', 'not_found');
 
-    const requestPolicy: PolicyRequest = {
+    const requestPolicy: RequestFacts = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
       stageKey: request.stage_key,

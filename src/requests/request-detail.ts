@@ -110,6 +110,8 @@ export async function getRequestDetail(
       handlerId: request.handler_id,
       state: request.state,
       stageKey: request.stage_key,
+      serviceType: request.service_type,
+      openPause: open ? { kind: open.kind } : null,
     }),
   };
 }

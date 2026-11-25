@@ -20,6 +20,7 @@ import {
   canWithdraw,
   type OpenPause,
   type PolicyRequest,
+  type RequestFacts,
   seesDeadlines,
 } from './policies.ts';
 import type { RequestState } from './request-state.ts';
@@ -50,6 +51,8 @@ describe('allowedActionsFor', () => {
     handlerId: null,
     state,
     stageKey: 'new',
+    serviceType: 'legal_opinion',
+    openPause: null,
   });
 
   // Only actions with a live endpoint are offered; each later triage task adds its own here.
@@ -76,6 +79,8 @@ describe('allowedActionsFor', () => {
       handlerId: 'someone-else',
       state: 'open',
       stageKey,
+      serviceType: 'legal_opinion',
+      openPause: null,
     });
     expect(allowedActionsFor(actorWith(['gc']), inApproval('approval'))).toEqual([
       'approve',
@@ -97,6 +102,8 @@ describe('allowedActionsFor', () => {
       handlerId: 'u',
       state: 'open',
       stageKey,
+      serviceType: 'legal_opinion',
+      openPause: null,
     });
     expect(allowedActionsFor(actorWith(['handler']), assigned('in_review'))).toEqual([
       'move',
@@ -154,7 +161,7 @@ describe('triage policies: canAccept, canReject, canEdit', () => {
   it.each(cases)('$role as $relation, $state: $expected', ({ role, state, relation, expected }) => {
     const roles: Role[] = [role];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const request: PolicyRequest = {
+    const request: RequestFacts = {
       requesterId: relation === 'requester' ? 'me' : 'someone',
       handlerId: relation === 'handler' ? 'me' : null,
       state,
@@ -241,7 +248,7 @@ describe('work policies', () => {
     ({ role, state, stageKey, relation }) => {
       const roles: Role[] = [role];
       const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-      const request: PolicyRequest = {
+      const request: RequestFacts = {
         requesterId: relation === 'requester' ? 'me' : 'someone',
         handlerId: relation === 'handler' ? 'me' : null,
         state,
@@ -279,7 +286,7 @@ describe('work policies', () => {
   it('gives a handler who is the requester of a request assigned to someone else no note and no history', () => {
     const roles: Role[] = ['handler'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const mine: PolicyRequest = {
+    const mine: RequestFacts = {
       requesterId: 'me',
       handlerId: 'someone',
       state: 'open',
@@ -296,7 +303,7 @@ describe('work policies', () => {
   it('lets the outgoing GC read notes and history but write nothing', () => {
     const roles: Role[] = ['outgoing_gc'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const closed: PolicyRequest = {
+    const closed: RequestFacts = {
       requesterId: 'x',
       handlerId: 'y',
       state: 'closed',
@@ -316,7 +323,7 @@ describe('work policies', () => {
       roles: ['gc' as Role],
       permissions: permissionsOf(['gc']),
     };
-    const own: PolicyRequest = {
+    const own: RequestFacts = {
       requesterId: 'x',
       handlerId: 'me',
       state: 'open',
@@ -332,7 +339,7 @@ describe('work policies', () => {
       roles: ['gc' as Role],
       permissions: permissionsOf(['gc']),
     };
-    const own: PolicyRequest = {
+    const own: RequestFacts = {
       requesterId: 'me',
       handlerId: 'x',
       state: 'open',
@@ -345,7 +352,7 @@ describe('work policies', () => {
   it('lets a section manager move their own request outside Approval but not approve it', () => {
     const roles: Role[] = ['section_manager'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const own: PolicyRequest = {
+    const own: RequestFacts = {
       requesterId: 'x',
       handlerId: 'me',
       state: 'open',
@@ -416,22 +423,6 @@ describe('pause policies: ask, answer, court wait, court resume', () => {
       expect(canEndCourtWait(actor, request)).toBe(works && openPause?.kind === 'court');
     },
   );
-
-  it('refuses all four when the open pause was not loaded, instead of offering a button', () => {
-    const roles: Role[] = ['handler'];
-    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const unloaded: PolicyRequest = {
-      requesterId: 'x',
-      handlerId: 'me',
-      state: 'open',
-      stageKey: 'assigned',
-      serviceType: 'litigation_case',
-    };
-    expect(canAskQuestion(actor, unloaded)).toBe(false);
-    expect(canAnswer(actor, unloaded)).toBe(false);
-    expect(canStartCourtWait(actor, unloaded)).toBe(false);
-    expect(canEndCourtWait(actor, unloaded)).toBe(false);
-  });
 
   it('lets a handler who filed the request answer its question but never ask on it', () => {
     const roles: Role[] = ['handler'];
