@@ -481,14 +481,26 @@ describe('close columns', () => {
   });
 
   it('refuses a closing before the submission', async () => {
+    // Never accepted, so only the submission can be the time it is too early for.
+    const { update } = await waitingRequest();
+    await expect(
+      update({
+        ...closed,
+        closed_at: new Date(DEMO_INSTANT.getTime() - 60_000),
+        outcome: 'withdrawn',
+      }),
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_after_submitted' });
+  });
+
+  it('refuses a closing before the acceptance', async () => {
     const { update, accepted } = await waitingRequest();
     await expect(
       update({
         ...accepted,
         ...closed,
-        closed_at: new Date(DEMO_INSTANT.getTime() - 60_000),
+        closed_at: new Date(ACCEPTED_AT.getTime() - 1_000),
         outcome: 'completed',
       }),
-    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_after_submitted' });
+    ).rejects.toMatchObject({ code: '23514', constraint: 'requests_closed_after_accepted' });
   });
 });
