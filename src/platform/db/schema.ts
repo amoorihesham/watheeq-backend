@@ -27,6 +27,8 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Locale = "ar" | "en";
 
+export type MessageKind = "answer" | "internal_note" | "question" | "thread";
+
 export type NotificationKind = "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "request_sent_back" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "work_reassigned_to_gc";
 
 export type OutboxStatus = "failed" | "pending" | "sent";
@@ -51,6 +53,7 @@ export interface Attachments {
   content_type: string;
   filename: string;
   id: Generated<string>;
+  message_id: string | null;
   request_id: string | null;
   size_bytes: number;
   storage_key: string;
@@ -101,6 +104,19 @@ export interface LoginFailures {
   failed_at: Timestamp;
   id: Generated<string>;
   ip: string;
+}
+
+export interface Messages {
+  answers_message_id: string | null;
+  author_id: string;
+  body: string | null;
+  created_at: Timestamp;
+  id: Generated<string>;
+  kind: MessageKind;
+  request_id: string;
+  send_back_from_stage_key: string | null;
+  send_back_to_stage_key: string | null;
+  tenant_id: string;
 }
 
 export interface Notifications {
@@ -243,6 +259,7 @@ export interface DB {
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
   login_failures: LoginFailures;
+  messages: Messages;
   notifications: Notifications;
   outbox_emails: OutboxEmails;
   password_resets: PasswordResets;
