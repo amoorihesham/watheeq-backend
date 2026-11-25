@@ -1,0 +1,292 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { useTestDeps } from '../../../test/support/deps.ts';
+import { waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
+import type { Actor } from '../../core/actor.ts';
+import { permissionsOf, type Role } from '../../core/permissions.ts';
+import { Refusal } from '../../core/refusal.ts';
+import type { ServiceTypeKey } from '../core/service-types.ts';
+import { acceptRequest } from './accept-request.ts';
+import { approveRequest } from './approve-request.ts';
+import { closeRequest } from './close-request.ts';
+import { createRequest } from './create-request.ts';
+import { editRequestInTriage } from './edit-request-in-triage.ts';
+
+const t = useTestDeps();
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+let acme: Tenant;
+let gc: Actor;
+let handler: Actor;
+let sara: Actor;
+
+const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
+  tenantId,
+  userId,
+  roles,
+  permissions: permissionsOf(roles),
+});
+
+beforeAll(async () => {
+  acme = await makeTenant(t.deps);
+  gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
+  handler = actorOf(acme.tenantId, acme.handlerOne.id, ['handler']);
+  const saraRow = await addRequester(t.deps, acme, 'Sara');
+  sara = actorOf(acme.tenantId, saraRow.id, ['requester']);
+});
+
+/** Sara's request, waiting for triage. Triage may confirm another type, so the type is a parameter. */
+async function submit(serviceType: ServiceTypeKey) {
+  const id = await createRequest(t.deps, sara, {
+    serviceType: 'legal_opinion',
+    priority: 'normal',
+    urgentReason: null,
+    subject: 'Overtime policy for Ramadan',
+    description: 'Does the new overtime policy comply with the labour law?',
+    attachmentIds: [],
+    onBehalfOf: null,
+    acceptNow: null,
+  });
+  if (serviceType !== 'legal_opinion')
+    await editRequestInTriage(t.deps, gc, id, {
+      serviceType,
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+    });
+  return id;
+}
+
+/** An open request of the type, assigned to `handler`, put straight at `stageKey`. */
+async function openAt(serviceType: ServiceTypeKey, stageKey: string) {
+  const id = await submit(serviceType);
+  await acceptRequest(t.deps, gc, id, { handlerId: handler.userId });
+  await t.deps.db
+    .updateTable('requests')
+    .set({ stage_key: stageKey })
+    .where('tenant_id', '=', acme.tenantId)
+    .where('id', '=', id)
+    .execute();
+  return id;
+}
+
+const requestRow = (id: string) =>
+  t.deps.db
+    .selectFrom('requests')
+    .selectAll()
+    .where('tenant_id', '=', acme.tenantId)
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+const eventsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('audit_events')
+    .select(['actor_id', 'action', 'data', 'at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('target_id', '=', id)
+    .where('action', 'in', ['request.approved', 'request.closed'])
+    .orderBy('id')
+    .execute();
+
+const emailsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('outbox_emails')
+    .select(['user_id', 'template', 'link_path', 'created_at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('request_id', '=', id)
+    .where('template', '=', 'request_closed')
+    .orderBy('id')
+    .execute();
+
+/** Handler one's authority is only `request.approve`: what a section manager holds (Q2). */
+const sectionManager = (): Actor => actorOf(acme.tenantId, acme.handlerOne.id, ['section_manager']);
+
+const everythingAbout = async (id: string) => ({
+  request: await requestRow(id),
+  events: await eventsOf(id),
+  emails: await emailsOf(id),
+});
+
+/** Runs an approve expected to be refused, and checks the request, audit trail, and outbox are untouched. */
+async function expectRefusedWithNoChange(actor: Actor, id: string) {
+  const before = await everythingAbout(id);
+  const refusal = await approveRequest(t.deps, actor, id).then(
+    () => expect.unreachable('the approve went through'),
+    (error: unknown) => error,
+  );
+  expect(refusal).toBeInstanceOf(Refusal);
+  expect(await everythingAbout(id)).toEqual(before);
+  return refusal as Refusal;
+}
+
+describe('approveRequest', () => {
+  it('closes a contract_review completed from Approval, with one approved event and one email to the requester', async () => {
+    const id = await openAt('contract_review', 'approval');
+    const before = await requestRow(id);
+
+    await approveRequest(t.deps, gc, id);
+
+    const after = await requestRow(id);
+    expect(after).toEqual({
+      ...before,
+      state: 'closed',
+      stage_key: 'closed',
+      outcome: 'completed',
+      closed_at: expect.any(Date),
+    });
+    expect(await eventsOf(id)).toEqual([
+      {
+        actor_id: gc.userId,
+        action: 'request.approved',
+        data: { selfApproval: false },
+        at: after.closed_at,
+      },
+    ]);
+    expect(await emailsOf(id)).toEqual([
+      {
+        user_id: sara.userId,
+        template: 'request_closed',
+        link_path: `/requests/${id}`,
+        created_at: after.closed_at,
+      },
+    ]);
+  });
+
+  it('records selfApproval true when the GC is also the handler (FR-5.11), and still approves', async () => {
+    const id = await submit('contract_review');
+    await acceptRequest(t.deps, gc, id, { handlerId: gc.userId });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+
+    await approveRequest(t.deps, gc, id);
+
+    expect(await requestRow(id)).toMatchObject({ state: 'closed', outcome: 'completed' });
+    expect(await eventsOf(id)).toMatchObject([
+      { actor_id: gc.userId, action: 'request.approved', data: { selfApproval: true } },
+    ]);
+  });
+
+  it('refuses a section manager, who holds request.approve but not approve_any, with 403, leaving no change', async () => {
+    const id = await openAt('contract_review', 'approval');
+
+    const refusal = await expectRefusedWithNoChange(sectionManager(), id);
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('refuses the assigned handler with 403, leaving no change', async () => {
+    const id = await openAt('contract_review', 'approval');
+
+    const refusal = await expectRefusedWithNoChange(handler, id);
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('refuses the requester of the request with 403, leaving no change', async () => {
+    const id = await openAt('contract_review', 'approval');
+
+    const refusal = await expectRefusedWithNoChange(sara, id);
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('refuses the outgoing GC, who reads everything and approves nothing (FR-8.9), with 403, leaving no change', async () => {
+    const id = await openAt('contract_review', 'approval');
+    const outgoing = actorOf(acme.tenantId, acme.handlerTwo.id, ['outgoing_gc']);
+
+    const refusal = await expectRefusedWithNoChange(outgoing, id);
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('refuses a request that is not in Approval with 409 not_in_approval, leaving no change', async () => {
+    const id = await openAt('contract_review', 'negotiation');
+
+    const refusal = await expectRefusedWithNoChange(gc, id);
+
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'not_in_approval' });
+  });
+
+  it('refuses an already closed request with 409 not_in_approval, leaving no change', async () => {
+    const id = await openAt('contract_review', 'approval');
+    await closeRequest(t.deps, handler, id, { outcome: 'withdrawn' });
+
+    const refusal = await expectRefusedWithNoChange(gc, id);
+
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'not_in_approval' });
+  });
+
+  it('refuses a request waiting for triage with 409 not_in_approval, leaving no change', async () => {
+    const id = await submit('contract_review');
+
+    const refusal = await expectRefusedWithNoChange(gc, id);
+
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'not_in_approval' });
+  });
+
+  it("refuses another tenant's GC with 404, leaving no change", async () => {
+    const id = await openAt('contract_review', 'approval');
+    const other = await makeTenant(t.deps);
+    const stranger = actorOf(other.tenantId, other.gc.id, ['gc']);
+
+    const refusal = await expectRefusedWithNoChange(stranger, id);
+
+    expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+  });
+
+  /** Holds the row lock while `start` launches the calls, so both are in flight together. */
+  async function raceUnderLock(id: string, start: () => Promise<unknown>[]) {
+    let rowLocked = () => {};
+    const locked = new Promise<void>((resolve) => {
+      rowLocked = resolve;
+    });
+    let openGate = () => {};
+    const gateOpened = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    const gate = t.deps.db.transaction().execute(async (tx) => {
+      await tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute();
+      rowLocked();
+      await gateOpened;
+    });
+    await locked;
+    const outcomes = Promise.allSettled(start());
+    await waitForLockWaiters(t.deps.db, 2);
+    openGate();
+    await gate;
+    return outcomes;
+  }
+
+  it('lets only one of two simultaneous approves through', async () => {
+    const id = await openAt('contract_review', 'approval');
+
+    // With the lock in approveRequest, the second queues at its SELECT ... FOR UPDATE and then
+    // reads a closed request, so it is refused. Without it, both read a request in Approval and
+    // both approve it: two audit events and two emails.
+    const settled = await raceUnderLock(id, () => [
+      approveRequest(t.deps, gc, id),
+      approveRequest(t.deps, gc, id),
+    ]);
+
+    expect(settled.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    const rejected = settled.find((outcome) => outcome.status === 'rejected');
+    expect(rejected?.status === 'rejected' && rejected.reason).toMatchObject({
+      kind: 'conflict',
+      code: 'not_in_approval',
+    });
+    expect(await eventsOf(id)).toHaveLength(1);
+    expect(await emailsOf(id)).toHaveLength(1);
+    expect(await requestRow(id)).toMatchObject({ state: 'closed' });
+  });
+});

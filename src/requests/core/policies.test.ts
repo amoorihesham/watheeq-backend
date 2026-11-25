@@ -65,6 +65,26 @@ describe('allowedActionsFor', () => {
     ]);
   });
 
+  it('offers the GC approve only on an open request in Approval, and a section manager never', () => {
+    const inApproval = (stageKey: string): PolicyRequest => ({
+      requesterId: 'someone',
+      handlerId: 'someone-else',
+      state: 'open',
+      stageKey,
+    });
+    expect(allowedActionsFor(actorWith(['gc']), inApproval('approval'))).toEqual([
+      'approve',
+      'post_message',
+      'post_internal_note',
+    ]);
+    expect(allowedActionsFor(actorWith(['gc']), inApproval('negotiation'))).not.toContain(
+      'approve',
+    );
+    expect(allowedActionsFor(actorWith(['section_manager']), inApproval('approval'))).not.toContain(
+      'approve',
+    );
+  });
+
   it('offers the assigned handler move and close at a working stage, and no move in Approval', () => {
     const assigned = (stageKey: string): PolicyRequest => ({
       requesterId: 'someone',

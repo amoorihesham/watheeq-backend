@@ -452,6 +452,9 @@ describe('internal note guard', () => {
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
       'closeRequest',
+      // GC only, so a requester gets 403 before anything is read (the policy has its own table
+      // test); the reply is the same request detail as getRequest, which is a door above.
+      'approveRequest',
     ];
 
     it('every built operation is a door above or a skipped one with a reason', () => {

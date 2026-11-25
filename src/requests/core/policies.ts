@@ -176,6 +176,7 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   accept: canAccept,
   reject: canReject,
   move: canMove,
+  approve: canApprove,
   close: canClose,
   withdraw: canWithdraw,
   ask_question: notBuiltYet,

@@ -475,6 +475,27 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(after).toEqual(before);
   },
 
+  async approveRequest() {
+    const before = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('POST', `/requests/${b.requestId}/approve`, {
+      cookie: await sessionOf(a.gc),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', b.requestId)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual(before);
+  },
+
   async listMessages() {
     const res = await call('GET', `/requests/${b.requestId}/messages`, {
       cookie: await sessionOf(a.gc),
