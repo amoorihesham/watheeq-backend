@@ -74,7 +74,11 @@ export function findVisibleAttachment(db: Db, actor: Actor, attachmentId: string
         .onRef('attachments.request_id', '=', 'requests.id')
         .onRef('attachments.tenant_id', '=', 'requests.tenant_id'),
     )
-    .leftJoin('messages', 'messages.id', 'attachments.message_id')
+    .leftJoin('messages', (join) =>
+      join
+        .onRef('messages.id', '=', 'attachments.message_id')
+        .onRef('messages.tenant_id', '=', 'attachments.tenant_id'),
+    )
     .where('attachments.id', '=', attachmentId)
     .select([
       'attachments.filename',
