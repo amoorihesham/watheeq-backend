@@ -1026,7 +1026,10 @@ describe('postMessage, answering a question', () => {
     const { closeAt, answered, closed } = await raceAnswerAndClose('close', questionId, id);
 
     expect(closed?.status).toBe('fulfilled');
-    expect(answered?.reason).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    expect(answered?.status === 'rejected' && answered.reason).toMatchObject({
+      kind: 'conflict',
+      code: 'invalid_transition',
+    });
     expect((await messagesOf(id)).filter((row) => row.kind === 'answer')).toHaveLength(0);
     expect((await pausesOf(id))[0]?.ended_at).toEqual(closeAt);
     expect(await notificationsOf(id)).toEqual([]);
