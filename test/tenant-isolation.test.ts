@@ -265,6 +265,37 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(row).toEqual({ tenant_id: a.tenantId, uploaded_by: a.requester.id });
   },
 
+  async downloadAttachment() {
+    // A file that really is linked to B's request, so the 404 is about the tenant and not about an unlinked upload.
+    const linked = await t.deps.db
+      .insertInto('attachments')
+      .values({
+        tenant_id: b.tenantId,
+        uploaded_by: b.requester.id,
+        request_id: b.requestId,
+        filename: 'b-file.pdf',
+        content_type: 'application/pdf',
+        size_bytes: 9,
+        storage_key: `attachments/${b.tenantId}/${randomUUID()}`,
+        uploaded_at: new Date(),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const own = await call('GET', `/attachments/${linked.id}/download-link`, {
+      cookie: await sessionOf(b.requester),
+    });
+    expect(own.status).toBe(200);
+
+    for (const person of [a.gc, a.requester, a.handlerOne]) {
+      const res = await call('GET', `/attachments/${linked.id}/download-link`, {
+        cookie: await sessionOf(person),
+      });
+
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe('not_found');
+    }
+  },
+
   async createRequest() {
     const res = await call('POST', '/requests', {
       cookie: await sessionOf(a.requester),

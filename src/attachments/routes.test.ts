@@ -1,13 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { HeadObjectCommand, ListMultipartUploadsCommand } from '@aws-sdk/client-s3';
+import {
+  HeadObjectCommand,
+  ListMultipartUploadsCommand,
+  PutObjectCommand,
+} from '@aws-sdk/client-s3';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import type { Actor } from '../core/actor.ts';
+import { permissionsOf, type Role } from '../core/permissions.ts';
+import { signDownloadLink } from '../platform/storage/download-link.ts';
+import { randomKey } from '../platform/storage/upload.ts';
+import { systemNow } from '../platform/time/now.ts';
+import { acceptRequest } from '../requests/commands/accept-request.ts';
+import { createRequest } from '../requests/commands/create-request.ts';
+import { postMessage } from '../requests/commands/post-message.ts';
+import { insertAttachment } from './queries.ts';
 
-const t = useTestDeps();
+const t = useTestDeps({ now: systemNow });
 let app: ReturnType<typeof buildApp>;
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let cookie: string;
@@ -168,6 +181,245 @@ describe('POST /attachments', () => {
       method: 'POST',
       url: '/attachments',
       headers: { origin: t.deps.config.APP_BASE_URL },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+// The link is really fetched from the local store, which judges its signature against the real
+// time, so this file runs on the real clock; one test signs at a pinned past instant on purpose.
+let site: Awaited<ReturnType<typeof makeTenant>>;
+
+const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
+  tenantId,
+  userId,
+  roles,
+  permissions: permissionsOf(roles),
+});
+
+const ARABIC_NAME = 'عقد توريد.pdf';
+const PDF = '%PDF-1.7\nthe bytes of the file';
+
+let sara: Awaited<ReturnType<typeof addRequester>>;
+let omar: Awaited<ReturnType<typeof addRequester>>;
+let outgoing: Awaited<ReturnType<typeof addUser>>;
+let requestId: string;
+const file: Record<'onRequest' | 'thread' | 'note' | 'unlinked', string> = {
+  onRequest: '',
+  thread: '',
+  note: '',
+  unlinked: '',
+};
+
+async function storedFile(uploadedBy: string, filename: string) {
+  const storageKey = randomKey(`attachments/${site.tenantId}`);
+  const { client, bucket } = t.deps.storage;
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: storageKey,
+      Body: PDF,
+      ContentType: 'application/pdf',
+    }),
+  );
+  const row = await insertAttachment(t.deps.db, {
+    tenantId: site.tenantId,
+    uploadedBy,
+    filename,
+    contentType: 'application/pdf',
+    sizeBytes: PDF.length,
+    storageKey,
+    uploadedAt: DEMO_INSTANT,
+  });
+  return row.id;
+}
+
+async function cookieFor(email: string) {
+  const login = await app.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { email, password: TEST_PASSWORD },
+    headers: { origin: t.deps.config.APP_BASE_URL },
+  });
+  const session = login.cookies[0];
+  return `${session?.name}=${session?.value}`;
+}
+
+async function link(email: string, id: string) {
+  return app.inject({
+    method: 'GET',
+    url: `/attachments/${id}/download-link`,
+    headers: { cookie: await cookieFor(email) },
+  });
+}
+
+beforeAll(async () => {
+  site = await makeTenant(t.deps, { domain: `download-${randomUUID()}.sa` });
+  sara = await addRequester(t.deps, site, 'Sara');
+  omar = await addRequester(t.deps, site, 'Omar');
+  // An outgoing GC is a GC whose grant has an end date (FR-8.10); a handler stands in for the base role.
+  outgoing = await addUser(t.deps, site, 'Noura', 'handler');
+  await t.deps.db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: site.tenantId,
+      user_id: outgoing.id,
+      role: 'outgoing_gc',
+      granted_at: DEMO_INSTANT,
+      ends_at: new Date(Date.now() + 24 * 3_600_000),
+    })
+    .execute();
+  const saraActor = actorOf(site.tenantId, sara.id, ['requester']);
+  const gc = actorOf(site.tenantId, site.gc.id, ['gc']);
+  const handler = actorOf(site.tenantId, site.handlerOne.id, ['handler']);
+
+  file.onRequest = await storedFile(sara.id, ARABIC_NAME);
+  requestId = await createRequest(t.deps, saraActor, {
+    serviceType: 'legal_opinion',
+    priority: 'normal',
+    urgentReason: null,
+    subject: 'Supplier contract',
+    description: 'Please review the attached contract.',
+    attachmentIds: [file.onRequest],
+    onBehalfOf: null,
+    acceptNow: null,
+  });
+  await acceptRequest(t.deps, gc, requestId, { handlerId: handler.userId });
+
+  file.thread = await storedFile(sara.id, 'thread.pdf');
+  await postMessage(t.deps, saraActor, requestId, {
+    kind: 'thread',
+    body: 'One more file.',
+    attachmentIds: [file.thread],
+    answersMessageId: null,
+  });
+  file.note = await storedFile(handler.userId, 'note.pdf');
+  await postMessage(t.deps, handler, requestId, {
+    kind: 'internal_note',
+    body: 'Our view.',
+    attachmentIds: [file.note],
+    answersMessageId: null,
+  });
+  file.unlinked = await storedFile(sara.id, 'unlinked.pdf');
+});
+
+describe('GET /attachments/{id}/download-link', () => {
+  it('gives the requester and the handler a link to a file on the request, matching the contract', async () => {
+    for (const email of [sara.email, site.handlerOne.email]) {
+      const res = await link(email, file.onRequest);
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('downloadAttachment', res);
+    }
+  });
+
+  it('gives the requester a link to a file of a thread message', async () => {
+    const res = await link(sara.email, file.thread);
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('downloadAttachment', res);
+  });
+
+  it('gives a link that really downloads the bytes, under the original Arabic name, for 5 minutes', async () => {
+    const before = Date.now();
+    const res = await link(sara.email, file.onRequest);
+    const { url, expiresAt } = res.json();
+
+    expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('300');
+    expect(Math.abs(new Date(expiresAt).getTime() - (before + 300_000))).toBeLessThan(5_000);
+
+    const stored = await fetch(url);
+    expect(stored.status).toBe(200);
+    expect(await stored.text()).toBe(PDF);
+    const disposition = stored.headers.get('content-disposition');
+    expect(disposition).toContain('attachment;');
+    expect(disposition).toContain(`filename*=UTF-8''${encodeURIComponent(ARABIC_NAME)}`);
+    expect(disposition).toContain('filename="_');
+  });
+
+  it('is refused by the store once 5 minutes have passed since signing', async () => {
+    const stale = await signDownloadLink(
+      t.deps.storage,
+      (
+        await t.deps.db
+          .selectFrom('attachments')
+          .select('storage_key')
+          .where('id', '=', file.onRequest)
+          .executeTakeFirstOrThrow()
+      ).storage_key,
+      'a.pdf',
+      new Date(Date.now() - 6 * 60_000),
+    );
+    expect((await fetch(stale)).status).toBe(403);
+  });
+
+  it('answers 404 to the requester for an internal note file, and to a lawyer who filed the request', async () => {
+    expect((await link(sara.email, file.note)).statusCode).toBe(404);
+
+    const lawyerRequest = await createRequest(
+      t.deps,
+      actorOf(site.tenantId, site.handlerTwo.id, ['handler']),
+      {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'A lawyer asks',
+        description: 'A lawyer filing for themselves.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+    );
+    await acceptRequest(t.deps, actorOf(site.tenantId, site.gc.id, ['gc']), lawyerRequest, {
+      handlerId: site.handlerOne.id,
+    });
+    const lawyerNote = await storedFile(site.handlerOne.id, 'lawyer-note.pdf');
+    await postMessage(
+      t.deps,
+      actorOf(site.tenantId, site.handlerOne.id, ['handler']),
+      lawyerRequest,
+      {
+        kind: 'internal_note',
+        body: 'Note on the lawyer request.',
+        attachmentIds: [lawyerNote],
+        answersMessageId: null,
+      },
+    );
+
+    const refused = await link(site.handlerTwo.email, lawyerNote);
+    expect(refused.statusCode).toBe(404);
+    assertMatchesContract('downloadAttachment', refused);
+    expect((await link(site.handlerOne.email, lawyerNote)).statusCode).toBe(200);
+  });
+
+  it('gives the handler, the GC, and the outgoing GC an internal note file', async () => {
+    for (const email of [site.handlerOne.email, site.gc.email, outgoing.email]) {
+      expect((await link(email, file.note)).statusCode).toBe(200);
+    }
+  });
+
+  it('answers 404 for an unlinked upload, even to its uploader', async () => {
+    for (const email of [sara.email, site.gc.email]) {
+      const res = await link(email, file.unlinked);
+      expect(res.statusCode).toBe(404);
+      assertMatchesContract('downloadAttachment', res);
+    }
+  });
+
+  it('answers 404 for a file of a request the caller cannot see', async () => {
+    expect((await link(omar.email, file.onRequest)).statusCode).toBe(404);
+    expect((await link(omar.email, randomUUID())).statusCode).toBe(404);
+  });
+
+  it('answers 404 across tenants', async () => {
+    const other = await makeTenant(t.deps, { domain: `other-${randomUUID()}.sa` });
+    for (const email of [other.gc.email, other.handlerOne.email]) {
+      expect((await link(email, file.onRequest)).statusCode).toBe(404);
+    }
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/attachments/${file.onRequest}/download-link`,
     });
     expect(res.statusCode).toBe(401);
   });

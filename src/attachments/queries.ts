@@ -1,4 +1,6 @@
+import type { Actor } from '../core/actor.ts';
 import type { Db } from '../platform/db/db.ts';
+import { visibleRequests } from '../requests/visibility.ts';
 
 export type NewAttachment = {
   tenantId: string;
@@ -57,4 +59,31 @@ export async function linkUnlinkedUploads(
     .returning('id')
     .execute();
   return rows.map((row) => row.id);
+}
+
+/**
+ * One file the actor may see through its request, with what the policy check needs. The join starts
+ * at `visibleRequests`, so a file of a request the actor cannot see, of another tenant, or of no
+ * request at all (an upload not yet linked) finds nothing. `messageKind` is null for a file that
+ * sits on the request itself.
+ */
+export function findVisibleAttachment(db: Db, actor: Actor, attachmentId: string) {
+  return visibleRequests(db, actor)
+    .innerJoin('attachments', (join) =>
+      join
+        .onRef('attachments.request_id', '=', 'requests.id')
+        .onRef('attachments.tenant_id', '=', 'requests.tenant_id'),
+    )
+    .leftJoin('messages', 'messages.id', 'attachments.message_id')
+    .where('attachments.id', '=', attachmentId)
+    .select([
+      'attachments.filename',
+      'attachments.storage_key',
+      'messages.kind as message_kind',
+      'requests.requester_id',
+      'requests.handler_id',
+      'requests.state',
+      'requests.stage_key',
+    ])
+    .executeTakeFirst();
 }

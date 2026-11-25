@@ -1,0 +1,42 @@
+import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import type { S3Settings } from './s3.ts';
+
+/** How long a download link works, in seconds; the contract says 5 minutes. */
+export const DOWNLOAD_LINK_SECONDS = 5 * 60;
+
+/**
+ * The `Content-Disposition` that makes the browser save the file under its original name.
+ * `filename` is an ASCII fallback for old clients; `filename*` carries the real name encoded as
+ * RFC 5987 (UTF-8, percent-escaped), which is how an Arabic name survives a header that is ASCII only.
+ */
+export function attachmentDisposition(filename: string): string {
+  const fallback = filename.replace(/[^\x20-\x7e]|["\\%]/g, '_');
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
+ * A presigned GET address for one stored object: the permission is inside the URL, signed with the
+ * server's key, so the browser fetches from storage directly. Signed at `signedAt` (the app's
+ * clock) and valid for 5 minutes from then.
+ */
+export function signDownloadLink(
+  { client, bucket }: S3Settings,
+  key: string,
+  filename: string,
+  signedAt: Date,
+): Promise<string> {
+  return getSignedUrl(
+    client,
+    new GetObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      ResponseContentDisposition: attachmentDisposition(filename),
+    }),
+    { expiresIn: DOWNLOAD_LINK_SECONDS, signingDate: signedAt },
+  );
+}
