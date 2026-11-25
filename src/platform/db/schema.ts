@@ -91,6 +91,7 @@ export interface ClockPauses {
   id: Generated<string>;
   kind: ClockPauseKind;
   next_hearing_date: string | null;
+  question_kind: Generated<MessageKind | null>;
   question_message_id: string | null;
   request_id: string;
   started_at: Timestamp;

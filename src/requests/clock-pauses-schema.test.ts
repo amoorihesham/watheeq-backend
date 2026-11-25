@@ -38,14 +38,14 @@ async function setup() {
       description: 'Description',
       submittedAt: DEMO_INSTANT,
     });
-  const question = (requestId: string) =>
+  const message = (requestId: string, kind: 'question' | 'thread' = 'question') =>
     db
       .insertInto('messages')
       .values({
         tenant_id: acme.tenantId,
         request_id: requestId,
         author_id: acme.gc.id,
-        kind: 'question',
+        kind,
         body: 'Which contract?',
         answers_message_id: null,
         send_back_from_stage_key: null,
@@ -69,7 +69,8 @@ async function setup() {
       })
       .returning('id')
       .executeTakeFirstOrThrow();
-  return { acme, request, question, pause };
+  const question = (requestId: string) => message(requestId, 'question');
+  return { acme, request, question, message, pause };
 }
 
 describe('clock_pauses table', () => {
@@ -132,6 +133,28 @@ describe('clock_pauses table', () => {
     await expect(
       pause(own.id, { kind: 'requester', next_hearing_date: null, question_message_id: q.id }),
     ).rejects.toMatchObject(FOREIGN_KEY);
+  });
+
+  it('refuses a pause whose message is not a question', async () => {
+    const { request, message, pause } = await setup();
+    const own = await request();
+    const thread = await message(own.id, 'thread');
+    await expect(
+      pause(own.id, { kind: 'requester', next_hearing_date: null, question_message_id: thread.id }),
+    ).rejects.toMatchObject(FOREIGN_KEY);
+  });
+
+  it('refuses a second pause on the same question, even after the first ends', async () => {
+    const { request, question, pause } = await setup();
+    const own = await request();
+    const q = await question(own.id);
+    const asking = {
+      kind: 'requester',
+      next_hearing_date: null,
+      question_message_id: q.id,
+    } as const;
+    await pause(own.id, { ...asking, ended_at: LATER });
+    await expect(pause(own.id, asking)).rejects.toMatchObject(UNIQUE);
   });
 
   it('refuses an end before the start and accepts an end at the start', async () => {

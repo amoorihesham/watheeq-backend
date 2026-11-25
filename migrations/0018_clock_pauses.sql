@@ -4,6 +4,10 @@
 -- The rules live in the database, not only in the commands, so two people acting at once cannot both win.
 CREATE TYPE clock_pause_kind AS ENUM ('requester', 'court');
 
+-- The target of the pause's question link below: it adds the kind to the key, so the link can
+-- demand that the message is a question.
+ALTER TABLE messages ADD CONSTRAINT messages_tenant_id_request_id_id_kind_key UNIQUE (tenant_id, request_id, id, kind);
+
 CREATE TABLE clock_pauses (
   tenant_id uuid NOT NULL REFERENCES tenants (id),
   id uuid NOT NULL DEFAULT uuidv7(),
@@ -15,10 +19,15 @@ CREATE TABLE clock_pauses (
   -- A calendar date with no time zone (FR-5.7); set only on a court pause.
   next_hearing_date date,
   question_message_id uuid,
+  -- Always 'question'. It is the fourth column of the link below, so a message of any other kind
+  -- cannot be a pause's question; a court pause has no question, so the link is not checked there.
+  question_kind message_kind GENERATED ALWAYS AS ('question') STORED,
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, request_id) REFERENCES requests (tenant_id, id),
-  -- The key includes request_id, so the question must be a message of this same request.
-  FOREIGN KEY (tenant_id, request_id, question_message_id) REFERENCES messages (tenant_id, request_id, id),
+  -- The key includes request_id and the kind, so the question must be a question of this same request.
+  FOREIGN KEY (tenant_id, request_id, question_message_id, question_kind) REFERENCES messages (tenant_id, request_id, id, kind),
+  -- A question opens at most one pause.
+  UNIQUE (tenant_id, question_message_id),
   -- A court pause has a hearing date and no question; a requester pause has a question and no hearing date.
   CONSTRAINT clock_pauses_court_has_hearing_date_only CHECK (
     kind <> 'court' OR (next_hearing_date IS NOT NULL AND question_message_id IS NULL)
