@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import type { Db } from '../../platform/db/db.ts';
+import { getRequestDetail } from '../request-detail.ts';
 import { acceptRequest } from './accept-request.ts';
 import { createRequest } from './create-request.ts';
 import { type PostMessageInput, postMessage } from './post-message.ts';
@@ -183,9 +186,8 @@ describe('postMessage', () => {
     await expectRefused(id, handler, post({ kind: 'internal_note' }), 'forbidden', 'forbidden');
   });
 
-  it('refuses question and answer with 403 until phase 4', async () => {
+  it('refuses an answer with 403 until the answer is built', async () => {
     const id = await open();
-    await expectRefused(id, handler, post({ kind: 'question' }), 'forbidden', 'forbidden');
     await expectRefused(id, sara, post({ kind: 'answer' }), 'forbidden', 'forbidden');
   });
 
@@ -327,5 +329,283 @@ describe('postMessage', () => {
       .where('id', '=', file)
       .executeTakeFirstOrThrow();
     expect(row).toEqual({ request_id: messages[0]?.request_id, message_id: messages[0]?.id });
+  });
+});
+
+describe('postMessage, asking a question', () => {
+  const ask = (overrides: Partial<PostMessageInput> = {}) =>
+    post({ kind: 'question', body: 'Which entity signed the offer?', ...overrides });
+
+  const pausesOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('clock_pauses')
+      .selectAll()
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', requestId)
+      .orderBy('id')
+      .execute();
+
+  const emailsOf = (requestId: string) =>
+    t.deps.db
+      .selectFrom('outbox_emails')
+      .selectAll()
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', requestId)
+      .where('template', '=', 'question_asked')
+      .execute();
+
+  /** A court pause put in by hand, as the court-wait command will one day (T8). */
+  const insertCourtPause = (db: Db, requestId: string) =>
+    db
+      .insertInto('clock_pauses')
+      .values({
+        tenant_id: acme.tenantId,
+        request_id: requestId,
+        kind: 'court',
+        started_at: DEMO_INSTANT,
+        ended_at: null,
+        next_hearing_date: '2026-12-01',
+        question_message_id: null,
+      })
+      .execute();
+
+  /**
+   * A refused question leaves no message, no audit event, no email, and the pauses as they were:
+   * the refusal rolls the whole transaction back.
+   */
+  async function expectQuestionRefused(
+    requestId: string,
+    actor: Actor,
+    input: PostMessageInput,
+    kind: Refusal['kind'],
+    code: string,
+  ) {
+    const pausesBefore = await pausesOf(requestId);
+    const messagesBefore = await messagesOf(requestId);
+    const refusal = await postMessage(t.deps, actor, requestId, input).catch((e) => e);
+    expect(refusal).toBeInstanceOf(Refusal);
+    expect(refusal).toMatchObject({ kind, code });
+    expect(await messagesOf(requestId)).toEqual(messagesBefore);
+    expect(await pausesOf(requestId)).toEqual(pausesBefore);
+    expect(await auditOf(requestId)).toEqual([]);
+    expect(await emailsOf(requestId)).toEqual([]);
+    return refusal as Refusal;
+  }
+
+  it('lets the assigned handler ask: one message and one open pause at the same instant, an audit event, and an email', async () => {
+    const id = await open();
+
+    const messageId = await postMessage(t.deps, handler, id, ask());
+
+    const [message] = await messagesOf(id);
+    expect(message).toMatchObject({ id: messageId, kind: 'question', author_id: handler.userId });
+    const [pause] = await pausesOf(id);
+    expect(pause).toMatchObject({
+      kind: 'requester',
+      question_message_id: messageId,
+      ended_at: null,
+      next_hearing_date: null,
+    });
+    // One instant: the clock stops exactly when the question exists.
+    expect(pause?.started_at).toEqual(message?.created_at);
+    expect(pause?.started_at).toEqual(DEMO_INSTANT);
+    const [event] = await auditOf(id);
+    expect(event).toMatchObject({
+      actor_id: handler.userId,
+      data: { kind: 'question', messageId },
+    });
+    expect(JSON.stringify(event?.data)).not.toContain('entity');
+    const [email] = await emailsOf(id);
+    expect(email).toMatchObject({
+      user_id: sara.userId,
+      template: 'question_asked',
+      link_path: `/requests/${id}`,
+      created_at: DEMO_INSTANT,
+    });
+  });
+
+  it('stops the clock for legal and shows the requester the open question', async () => {
+    const id = await open();
+    const messageId = await postMessage(t.deps, handler, id, ask());
+
+    const legal = await getRequestDetail(t.deps, handler, id);
+    expect(legal.clock).toMatchObject({
+      deadlineAt: null,
+      pause: { kind: 'requester', since: DEMO_INSTANT.toISOString(), nextHearingDate: null },
+    });
+    const asked = await getRequestDetail(t.deps, sara, id);
+    expect(asked.clock).toBeNull();
+    expect(asked.openQuestion).toEqual({ messageId, askedAt: DEMO_INSTANT.toISOString() });
+  });
+
+  it('lets the GC ask on a request assigned to the GC', async () => {
+    const id = await submitFor(sara);
+    await acceptRequest(t.deps, gc, id, { handlerId: gc.userId });
+    await postMessage(t.deps, gc, id, ask());
+    expect(await pausesOf(id)).toHaveLength(1);
+  });
+
+  it('lets the handler ask again once the earlier pause has ended', async () => {
+    const id = await open();
+    const first = await postMessage(t.deps, handler, id, ask());
+    await t.deps.db
+      .updateTable('clock_pauses')
+      .set({ ended_at: new Date(DEMO_INSTANT.getTime() + 60_000) })
+      .where('question_message_id', '=', first)
+      .execute();
+
+    await postMessage(t.deps, handler, id, ask({ body: 'And the start date?' }));
+
+    expect((await pausesOf(id)).map((pause) => pause.ended_at === null)).toEqual([false, true]);
+  });
+
+  it('refuses a request waiting for triage with 409 invalid_transition, since the notice clock never pauses', async () => {
+    // The GC sees a request in triage, and there is no handler yet; the state decides, whoever asks.
+    const id = await waiting();
+    await expectQuestionRefused(id, gc, ask(), 'conflict', 'invalid_transition');
+  });
+
+  it('refuses a closed request with 409 invalid_transition', async () => {
+    const id = await open();
+    await withdrawRequest(t.deps, sara, id);
+    await expectQuestionRefused(id, handler, ask(), 'conflict', 'invalid_transition');
+  });
+
+  it('answers 404 to another tenant and to a handler who is not assigned', async () => {
+    const id = await open();
+    const stranger = actorOf(globex.tenantId, globex.gc.id, ['gc']);
+    await expectQuestionRefused(id, stranger, ask(), 'not_found', 'not_found');
+    await expectQuestionRefused(id, otherHandler, ask(), 'not_found', 'not_found');
+  });
+
+  it('refuses the requester, the GC who is not the handler, and the outgoing GC with 403', async () => {
+    const id = await open();
+    await expectQuestionRefused(id, sara, ask(), 'forbidden', 'forbidden');
+    await expectQuestionRefused(id, gc, ask(), 'forbidden', 'forbidden');
+    await expectQuestionRefused(id, outgoingGc, ask(), 'forbidden', 'forbidden');
+  });
+
+  it('refuses a second question with 409 question_already_open', async () => {
+    const id = await open();
+    await postMessage(t.deps, handler, id, ask());
+    // The first question's rows stay; the second leaves nothing.
+    const refusal = await postMessage(t.deps, handler, id, ask({ body: 'Again?' })).catch((e) => e);
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'question_already_open' });
+    expect(await messagesOf(id)).toHaveLength(1);
+    expect(await pausesOf(id)).toHaveLength(1);
+    expect(await auditOf(id)).toHaveLength(1);
+    expect(await emailsOf(id)).toHaveLength(1);
+  });
+
+  it('refuses a question during a court wait with 409 already_paused', async () => {
+    const id = await open();
+    await insertCourtPause(t.deps.db, id);
+    await expectQuestionRefused(id, handler, ask(), 'conflict', 'already_paused');
+  });
+
+  it('answers 403, not 409, to someone who may not ask, even while a pause is open', async () => {
+    // The pause is the request's business; a caller who may not ask learns nothing about it.
+    const id = await open();
+    await insertCourtPause(t.deps.db, id);
+    await expectQuestionRefused(id, sara, ask(), 'forbidden', 'forbidden');
+    await expectQuestionRefused(id, gc, ask(), 'forbidden', 'forbidden');
+  });
+
+  it('refuses a blank body and an answersMessageId with 422, leaving no pause', async () => {
+    const id = await open();
+    const blank = await expectQuestionRefused(
+      id,
+      handler,
+      ask({ body: ' \n ' }),
+      'invalid',
+      'validation_failed',
+    );
+    expect(blank.errors).toEqual([{ field: 'body', code: 'required' }]);
+    const answers = await expectQuestionRefused(
+      id,
+      handler,
+      ask({ answersMessageId: randomUUID() }),
+      'invalid',
+      'validation_failed',
+    );
+    expect(answers.errors).toEqual([{ field: 'answersMessageId', code: 'invalid_value' }]);
+  });
+
+  it("refuses someone else's upload with 422, rolling back the message and the pause", async () => {
+    const id = await open();
+    const others = await upload(acme.tenantId, sara.userId);
+    const refusal = await expectQuestionRefused(
+      id,
+      handler,
+      ask({ attachmentIds: [others] }),
+      'invalid',
+      'validation_failed',
+    );
+    expect(refusal.errors).toEqual([{ field: 'attachmentIds.0', code: 'attachment_not_usable' }]);
+  });
+
+  /** Locks the request row in a held-open transaction, then adds what `work` does under that lock. */
+  const holdRequestLock = (id: string, work: (tx: Db) => Promise<unknown> = async () => {}) =>
+    heldOpen(t.deps.db, async (tx) => {
+      await tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute();
+      await work(tx);
+    });
+
+  it('lets only one of two questions at once through: one message, one open pause, one 409', async () => {
+    const id = await open();
+
+    // The gate holds the request lock until both questions are in flight. With the lock in
+    // postMessage both queue at their SELECT ... FOR UPDATE; the one that gets the lock first
+    // opens the pause, and the other then reads it and is refused 409. Which one wins is not
+    // decided; that exactly one does is.
+    const gate = await holdRequestLock(id);
+    const outcomes = Promise.allSettled([
+      postMessage(t.deps, handler, id, ask({ body: 'First?' })),
+      postMessage(t.deps, handler, id, ask({ body: 'Second?' })),
+    ]);
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const settled = await outcomes;
+
+    expect(settled.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    const lost = settled.find((outcome) => outcome.status === 'rejected');
+    expect(lost?.status === 'rejected' && lost.reason).toMatchObject({
+      kind: 'conflict',
+      code: 'question_already_open',
+    });
+    const messages = await messagesOf(id);
+    expect(messages).toHaveLength(1);
+    expect(await auditOf(id)).toHaveLength(1);
+    expect(await emailsOf(id)).toHaveLength(1);
+    expect((await pausesOf(id)).map((pause) => pause.question_message_id)).toEqual([
+      messages[0]?.id,
+    ]);
+  });
+
+  it('lets only one of a question and a court wait at once through', async () => {
+    const id = await open();
+
+    // The competing transaction is what the court-wait command will be (T8): it locks the
+    // request, opens a court pause, and commits last. The question waits for the lock, then reads
+    // the court pause and is refused 409 already_paused. Without the lock it would read no pause,
+    // insert its own, and only the partial unique index would stop it.
+    const court = await holdRequestLock(id, (tx) => insertCourtPause(tx, id));
+    const question = postMessage(t.deps, handler, id, ask()).catch((e) => e);
+    await waitForLockWaiters(t.deps.db, 1);
+    court.release();
+    await court.done;
+
+    expect(await question).toMatchObject({ kind: 'conflict', code: 'already_paused' });
+    expect(await messagesOf(id)).toEqual([]);
+    expect(await auditOf(id)).toEqual([]);
+    expect(await emailsOf(id)).toEqual([]);
+    expect((await pausesOf(id)).map((pause) => pause.kind)).toEqual(['court']);
   });
 });

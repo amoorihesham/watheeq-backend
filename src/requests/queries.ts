@@ -293,14 +293,14 @@ export type NewMessage = {
   tenantId: string;
   requestId: string;
   authorId: string;
-  kind: 'thread' | 'internal_note';
+  kind: 'thread' | 'internal_note' | 'question';
   body: string;
   createdAt: Date;
   /** Set only on the internal note a send-back posts; both stages are stored or neither (migration 0017). */
   sendBack?: { fromStageKey: string; toStageKey: string };
 };
 
-/** Inserts a thread message or internal note and returns its ID. */
+/** Inserts a thread message, internal note, or question and returns its ID. */
 export async function insertMessage(db: Db, row: NewMessage) {
   const { id } = await db
     .insertInto('messages')
@@ -405,6 +405,39 @@ export async function findRequestHistory(
     rows = rows.where((eb) => eb(eb.refTuple('at', 'id'), '>', eb.tuple(after.at, after.id)));
   }
   return rows.orderBy('at').orderBy('id').limit(query.limit).execute();
+}
+
+/** The request's open pause, or `undefined`. At most one exists: the partial unique index says so. */
+export function findOpenPause(db: Db, tenantId: string, requestId: string) {
+  return db
+    .selectFrom('clock_pauses')
+    .select('kind')
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', '=', requestId)
+    .where('ended_at', 'is', null)
+    .executeTakeFirst();
+}
+
+/**
+ * Opens the requester pause that a question starts. The partial unique index on open pauses
+ * refuses it if the request already has one, whatever the code before it believed.
+ */
+export async function insertRequesterPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; questionMessageId: string; startedAt: Date },
+) {
+  await db
+    .insertInto('clock_pauses')
+    .values({
+      tenant_id: row.tenantId,
+      request_id: row.requestId,
+      kind: 'requester',
+      started_at: row.startedAt,
+      ended_at: null,
+      next_hearing_date: null,
+      question_message_id: row.questionMessageId,
+    })
+    .execute();
 }
 
 /**

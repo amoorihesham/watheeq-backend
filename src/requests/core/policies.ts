@@ -220,8 +220,8 @@ export const canEndCourtWait: RequestPolicy = (actor, request) =>
   canWork(actor, request) && request.openPause?.kind === 'court';
 
 /**
- * `ask_question` and `answer` share `postMessage`, which has a route, but their commands ship in
- * slice B (T5 and T6): until then no caller may do them, so no button is offered and a post is 403.
+ * `answer` shares `postMessage` with `ask_question`, whose command is live; the answer ships in
+ * slice B's T6. Until then no caller may answer, so no button is offered and a post is 403.
  */
 const notBuiltYet: RequestPolicy = () => false;
 
@@ -241,7 +241,7 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   send_back: canSendBack,
   close: canClose,
   withdraw: canWithdraw,
-  ask_question: notBuiltYet,
+  ask_question: canAskQuestion,
   answer: notBuiltYet,
   post_message: canPostMessage,
   post_internal_note: canPostInternalNote,

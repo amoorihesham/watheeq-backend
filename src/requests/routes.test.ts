@@ -1311,7 +1311,7 @@ describe('messages routes', () => {
     expect(detail.json().attachments).toEqual([]);
   });
 
-  it('POST answers 403 to a requester posting an internal note, and to question and answer', async () => {
+  it('POST answers 403 to a requester posting an internal note, a question, or an answer', async () => {
     for (const payload of [
       note('Not for me'),
       { ...thread('Why?'), kind: 'question' },
@@ -1322,11 +1322,27 @@ describe('messages routes', () => {
       assertMatchesContract('postMessage', res);
       expect(res.json().code).toBe('forbidden');
     }
-    const handlerQuestion = await postAs(requestId, acme.handlerOne.email, {
-      ...thread('Please send the offer'),
-      kind: 'question',
+  });
+
+  it('POST lets the handler ask a question: 201, then 409 question_already_open, and the requester sees it', async () => {
+    const question = { ...thread('Please send the offer'), kind: 'question' };
+    const first = await postAs(requestId, acme.handlerOne.email, question);
+    expect(first.statusCode).toBe(201);
+    assertMatchesContract('postMessage', first);
+    expect(first.json()).toMatchObject({ kind: 'question', answersMessageId: null });
+
+    const second = await postAs(requestId, acme.handlerOne.email, question);
+    expect(second.statusCode).toBe(409);
+    assertMatchesContract('postMessage', second);
+    expect(second.json().code).toBe('question_already_open');
+
+    const seen = await app.inject({
+      method: 'GET',
+      url: `/requests/${requestId}`,
+      headers: await headers(noura.email),
     });
-    expect(handlerQuestion.statusCode).toBe(403);
+    expect(seen.json().openQuestion).toMatchObject({ messageId: first.json().id });
+    expect(seen.json().clock).toBeNull();
   });
 
   it('POST answers 422 for a blank body, a bad attachment, and an answersMessageId', async () => {

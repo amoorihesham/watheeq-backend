@@ -95,7 +95,7 @@ describe('allowedActionsFor', () => {
     }
   });
 
-  it('offers the assigned handler move and close at a working stage, and no move in Approval', () => {
+  it('offers the assigned handler move, close, and a question at a working stage, and no move in Approval', () => {
     const assigned = (stageKey: string): PolicyRequest => ({
       requesterId: 'someone',
       handlerId: 'u',
@@ -107,11 +107,13 @@ describe('allowedActionsFor', () => {
     expect(allowedActionsFor(actorWith(['handler']), assigned('in_review'))).toEqual([
       'move',
       'close',
+      'ask_question',
       'post_message',
       'post_internal_note',
     ]);
     expect(allowedActionsFor(actorWith(['handler']), assigned('approval'))).toEqual([
       'close',
+      'ask_question',
       'post_message',
       'post_internal_note',
     ]);
