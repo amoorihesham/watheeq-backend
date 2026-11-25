@@ -1,0 +1,331 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { insertAttachment } from '../src/attachments/queries.ts';
+import { assertMatchesContract } from './support/contract-response.ts';
+import { useTestDeps } from './support/deps.ts';
+import { builtOperations } from './support/operations.ts';
+import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+
+const t = useTestDeps();
+let app: ReturnType<typeof buildApp>;
+let tenant: Awaited<ReturnType<typeof makeTenant>>;
+
+/** Each person's request headers: the login session cookie plus the origin the API requires. */
+type Agent = { id: string; email: string; headers: Record<string, string> };
+type Case = { requestId: string; noteId: string; noteBody: string; noteFileId: string };
+
+// Arrange.
+let handler: Agent; // accepted both requests and wrote both notes; the positive control
+let plainRequester: Agent; // request.submit only
+let lawyerRequester: Agent; // a handler: holds request.work, and submitted their own request
+let plain: Case; // the plain requester's request, thread message, and internal note
+let lawyer: Case; // the lawyer's own request, thread message, and internal note
+const threadMessageIds: Record<string, string> = {}; // by label
+const everyCase: Case[] = []; // every case built, so the outbox check knows all the secrets
+
+/** Every outbox row of the test tenant, oldest first; nothing else shares its tenant. */
+function outboxRows() {
+  return t.deps.db
+    .selectFrom('outbox_emails')
+    .selectAll()
+    .where('tenant_id', '=', tenant.tenantId)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+}
+
+async function agentOf(user: { id: string; email: string }): Promise<Agent> {
+  const origin = t.deps.config.APP_BASE_URL;
+  const login = await app.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { email: user.email, password: TEST_PASSWORD },
+    headers: { origin },
+  });
+  const session = login.cookies[0];
+  return { ...user, headers: { origin, cookie: `${session?.name}=${session?.value}` } };
+}
+
+/** The requester submits, the GC gives it to `handler`, who posts one thread message and one note with a file. */
+async function buildCase(requester: Agent, label: string): Promise<Case> {
+  const created = await app.inject({
+    method: 'POST',
+    url: '/requests',
+    payload: {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: `Guard case ${label}`,
+      description: 'A request that carries an internal note.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    },
+    headers: requester.headers,
+  });
+  const requestId = created.json().id as string;
+  await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/accept`,
+    payload: { handlerId: handler.id },
+    headers: (await agentOf(tenant.gc)).headers,
+  });
+
+  const thread = await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/messages`,
+    payload: {
+      kind: 'thread',
+      body: `Thread reply ${label}`,
+      attachmentIds: [],
+      answersMessageId: null,
+    },
+    headers: handler.headers,
+  });
+  threadMessageIds[label] = thread.json().id as string;
+
+  const file = await insertAttachment(t.deps.db, {
+    tenantId: tenant.tenantId,
+    uploadedBy: handler.id,
+    filename: `secret-${label}.pdf`,
+    contentType: 'application/pdf',
+    sizeBytes: 1024,
+    storageKey: randomUUID(),
+    uploadedAt: t.deps.now(),
+  });
+  const noteBody = `INTERNAL-NOTE-${label}-${randomUUID()}`;
+  const note = await app.inject({
+    method: 'POST',
+    url: `/requests/${requestId}/messages`,
+    payload: {
+      kind: 'internal_note',
+      body: noteBody,
+      attachmentIds: [file.id],
+      answersMessageId: null,
+    },
+    headers: handler.headers,
+  });
+  const built = { requestId, noteId: note.json().id as string, noteBody, noteFileId: file.id };
+  everyCase.push(built);
+  return built;
+}
+
+beforeAll(async () => {
+  app = buildApp(t.deps);
+  tenant = await makeTenant(t.deps, { domain: `note-guard-${randomUUID()}.sa` });
+  handler = await agentOf(tenant.handlerOne);
+  plainRequester = await agentOf(await addRequester(t.deps, tenant, 'Noura'));
+  lawyerRequester = await agentOf(tenant.handlerTwo);
+  plain = await buildCase(plainRequester, 'plain');
+  lawyer = await buildCase(lawyerRequester, 'lawyer');
+});
+afterAll(() => app.close());
+
+/**
+ * Fails if any secret appears anywhere in the text. The whole raw reply is searched, not chosen
+ * fields, so a leak through a field nobody thought of (an error message, a new key) still fails.
+ */
+function expectNoTraceOf(text: string, secrets: string[]) {
+  for (const secret of secrets) expect(text, `found ${secret}`).not.toContain(secret);
+}
+
+const secretsOf = (c: Case) => [c.noteId, c.noteBody, c.noteFileId];
+
+/** The two requesters of the guard, resolved late because `beforeAll` builds them. */
+function personOf(label: 'plain' | 'lawyer') {
+  return label === 'plain'
+    ? { agent: plainRequester, c: plain }
+    : { agent: lawyerRequester, c: lawyer };
+}
+
+describe('internal note guard', () => {
+  // The control. If the handler could not see the note, every "no trace" below would pass for the
+  // wrong reason (nothing was ever there to leak).
+  describe('positive control: the handler sees what the requester must not', () => {
+    it('lists the internal note with its body and its file', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${plain.requestId}/messages`,
+        headers: handler.headers,
+      });
+      assertMatchesContract('listMessages', res);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain(plain.noteId);
+      expect(res.body).toContain(plain.noteBody);
+      expect(res.body).toContain(plain.noteFileId);
+    });
+
+    it("gets a download link for the note's file", async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/attachments/${plain.noteFileId}/download-link`,
+        headers: handler.headers,
+      });
+      assertMatchesContract('downloadAttachment', res);
+      expect(res.statusCode).toBe(200);
+    });
+  });
+
+  // Both people hold no right to notes on their own request. The lawyer is the slice A bug: they
+  // hold request.work, which tempts a check on the role instead of on the relationship.
+  describe.each([
+    ['plain requester', 'plain'],
+    ['requester who is a lawyer', 'lawyer'],
+  ] as const)('%s, on their own request', (_name, label) => {
+    it('listMessages: the thread message is there, the note is not', async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${c.requestId}/messages`,
+        headers: agent.headers,
+      });
+      assertMatchesContract('listMessages', res);
+      expect(res.statusCode).toBe(200);
+      const ids = res.json().items.map((m: { id: string }) => m.id);
+      expect(ids).toContain(threadMessageIds[label]);
+      expectNoTraceOf(res.body, secretsOf(c));
+    });
+
+    it('getRequest: the detail holds no trace of the note', async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/requests/${c.requestId}`,
+        headers: agent.headers,
+      });
+      assertMatchesContract('getRequest', res);
+      expect(res.statusCode).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(c));
+    });
+
+    it('listRequests: the request is listed with no trace of the note', async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({ method: 'GET', url: '/requests', headers: agent.headers });
+      assertMatchesContract('listRequests', res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().items.map((r: { id: string }) => r.id)).toContain(c.requestId);
+      expectNoTraceOf(res.body, secretsOf(c));
+    });
+
+    it("downloadAttachment: the note's file is 404, the same as a file that does not exist", async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/attachments/${c.noteFileId}/download-link`,
+        headers: agent.headers,
+      });
+      assertMatchesContract('downloadAttachment', res);
+      expect(res.statusCode).toBe(404);
+      // The file ID is left out of the search: the requester sent it in the URL, so an echo of it
+      // tells them nothing new. The note's ID and body would be a real leak.
+      expectNoTraceOf(res.body, [c.noteId, c.noteBody]);
+    });
+
+    it('postMessage: an internal note from the requester is 403 and the error holds no trace', async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${c.requestId}/messages`,
+        payload: {
+          kind: 'internal_note',
+          body: 'The requester tries to write a note.',
+          attachmentIds: [],
+          answersMessageId: null,
+        },
+        headers: agent.headers,
+      });
+      assertMatchesContract('postMessage', res);
+      expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, secretsOf(c));
+    });
+
+    it('listNotifications: the alerts hold no trace of the note', async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: agent.headers,
+      });
+      assertMatchesContract('listNotifications', res);
+      expect(res.statusCode).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(c));
+    });
+
+    // Last of the doors, because it closes the request. It has its own request, so the cases above
+    // keep theirs open. It returns the request detail after the change, a second way to read it.
+    it('withdrawRequest: the detail it returns holds no trace of the note', async () => {
+      const { agent } = personOf(label);
+      const own = await buildCase(agent, `${label}-withdrawn`);
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${own.requestId}/withdraw`,
+        payload: {},
+        headers: agent.headers,
+      });
+      assertMatchesContract('withdrawRequest', res);
+      expect(res.statusCode).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(own));
+    });
+  });
+
+  // Not built yet, so there is nothing to call. The completeness test below fails the day each one
+  // gets a route, which is the reminder to turn the todo into a case.
+  it.todo('getRequestHistory (T15): 403 for both requesters, and the error holds no trace');
+  it.todo('listAuditEvents (phase 7): 403 for both requesters, and the error holds no trace');
+
+  // The rule is "every endpoint", so the list of endpoints is read from the contract and a new
+  // one cannot be forgotten: it fails here until someone decides it is a door or a non-door.
+  describe('completeness', () => {
+    const doors = [
+      'listMessages',
+      'getRequest',
+      'listRequests',
+      'downloadAttachment',
+      'postMessage',
+      'listNotifications',
+      'withdrawRequest',
+    ];
+    // Not called, each with the reason a note cannot come out of it.
+    const skipped = [
+      // No data about a request or a message.
+      ...['signup', 'verifyEmail', 'resendVerification', 'login', 'logout'],
+      ...['requestPasswordReset', 'confirmPasswordReset', 'getMe', 'updateMe', 'listServiceTypes'],
+      ...['uploadAttachment', 'markNotificationRead'],
+      // Tenant setup, for the GC and the Tenant-Admin; the data is not about a request.
+      ...[
+        'listEmailDomains',
+        'addEmailDomain',
+        'removeEmailDomain',
+        'getCalendar',
+        'updateCalendar',
+      ],
+      ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
+      ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
+      ...['deleteSection', 'listUsers'],
+      // A new request has no note yet, so its reply cannot hold one.
+      'createRequest',
+      // Refused for a requester by a policy with its own table test; success replies with the same
+      // request detail as getRequest.
+      ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
+      'closeRequest',
+    ];
+
+    it('every built operation is a door above or a skipped one with a reason', () => {
+      const undecided = builtOperations().filter(
+        (id) => !doors.includes(id) && !skipped.includes(id),
+      );
+      expect(undecided).toEqual([]);
+    });
+  });
+
+  describe('email', () => {
+    it('no outbox row of the tenant holds the ID, body, or file of any note', async () => {
+      const rows = await outboxRows();
+      // Not vacuous: the guard's requests were accepted and one withdrawn, so mail was queued.
+      expect(rows.length).toBeGreaterThan(0);
+      const everySecret = everyCase.flatMap(secretsOf);
+      for (const row of rows) expectNoTraceOf(JSON.stringify(row), everySecret);
+    });
+  });
+});
