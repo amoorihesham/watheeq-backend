@@ -39,8 +39,8 @@ describe('allowedActionsFor', () => {
     roles,
     permissions: permissionsOf(roles),
   });
-  const request = (state: RequestState): PolicyRequest => ({
-    requesterId: 'u',
+  const request = (state: RequestState, requesterId = 'someone'): PolicyRequest => ({
+    requesterId,
     handlerId: null,
     state,
     stageKey: 'new',
@@ -59,8 +59,14 @@ describe('allowedActionsFor', () => {
     expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([]);
   });
 
-  it('offers the requester nothing on their own request in triage', () => {
-    expect(allowedActionsFor(actorWith(['requester']), request('waiting_triage'))).toEqual([]);
+  it('offers the requester only withdraw on their own request in triage or open', () => {
+    const mine = (state: RequestState) => request(state, 'u');
+    expect(allowedActionsFor(actorWith(['requester']), mine('waiting_triage'))).toEqual([
+      'withdraw',
+    ]);
+    expect(allowedActionsFor(actorWith(['requester']), mine('open'))).toEqual(['withdraw']);
+    expect(allowedActionsFor(actorWith(['requester']), mine('closed'))).toEqual([]);
+    expect(allowedActionsFor(actorWith(['requester']), request('open'))).toEqual([]);
   });
 });
 

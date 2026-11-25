@@ -123,7 +123,7 @@ describe('POST /requests', () => {
       channel: null,
       submittedAt: '2026-11-08T07:00:00.000Z',
       clock: null,
-      allowedActions: [],
+      allowedActions: ['withdraw'],
       attachments: [
         {
           id: attachment.id,
@@ -241,7 +241,7 @@ describe('GET /requests/{id}', () => {
 
     expect(res.statusCode).toBe(200);
     assertMatchesContract('getRequest', res);
-    expect(res.json()).toMatchObject({ id: requestId, clock: null, allowedActions: [] });
+    expect(res.json()).toMatchObject({ id: requestId, clock: null, allowedActions: ['withdraw'] });
   });
 
   it.each([
@@ -1063,6 +1063,146 @@ describe('POST /requests/{id}/close', () => {
     const id = await assigned();
 
     const res = await close(id, null, { outcome: 'withdrawn' });
+
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests/{id}/withdraw', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `withdraw-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `withdraw-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  /** Noura's legal_opinion, waiting for triage; with `handlerId`, accepted so it is open. */
+  async function submitted(handlerId: string | null) {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    const id = created.json().id as string;
+    if (handlerId)
+      await app.inject({
+        method: 'POST',
+        url: `/requests/${id}/accept`,
+        payload: { handlerId },
+        headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+      });
+    return id;
+  }
+
+  const withdraw = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/withdraw`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the closed request, no clock, and the outcome, from an open stage', async () => {
+    const id = await submitted(acme.handlerOne.id);
+
+    const res = await withdraw(id, noura.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('withdrawRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'closed',
+      stageKey: 'closed',
+      outcome: 'withdrawn',
+      closedAt: expect.any(String),
+      clock: null,
+      allowedActions: [],
+    });
+  });
+
+  it('answers 200 from triage, with the request never accepted', async () => {
+    const id = await submitted(null);
+
+    const res = await withdraw(id, noura.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('withdrawRequest', res);
+    expect(res.json()).toMatchObject({
+      state: 'closed',
+      stageKey: 'closed',
+      outcome: 'withdrawn',
+      acceptedAt: null,
+      handler: null,
+      clock: null,
+    });
+  });
+
+  it('answers 409 invalid_transition to a request that is already closed', async () => {
+    const id = await submitted(acme.handlerOne.id);
+    await withdraw(id, noura.email);
+
+    const res = await withdraw(id, noura.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('withdrawRequest', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 409 invalid_transition to a rejected request', async () => {
+    const id = await submitted(null);
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/reject`,
+      payload: { reason: 'Out of scope for the legal team' },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
+    });
+
+    const res = await withdraw(id, noura.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('withdrawRequest', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 403 to the handler, who can see the request but is not its requester', async () => {
+    const id = await submitted(acme.handlerOne.id);
+
+    const res = await withdraw(id, acme.handlerOne.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('withdrawRequest', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await submitted(null);
+
+    const res = await withdraw(id, globex.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('withdrawRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await submitted(null);
+
+    const res = await withdraw(id, null);
 
     expect(res.statusCode).toBe(401);
   });

@@ -8,6 +8,7 @@ import { type CreateRequestInput, createRequest } from './commands/create-reques
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
+import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getRequestDetail } from './request-detail.ts';
@@ -65,6 +66,13 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
     await closeRequest(deps, actor, id, request.body as CloseInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'withdrawRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await withdrawRequest(deps, actor, id);
     return getRequestDetail(deps, actor, id);
   });
 }
