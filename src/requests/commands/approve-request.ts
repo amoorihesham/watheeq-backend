@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canApprove, type PolicyRequest } from '../core/policies.ts';
+import { canApprove, inApproval, type PolicyRequest } from '../core/policies.ts';
 import { updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
@@ -19,9 +19,8 @@ import { findVisibleRequestForUpdate } from '../visibility.ts';
  * it and is judged against what it left: the loser sees a request that is no longer in Approval
  * (409 `not_in_approval`), never two approvals.
  *
- * The checks run in the order that tells the caller the truth: 404 if they cannot see it, 403 if
- * they lack the permission, and only then 409 if the request is not in Approval. A caller who may
- * never approve is told that, not told about the stage.
+ * The checks run in the one order of every command: 404 if they cannot see it, 409 if the request
+ * is not in Approval, then 403 if they lack the permission (docs/codebase.md section 5).
  */
 export async function approveRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -40,11 +39,8 @@ export async function approveRequest(
       stageKey: request.stage_key,
       state: request.state,
     };
-    // The same policy asked about a request that is in Approval: false means this caller may
-    // never approve, whatever the stage, so the answer is 403 and the stage rule stays in the policy.
-    if (!canApprove(actor, { ...requestPolicy, state: 'open', stageKey: 'approval' }))
-      throw new Refusal('forbidden', 'forbidden');
-    if (!canApprove(actor, requestPolicy)) throw new Refusal('conflict', 'not_in_approval');
+    if (!inApproval(requestPolicy)) throw new Refusal('conflict', 'not_in_approval');
+    if (!canApprove(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
 
     await updateRequestClosed(tx, actor.tenantId, request.id, {
       outcome: 'completed',

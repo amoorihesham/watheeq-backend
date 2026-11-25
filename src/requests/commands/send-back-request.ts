@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canSendBack, type PolicyRequest } from '../core/policies.ts';
+import { canSendBack, inApproval, type PolicyRequest } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { sendBackTarget } from '../core/stage-rules.ts';
 import { insertMessage, updateRequestStage } from '../queries.ts';
@@ -28,10 +28,10 @@ export type SendBackInput = {
  * approve (or another send-back) runs after it and is judged against what it left: the loser
  * sees a request that is no longer in Approval (409 `not_in_approval`).
  *
- * The checks run in the order of approve: 404 if they cannot see it, 403 if they may never send
- * back, 409 if the request is not in Approval, and only then 422 for a reason of only spaces. A
- * caller who may not act is told that, not told about that reason. A missing, empty, or too long
- * reason never gets here: the schema refuses it 422 first, before the 404 and 403 checks.
+ * The checks run in the one order of every command: 404 if they cannot see it, 409 if the request
+ * is not in Approval, 403 if they may not send back, and only then 422 for a reason of only
+ * spaces (docs/codebase.md section 5). A missing, empty, or too long reason never gets here: the
+ * schema refuses it 422 first, before the 404 check.
  */
 export async function sendBackRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -51,11 +51,8 @@ export async function sendBackRequest(
       stageKey: request.stage_key,
       state: request.state,
     };
-    // The same policy asked about a request that is in Approval: false means this caller may
-    // never send back, whatever the stage, so the answer is 403 and the stage rule stays in the policy.
-    if (!canSendBack(actor, { ...requestPolicy, state: 'open', stageKey: 'approval' }))
-      throw new Refusal('forbidden', 'forbidden');
-    if (!canSendBack(actor, requestPolicy)) throw new Refusal('conflict', 'not_in_approval');
+    if (!inApproval(requestPolicy)) throw new Refusal('conflict', 'not_in_approval');
+    if (!canSendBack(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
 
     // The schema refuses a missing or empty reason; this catches one made only of spaces.
     const reason = input.reason.trim();

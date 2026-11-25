@@ -105,14 +105,18 @@ export const canWithdraw: RequestPolicy = (actor, request) =>
   request.requesterId === actor.userId &&
   (request.state === 'waiting_triage' || request.state === 'open');
 
+/** The state rule behind approve and send-back; their commands check it as the 409, before the 403. */
+export function inApproval(request: PolicyRequest): boolean {
+  return request.state === 'open' && request.stageKey === 'approval';
+}
+
 /**
  * Approve (GC only this phase, Q2): `request.approve_any`, and the request sits in Approval.
- * The handler relationship plays no part, so the GC may approve what they handle themselves.
+ * The handler and requester relationships play no part, so the GC may approve what they handle or
+ * filed themselves (the audit event records `selfApproval`, FR-5.11).
  */
 export const canApprove: RequestPolicy = (actor, request) =>
-  actor.permissions.includes('request.approve_any') &&
-  request.state === 'open' &&
-  request.stageKey === 'approval';
+  actor.permissions.includes('request.approve_any') && inApproval(request);
 
 /** Same audience and state as approve this phase. */
 export const canSendBack: RequestPolicy = canApprove;

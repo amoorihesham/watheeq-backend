@@ -291,6 +291,21 @@ describe('sendBackRequest', () => {
     expect(refusal).toMatchObject({ kind: 'conflict', code: 'not_in_approval' });
   });
 
+  it.each([
+    ['the requester', () => sara],
+    ['a section manager', sectionManager],
+    ['the assigned handler', () => handler],
+  ])(
+    'tells %s 409, not 403, when the request is not in Approval (404, 409, 403 order)',
+    async (_who, actorFor) => {
+      const id = await openAt('contract_review', 'negotiation');
+
+      const refusal = await expectRefusedWithNoChange(actorFor(), id);
+
+      expect(refusal).toMatchObject({ kind: 'conflict', code: 'not_in_approval' });
+    },
+  );
+
   it('refuses an already closed request with 409 not_in_approval, leaving no change', async () => {
     const id = await openAt('contract_review', 'approval');
     await closeRequest(t.deps, handler, id, { outcome: 'withdrawn' });

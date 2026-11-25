@@ -686,17 +686,37 @@ describe('internal note guard', () => {
   });
 
   // Approving is for the GC, so the requester can only be refused; the GC's own reply, from the
-  // approval that closed the sent-back request, is scanned too.
+  // approval that closed the sent-back request, is scanned too. Refusals run 404, 409, 403: the
+  // sent-back request is back at Requester review, so the requester gets 409 there, and 403 only
+  // on a request that sits in Approval.
   describe('approveRequest', () => {
-    it('the plain requester is 403 and the error holds no trace', async () => {
+    it('the plain requester is 409 on the sent-back request and the error holds no trace', async () => {
       const res = await app.inject({
         method: 'POST',
         url: `/requests/${sentBack.requestId}/approve`,
         headers: plainRequester.headers,
       });
       assertMatchesContract('approveRequest', res);
-      expect(res.statusCode).toBe(403);
+      expect(res.statusCode).toBe(409);
       expectNoTraceOf(res.body, [sentBack.noteId, sentBack.reason]);
+    });
+
+    it('the plain requester is 403 on a request in Approval and the error holds no trace', async () => {
+      const inApproval = await buildCase(plainRequester, 'approve door');
+      await t.deps.db
+        .updateTable('requests')
+        .set({ stage_key: 'approval' })
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('id', '=', inApproval.requestId)
+        .execute();
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${inApproval.requestId}/approve`,
+        headers: plainRequester.headers,
+      });
+      assertMatchesContract('approveRequest', res);
+      expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, [inApproval.noteId, inApproval.noteBody]);
     });
 
     it("the GC's reply holds no trace of the note", () => {
