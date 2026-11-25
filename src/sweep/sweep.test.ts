@@ -1,14 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { submitRequest } from '../../test/support/requests.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import { insertAttachment } from '../attachments/queries.ts';
 import type { Deps } from '../deps.ts';
 import { queueEmail } from '../notifications/commands/queue-email.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { createDb } from '../platform/db/db.ts';
 import { createMail, type Mail } from '../platform/mail/mail.ts';
+import { s3 } from '../platform/storage/s3.ts';
+import { randomKey } from '../platform/storage/upload.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep, SWEEP_LOCK_KEY } from './sweep.ts';
 
@@ -276,6 +279,62 @@ describe('one failing email', () => {
     expect(await outbox()).toEqual([
       expect.objectContaining({ status: 'failed', last_error_code: 'recipient_erased' }),
     ]);
+  });
+});
+
+describe('the sweep cleans up', () => {
+  it('removes each kind in one pass, and a storage outage leaves the upload for the next pass', async () => {
+    const aged = (ms: number) => new Date(DEMO_INSTANT.getTime() - ms);
+    const dead = await t.deps.db
+      .insertInto('sessions')
+      .values({
+        id_hash: randomBytes(32),
+        tenant_id: tenant.tenantId,
+        user_id: tenant.gc.id,
+        created_at: aged(13 * 3_600_000),
+        last_seen_at: aged(13 * 3_600_000),
+      })
+      .returning('id_hash')
+      .executeTakeFirstOrThrow();
+    const failure = await t.deps.db
+      .insertInto('login_failures')
+      .values({ email: 'old@x.sa', ip: '10.9.9.9', failed_at: aged(16 * 60_000) })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const storageKey = randomKey(`attachments/${tenant.tenantId}`);
+    const stale = await insertAttachment(t.deps.db, {
+      tenantId: tenant.tenantId,
+      uploadedBy: tenant.gc.id,
+      filename: 'a.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 8,
+      storageKey,
+      uploadedAt: aged(25 * 3_600_000),
+    });
+    const uploadLeft = async () =>
+      (await t.deps.db.selectFrom('attachments').select('id').where('id', '=', stale.id).execute())
+        .length;
+
+    // Nothing listens on port 1, so every delete is refused.
+    await sweepWith({
+      storage: s3({ ...t.deps.config, S3_ENDPOINT: 'http://127.0.0.1:1' }),
+    }).tick();
+
+    expect(await uploadLeft()).toBe(1);
+    expect(logged.map((entry) => entry.message)).toEqual(['sweep: removing a stale upload failed']);
+    expect(JSON.stringify(logged)).not.toContain(storageKey);
+    const gone = await Promise.all([
+      t.deps.db
+        .selectFrom('sessions')
+        .select('id_hash')
+        .where('id_hash', '=', dead.id_hash)
+        .execute(),
+      t.deps.db.selectFrom('login_failures').select('id').where('id', '=', failure.id).execute(),
+    ]);
+    expect(gone).toEqual([[], []]);
+
+    await sweepWith({}).tick();
+    expect(await uploadLeft()).toBe(0);
   });
 });
 
