@@ -220,8 +220,8 @@ export const canEndCourtWait: RequestPolicy = (actor, request) =>
   canWork(actor, request) && request.openPause?.kind === 'court';
 
 /**
- * `ask_question` and `answer` share `postMessage`, which has a route, but their commands are
- * phase 4's: until then no caller may do them, so no button is offered and a post is 403.
+ * `ask_question` and `answer` share `postMessage`, which has a route, but their commands ship in
+ * slice B (T5 and T6): until then no caller may do them, so no button is offered and a post is 403.
  */
 const notBuiltYet: RequestPolicy = () => false;
 
