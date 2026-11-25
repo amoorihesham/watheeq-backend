@@ -12,3 +12,18 @@
 - Went wrong: a write policy reused a "may read legal data" helper, letting the outgoing GC and a lawyer-requester post or read internal notes; caught in the branch review, fixed by relationship-based policies.
 - Owner tasks: the owner wrote the move command; the T3 and T5 tests went to Claude. T12 keeps the owner on the test names, act, and assert, with Claude writing the arrange part.
 - Carry to slice B: T10 uses `canReadInternalNotes`; T12 must cover the requester-who-is-a-lawyer case; watch for the load-related test timeouts.
+- 2026-11-25 T10: a full run at load 5.3 failed 5 tests in `src/requests/routes.test.ts` (reject section and the move, close, withdraw, messages describes); the file passed alone and the full rerun passed. Third flake sighting this phase, now at moderate load; to investigate before slice B's review.
+- 2026-11-25 T11: before the first deployment, production needs a browser-reachable storage address for presigned download links (the host is part of the signature): either `S3_ENDPOINT` is public, or a separate public endpoint setting is used for signing.
+- 2026-11-25 T11: the flake now has evidence: `error: database "watheeq_test_f_<id>" does not exist` (3D000) from `makeTenant` at `test/support/tenant.ts:37`, and a login 500 in tenant-isolation; a per-file test database is missing while a worker still uses it, under load or after a crashed run.
+- 2026-11-25 T10: the messages handoff was opened twice (#16 and #17) after a session restart; #16 closed as a duplicate of #17.
+- 2026-11-25 flake fixed: every test run's global setup assumed it was the only run on the Postgres server, so a second run dropped the first run's per-file databases (`WITH (FORCE)`) and rebuilt the template under its workers (reproduced: overlap gave 43 failed tests with 3D000 and 57P01; alone, all green). Fix: a session advisory lock held by global setup for the whole run (`holdTestRunLock`), released by Postgres if the run crashes; test `test/support/global-setup.test.ts`. The half-finished version was left by a session that crashed mid-edit.
+- 2026-11-25: in one overlap run before the test's cancel was scoped to its own process, 5 files timed out with no database error (both demos, attachments 25 MB, users and notifications routes, verify-email); the T6 load-timeout sighting, still open and separate from the dropped-database flake.
+- 2026-11-25 T12: the owner handed the whole guard to Claude (arrange, cases, and mutation check) and reads it afterwards to learn the pattern.
+
+## Slice B retro (2026-11-25)
+
+- Built: shared keyset cursor (T8), migration for messages and message files (T9), thread and internal notes (T10), 5-minute download links (T11), and the internal note guard (T12); contract v0.5.3 (wording only); handoffs #16/#17 and #18 on the frontend.
+- Went well: the guard was mutation-checked on both filters and on visibility; the branch review found no must-fix; the run lock ended the dropped-database flake, reproduced on demand (43 failures overlapping, 0 alone).
+- Went wrong: the guard's setup first never checked that the lawyer's note was posted, so half of it could pass with nothing to protect (review finding 2, fixed); a crashed session left a half-finished fix that broke every run.
+- Owner tasks: T12 handed to Claude; the owner read it to learn the pattern and asked for the unassigned-handler case, which showed two walls (visibility, then the note rule).
+- Carry to slice C: T15 must add the history case to the guard (the completeness check fails until it does); the contract does not state that an unassigned handler gets 404 on another's request, to state when T15 touches visibility wording; the load-related timeouts remain open.

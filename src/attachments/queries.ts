@@ -1,4 +1,6 @@
+import type { Actor } from '../core/actor.ts';
 import type { Db } from '../platform/db/db.ts';
+import { visibleRequests } from '../requests/visibility.ts';
 
 export type NewAttachment = {
   tenantId: string;
@@ -28,19 +30,28 @@ export async function insertAttachment(db: Db, row: NewAttachment) {
 }
 
 /**
- * Links the given uploads to a request, but only those the uploader owns and that belong to
- * nothing yet; returns the IDs it linked. One UPDATE does the check and the change together:
+ * Links the given uploads to a request, and to one of its messages when `messageId` is given, but
+ * only those the uploader owns and that belong to nothing yet; returns the IDs it linked. One UPDATE does the check and the change together:
  * a second submission racing for the same upload waits for the first one's row lock, then sees
  * `request_id` already set and links nothing.
  */
 export async function linkUnlinkedUploads(
   db: Db,
-  link: { tenantId: string; uploadedBy: string; requestId: string; attachmentIds: string[] },
+  link: {
+    tenantId: string;
+    uploadedBy: string;
+    requestId: string;
+    messageId?: string | undefined;
+    attachmentIds: string[];
+  },
 ) {
   if (link.attachmentIds.length === 0) return [];
   const rows = await db
     .updateTable('attachments')
-    .set({ request_id: link.requestId })
+    .set({
+      request_id: link.requestId,
+      ...(link.messageId === undefined ? {} : { message_id: link.messageId }),
+    })
     .where('tenant_id', '=', link.tenantId)
     .where('uploaded_by', '=', link.uploadedBy)
     .where('request_id', 'is', null)
@@ -48,4 +59,35 @@ export async function linkUnlinkedUploads(
     .returning('id')
     .execute();
   return rows.map((row) => row.id);
+}
+
+/**
+ * One file the actor may see through its request, with what the policy check needs. The join starts
+ * at `visibleRequests`, so a file of a request the actor cannot see, of another tenant, or of no
+ * request at all (an upload not yet linked) finds nothing. `messageKind` is null for a file that
+ * sits on the request itself.
+ */
+export function findVisibleAttachment(db: Db, actor: Actor, attachmentId: string) {
+  return visibleRequests(db, actor)
+    .innerJoin('attachments', (join) =>
+      join
+        .onRef('attachments.request_id', '=', 'requests.id')
+        .onRef('attachments.tenant_id', '=', 'requests.tenant_id'),
+    )
+    .leftJoin('messages', (join) =>
+      join
+        .onRef('messages.id', '=', 'attachments.message_id')
+        .onRef('messages.tenant_id', '=', 'attachments.tenant_id'),
+    )
+    .where('attachments.id', '=', attachmentId)
+    .select([
+      'attachments.filename',
+      'attachments.storage_key',
+      'messages.kind as message_kind',
+      'requests.requester_id',
+      'requests.handler_id',
+      'requests.state',
+      'requests.stage_key',
+    ])
+    .executeTakeFirst();
 }

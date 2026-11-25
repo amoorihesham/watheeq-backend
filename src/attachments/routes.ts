@@ -5,6 +5,7 @@ import { actorOf } from '../auth/session-hook.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { downloadAttachment } from './commands/download-attachment.ts';
 import { uploadAttachment } from './commands/upload-attachment.ts';
 import { MAX_FILE_BYTES } from './core/file-types.ts';
 
@@ -42,5 +43,10 @@ export function registerAttachmentsRoutes(app: FastifyInstance, deps: Deps) {
       }
       throw error;
     }
+  });
+
+  registerOperation(app, 'downloadAttachment', async (request) => {
+    const { id } = request.params as { id: string };
+    return downloadAttachment(deps, actorOf(request), id);
   });
 }

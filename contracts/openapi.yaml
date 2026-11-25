@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.5.2
+  version: 0.5.3
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -947,7 +947,7 @@ paths:
         The link lives 5 minutes: `expiresAt` is 5 minutes after the reply.
         It forces a download (`Content-Disposition: attachment` with the original filename) and carries its own permission, so the browser opens it without the session cookie.
         Ask for a link when the user clicks, and never store one.
-        404 `not_found` for: a file on a request the caller may not see; a file of an internal note when the caller holds neither `request.work` nor `request.read_all`; and an upload that is not yet linked to a request or message, for everyone including the uploader.
+        404 `not_found` for: a file on a request the caller may not see; a file of an internal note when the caller is not the request's assigned handler, the GC, or a holder of `request.read_all` (the outgoing GC), and always for the requester of this request, whatever their role (a handler who filed a request is its requester); and an upload that is not yet linked to a request or message, for everyone including the uploader.
       responses:
         '200':
           description: Signed link to the file in storage.

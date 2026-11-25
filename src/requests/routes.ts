@@ -7,10 +7,12 @@ import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
+import { type PostMessageInput, postMessage } from './commands/post-message.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
 import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
+import { getMessage, type ListMessagesQuery, listMessages } from './messages.ts';
 import { getRequestDetail } from './request-detail.ts';
 
 /** The requests operations. */
@@ -74,5 +76,17 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = request.params as { id: string };
     await withdrawRequest(deps, actor, id);
     return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'listMessages', async (request) => {
+    const { id } = request.params as { id: string };
+    return listMessages(deps, actorOf(request), id, request.query as ListMessagesQuery);
+  });
+
+  registerOperation(app, 'postMessage', async (request, reply) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    const messageId = await postMessage(deps, actor, id, request.body as PostMessageInput);
+    return reply.code(201).send(await getMessage(deps, actor, id, messageId));
   });
 }

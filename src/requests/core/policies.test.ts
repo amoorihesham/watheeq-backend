@@ -53,11 +53,16 @@ describe('allowedActionsFor', () => {
       'accept',
       'reject',
       'edit',
+      'post_message',
+      'post_internal_note',
     ]);
   });
 
   it('offers the GC nothing once the request left triage', () => {
-    expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([]);
+    expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([
+      'post_message',
+      'post_internal_note',
+    ]);
   });
 
   it('offers the assigned handler move and close at a working stage, and no move in Approval', () => {
@@ -70,16 +75,26 @@ describe('allowedActionsFor', () => {
     expect(allowedActionsFor(actorWith(['handler']), assigned('in_review'))).toEqual([
       'move',
       'close',
+      'post_message',
+      'post_internal_note',
     ]);
-    expect(allowedActionsFor(actorWith(['handler']), assigned('approval'))).toEqual(['close']);
+    expect(allowedActionsFor(actorWith(['handler']), assigned('approval'))).toEqual([
+      'close',
+      'post_message',
+      'post_internal_note',
+    ]);
   });
 
-  it('offers the requester only withdraw on their own request in triage or open', () => {
+  it('offers the requester withdraw and a thread message, never a note, on their own request in triage or open', () => {
     const mine = (state: RequestState) => request(state, 'u');
     expect(allowedActionsFor(actorWith(['requester']), mine('waiting_triage'))).toEqual([
       'withdraw',
+      'post_message',
     ]);
-    expect(allowedActionsFor(actorWith(['requester']), mine('open'))).toEqual(['withdraw']);
+    expect(allowedActionsFor(actorWith(['requester']), mine('open'))).toEqual([
+      'withdraw',
+      'post_message',
+    ]);
     expect(allowedActionsFor(actorWith(['requester']), mine('closed'))).toEqual([]);
     expect(allowedActionsFor(actorWith(['requester']), request('open'))).toEqual([]);
   });

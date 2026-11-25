@@ -123,7 +123,7 @@ describe('POST /requests', () => {
       channel: null,
       submittedAt: '2026-11-08T07:00:00.000Z',
       clock: null,
-      allowedActions: ['withdraw'],
+      allowedActions: ['withdraw', 'post_message'],
       attachments: [
         {
           id: attachment.id,
@@ -232,7 +232,7 @@ describe('GET /requests/{id}', () => {
         status: 'on_track',
         pause: null,
       },
-      allowedActions: ['accept', 'reject', 'edit'],
+      allowedActions: ['accept', 'reject', 'edit', 'post_message', 'post_internal_note'],
     });
   });
 
@@ -241,7 +241,11 @@ describe('GET /requests/{id}', () => {
 
     expect(res.statusCode).toBe(200);
     assertMatchesContract('getRequest', res);
-    expect(res.json()).toMatchObject({ id: requestId, clock: null, allowedActions: ['withdraw'] });
+    expect(res.json()).toMatchObject({
+      id: requestId,
+      clock: null,
+      allowedActions: ['withdraw', 'post_message'],
+    });
   });
 
   it.each([
@@ -458,7 +462,7 @@ describe('POST /requests/{id}/edit', () => {
       },
       // FR-4.7: still the urgent notice, 2 working hours after submission, 12:00 Riyadh.
       clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
-      allowedActions: ['accept', 'reject', 'edit'],
+      allowedActions: ['accept', 'reject', 'edit', 'post_message', 'post_internal_note'],
     });
   });
 
@@ -585,7 +589,7 @@ describe('POST /requests/{id}/accept', () => {
       // Urgent legal_opinion: 4 working days (2160 minutes) from 10:00 Riyadh on Sunday ends at
       // 10:00 Riyadh on Thursday.
       clock: { kind: 'sla', deadlineAt: '2026-11-12T07:00:00.000Z' },
-      allowedActions: [],
+      allowedActions: ['post_message', 'post_internal_note'],
     });
   });
 
@@ -1206,4 +1210,229 @@ describe('POST /requests/{id}/withdraw', () => {
 
     expect(res.statusCode).toBe(401);
   });
+});
+
+describe('messages routes', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  let requestId: string;
+
+  const headers = async (email: string | null) => ({
+    origin: t.deps.config.APP_BASE_URL,
+    ...(email ? { cookie: await cookieFor(email) } : {}),
+  });
+
+  const postAs = async (id: string, email: string | null, payload: object) =>
+    app.inject({
+      method: 'POST',
+      url: `/requests/${id}/messages`,
+      payload,
+      headers: await headers(email),
+    });
+
+  const listAs = async (id: string, email: string | null, query = '') =>
+    app.inject({
+      method: 'GET',
+      url: `/requests/${id}/messages${query}`,
+      headers: await headers(email),
+    });
+
+  const thread = (body: string, attachmentIds: string[] = []) => ({
+    kind: 'thread',
+    body,
+    attachmentIds,
+    answersMessageId: null,
+  });
+  const note = (body: string) => ({ ...thread(body), kind: 'internal_note' });
+
+  async function submitAssigned() {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: await headers(noura.email),
+    });
+    const id = created.json().id as string;
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/accept`,
+      payload: { handlerId: acme.handlerOne.id },
+      headers: await headers(acme.gc.email),
+    });
+    return id;
+  }
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `messages-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `messages-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+    requestId = await submitAssigned();
+  });
+
+  it('POST answers 201 with the message, its file, and a null sendBack', async () => {
+    const file = await insertAttachment(t.deps.db, {
+      tenantId: acme.tenantId,
+      uploadedBy: noura.id,
+      filename: 'offer.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+      storageKey: randomUUID(),
+      uploadedAt: new Date('2026-11-25T08:00:00Z'),
+    });
+
+    const res = await postAs(requestId, noura.email, thread('The signed offer.', [file.id]));
+
+    expect(res.statusCode).toBe(201);
+    assertMatchesContract('postMessage', res);
+    expect(res.json()).toMatchObject({
+      kind: 'thread',
+      body: 'The signed offer.',
+      author: { id: noura.id },
+      sendBack: null,
+      answersMessageId: null,
+      attachments: [{ id: file.id, filename: 'offer.pdf' }],
+    });
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/requests/${requestId}`,
+      headers: await headers(noura.email),
+    });
+    expect(detail.json().attachments).toEqual([]);
+  });
+
+  it('POST answers 403 to a requester posting an internal note, and to question and answer', async () => {
+    for (const payload of [
+      note('Not for me'),
+      { ...thread('Why?'), kind: 'question' },
+      { ...thread('Here'), kind: 'answer' },
+    ]) {
+      const res = await postAs(requestId, noura.email, payload);
+      expect(res.statusCode).toBe(403);
+      assertMatchesContract('postMessage', res);
+      expect(res.json().code).toBe('forbidden');
+    }
+    const handlerQuestion = await postAs(requestId, acme.handlerOne.email, {
+      ...thread('Please send the offer'),
+      kind: 'question',
+    });
+    expect(handlerQuestion.statusCode).toBe(403);
+  });
+
+  it('POST answers 422 for a blank body, a bad attachment, and an answersMessageId', async () => {
+    const blank = await postAs(requestId, noura.email, thread('   '));
+    expect(blank.statusCode).toBe(422);
+    assertMatchesContract('postMessage', blank);
+    expect(blank.json().errors).toEqual([{ field: 'body', code: 'required' }]);
+
+    const empty = await postAs(requestId, noura.email, thread(''));
+    expect(empty.statusCode).toBe(422);
+    assertMatchesContract('postMessage', empty);
+
+    const bad = await postAs(requestId, noura.email, thread('Hi', [randomUUID()]));
+    expect(bad.statusCode).toBe(422);
+    assertMatchesContract('postMessage', bad);
+    expect(bad.json().errors).toEqual([
+      { field: 'attachmentIds.0', code: 'attachment_not_usable' },
+    ]);
+
+    const answers = await postAs(requestId, noura.email, {
+      ...thread('Hi'),
+      answersMessageId: randomUUID(),
+    });
+    expect(answers.statusCode).toBe(422);
+    assertMatchesContract('postMessage', answers);
+    expect(answers.json().errors).toEqual([{ field: 'answersMessageId', code: 'invalid_value' }]);
+  });
+
+  it('POST answers 409 on a closed request', async () => {
+    const id = await submitAssigned();
+    await app.inject({
+      method: 'POST',
+      url: `/requests/${id}/withdraw`,
+      headers: await headers(noura.email),
+    });
+
+    const res = await postAs(id, noura.email, thread('Too late'));
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('postMessage', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it("POST and GET answer 404 to another tenant's GC, and 401 with no session", async () => {
+    const posted = await postAs(requestId, globex.gc.email, thread('Hello'));
+    expect(posted.statusCode).toBe(404);
+    assertMatchesContract('postMessage', posted);
+    const listed = await listAs(requestId, globex.gc.email);
+    expect(listed.statusCode).toBe(404);
+    assertMatchesContract('listMessages', listed);
+    expect((await postAs(requestId, null, thread('Hello'))).statusCode).toBe(401);
+    expect((await listAs(requestId, null)).statusCode).toBe(401);
+  });
+
+  it('GET gives the requester the thread without notes and the handler both, across two pages', async () => {
+    const id = await submitAssigned();
+    await postAs(id, noura.email, thread('One'));
+    await postAs(id, acme.handlerOne.email, note('Internal two'));
+    await postAs(id, acme.handlerOne.email, thread('Three'));
+    await postAs(id, acme.gc.email, note('Internal four'));
+    await postAs(id, noura.email, thread('Five'));
+
+    const mine = await listAs(id, noura.email);
+    expect(mine.statusCode).toBe(200);
+    assertMatchesContract('listMessages', mine);
+    expect(mine.json().items.map((m: { body: string }) => m.body)).toEqual([
+      'One',
+      'Three',
+      'Five',
+    ]);
+
+    const first = await listAs(id, acme.handlerOne.email, '?limit=3');
+    assertMatchesContract('listMessages', first);
+    expect(first.json().items.map((m: { body: string }) => m.body)).toEqual([
+      'One',
+      'Internal two',
+      'Three',
+    ]);
+    const second = await listAs(
+      id,
+      acme.handlerOne.email,
+      `?limit=3&cursor=${first.json().nextCursor}`,
+    );
+    assertMatchesContract('listMessages', second);
+    expect(second.json().items.map((m: { body: string }) => m.body)).toEqual([
+      'Internal four',
+      'Five',
+    ]);
+    expect(second.json().nextCursor).toBeNull();
+
+    const badCursor = await listAs(id, acme.handlerOne.email, '?cursor=nonsense');
+    expect(badCursor.statusCode).toBe(422);
+    assertMatchesContract('listMessages', badCursor);
+  });
+
+  it.each(['-010000-01-01T00:00:00.000Z', '2020'])(
+    'answers 422, not 500, for a cursor of the right list with the date %s',
+    async (at) => {
+      const forged = Buffer.from(JSON.stringify({ o: 'messages', at, id: randomUUID() })).toString(
+        'base64url',
+      );
+
+      const res = await listAs(requestId, acme.gc.email, `?cursor=${forged}`);
+
+      expect(res.statusCode).toBe(422);
+      assertMatchesContract('listMessages', res);
+      expect(res.json().errors).toEqual([{ field: 'cursor', code: 'invalid_value' }]);
+    },
+  );
 });

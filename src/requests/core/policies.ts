@@ -159,6 +159,12 @@ export const canReadHistory: RequestPolicy = (actor, request) =>
   !isRequesterOf(actor, request) && seesDeadlines(actor.permissions);
 
 /**
+ * `ask_question` and `answer` share `postMessage`, which has a route, but their commands are
+ * phase 4's: until then no caller may do them, so no button is offered and a post is 403.
+ */
+const notBuiltYet: RequestPolicy = () => false;
+
+/**
  * One policy per action whose endpoint is live. Each command calls its policy before acting,
  * and `allowedActionsFor` asks the same functions, so a button the frontend shows is one the
  * server then accepts.
@@ -172,6 +178,10 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   move: canMove,
   close: canClose,
   withdraw: canWithdraw,
+  ask_question: notBuiltYet,
+  answer: notBuiltYet,
+  post_message: canPostMessage,
+  post_internal_note: canPostInternalNote,
 };
 
 /** The actions this actor may take on this request, in the contract's order. */

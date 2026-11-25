@@ -121,16 +121,20 @@ export async function findPeople(db: Db, tenantId: string, userIds: string[]) {
     .execute();
 }
 
-/** The files linked to a request, oldest first. */
+/** The files sent with a request, oldest first. */
 export async function findRequestAttachments(db: Db, tenantId: string, requestId: string) {
-  return db
-    .selectFrom('attachments')
-    .select(['id', 'filename', 'content_type', 'size_bytes', 'uploaded_at'])
-    .where('tenant_id', '=', tenantId)
-    .where('request_id', '=', requestId)
-    .orderBy('uploaded_at')
-    .orderBy('id')
-    .execute();
+  return (
+    db
+      .selectFrom('attachments')
+      .select(['id', 'filename', 'content_type', 'size_bytes', 'uploaded_at'])
+      .where('tenant_id', '=', tenantId)
+      .where('request_id', '=', requestId)
+      // A message's files belong to that message; the request lists only what was sent with it.
+      .where('message_id', 'is', null)
+      .orderBy('uploaded_at')
+      .orderBy('id')
+      .execute()
+  );
 }
 
 export type ConfirmedFields = {
@@ -282,4 +286,95 @@ export async function updateRejectedRequest(
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)
     .executeTakeFirstOrThrow();
+}
+
+export type NewMessage = {
+  tenantId: string;
+  requestId: string;
+  authorId: string;
+  kind: 'thread' | 'internal_note';
+  body: string;
+  createdAt: Date;
+};
+
+/** Inserts a thread message or internal note and returns its ID. Send-back stages are never set here. */
+export async function insertMessage(db: Db, row: NewMessage) {
+  const { id } = await db
+    .insertInto('messages')
+    .values({
+      tenant_id: row.tenantId,
+      request_id: row.requestId,
+      author_id: row.authorId,
+      kind: row.kind,
+      body: row.body,
+      created_at: row.createdAt,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return id;
+}
+
+const MESSAGE_COLUMNS = [
+  'id',
+  'kind',
+  'author_id',
+  'body',
+  'answers_message_id',
+  'send_back_from_stage_key',
+  'send_back_to_stage_key',
+  'created_at',
+] as const;
+
+/**
+ * One request's messages, oldest first, `limit` of them after the cursor key. An internal note is
+ * left out here, in the WHERE, when the caller may not read notes: a note a requester may not
+ * see is never loaded, so nothing later in the code can return it, and the page is full.
+ */
+export async function findMessages(
+  db: Db,
+  query: {
+    tenantId: string;
+    requestId: string;
+    includeInternalNotes: boolean;
+    after: { at: Date; id: string } | null;
+    limit: number;
+  },
+) {
+  let rows = db
+    .selectFrom('messages')
+    .select(MESSAGE_COLUMNS)
+    .where('tenant_id', '=', query.tenantId)
+    .where('request_id', '=', query.requestId);
+  if (!query.includeInternalNotes) rows = rows.where('kind', '<>', 'internal_note');
+  const { after } = query;
+  if (after) {
+    rows = rows.where((eb) =>
+      eb(eb.refTuple('created_at', 'id'), '>', eb.tuple(after.at, after.id)),
+    );
+  }
+  return rows.orderBy('created_at').orderBy('id').limit(query.limit).execute();
+}
+
+/** One message of a request, for the reply to a post. */
+export async function findMessage(db: Db, tenantId: string, requestId: string, messageId: string) {
+  return db
+    .selectFrom('messages')
+    .select(MESSAGE_COLUMNS)
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', '=', requestId)
+    .where('id', '=', messageId)
+    .executeTakeFirst();
+}
+
+/** The files on these messages, oldest first. */
+export async function findMessageAttachments(db: Db, tenantId: string, messageIds: string[]) {
+  if (messageIds.length === 0) return [];
+  return db
+    .selectFrom('attachments')
+    .select(['id', 'message_id', 'filename', 'content_type', 'size_bytes', 'uploaded_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('message_id', 'in', messageIds)
+    .orderBy('uploaded_at')
+    .orderBy('id')
+    .execute();
 }
