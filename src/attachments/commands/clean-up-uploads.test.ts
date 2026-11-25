@@ -3,13 +3,15 @@ import { createServer, type Socket } from 'node:net';
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen } from '../../../test/support/lock-waiters.ts';
+import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { submitRequest } from '../../../test/support/requests.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
+import { Refusal } from '../../core/refusal.ts';
 import { s3 } from '../../platform/storage/s3.ts';
 import { randomKey } from '../../platform/storage/upload.ts';
 import { insertAttachment, linkUnlinkedUploads } from '../queries.ts';
 import { findStaleUploads, removeStaleUpload, UPLOAD_GRACE_MS } from './clean-up-uploads.ts';
+import { linkAttachments } from './link-attachments.ts';
 
 const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
@@ -115,6 +117,52 @@ describe('unlinked uploads older than 24 hours', () => {
       .where('id', '=', racing.ref.id)
       .executeTakeFirstOrThrow();
     expect(row.request_id).toBe(requestId);
+  });
+
+  it('refuses a submit whose link waited on the sweep and found the upload deleted (422 attachment_not_usable)', async () => {
+    const racing = await upload(OLD);
+    // The sweep is held inside its storage delete with the row locked; the submit's link must wait.
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const inDelete = new Promise<void>((resolve) => (entered = resolve));
+    const gated = {
+      ...t.deps.storage,
+      client: {
+        send: async (command: unknown) => {
+          entered();
+          await gate;
+          return t.deps.storage.client.send(command as never);
+        },
+      } as unknown as typeof t.deps.storage.client,
+    };
+
+    const sweep = removeStaleUpload({ ...t.deps, storage: gated }, racing.ref);
+    await inDelete;
+    const submit = t.deps.db
+      .transaction()
+      .execute((tx) =>
+        linkAttachments(
+          { db: tx },
+          {
+            tenantId: tenant.tenantId,
+            uploadedBy: tenant.gc.id,
+            requestId,
+            attachmentIds: [racing.ref.id],
+          },
+        ),
+      )
+      .catch((error: unknown) => error);
+    await waitForLockWaiters(t.deps.db, 1);
+    release();
+
+    expect(await sweep).toBe(true);
+    const refusal = (await submit) as Refusal;
+    expect(refusal).toBeInstanceOf(Refusal);
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'attachmentIds.0', code: 'attachment_not_usable' }]);
+    expect(await rowExists(racing.ref.id)).toBe(false);
+    expect(await stored(racing.storageKey)).toBe(false);
   });
 
   it('leaves the row for the next pass when storage fails, and removes it once storage is back', async () => {
