@@ -5,6 +5,7 @@ import { addRequester, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { acceptRequest } from './commands/accept-request.ts';
+import { closeRequest } from './commands/close-request.ts';
 import { listRequests } from './list-requests.ts';
 import { allocateReference, insertRequest } from './queries.ts';
 import { getRequestDetail } from './request-detail.ts';
@@ -56,6 +57,38 @@ function courtPause(tenantId: string, requestId: string) {
     .execute();
 }
 
+/** A question from the handler and the requester pause it opened; returns the question's id. */
+async function requesterPause(tenant: Awaited<ReturnType<typeof makeTenant>>, requestId: string) {
+  const question = await t.deps.db
+    .insertInto('messages')
+    .values({
+      tenant_id: tenant.tenantId,
+      request_id: requestId,
+      author_id: tenant.handlerOne.id,
+      kind: 'question',
+      body: 'Which contract?',
+      answers_message_id: null,
+      send_back_from_stage_key: null,
+      send_back_to_stage_key: null,
+      created_at: DEMO_INSTANT,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await t.deps.db
+    .insertInto('clock_pauses')
+    .values({
+      tenant_id: tenant.tenantId,
+      request_id: requestId,
+      kind: 'requester',
+      started_at: DEMO_INSTANT,
+      ended_at: null,
+      next_hearing_date: null,
+      question_message_id: question.id,
+    })
+    .execute();
+  return question.id;
+}
+
 describe('reading pauses', () => {
   it('shows a paused clock with no deadline, and openQuestion null for a court wait', async () => {
     const tenant = await makeTenant(t.deps);
@@ -85,33 +118,7 @@ describe('reading pauses', () => {
     const tenant = await makeTenant(t.deps);
     const sara = await addRequester(t.deps, tenant, 'Sara');
     const id = await openRequest(tenant, sara.id);
-    const question = await t.deps.db
-      .insertInto('messages')
-      .values({
-        tenant_id: tenant.tenantId,
-        request_id: id,
-        author_id: tenant.handlerOne.id,
-        kind: 'question',
-        body: 'Which contract?',
-        answers_message_id: null,
-        send_back_from_stage_key: null,
-        send_back_to_stage_key: null,
-        created_at: DEMO_INSTANT,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    await t.deps.db
-      .insertInto('clock_pauses')
-      .values({
-        tenant_id: tenant.tenantId,
-        request_id: id,
-        kind: 'requester',
-        started_at: DEMO_INSTANT,
-        ended_at: null,
-        next_hearing_date: null,
-        question_message_id: question.id,
-      })
-      .execute();
+    const questionId = await requesterPause(tenant, id);
 
     const detail = await getRequestDetail(
       t.deps,
@@ -121,9 +128,60 @@ describe('reading pauses', () => {
 
     expect(detail.clock).toBeNull();
     expect(detail.openQuestion).toEqual({
-      messageId: question.id,
+      messageId: questionId,
       askedAt: DEMO_INSTANT.toISOString(),
     });
+    assertMatchesContract('getRequest', {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(detail),
+    });
+  });
+
+  it('gives the handler the same open question, with a paused clock', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const id = await openRequest(tenant, sara.id);
+    const questionId = await requesterPause(tenant, id);
+
+    const detail = await getRequestDetail(
+      t.deps,
+      actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler'),
+      id,
+    );
+
+    expect(detail.openQuestion).toEqual({
+      messageId: questionId,
+      askedAt: DEMO_INSTANT.toISOString(),
+    });
+    expect(detail.clock).toMatchObject({
+      deadlineAt: null,
+      pause: { kind: 'requester', since: DEMO_INSTANT.toISOString() },
+    });
+    assertMatchesContract('getRequest', {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(detail),
+    });
+  });
+
+  it('gives no open question once the request is closed, even with its pause still open', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const id = await openRequest(tenant, sara.id);
+    await requesterPause(tenant, id);
+    await closeRequest(t.deps, actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler'), id, {
+      outcome: 'withdrawn',
+    });
+
+    const detail = await getRequestDetail(
+      t.deps,
+      actorOf(tenant.tenantId, sara.id, 'requester'),
+      id,
+    );
+
+    expect(detail.state).toBe('closed');
+    expect(detail.openQuestion).toBeNull();
   });
 
   it('reads the pauses of a list page of 20 paused requests with one query', async () => {

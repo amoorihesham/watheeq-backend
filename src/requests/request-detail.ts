@@ -51,9 +51,11 @@ export async function getRequestDetail(
   const pauses =
     (await findPausesByRequest(db, actor.tenantId, [request.id])).get(request.id) ?? [];
   const open = pauses.find((p) => p.endedAt === null);
-  const openQuestion = open?.questionMessageId
-    ? { messageId: open.questionMessageId, askedAt: open.startedAt.toISOString() }
-    : null;
+  // Null on a closed or rejected request even if its pause row is still open (contract).
+  const openQuestion =
+    request.state === 'open' && open?.questionMessageId
+      ? { messageId: open.questionMessageId, askedAt: open.startedAt.toISOString() }
+      : null;
   const clock = seesDeadlines(actor.permissions)
     ? requestClock(
         {
