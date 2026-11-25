@@ -59,6 +59,74 @@ export const canReject: RequestPolicy = canTriage;
 /** Confirm or correct the type, priority, and text before accepting. */
 export const canEdit: RequestPolicy = canTriage;
 
+/** A legal user: holds `request.work` or `request.read_all` (the same test as `seesDeadlines`). */
+function isLegal(actor: Actor): boolean {
+  return seesDeadlines(actor.permissions);
+}
+
+/**
+ * Work on a request (FR-5.1): `request.work` (the permission) and being its assigned handler
+ * (the relationship), on an open request. The GC is no exception: they work only requests
+ * assigned to them. Someone who merely sees the request is refused.
+ */
+function canWork(actor: Actor, request: PolicyRequest): boolean {
+  return (
+    actor.permissions.includes('request.work') &&
+    request.handlerId === actor.userId &&
+    request.state === 'open'
+  );
+}
+
+/**
+ * Move one stage, forward or back. Whether this particular target is allowed is `checkMove`'s
+ * question, since it needs the definition; this only answers "may this person move this request".
+ */
+export const canMove: RequestPolicy = canWork;
+
+/** Close as completed or withdrawn by the handler; which outcome fits the stage is `canCloseCompleted`'s. */
+export const canClose: RequestPolicy = canWork;
+
+/**
+ * The requester closes their own request (FR-2.10), from triage or any open stage. The
+ * relationship is what matters: a handler or the GC holds `request.withdraw_own` too, but only
+ * for requests they submitted themselves.
+ */
+export const canWithdraw: RequestPolicy = (actor, request) =>
+  actor.permissions.includes('request.withdraw_own') &&
+  request.requesterId === actor.userId &&
+  (request.state === 'waiting_triage' || request.state === 'open');
+
+/**
+ * Approve (GC only this phase, Q2): `request.approve_any`, and the request sits in Approval.
+ * The handler relationship plays no part, so the GC may approve what they handle themselves.
+ */
+export const canApprove: RequestPolicy = (actor, request) =>
+  actor.permissions.includes('request.approve_any') &&
+  request.state === 'open' &&
+  request.stageKey === 'approval';
+
+/** Same audience and state as approve this phase. */
+export const canSendBack: RequestPolicy = canApprove;
+
+/** Messages are accepted while waiting for triage and while open, never after close or reject. */
+function acceptsMessages(request: PolicyRequest): boolean {
+  return request.state === 'waiting_triage' || request.state === 'open';
+}
+
+/**
+ * A thread message: the requester on their own request, or a legal user. Whether a legal user
+ * sees this request at all is the visibility builder's question, asked before the policy.
+ */
+export const canPostMessage: RequestPolicy = (actor, request) =>
+  acceptsMessages(request) && (request.requesterId === actor.userId || isLegal(actor));
+
+/** An internal note: legal users only, so a requester is refused even on their own request. */
+export const canPostInternalNote: RequestPolicy = (actor, request) =>
+  acceptsMessages(request) && isLegal(actor);
+
+/** The record of changes is for legal users, in any state, including a closed request. */
+export const canReadHistory: RequestPolicy = (actor) => isLegal(actor);
+
 /**
  * One policy per action whose endpoint is live. Each command calls its policy before acting,
  * and `allowedActionsFor` asks the same functions, so a button the frontend shows is one the
