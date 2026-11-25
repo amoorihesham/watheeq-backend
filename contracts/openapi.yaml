@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.5.1
+  version: 0.5.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -463,8 +463,8 @@ paths:
       operationId: getRequestHistory
       summary: The record of changes for one request (FR-5.3, FR-4.9), for legal roles
       description: |
-        Audience: a caller who holds `request.work` or `request.read_all` and may see the request.
-        The requester is 403 `forbidden` even though the request is visible to them, since the record is for legal.
+        Audience: a caller who holds `request.work` or `request.read_all` (so the outgoing GC reads it), may see the request, and is not its requester.
+        The requester of this request is 403 `forbidden` even though the request is visible to them, whatever their role (a handler who filed the request is its requester), since the record is for legal.
         A request the caller may not see, such as an investigation outside their access, is 404.
         Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`.
         The action codes and the `data` keys of each are listed under `AuditEvent`.
@@ -817,7 +817,7 @@ paths:
       summary: Thread and internal notes; requesters never receive internal notes (FR-5.8)
       description: |
         Messages are oldest first.
-        A caller who holds neither `request.work` nor `request.read_all` (the requester) never receives a message of kind `internal_note`.
+        Only the request's assigned handler, the GC, and a caller who holds `request.read_all` (the outgoing GC) receive messages of kind `internal_note`; the requester of this request never does, whatever their role (a handler who filed a request is its requester).
         The filter is applied before paging, so a requester's page is full and `nextCursor` never points at a hidden note.
         A message's files are on that message's `attachments`; `RequestDetail.attachments` lists only the files sent with the request itself.
         `sendBack` is `{ fromStageKey, toStageKey }` on the internal note that holds a send-back reason, and `null` on every other message.
@@ -845,8 +845,8 @@ paths:
       description: |
         In this version only `thread` and `internal_note` can be posted.
         `question` and `answer` stay in the schema for the pause feature of a later phase and are answered 403 `forbidden` until then; hide the question box and `ask_question` and `answer` are never in `allowedActions`.
-        `thread` is for the requester and for legal users who see the request; `internal_note` is for legal users only, and the requester is 403 `forbidden`.
-        A legal user is a caller who holds `request.work` or `request.read_all`.
+        Who may write follows the caller's relationship to this request: `thread` is for the requester of the request, its assigned handler, and the GC; `internal_note` is for the assigned handler and the GC only, and the requester of this request is 403 `forbidden` whatever their role.
+        A caller who only reads (`request.read_all` alone, the outgoing GC) writes neither and is 403 `forbidden`.
         A request that is closed or rejected refuses new messages with 409 `invalid_transition`; while it waits for triage or is open they are accepted.
         `attachmentIds` must be the caller's own unlinked uploads, otherwise 422 with `{ field: attachmentIds.N, code: attachment_not_usable }`; the files then belong to the message.
         `answersMessageId` must be null for `thread` and `internal_note`, otherwise 422 `invalid_value` on that field.
@@ -1903,8 +1903,8 @@ components:
       type: string
       description: |
         Computed by the same rules the commands use, so a listed action is accepted.
-        `move` and `close` are listed for the assigned handler of an open request; `approve` and `send_back` for a caller with `request.approve_any` while the request is in Approval; `withdraw` for the requester until the request is closed or rejected.
-        `post_message` is listed for anyone who may post a thread message now, and `post_internal_note` for legal users.
+        `move` is listed for the assigned handler of an open request outside Approval, and `close` for the assigned handler of an open request; `approve` and `send_back` for a caller with `request.approve_any` while the request is in Approval; `withdraw` for the requester until the request is closed or rejected.
+        `post_message` is listed for anyone who may post a thread message now (the requester, the assigned handler, the GC), and `post_internal_note` for the assigned handler and the GC, never for the requester of the request.
         `ask_question` and `answer` are never listed until the pause feature ships.
         A closed request lists no work action.
       enum:

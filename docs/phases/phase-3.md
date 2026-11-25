@@ -81,7 +81,7 @@ Each one shapes the system; the owner's resolution is stated under each.
 - Approve and close email the requester with a new `request_closed` template (FR-5.12, NFR-2: reference and event only); a requester who withdraws gets no email about their own action.
 - One new notification kind, `request_sent_back`, in-app only and no email, tells the handler their request came back from Approval (owner decision 2026-11-24 at T1's review); no other new kinds, and a "withdrawn" alert for the handler is not in the PRD.
 - `postMessage` with `question` or `answer` is 403 `forbidden` until phase 4 builds them, since `ask_question` and `answer` have no policy yet; the handoff says so.
-- Messages can be posted while waiting for triage and while open, by the requester and by legal users who see the request; a closed or rejected request refuses new messages with 409 `invalid_transition`.
+- Messages can be posted while waiting for triage and while open, by the requester of the request, its assigned handler, and the GC; internal notes by the assigned handler and the GC only, never by the requester of that request whatever their role, and never by the outgoing GC, who reads (notes and history) but writes nothing (FR-8.9). A closed or rejected request refuses new messages with 409 `invalid_transition`.
 - `RequestDetail.attachments` keeps listing only the files sent with the request; a message's files appear on that message.
 - Approve takes no comment (Q3.3).
 - A download link lives 5 minutes and forces download (`Content-Disposition: attachment` with the original filename); an upload not yet linked to anything is 404 to everyone.
