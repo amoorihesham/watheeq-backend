@@ -1338,6 +1338,7 @@ describe('messages routes', () => {
     const empty = await postAs(requestId, noura.email, thread(''));
     expect(empty.statusCode).toBe(422);
     assertMatchesContract('postMessage', empty);
+    expect(empty.json().errors).toEqual([{ field: 'body', code: 'too_short' }]);
 
     const bad = await postAs(requestId, noura.email, thread('Hi', [randomUUID()]));
     expect(bad.statusCode).toBe(422);
@@ -2085,5 +2086,27 @@ describe('GET /requests/{id}/history', () => {
     const res = await historyAs(id, null);
 
     expect(res.statusCode).toBe(401);
+  });
+
+  // Last in the history block: erasing handler one removes their email, so no later test could
+  // log in as them.
+  it('shows an erased actor as { id, name: null, erased: true }, keeping the event', async () => {
+    const id = await lifeOfARequest();
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: new Date() })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', acme.handlerOne.id)
+      .execute();
+
+    const res = await historyAs(id, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequestHistory', res);
+    const moved = res.json().items.filter((e: { action: string }) => e.action === 'request.moved');
+    expect(moved).toHaveLength(4);
+    for (const event of moved) {
+      expect(event.actor).toEqual({ id: acme.handlerOne.id, name: null, erased: true });
+    }
   });
 });
