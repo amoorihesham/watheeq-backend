@@ -64,13 +64,15 @@ async function buildCase(requester: Agent, label: string): Promise<Case> {
     },
     headers: requester.headers,
   });
+  expect(created.statusCode, `create ${label}: ${created.body}`).toBe(201);
   const requestId = created.json().id as string;
-  await app.inject({
+  const accepted = await app.inject({
     method: 'POST',
     url: `/requests/${requestId}/accept`,
     payload: { handlerId: handler.id },
     headers: (await agentOf(tenant.gc)).headers,
   });
+  expect(accepted.statusCode, `accept ${label}: ${accepted.body}`).toBe(200);
 
   const thread = await app.inject({
     method: 'POST',
@@ -83,6 +85,7 @@ async function buildCase(requester: Agent, label: string): Promise<Case> {
     },
     headers: handler.headers,
   });
+  expect(thread.statusCode, `thread ${label}: ${thread.body}`).toBe(201);
   threadMessageIds[label] = thread.json().id as string;
 
   const file = await insertAttachment(t.deps.db, {
@@ -106,7 +109,19 @@ async function buildCase(requester: Agent, label: string): Promise<Case> {
     },
     headers: handler.headers,
   });
-  const built = { requestId, noteId: note.json().id as string, noteBody, noteFileId: file.id };
+  expect(note.statusCode, `note ${label}: ${note.body}`).toBe(201);
+  const noteId = note.json().id as string;
+  // The file must really be on the note, or "the requester cannot reach it" proves nothing.
+  const linked = await t.deps.db
+    .selectFrom('attachments')
+    .select(['request_id', 'message_id'])
+    .where('id', '=', file.id)
+    .executeTakeFirstOrThrow();
+  expect(linked, `file of ${label} is linked to its note`).toEqual({
+    request_id: requestId,
+    message_id: noteId,
+  });
+  const built = { requestId, noteId, noteBody, noteFileId: file.id };
   everyCase.push(built);
   return built;
 }
@@ -141,31 +156,39 @@ function personOf(label: 'plain' | 'lawyer') {
 
 describe('internal note guard', () => {
   // The control. If the handler could not see the note, every "no trace" below would pass for the
-  // wrong reason (nothing was ever there to leak).
-  describe('positive control: the handler sees what the requester must not', () => {
-    it('lists the internal note with its body and its file', async () => {
-      const res = await app.inject({
-        method: 'GET',
-        url: `/requests/${plain.requestId}/messages`,
-        headers: handler.headers,
+  // wrong reason (nothing was ever there to leak). It runs on both requesters' requests.
+  describe.each([
+    ['plain requester', 'plain'],
+    ['requester who is a lawyer', 'lawyer'],
+  ] as const)(
+    'positive control, on the request of the %s: the handler sees what the requester must not',
+    (_name, label) => {
+      it('lists the internal note with its body and its file', async () => {
+        const { c } = personOf(label);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/requests/${c.requestId}/messages`,
+          headers: handler.headers,
+        });
+        assertMatchesContract('listMessages', res);
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toContain(c.noteId);
+        expect(res.body).toContain(c.noteBody);
+        expect(res.body).toContain(c.noteFileId);
       });
-      assertMatchesContract('listMessages', res);
-      expect(res.statusCode).toBe(200);
-      expect(res.body).toContain(plain.noteId);
-      expect(res.body).toContain(plain.noteBody);
-      expect(res.body).toContain(plain.noteFileId);
-    });
 
-    it("gets a download link for the note's file", async () => {
-      const res = await app.inject({
-        method: 'GET',
-        url: `/attachments/${plain.noteFileId}/download-link`,
-        headers: handler.headers,
+      it("gets a download link for the note's file", async () => {
+        const { c } = personOf(label);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/attachments/${c.noteFileId}/download-link`,
+          headers: handler.headers,
+        });
+        assertMatchesContract('downloadAttachment', res);
+        expect(res.statusCode).toBe(200);
       });
-      assertMatchesContract('downloadAttachment', res);
-      expect(res.statusCode).toBe(200);
-    });
-  });
+    },
+  );
 
   // Both people hold no right to notes on their own request. The lawyer is the slice A bug: they
   // hold request.work, which tempts a check on the role instead of on the relationship.
@@ -237,6 +260,24 @@ describe('internal note guard', () => {
       });
       assertMatchesContract('postMessage', res);
       expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, secretsOf(c));
+    });
+
+    it("postMessage: the requester's own thread message is 201 and its reply holds no trace", async () => {
+      const { agent, c } = personOf(label);
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${c.requestId}/messages`,
+        payload: {
+          kind: 'thread',
+          body: `The requester answers on ${label}.`,
+          attachmentIds: [],
+          answersMessageId: null,
+        },
+        headers: agent.headers,
+      });
+      assertMatchesContract('postMessage', res);
+      expect(res.statusCode).toBe(201);
       expectNoTraceOf(res.body, secretsOf(c));
     });
 
