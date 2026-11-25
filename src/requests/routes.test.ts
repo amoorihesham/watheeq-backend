@@ -1311,22 +1311,95 @@ describe('messages routes', () => {
     expect(detail.json().attachments).toEqual([]);
   });
 
-  it('POST answers 403 to a requester posting an internal note, and to question and answer', async () => {
-    for (const payload of [
-      note('Not for me'),
-      { ...thread('Why?'), kind: 'question' },
-      { ...thread('Here'), kind: 'answer' },
-    ]) {
+  it('POST answers 403 to a requester posting an internal note or a question', async () => {
+    for (const payload of [note('Not for me'), { ...thread('Why?'), kind: 'question' }]) {
       const res = await postAs(requestId, noura.email, payload);
       expect(res.statusCode).toBe(403);
       assertMatchesContract('postMessage', res);
       expect(res.json().code).toBe('forbidden');
     }
-    const handlerQuestion = await postAs(requestId, acme.handlerOne.email, {
+  });
+
+  it('POST lets the handler ask a question: 201, then 409 question_already_open, and the requester sees it', async () => {
+    const question = { ...thread('Please send the offer'), kind: 'question' };
+    const first = await postAs(requestId, acme.handlerOne.email, question);
+    expect(first.statusCode).toBe(201);
+    assertMatchesContract('postMessage', first);
+    expect(first.json()).toMatchObject({ kind: 'question', answersMessageId: null });
+
+    const second = await postAs(requestId, acme.handlerOne.email, question);
+    expect(second.statusCode).toBe(409);
+    assertMatchesContract('postMessage', second);
+    expect(second.json().code).toBe('question_already_open');
+
+    const seen = await app.inject({
+      method: 'GET',
+      url: `/requests/${requestId}`,
+      headers: await headers(noura.email),
+    });
+    expect(seen.json().openQuestion).toMatchObject({ messageId: first.json().id });
+    expect(seen.json().clock).toBeNull();
+  });
+
+  it('POST lets the requester answer the open question: 201, the question closes, and a second answer is 409', async () => {
+    const requestId = await submitAssigned();
+    const asked = await postAs(requestId, acme.handlerOne.email, {
       ...thread('Please send the offer'),
       kind: 'question',
     });
-    expect(handlerQuestion.statusCode).toBe(403);
+    const questionId = asked.json().id;
+
+    const answered = await postAs(requestId, noura.email, {
+      ...thread('Attached'),
+      kind: 'answer',
+      answersMessageId: questionId,
+    });
+    expect(answered.statusCode).toBe(201);
+    assertMatchesContract('postMessage', answered);
+    expect(answered.json()).toMatchObject({
+      kind: 'answer',
+      answersMessageId: questionId,
+      author: { id: noura.id },
+    });
+    const seen = await app.inject({
+      method: 'GET',
+      url: `/requests/${requestId}`,
+      headers: await headers(noura.email),
+    });
+    expect(seen.json().openQuestion).toBeNull();
+
+    const again = await postAs(requestId, noura.email, {
+      ...thread('Again'),
+      kind: 'answer',
+      answersMessageId: questionId,
+    });
+    expect(again.statusCode).toBe(409);
+    assertMatchesContract('postMessage', again);
+    expect(again.json().code).toBe('invalid_transition');
+  });
+
+  it('POST answers 403 to the handler answering, and 422 for an answer naming another message', async () => {
+    const requestId = await submitAssigned();
+    const asked = await postAs(requestId, acme.handlerOne.email, {
+      ...thread('Please send the offer'),
+      kind: 'question',
+    });
+    const forbidden = await postAs(requestId, acme.handlerOne.email, {
+      ...thread('Self'),
+      kind: 'answer',
+      answersMessageId: asked.json().id,
+    });
+    expect(forbidden.statusCode).toBe(403);
+    assertMatchesContract('postMessage', forbidden);
+
+    const wrong = await postAs(requestId, noura.email, {
+      ...thread('Hi'),
+      kind: 'answer',
+      answersMessageId: randomUUID(),
+    });
+    expect(wrong.statusCode).toBe(422);
+    assertMatchesContract('postMessage', wrong);
+    expect(wrong.json().errors).toEqual([{ field: 'answersMessageId', code: 'invalid_value' }]);
   });
 
   it('POST answers 422 for a blank body, a bad attachment, and an answersMessageId', async () => {

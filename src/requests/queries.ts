@@ -293,14 +293,16 @@ export type NewMessage = {
   tenantId: string;
   requestId: string;
   authorId: string;
-  kind: 'thread' | 'internal_note';
+  kind: 'thread' | 'internal_note' | 'question' | 'answer';
   body: string;
   createdAt: Date;
+  /** Set only on an answer: the question it answers (migration 0017 refuses any other mix). */
+  answersMessageId?: string;
   /** Set only on the internal note a send-back posts; both stages are stored or neither (migration 0017). */
   sendBack?: { fromStageKey: string; toStageKey: string };
 };
 
-/** Inserts a thread message or internal note and returns its ID. */
+/** Inserts a thread message, internal note, question, or answer and returns its ID. */
 export async function insertMessage(db: Db, row: NewMessage) {
   const { id } = await db
     .insertInto('messages')
@@ -311,6 +313,7 @@ export async function insertMessage(db: Db, row: NewMessage) {
       kind: row.kind,
       body: row.body,
       created_at: row.createdAt,
+      answers_message_id: row.answersMessageId ?? null,
       send_back_from_stage_key: row.sendBack?.fromStageKey ?? null,
       send_back_to_stage_key: row.sendBack?.toStageKey ?? null,
     })
@@ -405,6 +408,75 @@ export async function findRequestHistory(
     rows = rows.where((eb) => eb(eb.refTuple('at', 'id'), '>', eb.tuple(after.at, after.id)));
   }
   return rows.orderBy('at').orderBy('id').limit(query.limit).execute();
+}
+
+/** The request's open pause, or `undefined`. At most one exists: the partial unique index says so. */
+export function findOpenPause(db: Db, tenantId: string, requestId: string) {
+  return db
+    .selectFrom('clock_pauses')
+    .select(['kind', 'question_message_id'])
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', '=', requestId)
+    .where('ended_at', 'is', null)
+    .executeTakeFirst();
+}
+
+/**
+ * Opens the requester pause that a question starts. The partial unique index on open pauses
+ * refuses it if the request already has one, whatever the code before it believed.
+ */
+export async function insertRequesterPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; questionMessageId: string; startedAt: Date },
+) {
+  await db
+    .insertInto('clock_pauses')
+    .values({
+      tenant_id: row.tenantId,
+      request_id: row.requestId,
+      kind: 'requester',
+      started_at: row.startedAt,
+      ended_at: null,
+      next_hearing_date: null,
+      question_message_id: row.questionMessageId,
+    })
+    .execute();
+}
+
+/**
+ * Ends the request's open requester pause at `endedAt`, the instant of the answer. Called under
+ * the request row lock, after the command has seen that this pause is the one being answered.
+ */
+export async function endRequesterPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; questionMessageId: string; endedAt: Date },
+) {
+  await db
+    .updateTable('clock_pauses')
+    .set({ ended_at: row.endedAt })
+    .where('tenant_id', '=', row.tenantId)
+    .where('request_id', '=', row.requestId)
+    .where('question_message_id', '=', row.questionMessageId)
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/**
+ * Ends the request's open pause, of either kind, at `endedAt`, the instant the request closes.
+ * Close, withdraw, and approve all call this in their transaction, under the request row lock, so
+ * a closed request never keeps an open pause. No open pause is a no-op.
+ */
+export async function endOpenPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; endedAt: Date },
+) {
+  await db
+    .updateTable('clock_pauses')
+    .set({ ended_at: row.endedAt })
+    .where('tenant_id', '=', row.tenantId)
+    .where('request_id', '=', row.requestId)
+    .where('ended_at', 'is', null)
+    .execute();
 }
 
 /**

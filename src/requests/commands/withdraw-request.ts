@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canWithdraw, type RequestFacts } from '../core/policies.ts';
-import { updateRequestClosed } from '../queries.ts';
+import { endOpenPause, updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 /**
@@ -47,6 +47,7 @@ export async function withdrawRequest(
       outcome: 'withdrawn',
       closedAt: at,
     });
+    await endOpenPause(tx, { tenantId: actor.tenantId, requestId: request.id, endedAt: at });
 
     await recordAuditEvent(
       { db: tx, now: fixedNow(at) },
