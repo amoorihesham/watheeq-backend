@@ -10,6 +10,9 @@ declare module 'vitest' {
 
 export const TEMPLATE_DATABASE = 'watheeq_test_template';
 const FILE_DATABASE_PREFIX = 'watheeq_test_f_';
+/** Any fixed number works; every test run of this repo uses the same one. */
+const TEST_RUN_LOCK_KEY = 4_207_310;
+export const TEST_RUN_LOCK_APP = 'watheeq-test-run-lock';
 
 /** Connection string to the maintenance database, used only to create and drop databases. */
 export function adminUrl() {
@@ -40,6 +43,36 @@ export async function withAdmin<T>(work: (client: pg.Client) => Promise<T>) {
 export async function dropDatabase(client: pg.Client, name: string) {
   // WITH (FORCE) closes connections a test forgot to close, so cleanup never hangs.
   await client.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+}
+
+/**
+ * Holds a lock for the whole test run, so a second run on the same Postgres server waits instead
+ * of dropping this run's per-file databases and rebuilding the template under its workers.
+ * The lock is a session advisory lock on its own connection: if the run crashes, the connection
+ * closes and Postgres releases the lock, so a dead run never blocks the next one.
+ */
+export async function holdTestRunLock() {
+  const client = new pg.Client({
+    connectionString: adminUrl(),
+    // Names the waiting run's process, so a test can tell its own waiting setup from a real run's.
+    application_name: `${TEST_RUN_LOCK_APP}:${process.pid}`,
+  });
+  await client.connect();
+  try {
+    const free = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [TEST_RUN_LOCK_KEY],
+    );
+    if (!free.rows[0]?.locked) {
+      console.log('Waiting for another test run on this Postgres server to finish...');
+      await client.query('SELECT pg_advisory_lock($1)', [TEST_RUN_LOCK_KEY]);
+    }
+  } catch (error) {
+    await client.end();
+    throw error;
+  }
+  // Closing the session releases the lock.
+  return { release: () => client.end() };
 }
 
 /** Drops per-file databases left behind by a run that crashed before its cleanup. */
