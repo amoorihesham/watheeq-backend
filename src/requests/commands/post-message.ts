@@ -105,7 +105,7 @@ export async function postMessage(
         throw new Refusal('invalid', 'validation_failed', {
           errors: [{ field: 'answersMessageId', code: 'required' }],
         });
-      if (input.answersMessageId !== answeredQuestionId)
+      if (input.answersMessageId.toLowerCase() !== answeredQuestionId)
         throw new Refusal('invalid', 'validation_failed', {
           errors: [{ field: 'answersMessageId', code: 'invalid_value' }],
         });

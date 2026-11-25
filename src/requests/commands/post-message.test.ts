@@ -893,6 +893,12 @@ describe('postMessage, answering a question', () => {
     }
   });
 
+  it('accepts the open question ID written in uppercase', async () => {
+    const { id, questionId } = await asked();
+    await postMessage(t.deps, sara, id, answer(questionId.toUpperCase()));
+    expect((await pausesOf(id))[0]?.ended_at).not.toBeNull();
+  });
+
   it('refuses an answer with no answersMessageId with 422 required', async () => {
     const { id } = await asked();
     const refusal = await expectAnswerRefused(
