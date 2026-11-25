@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TestProject } from 'vitest/node';
-import { TEST_RUN_LOCK_APP, useTestDatabase, withAdmin } from './database.ts';
+import { holdTestRunLock, TEST_RUN_LOCK_APP, useTestDatabase, withAdmin } from './database.ts';
 import setup from './global-setup.ts';
 
 const database = useTestDatabase();
@@ -50,5 +50,45 @@ describe('a second test run on the same Postgres server', () => {
     expect(await secondRun).toMatch(/canceling statement/);
     expect(await waitingForRunLock()).toHaveLength(0);
     expect(await databaseExists(database.url)).toBe(true);
+  });
+});
+
+describe('the test run lock', () => {
+  // The global setup of this run already holds the lock, so every call below has to wait.
+  const exitCode = process.exitCode;
+  afterEach(() => {
+    process.exitCode = exitCode;
+    vi.restoreAllMocks();
+  });
+
+  it('gives up after its wait and names the run that holds the lock', async () => {
+    const waited = await holdTestRunLock({ waitMs: 300 }).catch((error: Error) => error);
+
+    expect(waited).toBeInstanceOf(Error);
+    expect((waited as Error).message).toMatch(
+      new RegExp(`held by Postgres backend \\d+, application_name "${TEST_RUN_LOCK_APP}:\\d+"`),
+    );
+    expect(await waitingForRunLock()).toHaveLength(0);
+  });
+
+  it('reports a lost connection instead of crashing the process', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // A key of its own, so this call takes the lock at once, as the real setup does when it holds it.
+    const key = 1_000_000 + Math.floor(Math.random() * 1_000_000);
+    const lock = await holdTestRunLock({ key });
+
+    // As a Postgres restart would: the server ends the connection that holds the lock.
+    await withAdmin((client) =>
+      client.query(
+        `SELECT pg_terminate_backend(pid) FROM pg_locks
+          WHERE locktype = 'advisory' AND classid = 0 AND objid = $1 AND granted`,
+        [key],
+      ),
+    );
+
+    await expect.poll(() => logged.mock.calls.length).toBeGreaterThan(0);
+    expect(String(logged.mock.calls[0]?.[0])).toMatch(/^test run lock lost: /);
+    expect(process.exitCode).toBe(1);
+    await lock.release().catch(() => {});
   });
 });

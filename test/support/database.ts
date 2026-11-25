@@ -45,27 +45,69 @@ export async function dropDatabase(client: pg.Client, name: string) {
   await client.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
 }
 
+/** How long a second run waits for the first before giving up; a stuck holder must not hang it forever. */
+const DEFAULT_LOCK_WAIT_MS = 10 * 60_000;
+/** Postgres error code for "lock_timeout expired". */
+const LOCK_NOT_AVAILABLE = '55P03';
+
+/** Names the session holding the run lock, so the error tells the user what to close. */
+async function describeLockHolder(client: pg.Client, key: number) {
+  // A one-number advisory key is stored as classid 0, objid = the key, objsubid 1.
+  const holder = await client.query<{ pid: number; application_name: string }>(
+    `SELECT a.pid, a.application_name
+       FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE l.locktype = 'advisory' AND l.granted AND l.classid = 0
+        AND l.objid = $1 AND l.objsubid = 1 AND l.pid <> pg_backend_pid()`,
+    [key],
+  );
+  const row = holder.rows[0];
+  return row
+    ? `Postgres backend ${row.pid}, application_name "${row.application_name}"`
+    : 'an unknown session';
+}
+
 /**
  * Holds a lock for the whole test run, so a second run on the same Postgres server waits instead
  * of dropping this run's per-file databases and rebuilding the template under its workers.
  * The lock is a session advisory lock on its own connection: if the run crashes, the connection
  * closes and Postgres releases the lock, so a dead run never blocks the next one.
+ * The wait is bounded: after `waitMs` it throws an error naming the holder, so a `pnpm check`
+ * started next to an open `vitest` watch fails with a reason instead of hanging.
  */
-export async function holdTestRunLock() {
+export async function holdTestRunLock({
+  waitMs = DEFAULT_LOCK_WAIT_MS,
+  // Only a test passes another key, to take a lock the running setup does not already hold.
+  key = TEST_RUN_LOCK_KEY,
+} = {}) {
   const client = new pg.Client({
     connectionString: adminUrl(),
     // Names the waiting run's process, so a test can tell its own waiting setup from a real run's.
     application_name: `${TEST_RUN_LOCK_APP}:${process.pid}`,
   });
+  // Without a listener, a Postgres restart or a terminated backend is an uncaught 'error' event
+  // that crashes the vitest main process, and the lock is gone with the connection.
+  client.on('error', (error) => {
+    console.error(`test run lock lost: ${error.message}`);
+    process.exitCode = 1;
+  });
   await client.connect();
   try {
     const free = await client.query<{ locked: boolean }>(
       'SELECT pg_try_advisory_lock($1) AS locked',
-      [TEST_RUN_LOCK_KEY],
+      [key],
     );
     if (!free.rows[0]?.locked) {
       console.log('Waiting for another test run on this Postgres server to finish...');
-      await client.query('SELECT pg_advisory_lock($1)', [TEST_RUN_LOCK_KEY]);
+      await client.query(`SET lock_timeout = ${Math.trunc(waitMs)}`);
+      try {
+        await client.query('SELECT pg_advisory_lock($1)', [key]);
+      } catch (error) {
+        if ((error as { code?: string }).code !== LOCK_NOT_AVAILABLE) throw error;
+        throw new Error(
+          `Gave up after ${Math.round(waitMs / 1000)}s waiting for the test run lock, held by ${await describeLockHolder(client, key)}. ` +
+            'Stop that run (for example a vitest watch session) and start again.',
+        );
+      }
     }
   } catch (error) {
     await client.end();
