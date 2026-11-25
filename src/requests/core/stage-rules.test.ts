@@ -10,7 +10,7 @@ const ALLOWED: Record<ServiceTypeKey, Record<string, string[]>> = {
     in_review: ['assigned', 'negotiation'],
     negotiation: ['assigned', 'in_review', 'approval'],
     approval: [],
-    closed: ['assigned', 'in_review', 'negotiation', 'approval'],
+    closed: [],
   },
   draft_contract: {
     new: ['assigned'],
@@ -18,7 +18,7 @@ const ALLOWED: Record<ServiceTypeKey, Record<string, string[]>> = {
     drafting: ['assigned', 'requester_review'],
     requester_review: ['assigned', 'drafting', 'approval'],
     approval: [],
-    closed: ['assigned', 'drafting', 'requester_review', 'approval'],
+    closed: [],
   },
   legal_opinion: {
     new: ['assigned'],
@@ -26,7 +26,7 @@ const ALLOWED: Record<ServiceTypeKey, Record<string, string[]>> = {
     research: ['assigned', 'drafting'],
     drafting: ['assigned', 'research', 'approval'],
     approval: [],
-    closed: ['assigned', 'research', 'drafting', 'approval'],
+    closed: [],
   },
   investigation: {
     new: ['assigned'],
@@ -35,7 +35,7 @@ const ALLOWED: Record<ServiceTypeKey, Record<string, string[]>> = {
     analysis: ['assigned', 'fact_gathering', 'report'],
     report: ['assigned', 'fact_gathering', 'analysis', 'approval'],
     approval: [],
-    closed: ['assigned', 'fact_gathering', 'analysis', 'report', 'approval'],
+    closed: [],
   },
   litigation_case: {
     new: ['assigned'],
@@ -46,15 +46,7 @@ const ALLOWED: Record<ServiceTypeKey, Record<string, string[]>> = {
     judgment: ['assigned', 'case_preparation', 'filed', 'hearings', 'appeal', 'enforcement'],
     appeal: ['assigned', 'case_preparation', 'filed', 'hearings', 'judgment', 'enforcement'],
     enforcement: ['assigned', 'case_preparation', 'filed', 'hearings', 'judgment', 'appeal'],
-    closed: [
-      'assigned',
-      'case_preparation',
-      'filed',
-      'hearings',
-      'judgment',
-      'appeal',
-      'enforcement',
-    ],
+    closed: [],
   },
 };
 
@@ -105,6 +97,17 @@ describe('checkMove named cases', () => {
     expect(checkMove(review, 'approval', 'negotiation')).toEqual({
       ok: false,
       reason: 'out_of_approval',
+    });
+  });
+
+  it('refuses any move out of Closed, even back to an earlier stage', () => {
+    expect(checkMove(review, 'closed', 'negotiation')).toEqual({
+      ok: false,
+      reason: 'out_of_closed',
+    });
+    expect(checkMove(litigation, 'closed', 'enforcement')).toEqual({
+      ok: false,
+      reason: 'out_of_closed',
     });
   });
 

@@ -12,6 +12,7 @@ export type MoveCheck =
         | 'not_a_stage'
         | 'same_stage'
         | 'out_of_approval'
+        | 'out_of_closed'
         | 'into_closed'
         | 'into_new'
         | 'skips_required';
@@ -19,7 +20,7 @@ export type MoveCheck =
 
 /**
  * A move may go back to any earlier stage except New, or forward skipping only optional stages.
- * It never leaves Approval and never enters Closed.
+ * It never leaves Approval or Closed and never enters Closed.
  */
 export function checkMove(def: ServiceTypeDefinition, fromKey: string, toKey: string): MoveCheck {
   const from = def.stages.findIndex((stage) => stage.key === fromKey);
@@ -27,6 +28,7 @@ export function checkMove(def: ServiceTypeDefinition, fromKey: string, toKey: st
 
   if (from === -1) throw new Error(`Stage ${fromKey} is not in ${def.key} v${def.version}`);
   if (to === -1) return { ok: false, reason: 'not_a_stage' };
+  if (fromKey === CLOSED_STAGE) return { ok: false, reason: 'out_of_closed' };
   if (to === from) return { ok: false, reason: 'same_stage' };
   if (fromKey === APPROVAL_STAGE) return { ok: false, reason: 'out_of_approval' };
   if (toKey === CLOSED_STAGE) return { ok: false, reason: 'into_closed' };
