@@ -29,8 +29,9 @@ export type SendBackInput = {
  * sees a request that is no longer in Approval (409 `not_in_approval`).
  *
  * The checks run in the order of approve: 404 if they cannot see it, 403 if they may never send
- * back, 409 if the request is not in Approval, and only then 422 for a blank reason. A caller who
- * may not act is told that, not told about the reason.
+ * back, 409 if the request is not in Approval, and only then 422 for a reason of only spaces. A
+ * caller who may not act is told that, not told about that reason. A missing, empty, or too long
+ * reason never gets here: the schema refuses it 422 first, before the 404 and 403 checks.
  */
 export async function sendBackRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,

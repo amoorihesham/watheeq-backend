@@ -333,7 +333,7 @@ describe('sendBackRequest', () => {
     });
   });
 
-  it('tells a caller who may never send back 403, not 422, even with a blank reason', async () => {
+  it('tells a caller who may never send back 403, not 422, even with a reason of only spaces', async () => {
     const id = await openAt('contract_review', 'approval');
 
     const refusal = await expectRefusedWithNoChange(handler, id, '  ');
