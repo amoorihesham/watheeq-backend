@@ -877,11 +877,11 @@ describe('postMessage, answering a question', () => {
   });
 
   it('refuses an answer to a message that is not the open question with 422 invalid_value', async () => {
-    const { id, questionId } = await asked();
+    const { id } = await asked();
     const thread = await postMessage(t.deps, sara, id, post());
     const other = await open();
     const otherQuestion = await postMessage(t.deps, handler, other, ask());
-    for (const answersMessageId of [thread, questionId.replace(/.$/, '0'), otherQuestion]) {
+    for (const answersMessageId of [thread, randomUUID(), otherQuestion]) {
       const refusal = await expectAnswerRefused(
         id,
         sara,
@@ -972,44 +972,59 @@ describe('postMessage, answering a question', () => {
     expect(await rowsOf(id)).toEqual(before);
   });
 
-  it('gives one winner when an answer and a close of the same request race, whichever wins', async () => {
-    const { id, questionId } = await asked();
-
-    // The gate holds the lock until both are queued on it; Postgres then picks who goes first.
-    // Close does not end pauses until T7, so the pause is judged by who won: if the close won,
-    // the answer is refused 409 and nothing of it exists; if the answer won, the pause is ended,
-    // the handler is told once, and the close then proceeds. Both orders are valid; a message
-    // written onto a request already closed, or a half-written answer, is not.
+  /**
+   * Queues the answer and the close on a held request lock one after the other, each confirmed
+   * waiting before the next is sent, then opens the gate. Postgres grants a row lock in arrival
+   * order, so `first` goes first every run and each outcome has a test that always runs it.
+   */
+  async function raceAnswerAndClose(first: 'answer' | 'close', questionId: string, id: string) {
+    const answerAt = new Date('2026-11-08T09:00:00Z');
+    const closeAt = new Date('2026-11-08T10:00:00Z');
+    const sendAnswer = () =>
+      postMessage({ ...t.deps, now: fixedNow(answerAt) }, sara, id, answer(questionId));
+    const sendClose = () =>
+      closeRequest({ ...t.deps, now: fixedNow(closeAt) }, handler, id, { outcome: 'withdrawn' });
     const gate = await holdRequestLock(id);
-    const settled = Promise.allSettled([
-      postMessage(t.deps, sara, id, answer(questionId)),
-      closeRequest(t.deps, handler, id, { outcome: 'withdrawn' }),
-    ]);
-    await waitForLockWaiters(t.deps.db, 2);
+    const order = first === 'answer' ? [sendAnswer, sendClose] : [sendClose, sendAnswer];
+    const queued = [];
+    for (const [index, send] of order.entries()) {
+      queued.push(Promise.allSettled([send()]).then(([outcome]) => outcome));
+      await waitForLockWaiters(t.deps.db, index + 1);
+    }
     gate.release();
     await gate.done;
-    const [answered, closed] = await settled;
+    const [one, two] = await Promise.all(queued);
+    const [answered, closed] = first === 'answer' ? [one, two] : [two, one];
+    return { answerAt, closeAt, answered, closed };
+  }
 
-    const messages = await messagesOf(id);
-    const pause = (await pausesOf(id))[0];
-    const request = await t.deps.db
-      .selectFrom('requests')
-      .select('state')
-      .where('id', '=', id)
-      .executeTakeFirstOrThrow();
-    if (answered?.status === 'fulfilled') {
-      expect(closed?.status).toBe('fulfilled');
-      expect(messages.filter((row) => row.kind === 'answer')).toHaveLength(1);
-      expect(pause?.ended_at).not.toBeNull();
-      expect(await notificationsOf(id)).toHaveLength(1);
-    } else {
-      expect(closed?.status).toBe('fulfilled');
-      expect(answered?.reason).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
-      expect(messages.filter((row) => row.kind === 'answer')).toHaveLength(0);
-      expect(pause?.ended_at).toBeNull();
-      expect(await notificationsOf(id)).toEqual([]);
-    }
-    expect(request.state).toBe('closed');
+  const requestStateOf = (id: string) =>
+    t.deps.db.selectFrom('requests').select('state').where('id', '=', id).executeTakeFirstOrThrow();
+
+  it('lets the answer win when it reaches the request lock before a close: pause ended by the answer, handler told once, then closed', async () => {
+    const { id, questionId } = await asked();
+
+    const { answerAt, answered, closed } = await raceAnswerAndClose('answer', questionId, id);
+
+    expect(answered?.status).toBe('fulfilled');
+    expect(closed?.status).toBe('fulfilled');
+    expect((await messagesOf(id)).filter((row) => row.kind === 'answer')).toHaveLength(1);
+    expect((await pausesOf(id))[0]?.ended_at).toEqual(answerAt);
+    expect(await notificationsOf(id)).toHaveLength(1);
+    expect((await requestStateOf(id)).state).toBe('closed');
+  });
+
+  it('lets the close win when it reaches the request lock before an answer: answer refused 409 with nothing written, pause ended at the close instant', async () => {
+    const { id, questionId } = await asked();
+
+    const { closeAt, answered, closed } = await raceAnswerAndClose('close', questionId, id);
+
+    expect(closed?.status).toBe('fulfilled');
+    expect(answered?.reason).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    expect((await messagesOf(id)).filter((row) => row.kind === 'answer')).toHaveLength(0);
+    expect((await pausesOf(id))[0]?.ended_at).toEqual(closeAt);
+    expect(await notificationsOf(id)).toEqual([]);
+    expect((await requestStateOf(id)).state).toBe('closed');
   });
 
   it('lets only one of two answers at once through', async () => {
