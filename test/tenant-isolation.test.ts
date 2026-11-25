@@ -475,6 +475,49 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(after).toEqual(before);
   },
 
+  async startCourtWait() {
+    const before = await t.deps.db
+      .selectFrom('clock_pauses')
+      .select('id')
+      .where('request_id', '=', b.requestId)
+      .execute();
+
+    const res = await call('POST', `/requests/${b.requestId}/court-wait`, {
+      cookie: await sessionOf(a.handlerOne),
+      json: { nextHearingDate: '2099-01-01' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('clock_pauses')
+      .select('id')
+      .where('request_id', '=', b.requestId)
+      .execute();
+    expect(after).toEqual(before);
+  },
+
+  async endCourtWait() {
+    const before = await t.deps.db
+      .selectFrom('clock_pauses')
+      .select('id')
+      .where('request_id', '=', b.requestId)
+      .execute();
+
+    const res = await call('POST', `/requests/${b.requestId}/court-resume`, {
+      cookie: await sessionOf(a.handlerOne),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const after = await t.deps.db
+      .selectFrom('clock_pauses')
+      .select('id')
+      .where('request_id', '=', b.requestId)
+      .execute();
+    expect(after).toEqual(before);
+  },
+
   async approveRequest() {
     const before = await t.deps.db
       .selectFrom('requests')

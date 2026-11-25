@@ -235,6 +235,8 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   send_back: canSendBack,
   close: canClose,
   withdraw: canWithdraw,
+  court_wait: canStartCourtWait,
+  court_resume: canEndCourtWait,
   ask_question: canAskQuestion,
   answer: canAnswer,
   post_message: canPostMessage,

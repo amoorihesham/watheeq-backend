@@ -462,6 +462,62 @@ export async function endRequesterPause(
 }
 
 /**
+ * Opens the court pause that a court wait starts. Like the requester pause, the partial unique
+ * index refuses it if the request already has an open pause, whatever the code before it believed.
+ */
+export async function insertCourtPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; nextHearingDate: string; startedAt: Date },
+) {
+  await db
+    .insertInto('clock_pauses')
+    .values({
+      tenant_id: row.tenantId,
+      request_id: row.requestId,
+      kind: 'court',
+      started_at: row.startedAt,
+      ended_at: null,
+      next_hearing_date: row.nextHearingDate,
+      question_message_id: null,
+    })
+    .execute();
+}
+
+/** Moves the hearing date of the open court pause; `started_at` stays, so the clock is untouched (Q4). */
+export async function updateCourtPauseHearingDate(
+  db: Db,
+  row: { tenantId: string; requestId: string; nextHearingDate: string },
+) {
+  await db
+    .updateTable('clock_pauses')
+    .set({ next_hearing_date: row.nextHearingDate })
+    .where('tenant_id', '=', row.tenantId)
+    .where('request_id', '=', row.requestId)
+    .where('kind', '=', 'court')
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/**
+ * Ends the request's open court pause at `endedAt`, the instant of the resume. Called under the
+ * request row lock, after the command has seen that the open pause is a court one; the kind
+ * filter means it can never end a question by mistake.
+ */
+export async function endCourtPause(
+  db: Db,
+  row: { tenantId: string; requestId: string; endedAt: Date },
+) {
+  await db
+    .updateTable('clock_pauses')
+    .set({ ended_at: row.endedAt })
+    .where('tenant_id', '=', row.tenantId)
+    .where('request_id', '=', row.requestId)
+    .where('kind', '=', 'court')
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/**
  * Ends the request's open pause, of either kind, at `endedAt`, the instant the request closes.
  * Close, withdraw, and approve all call this in their transaction, under the request row lock, so
  * a closed request never keeps an open pause. No open pause is a no-op.

@@ -53,7 +53,11 @@ async function agentOf(user: { id: string; email: string }): Promise<Agent> {
 }
 
 /** The requester submits, the GC gives it to `handler`, who posts one thread message and one note with a file. */
-async function buildCase(requester: Agent, label: string): Promise<Case> {
+async function buildCase(
+  requester: Agent,
+  label: string,
+  serviceType: 'legal_opinion' | 'litigation_case' = 'legal_opinion',
+): Promise<Case> {
   const created = await app.inject({
     method: 'POST',
     url: '/requests',
@@ -71,6 +75,22 @@ async function buildCase(requester: Agent, label: string): Promise<Case> {
   });
   expect(created.statusCode, `create ${label}: ${created.body}`).toBe(201);
   const requestId = created.json().id as string;
+  if (serviceType !== 'legal_opinion') {
+    // Triage confirms the type, as it does for a requester who picked the wrong one.
+    const edited = await app.inject({
+      method: 'POST',
+      url: `/requests/${requestId}/edit`,
+      payload: {
+        serviceType,
+        priority: 'normal',
+        urgentReason: null,
+        subject: `Guard case ${label}`,
+        description: 'A request that carries an internal note.',
+      },
+      headers: (await agentOf(tenant.gc)).headers,
+    });
+    expect(edited.statusCode, `edit ${label}: ${edited.body}`).toBe(200);
+  }
   const accepted = await app.inject({
     method: 'POST',
     url: `/requests/${requestId}/accept`,
@@ -724,6 +744,50 @@ describe('internal note guard', () => {
     });
   });
 
+  // Both return the request detail, which holds no note, and both are refused for a requester.
+  // Their refusals must not name a note either, whether or not the request waits on the court.
+  describe.each([
+    ['court-wait', 'startCourtWait', { nextHearingDate: '2099-12-14' }],
+    ['court-resume', 'endCourtWait', undefined],
+  ] as const)('%s', (path, operationId, payload) => {
+    const send = (requestId: string, agent: Agent) =>
+      app.inject({
+        method: 'POST',
+        url: `/requests/${requestId}/${path}`,
+        ...(payload ? { payload } : {}),
+        headers: agent.headers,
+      });
+
+    it.each([
+      ['the plain requester', 'plain'],
+      ['the requester who is a lawyer, on their own request', 'lawyer'],
+    ] as const)('%s is 403 and the error holds no trace', async (_name, label) => {
+      const { agent } = personOf(label);
+      const own = await buildCase(agent, `${path} door ${label}`, 'litigation_case');
+      const res = await send(own.requestId, agent);
+      assertMatchesContract(operationId, res);
+      expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, secretsOf(own));
+    });
+
+    it("the handler's reply holds no trace of the note", async () => {
+      const own = await buildCase(plainRequester, `${path} handler door`, 'litigation_case');
+      if (path === 'court-resume') {
+        const started = await app.inject({
+          method: 'POST',
+          url: `/requests/${own.requestId}/court-wait`,
+          payload: { nextHearingDate: '2099-12-14' },
+          headers: handler.headers,
+        });
+        expect(started.statusCode, started.body).toBe(200);
+      }
+      const res = await send(own.requestId, handler);
+      assertMatchesContract(operationId, res);
+      expect(res.statusCode, res.body).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(own));
+    });
+  });
+
   it.todo('listAuditEvents (phase 7): 403 for both requesters, and the error holds no trace');
 
   // The rule is "every endpoint", so the list of endpoints is read from the contract and a new
@@ -741,6 +805,9 @@ describe('internal note guard', () => {
       // GC only, so it stays a non-requester action; it is a door for the email it causes (see
       // the email block) and for the requester's refusal and the GC's reply, read below.
       'approveRequest',
+      // Handler only; a requester is refused 403, and the reply is the request detail.
+      'startCourtWait',
+      'endCourtWait',
     ];
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [

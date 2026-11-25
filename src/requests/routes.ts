@@ -7,10 +7,12 @@ import { approveRequest } from './commands/approve-request.ts';
 import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
+import { endCourtWait } from './commands/end-court-wait.ts';
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type PostMessageInput, postMessage } from './commands/post-message.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
 import { type SendBackInput, sendBackRequest } from './commands/send-back-request.ts';
+import { type CourtWaitInput, startCourtWait } from './commands/start-court-wait.ts';
 import { withdrawRequest } from './commands/withdraw-request.ts';
 import { serviceTypesFor } from './core/service-types.ts';
 import { getRequestHistory, type RequestHistoryQuery } from './history.ts';
@@ -92,6 +94,20 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
     await withdrawRequest(deps, actor, id);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'startCourtWait', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await startCourtWait(deps, actor, id, request.body as CourtWaitInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'endCourtWait', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await endCourtWait(deps, actor, id);
     return getRequestDetail(deps, actor, id);
   });
 
