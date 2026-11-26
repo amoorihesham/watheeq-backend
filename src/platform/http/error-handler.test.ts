@@ -25,11 +25,11 @@ describe('refusals', () => {
   it.each([
     [new Refusal('bad_request', 'token_invalid'), 400, 'Bad Request'],
     [new Refusal('unauthenticated', 'invalid_credentials'), 401, 'Unauthorized'],
-    [new Refusal('forbidden', 'email_not_verified'), 403, 'Forbidden'],
+    [new Refusal('forbidden', 'origin_not_allowed'), 403, 'Forbidden'],
     [new Refusal('not_found', 'not_found'), 404, 'Not Found'],
     [new Refusal('conflict', 'invalid_transition'), 409, 'Conflict'],
     [new Refusal('too_large', 'file_too_large'), 413, 'Payload Too Large'],
-    [new Refusal('invalid', 'domain_not_registered'), 422, 'Unprocessable Entity'],
+    [new Refusal('invalid', 'validation_failed'), 422, 'Unprocessable Entity'],
   ])('answers a %s refusal with status %i and its own code', async (refusal, status, title) => {
     const res = await answerTo(refusal);
 
