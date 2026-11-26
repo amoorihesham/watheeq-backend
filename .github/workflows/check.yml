@@ -52,3 +52,33 @@ jobs:
             # When the run fails, the container logs are the first thing to read.
             - if: failure()
               run: docker compose logs --no-color
+
+    # The e2e test profile the frontend's suite runs against (compose.e2e.yaml, docs/test-profile.md).
+    # A separate job, so it runs beside `check` on its own machine. It checks the profile the way
+    # the frontend uses it, over HTTP on the documented ports, so a change that breaks the profile
+    # fails here instead of in the frontend's CI.
+    e2e-profile:
+        name: e2e-profile
+        runs-on: ubuntu-latest
+        # The image build is about a minute without a cache; the checks take seconds.
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v7
+
+            # Only to run the check script; it needs no packages, so no install.
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            # Default ports, exactly as the frontend's CI will start it.
+            - run: docker compose -f compose.e2e.yaml up --build --wait
+
+            - run: node test/profile/check-profile.ts before-restart
+
+            # A restart must undo everything the first step did, the GC lockout included.
+            - run: docker compose -f compose.e2e.yaml down
+            - run: docker compose -f compose.e2e.yaml up --wait
+            - run: node test/profile/check-profile.ts after-restart
+
+            - if: failure()
+              run: docker compose -f compose.e2e.yaml logs --no-color
