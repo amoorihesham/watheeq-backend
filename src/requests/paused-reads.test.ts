@@ -182,6 +182,28 @@ describe('reading pauses', () => {
 
     expect(detail.state).toBe('closed');
     expect(detail.openQuestion).toBeNull();
+    const page = await listRequests(t.deps, actorOf(tenant.tenantId, sara.id, 'requester'), {
+      queue: 'mine',
+    });
+    expect(page.items.map((item) => [item.id, item.openQuestion])).toEqual([[id, null]]);
+  });
+
+  it('gives the list the same open question as the detail, for the requester and for legal', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const id = await openRequest(tenant, sara.id);
+    const questionId = await requesterPause(tenant, id);
+    const asked = { messageId: questionId, askedAt: DEMO_INSTANT.toISOString() };
+
+    for (const actor of [
+      actorOf(tenant.tenantId, sara.id, 'requester'),
+      actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler'),
+      actorOf(tenant.tenantId, tenant.gc.id, 'gc'),
+    ]) {
+      const page = await listRequests(t.deps, actor, {});
+      expect(page.items.map((item) => [item.id, item.openQuestion])).toEqual([[id, asked]]);
+      expect((await getRequestDetail(t.deps, actor, id)).openQuestion).toEqual(asked);
+    }
   });
 
   it('reads the pauses of a list page of 20 paused requests with one query', async () => {
@@ -210,6 +232,48 @@ describe('reading pauses', () => {
     expect(page.items).toHaveLength(20);
     expect(page.items.every((item) => item.clock?.pause?.kind === 'court')).toBe(true);
     expect(page.items.every((item) => item.clock?.deadlineAt === null)).toBe(true);
+    // A court wait is not a question.
+    expect(page.items.every((item) => item.openQuestion === null)).toBe(true);
+    expect(tables.filter((query) => query.includes('"clock_pauses"'))).toHaveLength(1);
+    assertMatchesContract('listRequests', {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(page),
+    });
+  });
+
+  it("reads the open questions of a requester's page of 20 with one pause query (NFR-10)", async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const asked = new Map<string, string>();
+    for (let i = 0; i < 20; i++) {
+      const id = await openRequest(tenant, sara.id);
+      asked.set(id, await requesterPause(tenant, id));
+    }
+
+    const tables: string[] = [];
+    const counting = t.deps.db.withPlugin({
+      transformQuery: ({ node }) => {
+        tables.push(JSON.stringify(node));
+        return node;
+      },
+      transformResult: async ({ result }) => result,
+    });
+
+    const page = await listRequests(
+      { ...t.deps, db: counting },
+      actorOf(tenant.tenantId, sara.id, 'requester'),
+      { queue: 'mine', limit: 20 },
+    );
+
+    expect(page.items).toHaveLength(20);
+    expect(page.items.every((item) => item.clock === null)).toBe(true);
+    expect(page.items.map((item) => item.openQuestion)).toEqual(
+      page.items.map((item) => ({
+        messageId: asked.get(item.id),
+        askedAt: DEMO_INSTANT.toISOString(),
+      })),
+    );
     expect(tables.filter((query) => query.includes('"clock_pauses"'))).toHaveLength(1);
     assertMatchesContract('listRequests', {
       statusCode: 200,

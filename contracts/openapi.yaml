@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.9.0
+  version: 0.10.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -17,7 +17,7 @@ info:
     - Every response key is always present; an absent value is `null`, never omitted.
     - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
     - Requester responses never contain deadlines (`clock` is null); `clock` is also null for every caller once a request is rejected or closed.
-    - While a request is paused, a legal caller's `clock.deadlineAt` is null and `clock.pause` says why; the requester learns of a question waiting on them from `RequestDetail.openQuestion`, never from `clock`.
+    - While a request is paused, a legal caller's `clock.deadlineAt` is null and `clock.pause` says why; the requester learns of a question waiting on them from `openQuestion` on `RequestSummary` and `RequestDetail`, never from `clock`.
     - A problem's `code` is always one of `ProblemCode`, and field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
     - A stage is always one of `StageKey`; the frontend owns every stage's Arabic and English label.
     - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
@@ -371,6 +371,7 @@ paths:
               schema: { $ref: '#/components/schemas/RequestPage' }
               examples:
                 triageQueue: { $ref: '#/components/examples/TriageQueuePage' }
+                requesterQueue: { $ref: '#/components/examples/RequesterQueuePage' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -2365,7 +2366,7 @@ components:
                 nextHearingDate: { type: [string, 'null'], format: date, description: 'The date legal gave for the next hearing; only for `court`, null for `requester`.' }
     RequestSummary:
       type: object
-      required: [id, reference, serviceType, stageKey, state, priority, subject, requester, handler, submittedAt, clock]
+      required: [id, reference, serviceType, stageKey, state, priority, subject, requester, handler, submittedAt, clock, openQuestion]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         reference:
@@ -2384,6 +2385,20 @@ components:
         handler: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }] }
         submittedAt: { type: string, format: date-time }
         clock: { oneOf: [{ $ref: '#/components/schemas/Clock' }, { type: 'null' }] }
+        openQuestion:
+          description: |
+            The question the requester is being asked now, or `null` when no question is open.
+            The same value for the requester and for legal, so the requester's page can say "legal is waiting on you" without loading messages, and the answer form takes `messageId` as `answersMessageId`.
+            It is on the summary so a list (`GET /requests?queue=mine`) shows which requests wait on the requester without one detail call per row (NFR-10).
+            Always null on a closed or rejected request.
+            A court wait is not a question: `openQuestion` stays null while the request waits on the court.
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [messageId, askedAt]
+              properties:
+                messageId: { $ref: '#/components/schemas/Id' }
+                askedAt: { type: string, format: date-time }
     RequestDetail:
       allOf:
         - $ref: '#/components/schemas/RequestSummary'
@@ -2403,7 +2418,6 @@ components:
             - allowedActions
             - allowedMoveTargets
             - allowedCloseOutcomes
-            - openQuestion
           properties:
             definitionVersion: { type: integer }
             urgentReason: { type: [string, 'null'] }
@@ -2425,19 +2439,6 @@ components:
               type: array
               description: Only the files sent with the request; a message's files are on the message.
               items: { $ref: '#/components/schemas/Attachment' }
-            openQuestion:
-              description: |
-                The question the requester is being asked now, or `null` when no question is open.
-                The same value for the requester and for legal, so the requester's page can say "legal is waiting on you" without loading messages, and the answer form takes `messageId` as `answersMessageId`.
-                Always null on a closed or rejected request.
-                A court wait is not a question: `openQuestion` stays null while the request waits on the court.
-              oneOf:
-                - type: 'null'
-                - type: object
-                  required: [messageId, askedAt]
-                  properties:
-                    messageId: { $ref: '#/components/schemas/Id' }
-                    askedAt: { type: string, format: date-time }
             allowedActions:
               type: array
               description: What the caller may do now; the frontend shows buttons from this list only.
@@ -2780,6 +2781,36 @@ components:
               elapsedFraction: 0.625
               status: on_track
               pause: null
+            openQuestion: null
+        nextCursor: null
+    RequesterQueuePage:
+      summary: A requester's `mine` list; no clocks, and `openQuestion` marks the request legal is waiting on them for
+      value:
+        items:
+          - id: 01933b6e-5555-7000-8000-000000000b04
+            reference: 2026-0045
+            serviceType: legal_opinion
+            stageKey: new
+            state: waiting_triage
+            priority: normal
+            subject: Remote work policy for contractors
+            requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            handler: null
+            submittedAt: '2026-11-05T09:00:00Z'
+            clock: null
+            openQuestion: null
+          - id: 01933b6e-5555-7000-8000-000000000b01
+            reference: 2026-0042
+            serviceType: contract_review
+            stageKey: in_review
+            state: open
+            priority: urgent
+            subject: NDA with Gulf Logistics
+            requester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, erased: false }
+            handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+            submittedAt: '2026-11-04T07:10:00Z'
+            clock: null
+            openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
         nextCursor: null
     RequestDetailRequester:
       summary: What the requester sees right after submitting; no clock (FR-2.9)
