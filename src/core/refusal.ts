@@ -1,3 +1,34 @@
+/**
+ * Every code a problem response may carry, in the contract's `ProblemCode` order (issue #22).
+ * Typing `Refusal.code` with it means an unlisted code fails the typecheck, not only a response test.
+ */
+export const PROBLEM_CODES = [
+  'bad_request',
+  'token_invalid',
+  'unauthenticated',
+  'invalid_credentials',
+  'forbidden',
+  'origin_not_allowed',
+  'not_found',
+  'invalid_transition',
+  'not_in_triage',
+  'not_in_approval',
+  'self_approval',
+  'question_already_open',
+  'already_paused',
+  'domain_taken',
+  'email_taken',
+  'handler_in_other_section',
+  'is_active_gc',
+  'is_last_tenant_admin',
+  'file_too_large',
+  'validation_failed',
+  'too_many_attempts',
+  'internal_error',
+] as const;
+
+export type ProblemCode = (typeof PROBLEM_CODES)[number];
+
 /** One field error inside `validation_failed`; `code` is from the contract's `FieldErrorCode`. */
 export type FieldError = { field: string; code: string };
 
@@ -20,18 +51,18 @@ export type RefusalKind =
  * must say how long to wait, because the contract's 429 always carries `Retry-After`.
  */
 type RefusalArgs =
-  | [kind: Exclude<RefusalKind, 'invalid' | 'rate_limited'>, code: string]
-  | [kind: 'invalid', code: string, details?: { errors: FieldError[] }]
-  | [kind: 'rate_limited', code: string, details: { retryAfterSeconds: number }];
+  | [kind: Exclude<RefusalKind, 'invalid' | 'rate_limited'>, code: ProblemCode]
+  | [kind: 'invalid', code: ProblemCode, details?: { errors: FieldError[] }]
+  | [kind: 'rate_limited', code: ProblemCode, details: { retryAfterSeconds: number }];
 
 /**
  * An expected failure: the system correctly saying no. Thrown by commands and core rules;
  * thrown inside a transaction, it rolls the whole action back.
- * `code` is a stable code from the contract, written at the throw site so it can be searched for.
+ * `code` is a stable `ProblemCode` from the contract, written at the throw site so it can be searched for.
  */
 export class Refusal extends Error {
   readonly kind: RefusalKind;
-  readonly code: string;
+  readonly code: ProblemCode;
   readonly errors: readonly FieldError[];
   /** Whole seconds until a retry can succeed; set only for `rate_limited`. */
   readonly retryAfterSeconds: number | null;
