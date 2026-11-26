@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.7.0
+  version: 0.8.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2401,6 +2401,8 @@ components:
             - rejectionReason
             - attachments
             - allowedActions
+            - allowedMoveTargets
+            - allowedCloseOutcomes
             - openQuestion
           properties:
             definitionVersion: { type: integer }
@@ -2440,6 +2442,20 @@ components:
               type: array
               description: What the caller may do now; the frontend shows buttons from this list only.
               items: { $ref: '#/components/schemas/RequestAction' }
+            allowedMoveTargets:
+              type: array
+              description: |
+                The stage keys `POST /requests/{id}/move` accepts now from this caller, in the order of the request's own definition version; the frontend offers move targets from this list only.
+                Computed by the same rules as the move command: forward to the next stage or past optional stages only, back to any earlier stage except `new`, never the current stage, `closed`, or out of `approval`.
+                Empty whenever `move` is not in `allowedActions`.
+              items: { $ref: '#/components/schemas/StageKey' }
+            allowedCloseOutcomes:
+              type: array
+              description: |
+                The outcomes `POST /requests/{id}/close` accepts now from this caller, `completed` before `withdrawn`; the frontend offers outcomes from this list only.
+                `withdrawn` is listed whenever `close` is; `completed` only for a type with no `approval` stage, at the stage just before `closed` (litigation_case at `enforcement`).
+                Empty whenever `close` is not in `allowedActions`.
+              items: { type: string, enum: [completed, withdrawn] }
     RequestPage:
       type: object
       required: [items, nextCursor]
@@ -2800,6 +2816,8 @@ components:
             uploadedAt: '2026-11-04T07:09:30Z'
         openQuestion: null
         allowedActions: [withdraw, post_message]
+        allowedMoveTargets: []
+        allowedCloseOutcomes: []
     RequestDetailHandler:
       summary: The assigned handler's view while waiting on the requester
       value:
@@ -2838,6 +2856,8 @@ components:
         attachments: []
         openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
         allowedActions: [move, close, post_message, post_internal_note]
+        allowedMoveTargets: [assigned, negotiation]
+        allowedCloseOutcomes: [withdrawn]
     RequestDetailRequesterAsked:
       summary: The requester of the same request after the handler asked a question; still no clock, but `openQuestion` says legal is waiting and `answer` is offered
       value:
@@ -2875,6 +2895,8 @@ components:
             uploadedAt: '2026-11-04T07:09:30Z'
         openQuestion: { messageId: 01933b6f-1111-7000-8000-0000000000e3, askedAt: '2026-11-05T11:00:00Z' }
         allowedActions: [withdraw, answer, post_message]
+        allowedMoveTargets: []
+        allowedCloseOutcomes: []
     RequestDetailHandlerCourtWait:
       summary: A litigation_case while the handler waits on the court; no question is open, and `court_wait` and `court_resume` are both offered
       value:
@@ -2913,6 +2935,8 @@ components:
         attachments: []
         openQuestion: null
         allowedActions: [move, close, court_wait, court_resume, post_message, post_internal_note]
+        allowedMoveTargets: [assigned, case_preparation, filed, judgment]
+        allowedCloseOutcomes: [withdrawn]
     RequestDetailClosed:
       summary: A draft_contract the requester withdrew after acceptance; every caller sees this shape, with no clock
       value:
@@ -2945,6 +2969,8 @@ components:
         attachments: []
         openQuestion: null
         allowedActions: []
+        allowedMoveTargets: []
+        allowedCloseOutcomes: []
     MessagePageHandler:
       summary: The handler's list on a contract_review sent back from Approval, with a question and its answer; the note carries `sendBack` and the thread message carries a file
       value:
