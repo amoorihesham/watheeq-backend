@@ -20,5 +20,6 @@ The database refuses every update and delete on the audit table.
 ## Consequences
 - The record is append-only with no exception path in code.
 - Reading an event needs a join to users to show a name; the oversight and history views do that join.
+- That join covers the people inside `data` too: the history reply shows each person key as a person reference under a name without the `Id` suffix (`handlerId` is stored, `handler` is shown), from one list in `src/requests/history.ts`, so erasure reaches them with no rewrite (issue #19).
 - Changed free text (for example the GC editing a subject in triage, FR-4.3) is kept as requested and confirmed columns on the request, and the event only says that the subject changed.
 - Deleting a whole tenant (FR-8.12c) is an operator action outside tenant roles, and is the one path allowed to remove audit rows.
