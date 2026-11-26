@@ -296,6 +296,25 @@ const CASES: Record<string, () => Promise<void>> = {
     }
   },
 
+  // B's requester, B's GC (who cannot be a requester of A either), and a new address on B's
+  // domain all answer exactly like an address on a domain nobody registered: A learns nothing.
+  async lookupRequester() {
+    const cookie = await sessionOf(a.handlerOne);
+    const lookup = (email: string) =>
+      call('GET', `/requesters/lookup?email=${encodeURIComponent(email)}`, { cookie });
+    const unknown = await lookup(`nobody@unregistered-${randomUUID()}.sa`);
+    expect(unknown).toMatchObject({ status: 200, body: { account: null, canBeLogged: false } });
+
+    for (const email of [b.requester.email, b.gc.email, `new-${randomUUID()}@${b.domain}`]) {
+      const res = await lookup(email);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(unknown.body);
+    }
+    const own = await lookup(a.requester.email);
+    expect(own.body.account.person.id).toBe(a.requester.id);
+  },
+
   async createRequest() {
     const res = await call('POST', '/requests', {
       cookie: await sessionOf(a.requester),

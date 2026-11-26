@@ -172,6 +172,13 @@ export interface RequestCounters {
   year: number;
 }
 
+export interface RequesterLookups {
+  called_at: Timestamp;
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+}
+
 export interface Requests {
   accepted_at: Timestamp | null;
   channel: RequestChannel | null;
@@ -279,6 +286,7 @@ export interface DB {
   outbox_emails: OutboxEmails;
   password_resets: PasswordResets;
   request_counters: RequestCounters;
+  requester_lookups: RequesterLookups;
   requests: Requests;
   role_grants: RoleGrants;
   sessions: Sessions;

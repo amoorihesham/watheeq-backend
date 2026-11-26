@@ -172,6 +172,100 @@ describe('POST /requests', () => {
   });
 });
 
+describe('GET /requesters/lookup', () => {
+  const lookup = async (query: string, email: string | null) =>
+    app.inject({
+      method: 'GET',
+      url: `/requesters/lookup${query}`,
+      headers: email ? { cookie: await cookieFor(email) } : {},
+    });
+
+  it("names the tenant's account behind the exact address, in any case", async () => {
+    const khalid = await addRequester(t.deps, tenant, 'Khalid');
+
+    const res = await lookup(
+      `?email=${encodeURIComponent(khalid.email.toUpperCase())}`,
+      tenant.handlerOne.email,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      account: { person: { id: khalid.id, name: 'Khalid', erased: false }, status: 'active' },
+      canBeLogged: true,
+    });
+    assertMatchesContract('lookupRequester', res);
+  });
+
+  it('answers a new address on the registered domain with no account, loggable', async () => {
+    const res = await lookup(`?email=khaild-${randomUUID()}%40${tenant.domain}`, tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ account: null, canBeLogged: true });
+    assertMatchesContract('lookupRequester', res);
+  });
+
+  it('answers an address on an unregistered domain as not loggable', async () => {
+    const res = await lookup('?email=someone%40elsewhere.example', tenant.handlerOne.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ account: null, canBeLogged: false });
+    assertMatchesContract('lookupRequester', res);
+  });
+
+  it('refuses a requester with 403 forbidden', async () => {
+    const sara = await addRequester(t.deps, tenant, `Lookupper${randomUUID().slice(0, 8)}`);
+
+    const res = await lookup(`?email=${encodeURIComponent(tenant.gc.email)}`, sara.email);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('forbidden');
+    assertMatchesContract('lookupRequester', res);
+  });
+
+  it('answers 422 for a missing email, one that is not an address, and an unknown key', async () => {
+    const missing = await lookup('', tenant.handlerOne.email);
+    const malformed = await lookup('?email=khalid', tenant.handlerOne.email);
+    const unknown = await lookup('?email=k%40acme.sa&name=Khalid', tenant.handlerOne.email);
+
+    expect(missing.statusCode).toBe(422);
+    expect(missing.json().errors).toEqual([{ field: 'email', code: 'required' }]);
+    expect(malformed.statusCode).toBe(422);
+    expect(malformed.json().errors).toEqual([{ field: 'email', code: 'invalid_format' }]);
+    expect(unknown.statusCode).toBe(422);
+    expect(unknown.json().errors).toEqual([{ field: 'name', code: 'unknown_field' }]);
+    assertMatchesContract('lookupRequester', missing);
+  });
+
+  it('answers the 61st lookup within an hour with 429 too_many_attempts and Retry-After', async () => {
+    const caller = await addUser(t.deps, tenant, `Busy${randomUUID().slice(0, 8)}`, 'handler');
+    const at = t.deps.now();
+    await t.deps.db
+      .insertInto('requester_lookups')
+      .values(
+        Array.from({ length: 60 }, () => ({
+          tenant_id: tenant.tenantId,
+          user_id: caller.id,
+          called_at: at,
+        })),
+      )
+      .execute();
+
+    const res = await lookup(`?email=k%40${tenant.domain}`, caller.email);
+
+    expect(res.statusCode).toBe(429);
+    expect(res.json().code).toBe('too_many_attempts');
+    expect(res.headers['retry-after']).toBe(String(60 * 60));
+    assertMatchesContract('lookupRequester', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await lookup('?email=k%40acme.sa', null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('lookupRequester', res);
+  });
+});
+
 describe('GET /requests/{id}', () => {
   let acme: Awaited<ReturnType<typeof makeTenant>>;
   let requestId: string;

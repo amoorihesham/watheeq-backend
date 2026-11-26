@@ -1,8 +1,13 @@
 import type { FastifyRequest, FastifyServerOptions } from 'fastify';
 
-/** The request as logged: no caller IP or port, because logs carry IDs only (design.md, Logging). */
+/**
+ * The request as logged: no caller IP or port, and no query string, because logs carry IDs only
+ * (design.md, Logging). A query can carry an email (`/requesters/lookup?email=`) or a name
+ * (`/users?q=`); the path alone still says which operation ran.
+ */
 export function serializeRequest(request: FastifyRequest) {
-  return { method: request.method, url: request.url };
+  const query = request.url.indexOf('?');
+  return { method: request.method, url: query === -1 ? request.url : request.url.slice(0, query) };
 }
 
 type LoggedError = { name: string; code?: unknown; stack?: string | undefined };
