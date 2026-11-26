@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { submitRequest } from '../../test/support/requests.ts';
@@ -350,5 +350,24 @@ describe('start and stop', () => {
     await sweep.stop();
 
     expect(await mailTo(tenant.gc.email)).toHaveLength(1);
+  });
+
+  it('runs the next pass after SWEEP_INTERVAL_MS, so a short interval delivers within seconds', async () => {
+    const delivered = (count: number) =>
+      vi.waitFor(async () => expect(await mailTo(tenant.gc.email)).toHaveLength(count), {
+        timeout: 3_000,
+        interval: 100,
+      });
+    await queue(tenant.gc.id, '/verify-email?token=first-pass');
+    sweep = sweepWith({ config: { ...t.deps.config, SWEEP_INTERVAL_MS: 100 } });
+
+    sweep.start();
+    // Once the first pass has sent its email, it has already read the due emails, so the one
+    // queued now can only be sent by a later pass: with the 60-second default, not within 3 s.
+    await delivered(1);
+    await queue(tenant.gc.id, '/verify-email?token=next-pass');
+
+    await delivered(2);
+    await sweep.stop();
   });
 });
