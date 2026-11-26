@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.10.0
+  version: 0.11.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -424,6 +424,53 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /requesters/lookup:
+    get:
+      tags: [requests]
+      operationId: lookupRequester
+      summary: Check one exact email before logging on behalf (FR-3.1, FR-3.4)
+      description: |
+        Needs `request.log_on_behalf` (handlers, section managers, the GC); anyone else gets 403.
+        Exact, case-insensitive match on the whole address; there is no partial or name matching, so the caller learns only about the address they typed (FR-R10).
+        `account` is null when no user of the caller's tenant has the address; otherwise it names that user and their status.
+        `canBeLogged` says whether `POST /requests` with this `onBehalfOf.email` would be accepted as far as the address goes, by the same rule:
+        - true for an account of the tenant that is not deactivated and may submit requests (any role holding `request.submit`);
+        - true for a new address on one of the tenant's registered domains, which gets a prepared account (FR-3.4); an IT-Admin exception (FR-2.2) is an invited account, so it is answered as an account;
+        - false otherwise: a deactivated account, an account that cannot submit requests (an IT-Admin and nothing else), or a new address on a domain the tenant has not registered.
+        An address that belongs to a user of another tenant answers exactly like an unknown address on an unregistered domain (NFR-3): `{ account: null, canBeLogged: false }`.
+        Limited to 60 calls per user per hour, counted whatever the answer; past the limit the answer is 429 with `Retry-After` in seconds.
+        A refused call (403, 422, 429) is not counted.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string, format: email }
+      responses:
+        '200':
+          description: What the tenant knows about this one address.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequesterLookup' }
+              examples:
+                existingRequester:
+                  summary: An active requester of the tenant
+                  value:
+                    account:
+                      person: { id: 01933b6e-0000-7000-8000-00000000a001, name: Khalid Al-Harbi, erased: false }
+                      status: active
+                    canBeLogged: true
+                newAddressOnRegisteredDomain:
+                  summary: A typo or a new person on a registered domain; logging prepares an account
+                  value: { account: null, canBeLogged: true }
+                unregisteredDomain:
+                  summary: An address on a domain the tenant has not registered, or one another tenant holds
+                  value: { account: null, canBeLogged: false }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requests/{id}:
     parameters:
@@ -2113,6 +2160,22 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: [string, 'null'], description: Null when erased. }
         erased: { type: boolean, description: 'True after a deletion request was carried out; show a translated "deleted user".' }
+    RequesterLookup:
+      type: object
+      required: [account, canBeLogged]
+      properties:
+        account:
+          description: The user of the caller's tenant who holds the address, or null when none does.
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [person, status]
+              properties:
+                person: { $ref: '#/components/schemas/PersonRef' }
+                status: { $ref: '#/components/schemas/UserStatus' }
+        canBeLogged:
+          type: boolean
+          description: Whether `POST /requests` would accept this address as `onBehalfOf.email`.
     Me:
       type: object
       required: [user, tenant, roles, permissions, sectionId]

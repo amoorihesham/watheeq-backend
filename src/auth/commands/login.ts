@@ -1,3 +1,4 @@
+import { secondsUntilFree } from '../../core/attempt-window.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { verifyNothing, verifyPassword } from '../password.ts';
@@ -40,15 +41,14 @@ async function reserveAttempt(
       ip,
       new Date(at.getTime() - LOGIN_WINDOW_MS),
     );
-    // The oldest failure leaves the window first; that frees the next attempt.
-    const blocking = [
-      recent.byEmail.length >= ACCOUNT_FAILURE_LIMIT ? recent.byEmail[0] : undefined,
-      recent.byIp.length >= IP_FAILURE_LIMIT ? recent.byIp[0] : undefined,
-    ].filter((oldest): oldest is Date => oldest !== undefined);
-    if (blocking.length > 0) {
-      const freeAt = Math.max(...blocking.map((oldest) => oldest.getTime() + LOGIN_WINDOW_MS));
+    // Either limit refuses; the wait is until both let an attempt through.
+    const waits = [
+      secondsUntilFree(recent.byEmail, ACCOUNT_FAILURE_LIMIT, LOGIN_WINDOW_MS, at),
+      secondsUntilFree(recent.byIp, IP_FAILURE_LIMIT, LOGIN_WINDOW_MS, at),
+    ].filter((wait): wait is number => wait !== null);
+    if (waits.length > 0) {
       throw new Refusal('rate_limited', 'too_many_attempts', {
-        retryAfterSeconds: Math.max(1, Math.ceil((freeAt - at.getTime()) / 1000)),
+        retryAfterSeconds: Math.max(...waits),
       });
     }
     return insertLoginFailure(tx, email, ip, at);

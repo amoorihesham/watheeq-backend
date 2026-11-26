@@ -828,6 +828,8 @@ describe('internal note guard', () => {
       ...['deleteSection', 'listUsers'],
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
+      // Answers about a person's account by one email, never about a request or a message.
+      'lookupRequester',
       // Refused for a requester by a policy with its own table test; success replies with the same
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],

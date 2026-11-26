@@ -8,6 +8,7 @@ import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
 import { endCourtWait } from './commands/end-court-wait.ts';
+import { lookupRequester } from './commands/lookup-requester.ts';
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type PostMessageInput, postMessage } from './commands/post-message.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
@@ -31,6 +32,10 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const id = await createRequest(deps, actor, request.body as CreateRequestInput);
     return reply.code(201).send(await getRequestDetail(deps, actor, id));
   });
+
+  registerOperation(app, 'lookupRequester', async (request) =>
+    lookupRequester(deps, actorOf(request), request.query as { email: string }),
+  );
 
   registerOperation(app, 'listRequests', async (request) =>
     listRequests(deps, actorOf(request), request.query as ListRequestsQuery),

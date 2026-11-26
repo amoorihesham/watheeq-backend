@@ -571,3 +571,96 @@ export async function findPausesByRequest(db: Db, tenantId: string, requestIds: 
   }
   return byRequest;
 }
+
+/**
+ * The tenant's user who holds this lowercase email, with the roles live at `now`, or null.
+ * Only this tenant's users: a user of another tenant is reported by `isEmailHeldElsewhere`,
+ * which returns nothing about them but that fact.
+ */
+export async function findTenantUserByEmail(db: Db, tenantId: string, email: string, now: Date) {
+  const user = await db
+    .selectFrom('users')
+    .select(['id', 'name', 'status', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('email', '=', email)
+    .executeTakeFirst();
+  if (!user) return null;
+  const grants = await db
+    .selectFrom('role_grants')
+    .select('role')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', user.id)
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .orderBy('role')
+    .execute();
+  return { ...user, roles: grants.map((grant) => grant.role) };
+}
+
+/** Does a user of any other tenant hold this lowercase email? Email is unique system-wide. */
+export async function isEmailHeldElsewhere(db: Db, tenantId: string, email: string) {
+  const row = await db
+    .selectFrom('users')
+    .select('id')
+    .where('tenant_id', '<>', tenantId)
+    .where('email', '=', email)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Is this lowercase domain one of the tenant's registered email domains (FR-1.1)? */
+export async function isDomainOfTenant(db: Db, tenantId: string, domain: string) {
+  const row = await db
+    .selectFrom('email_domains')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('domain', '=', domain)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Names the per-user lookup lock (migrations 7_291_001, sweep 7_291_002, auth 7_291_003 and 7_291_004). */
+const LOOKUP_LOCK_CLASS = 7_291_005;
+
+/**
+ * Holds, until the transaction ends, a lock on one user's lookup count, so two lookups at the
+ * same instant count one after the other and cannot both take the last free slot.
+ */
+export async function lockLookupsOf(db: Db, tenantId: string, userId: string) {
+  const key = `${tenantId}:${userId}`;
+  await sql`SELECT pg_advisory_xact_lock(${LOOKUP_LOCK_CLASS}, hashtext(${key}))`.execute(db);
+}
+
+/**
+ * Forgets every lookup from `since` or before, then returns the times of the user's lookups
+ * after `since`, oldest first. As for the auth counters, the prune skips rows another lookup is
+ * already deleting, so users never wait on each other, and the count filters by time itself.
+ */
+export async function recentLookupsOf(db: Db, tenantId: string, userId: string, since: Date) {
+  await db
+    .deleteFrom('requester_lookups')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('requester_lookups')
+        .select('id')
+        .where('called_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
+  const rows = await db
+    .selectFrom('requester_lookups')
+    .select('called_at')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('called_at', '>', since)
+    .orderBy('called_at')
+    .execute();
+  return rows.map((row) => row.called_at);
+}
+
+export async function insertLookup(db: Db, tenantId: string, userId: string, at: Date) {
+  await db
+    .insertInto('requester_lookups')
+    .values({ tenant_id: tenantId, user_id: userId, called_at: at })
+    .execute();
+}

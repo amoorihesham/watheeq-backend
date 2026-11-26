@@ -36,6 +36,8 @@ export async function createRequest(
   input: CreateRequestInput,
 ): Promise<string> {
   // Logging on behalf and creating already assigned arrive in phase 5 (phase 1 decisions).
+  // Phase 5 judges `onBehalfOf.email` with `canBeLoggedFor(onBehalfAddressOf(...))`, the rule
+  // `GET /requesters/lookup` already answers with, so the check and the submit cannot disagree.
   if (input.onBehalfOf !== null || input.acceptNow !== null) {
     throw new Refusal('forbidden', 'forbidden');
   }

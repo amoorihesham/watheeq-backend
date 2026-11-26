@@ -34,6 +34,17 @@ describe('request log', () => {
     expect(lines.join('')).not.toContain('203.0.113.9');
   });
 
+  it('logs the path without its query string, which can carry an email or a name', async () => {
+    const { app, lines, entries } = loggedApp();
+    app.get('/lookup', { config: { public: true } }, () => ({ ok: true }));
+
+    await app.inject({ method: 'GET', url: '/lookup?email=khalid%40acme.sa&q=Khalid' });
+
+    const incoming = entries().find((l) => l.msg === 'incoming request');
+    expect(incoming.req).toEqual({ method: 'GET', url: '/lookup' });
+    expect(lines.join('')).not.toMatch(/khalid/i);
+  });
+
   it('logs a refusal at info with its kind and code, without a stack', async () => {
     const { app, entries } = loggedApp();
     app.get('/refuse', { config: { public: true } }, () => {

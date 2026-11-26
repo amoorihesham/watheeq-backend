@@ -1,3 +1,4 @@
+import { secondsUntilFree } from '../../core/attempt-window.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
@@ -29,12 +30,8 @@ export async function takeResendSlot(
 ): Promise<{ taken: true } | { taken: false; retryAfterSeconds: number }> {
   await lockResendsOf(tx, email);
   const recent = await recentResendsOf(tx, email, new Date(at.getTime() - RESEND_WINDOW_MS));
-  const oldest = recent[0];
-  if (oldest && recent.length >= RESEND_LIMIT) {
-    // The oldest call leaves the window first; that frees the next slot.
-    const waitMs = oldest.getTime() + RESEND_WINDOW_MS - at.getTime();
-    return { taken: false, retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) };
-  }
+  const retryAfterSeconds = secondsUntilFree(recent, RESEND_LIMIT, RESEND_WINDOW_MS, at);
+  if (retryAfterSeconds !== null) return { taken: false, retryAfterSeconds };
   await insertResend(tx, email, at);
   return { taken: true };
 }
