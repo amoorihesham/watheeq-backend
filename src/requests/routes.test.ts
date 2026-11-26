@@ -2267,6 +2267,17 @@ describe('GET /requests/{id}/history', () => {
       targetType: 'request',
       targetId: id,
     });
+    // The stored event holds only the handler's ID (ADR 0005); the reply names them, as it does the
+    // actor, so a handler who cannot read GET /users/{id} still sees who was assigned (FR-4.9).
+    const handler = await t.deps.db
+      .selectFrom('users')
+      .select('name')
+      .where('id', '=', acme.handlerOne.id)
+      .executeTakeFirstOrThrow();
+    expect(items[1].data).toEqual({
+      handler: { id: acme.handlerOne.id, name: handler.name, erased: false },
+      slaMinutes: expect.any(Number),
+    });
     expect(items[5].data).toEqual({
       fromStageKey: 'approval',
       toStageKey: 'drafting',
@@ -2420,5 +2431,10 @@ describe('GET /requests/{id}/history', () => {
     for (const event of moved) {
       expect(event.actor).toEqual({ id: acme.handlerOne.id, name: null, erased: true });
     }
+    // Erasure reaches people inside `data` too, since they are resolved at read time like the actor.
+    const accepted = res
+      .json()
+      .items.find((e: { action: string }) => e.action === 'request.accepted');
+    expect(accepted.data.handler).toEqual({ id: acme.handlerOne.id, name: null, erased: true });
   });
 });
