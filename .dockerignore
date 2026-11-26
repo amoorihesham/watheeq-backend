@@ -1,0 +1,14 @@
+# Everything here stays out of the build context, so it never reaches an image.
+# .env holds this machine's settings; an image carries what it was built with to wherever it goes.
+.env
+.env.*
+# The image installs its own dependencies for Linux; a host copy would be wrong or stale.
+node_modules
+.git
+.github
+.claude
+.flaky-runs
+coverage
+docs
+test
+**/*.test.ts

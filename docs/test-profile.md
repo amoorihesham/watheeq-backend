@@ -1,0 +1,96 @@
+# E2E test profile
+
+The backend in a known state for the frontend's end-to-end suite: a pinned clock, a seeded tenant, a mail sink, one start command.
+The backend owns it like the contract (ADR 0012): the frontend relies only on what this page promises, never on how the backend starts, migrates, or seeds.
+Requested in issue #21.
+
+## Start and stop
+
+```
+docker compose -f compose.e2e.yaml up --build --wait
+docker compose -f compose.e2e.yaml down
+```
+
+`up --wait` returns once the API answers, and exits non-zero if the database migration or the seed failed.
+The first build takes about a minute; later starts take about 10 seconds.
+
+## Version
+
+The profile is versioned by the backend commit, the same SHA the frontend records as `contract_sha` in `.product-sync`.
+Check out this repo at that commit and start the profile from it; contract and profile then always match.
+Any change to a promise on this page is recorded under "Changes" below and announced with a `handoff` issue on the frontend repo, like a contract bump.
+
+## Fresh on every start
+
+Every start begins with an empty database and empty storage, then migrates and seeds.
+This holds for `down` then `up` and for `stop` then `up` alike.
+The suite may rely on it: nothing from an earlier run is left.
+
+Why it matters: the clock never moves, so time windows never empty.
+Five wrong passwords lock an account, and with a frozen clock that lock would never expire if the data survived a restart.
+
+## Addresses
+
+| What | Address | Override |
+|---|---|---|
+| API | `http://127.0.0.1:3000` | `E2E_API_PORT` |
+| Mailpit web UI and API | `http://127.0.0.1:58125` | `E2E_MAIL_PORT` |
+| Frontend origin the API accepts | `http://localhost:5173` | `E2E_APP_BASE_URL` |
+
+- Everything is published on 127.0.0.1 only.
+- Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
+- The frontend's proxy forwards `/api/*` to the API with the prefix stripped (frontend ADR 0001).
+- `E2E_APP_BASE_URL` is the only `Origin` accepted on state-changing requests (any other gets 403) and the base of every link in an email.
+  Set it to the origin the suite opens, for example `E2E_APP_BASE_URL=http://localhost:4173` for a Vite preview build.
+- The port overrides exist for machines where another project holds a default; CI uses the defaults.
+- The API port is the same as the backend's `pnpm dev`, so the two do not run at the same time.
+
+## Pinned clock
+
+The server's clock is frozen at `2026-11-08T10:00:00+03:00` (`2026-11-08T07:00:00Z`), a working Sunday in Riyadh.
+Every "now" is that instant, for the whole run.
+
+- A request submitted in the profile has `submittedAt` `2026-11-08T07:00:00.000Z`.
+- A normal `legal_opinion` request has its notice deadline (`clock.deadlineAt`) at `2026-11-09T06:00:00.000Z`, Monday 09:00 Riyadh.
+- Records created in one run share the same timestamp.
+  Lists stay in a fixed order because every list breaks ties by ID, and IDs grow in creation order: newest first where a list is newest first.
+- Nothing becomes overdue, escalates, or expires during a run.
+
+## Seed
+
+One tenant, Acme, on the domain `acme.sa`.
+Every user has the password `16734950TestUser!`.
+
+| Email | Role | Notes |
+|---|---|---|
+| `gc@acme.sa` | GC (General Counsel) | sees triage |
+| `admin@acme.sa` | Tenant Admin | |
+| `handler1@acme.sa` | Handler | |
+| `handler2@acme.sa` | Handler | |
+
+- Sign-up is open on `acme.sa`: use a fresh address per run such as `e2e-<uuid>@acme.sa`.
+  Any other domain is refused with 422, field code `domain_not_registered`.
+- Service types (`GET /service-types`): `contract_review` requires an attachment (`attachmentRequired: true`); `draft_contract`, `legal_opinion`, `investigation`, and `litigation_case` do not.
+  `investigation` cannot be submitted by a requester (`requesterCanSubmit: false`).
+- No requests exist at start; the first request of a run gets the reference `2026-0001`.
+
+## Mail
+
+Every email lands in Mailpit, which keeps it in memory for the run.
+Emails leave through the sweep, which runs once a second in the profile, so an email arrives within about a second of the action that caused it.
+Read them through Mailpit's API, for example `GET /api/v1/search?query=to:"<address>"`, then `GET /api/v1/message/<ID>` for the text with the link.
+
+## Attachments
+
+Uploads go through the API, so the browser never talks to storage.
+Downloads are not supported by the profile yet: download links point at a storage host the browser cannot reach.
+The frontend asks before the phase that adds downloads (issue #21).
+
+## How it is checked
+
+`test/profile/check-profile.ts` checks every promise above, over HTTP on the default ports, in the backend's CI on every pull request (job `e2e-profile`).
+Its constants are this page's values; a change to either is a change to both.
+
+## Changes
+
+- 2026-11-26: first version (issue #21).

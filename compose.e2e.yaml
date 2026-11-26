@@ -1,0 +1,124 @@
+# The e2e test profile: the API with a pinned clock, a seeded demo tenant, and a mail sink,
+# for the frontend's end-to-end suite (issue #21, docs/test-profile.md).
+#
+#   docker compose -f compose.e2e.yaml up --build --wait     ready to serve when this returns
+#   docker compose -f compose.e2e.yaml down                  stop and forget everything
+#
+# Every start is fresh: Postgres and S3 keep their data in memory (tmpfs), so each start migrates
+# and seeds an empty database. The pinned clock needs that: time never moves, so time windows such
+# as the login failure limit never empty, and state kept across runs would lock accounts for good.
+#
+# Published on 127.0.0.1 only: a server with a frozen clock and a known password stays off the
+# network. Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
+# The host ports can be moved (E2E_API_PORT, E2E_MAIL_PORT) when another project holds the default.
+#
+# Every service gets `init: true`, so no service is PID 1 (see compose.yaml, db service).
+name: watheeq-e2e
+
+# One image for the API and the one-off setup, with the settings both read.
+x-api: &api
+  build: .
+  image: watheeq-e2e-api
+  init: true
+  environment:
+    NODE_ENV: test
+    # A working Sunday in Riyadh; documented in docs/test-profile.md.
+    WATHEEQ_NOW: '2026-11-08T10:00:00+03:00'
+    # Emails leave through the sweep; once a second, they reach Mailpit within about a second.
+    SWEEP_INTERVAL_MS: '1000'
+    DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
+    S3_ENDPOINT: http://s3:8333
+    S3_REGION: us-east-1
+    S3_BUCKET: watheeq-attachments
+    S3_ACCESS_KEY_ID: watheeq-dev-access
+    S3_SECRET_ACCESS_KEY: watheeq-dev-secret-not-for-production
+    SMTP_HOST: mailpit
+    SMTP_PORT: '1025'
+    MAIL_FROM: Watheeq <no-reply@watheeq.local>
+    # The origin the suite opens: the only Origin accepted on state-changing requests, and the base
+    # of every email link. Override it for another port, such as a Vite preview build on 4173.
+    APP_BASE_URL: ${E2E_APP_BASE_URL:-http://localhost:5173}
+
+services:
+  db:
+    image: postgres:18
+    init: true
+    # The data is thrown away with the container anyway, so skip waiting for the disk.
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    environment:
+      POSTGRES_USER: watheeq
+      POSTGRES_PASSWORD: watheeq
+      POSTGRES_DB: watheeq
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    init: true
+    ports:
+      - '127.0.0.1:${E2E_MAIL_PORT:-58125}:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # Same storage as compose.yaml; see the healthcheck there for why it has three steps.
+  s3:
+    image: chrislusf/seaweedfs:4.52
+    init: true
+    command:
+      - mini
+      - -bucket=watheeq-attachments
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -s3.autoCreateBucket=false
+    volumes:
+      - ./compose/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    tmpfs:
+      - /data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null http://127.0.0.1:8333/healthz &&
+          wget -q -O /dev/null http://127.0.0.1:8888/buckets/watheeq-attachments/ &&
+          wget -q -O /dev/null http://127.0.0.1:9333/dir/assign
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs once per start, then exits: migrations, then the demo tenant under the pinned clock.
+  # `node` directly, because the image has no pnpm (see Dockerfile).
+  setup:
+    <<: *api
+    command: ['sh', '-c', 'node src/scripts/migrate.ts && node src/scripts/seed-demo.ts']
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    ports:
+      - '127.0.0.1:${E2E_API_PORT:-3000}:3000'
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    # The slim image has no curl; Node's fetch asks /me, which answers 401 once the server is up.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/me').then((r) => process.exit(r.status === 401 ? 0 : 1), () => process.exit(1))"
+      interval: 1s
+      timeout: 3s
+      retries: 30

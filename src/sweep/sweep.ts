@@ -8,7 +8,6 @@ import { serializeError } from '../platform/http/logging.ts';
 
 /** One number names this lock for every process on the database (migrations use 7_291_001). */
 export const SWEEP_LOCK_KEY = 7_291_002;
-const PASS_INTERVAL_MS = 60_000;
 
 /** The part of a Fastify or pino logger the sweep uses. */
 export type SweepLog = {
@@ -19,7 +18,7 @@ export type SweepLog = {
 export type Sweep = {
   /** One pass, as the timer runs it; tests call it directly with a pinned clock. */
   tick(): Promise<{ ran: boolean }>;
-  /** Runs a pass now, then every 60 seconds. */
+  /** Runs a pass now, then one every `SWEEP_INTERVAL_MS` (60 seconds unless a dev profile sets it). */
   start(): void;
   /** Stops scheduling and waits for the pass in progress, so shutdown never cuts an email in half. */
   stop(): Promise<void>;
@@ -93,7 +92,7 @@ export function createSweep(
     running = tick()
       .catch((error) => log.error({ err: serializeError(error) }, 'sweep: a pass failed'))
       .finally(() => {
-        if (!stopped) timer = setTimeout(run, PASS_INTERVAL_MS);
+        if (!stopped) timer = setTimeout(run, deps.config.SWEEP_INTERVAL_MS);
       });
   }
 

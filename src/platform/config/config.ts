@@ -25,6 +25,11 @@ export type Config = {
    */
   SWEEP_ENABLED: boolean;
   /**
+   * Milliseconds between sweep passes (default 60000). Dev-only, like the clock pin: it exists so
+   * the e2e test profile delivers emails within a second, and production has no reason to change it.
+   */
+  SWEEP_INTERVAL_MS: number;
+  /**
    * True only when NODE_ENV is development or test: the one answer to "may a development-only
    * shortcut run here?" (the clock pin, the demo seed). It only ever forbids; it never changes
    * how the app behaves (codebase.md section 6).
@@ -76,6 +81,25 @@ function reader(env: Env, problems: string[]) {
         problems.push(`${name} must be true or false, got "${value}"`);
       }
       return value === 'true' || (value !== 'false' && fallback);
+    },
+
+    /**
+     * A dev-only override of a whole-number duration in milliseconds: unset means `fallback`,
+     * anywhere real it is refused like the clock pin, so production always runs the default.
+     */
+    devMs(name: string, fallback: number, devShortcutsAllowed: boolean): number {
+      const value = env[name];
+      if (value === undefined || value === '') return fallback;
+      if (!devShortcutsAllowed) {
+        problems.push(`${name} must not be set unless NODE_ENV is development or test`);
+        return fallback;
+      }
+      const ms = Number(value);
+      if (!/^\d+$/.test(value) || ms < 1) {
+        problems.push(`${name} must be a whole number of milliseconds above 0, got "${value}"`);
+        return fallback;
+      }
+      return ms;
     },
 
     url(name: string, protocols: readonly string[]): string {
@@ -140,6 +164,7 @@ export function loadConfig(env: Env = process.env): Config {
     APP_BASE_URL: check.url('APP_BASE_URL', ['http:', 'https:']),
     WATHEEQ_NOW: check.pin('WATHEEQ_NOW', devShortcutsAllowed),
     SWEEP_ENABLED: check.flag('SWEEP_ENABLED', true),
+    SWEEP_INTERVAL_MS: check.devMs('SWEEP_INTERVAL_MS', 60_000, devShortcutsAllowed),
     devShortcutsAllowed,
   };
 

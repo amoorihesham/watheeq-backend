@@ -133,6 +133,7 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - `server.ts` is the composition root: it builds `deps = { config, db, now, mail, storage }` and passes it down.
 - Routes receive `deps` when registered; commands take the part of `deps` they use as their first argument; the sweep and scripts get the same `deps`.
 - Startup order: config, then pool, mailer, storage, and clock, then the app, then listen, then the sweep (skipped when `SWEEP_ENABLED=false`, which a demo test uses to run the pass itself).
+- The sweep runs every 60 seconds; `SWEEP_INTERVAL_MS` shortens it in development and test only, for the e2e test profile.
 - Migrations never run at boot; they are a deploy step (section 7).
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
 - Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
@@ -188,6 +189,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
 - One command: `pnpm check` runs typecheck, lint, and every test, with the stack up first (`pnpm infra:up`).
 - Two vitest projects: `unit` runs every `core` test with no global setup, so `pnpm vitest run --project unit` works with the stack down; `integration` runs the rest after building the template database.
+- The e2e test profile (`compose.e2e.yaml`, [test-profile.md](test-profile.md), ADR 0012) is what the frontend's end-to-end suite runs against.
+  Its promises are checked over HTTP by `test/profile/check-profile.ts` in CI (job `e2e-profile`), not by vitest, because it needs the profile running instead of the dev stack.
+  A change to `seed:demo`, the pinned instant, the ports, or the deadline rules can break that check: update the page and the check together, and announce it to the frontend with a `handoff` issue.
 
 ## 9. Adding a new endpoint
 

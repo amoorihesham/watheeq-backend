@@ -22,6 +22,7 @@ describe('loadConfig', () => {
       SMTP_PORT: 51025,
       WATHEEQ_NOW: null,
       SWEEP_ENABLED: true,
+      SWEEP_INTERVAL_MS: 60_000,
       devShortcutsAllowed: false,
     });
   });
@@ -131,4 +132,29 @@ describe('the WATHEEQ_NOW clock pin', () => {
       ]);
     },
   );
+});
+
+describe('the SWEEP_INTERVAL_MS dev override', () => {
+  it('sets the pass interval outside production', () => {
+    const config = loadConfig({ ...valid, NODE_ENV: 'test', SWEEP_INTERVAL_MS: '1000' });
+
+    expect(config.SWEEP_INTERVAL_MS).toBe(1000);
+  });
+
+  it('is 60 seconds when unset or empty', () => {
+    expect(loadConfig({ ...valid, NODE_ENV: 'test' }).SWEEP_INTERVAL_MS).toBe(60_000);
+    expect(loadConfig({ ...valid, SWEEP_INTERVAL_MS: '' }).SWEEP_INTERVAL_MS).toBe(60_000);
+  });
+
+  it.each(['production', 'prod', undefined])('refuses to start when NODE_ENV is %s', (nodeEnv) => {
+    expect(problemsOf({ ...valid, NODE_ENV: nodeEnv, SWEEP_INTERVAL_MS: '1000' })).toEqual([
+      'SWEEP_INTERVAL_MS must not be set unless NODE_ENV is development or test',
+    ]);
+  });
+
+  it.each(['0', '-5', '1.5', '1s', 'abc'])('refuses %s', (value) => {
+    expect(problemsOf({ ...valid, NODE_ENV: 'test', SWEEP_INTERVAL_MS: value })).toEqual([
+      `SWEEP_INTERVAL_MS must be a whole number of milliseconds above 0, got "${value}"`,
+    ]);
+  });
 });
