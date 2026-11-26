@@ -1,6 +1,8 @@
 import type { Actor } from '../../core/actor.ts';
 import type { Permission } from '../../core/permissions.ts';
 import type { RequestState } from './request-state.ts';
+import type { ServiceTypeDefinition } from './service-types.ts';
+import { canCloseCompleted, checkMove } from './stage-rules.ts';
 
 /** The one open pause of a request, as far as a policy cares: which kind (Q1: at most one at a time). */
 export type PolicyPause = { kind: 'requester' | 'court' };
@@ -246,6 +248,40 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
 /** The actions this actor may take on this request, in the contract's order. */
 export function allowedActionsFor(actor: Actor, request: PolicyRequest): RequestAction[] {
   return REQUEST_ACTIONS.filter((action) => ACTION_POLICIES[action]?.(actor, request) ?? false);
+}
+
+/**
+ * The stages `move` accepts now from this caller, in definition order (FR-5.1, FR-5.2).
+ * Built by asking `canMove` and then `checkMove` about every stage of the request's definition,
+ * the same two checks the command makes, so a listed target is one the server accepts and no
+ * stage rule is written twice. Empty whenever `move` is not in `allowedActions`.
+ */
+export function allowedMoveTargetsFor(
+  actor: Actor,
+  request: RequestFacts,
+  def: ServiceTypeDefinition,
+): string[] {
+  if (!canMove(actor, request)) return [];
+  return def.stages
+    .map((stage) => stage.key)
+    .filter((key) => checkMove(def, request.stageKey, key).ok);
+}
+
+/** The outcomes the handler may close with (the contract's `CloseInput.outcome`). */
+export type CloseOutcome = 'completed' | 'withdrawn';
+
+/**
+ * The outcomes `close` accepts now from this caller (FR-5.12), in the order `completed`,
+ * `withdrawn`. Asks `canClose` and then `canCloseCompleted`, like the command, so a listed outcome
+ * is accepted. Empty whenever `close` is not in `allowedActions`.
+ */
+export function allowedCloseOutcomesFor(
+  actor: Actor,
+  request: RequestFacts,
+  def: ServiceTypeDefinition,
+): CloseOutcome[] {
+  if (!canClose(actor, request)) return [];
+  return canCloseCompleted(def, request.stageKey) ? ['completed', 'withdrawn'] : ['withdrawn'];
 }
 
 /**

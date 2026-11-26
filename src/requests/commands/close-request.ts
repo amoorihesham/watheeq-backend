@@ -4,14 +4,14 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canClose, type RequestFacts } from '../core/policies.ts';
+import { type CloseOutcome, canClose, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { canCloseCompleted } from '../core/stage-rules.ts';
 import { endOpenPause, updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 export type CloseInput = {
-  outcome: 'completed' | 'withdrawn';
+  outcome: CloseOutcome;
 };
 
 /**

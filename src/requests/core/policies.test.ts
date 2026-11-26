@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { permissionsOf, ROLES, type Role } from '../../core/permissions.ts';
 import {
   allowedActionsFor,
+  allowedCloseOutcomesFor,
+  allowedMoveTargetsFor,
   canAccept,
   canAnswer,
   canApprove,
@@ -23,6 +25,8 @@ import {
   seesDeadlines,
 } from './policies.ts';
 import type { RequestState } from './request-state.ts';
+import { currentDefinition, SERVICE_TYPES } from './service-types.ts';
+import { canCloseCompleted, checkMove } from './stage-rules.ts';
 
 describe('seesDeadlines', () => {
   it.each<[Role, boolean]>([
@@ -667,5 +671,112 @@ describe('pause policies: ask, answer, court wait, court resume', () => {
     };
     expect(canAnswer(actor, own)).toBe(true);
     expect(canAskQuestion(actor, { ...own, openPause: null })).toBe(false);
+  });
+});
+
+describe('allowedMoveTargetsFor and allowedCloseOutcomesFor', () => {
+  const actorWith = (roles: Role[], userId = 'u') => ({
+    tenantId: 't',
+    userId,
+    roles,
+    permissions: permissionsOf(roles),
+  });
+  const handler = actorWith(['handler']);
+  const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
+  const facts = (stageKey: string, state: RequestState = 'open', requesterId = 'someone') => ({
+    requesterId,
+    handlerId: 'u',
+    state,
+    stageKey,
+  });
+
+  // The promise the frontend builds on: a listed target or outcome is exactly one the command
+  // accepts. Asked of every type, stage, state, and role, against the command's own two checks.
+  it('lists a target exactly when canMove and checkMove both accept it, for every type, stage, state, and role', () => {
+    for (const def of SERVICE_TYPES) {
+      for (const from of def.stages) {
+        for (const state of STATES) {
+          for (const role of ROLES) {
+            const actor = actorWith([role]);
+            const request = facts(from.key, state);
+            const expected = def.stages
+              .map((stage) => stage.key)
+              .filter((to) => canMove(actor, request) && checkMove(def, from.key, to).ok);
+            expect(
+              allowedMoveTargetsFor(actor, request, def),
+              `${def.key} ${from.key} ${state} ${role}`,
+            ).toEqual(expected);
+          }
+        }
+      }
+    }
+  });
+
+  it('lists an outcome exactly when canClose, and for completed canCloseCompleted, accept it, for every type, stage, state, and role', () => {
+    for (const def of SERVICE_TYPES) {
+      for (const stage of def.stages) {
+        for (const state of STATES) {
+          for (const role of ROLES) {
+            const actor = actorWith([role]);
+            const request = facts(stage.key, state);
+            const expected = (['completed', 'withdrawn'] as const).filter(
+              (outcome) =>
+                canClose(actor, request) &&
+                (outcome === 'withdrawn' || canCloseCompleted(def, stage.key)),
+            );
+            expect(
+              allowedCloseOutcomesFor(actor, request, def),
+              `${def.key} ${stage.key} ${state} ${role}`,
+            ).toEqual(expected);
+          }
+        }
+      }
+    }
+  });
+
+  // The four examples of the frontend's contract request (#17), as the frontend will read them.
+  const litigation = currentDefinition('litigation_case');
+
+  it('offers the handler of a litigation case at Judgment every earlier stage but New, and Enforcement past the optional Appeal', () => {
+    expect(allowedMoveTargetsFor(handler, facts('judgment'), litigation)).toEqual([
+      'assigned',
+      'case_preparation',
+      'filed',
+      'hearings',
+      'appeal',
+      'enforcement',
+    ]);
+    expect(allowedCloseOutcomesFor(handler, facts('judgment'), litigation)).toEqual(['withdrawn']);
+  });
+
+  it('offers the handler of a litigation case at Enforcement completed, and no forward move', () => {
+    expect(allowedMoveTargetsFor(handler, facts('enforcement'), litigation)).toEqual([
+      'assigned',
+      'case_preparation',
+      'filed',
+      'hearings',
+      'judgment',
+      'appeal',
+    ]);
+    expect(allowedCloseOutcomesFor(handler, facts('enforcement'), litigation)).toEqual([
+      'completed',
+      'withdrawn',
+    ]);
+  });
+
+  it('offers the handler of a contract review in Approval no move and only withdrawn', () => {
+    const def = currentDefinition('contract_review');
+    expect(allowedMoveTargetsFor(handler, facts('approval'), def)).toEqual([]);
+    expect(allowedCloseOutcomesFor(handler, facts('approval'), def)).toEqual(['withdrawn']);
+  });
+
+  it('offers the requester of a request nothing, even a handler who filed one assigned to someone else', () => {
+    const requester = actorWith(['requester'], 'me');
+    const lawyerWhoFiled = actorWith(['handler'], 'me');
+    const theirs = { ...facts('enforcement', 'open', 'me'), handlerId: 'someone' };
+    for (const actor of [requester, lawyerWhoFiled]) {
+      expect(allowedMoveTargetsFor(actor, theirs, litigation)).toEqual([]);
+      expect(allowedCloseOutcomesFor(actor, theirs, litigation)).toEqual([]);
+    }
   });
 });

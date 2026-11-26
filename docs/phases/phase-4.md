@@ -213,6 +213,7 @@ Check early: T1's handoff includes a paused handler detail, a requester detail w
 - Phase 6: the paused queues (former T9).
 - Before the first deployment: `SWEEP_ENABLED` must stay true in production, and the S3 timeouts are fixed constants to check against the real store (added to roadmap.md).
 - Watch: load-related test timeouts; none were sighted this phase.
+  Sighted 2026-11-26 after the phase, during #17: a full `pnpm check` at load average 5.2 timed out `src/requests/routes.test.ts` (messages, "GET gives the requester the thread without notes") and `src/auth/commands/login.test.ts` (lockout, "resets the account count", and the next test failing on its leftover attempt); both files passed alone.
 
 ### Issues
 
