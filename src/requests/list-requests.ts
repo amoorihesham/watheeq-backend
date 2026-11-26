@@ -4,11 +4,12 @@ import type { Deps } from '../deps.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import type { ServiceType } from '../platform/db/schema.ts';
 import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
+import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
 import { seesDeadlines } from './core/policies.ts';
 import { defaultQueue, mayUseQueue, type RequestQueue } from './core/queues.ts';
 import { requestClock, type StoredPause } from './core/request-clock.ts';
 import { findPausesByRequest } from './queries.ts';
-import { clockReply } from './request-detail.ts';
+import { clockReply, openQuestionReply } from './request-detail.ts';
 import { visibleRequests } from './visibility.ts';
 
 export type ListRequestsQuery = {
@@ -65,7 +66,8 @@ export async function listRequests(
   const calendar = seesDeadlines(actor.permissions)
     ? await getWorkingCalendar(db, actor.tenantId)
     : null;
-  // Filled once per page, below, for the queues that can hold a paused request.
+  // Filled once per page, below, for the queues that can hold a paused request. Both the clock
+  // and `openQuestion` read them.
   let pauses = new Map<string, StoredPause[]>();
   const clockOf = (
     row: Pick<
@@ -88,13 +90,13 @@ export async function listRequests(
     );
 
   if (order === 'deadline') {
-    // The triage queue holds only waiting requests, and the notice clock never pauses, so no
-    // pauses are loaded here.
+    // The triage queue holds only waiting requests: the notice clock never pauses, and a request
+    // that is not open has no open question, so no pauses are loaded here.
     const all = (await rows.execute()).map((row) => {
       const clock = clockOf(row);
       // Only legal users reach triage, and a notice clock has no pause, so it always has a deadline.
       if (!clock?.deadlineAt) throw new Error(`Request ${row.id} in triage has no notice deadline`);
-      return { row, clock, key: { at: clock.deadlineAt, id: row.id } };
+      return { row, clock, openQuestion: null, key: { at: clock.deadlineAt, id: row.id } };
     });
     all.sort((a, b) => compareKeys(a.key, b.key));
     const rest = after ? all.filter((item) => compareKeys(item.key, after) > 0) : all;
@@ -112,16 +114,20 @@ export async function listRequests(
     .limit(limit + 1)
     .execute();
   // One query for the whole page, not one per row: 20 paused requests must not cost 20 reads.
-  // Only legal users see a clock, so a requester's page needs no pauses.
-  if (calendar) {
-    pauses = await findPausesByRequest(
-      db,
-      actor.tenantId,
-      newest.map((row) => row.id),
-    );
-  }
+  // Every caller needs it, the requester included: they see no clock, but their `mine` list is
+  // where they learn which requests legal is waiting on them for (`openQuestion`, NFR-10).
+  pauses = await findPausesByRequest(
+    db,
+    actor.tenantId,
+    newest.map((row) => row.id),
+  );
   return pageOf(
-    newest.map((row) => ({ row, clock: clockOf(row), key: { at: row.submitted_at, id: row.id } })),
+    newest.map((row) => ({
+      row,
+      clock: clockOf(row),
+      openQuestion: openQuestionOf(row.state, pauses.get(row.id) ?? []),
+      key: { at: row.submitted_at, id: row.id },
+    })),
     limit,
     order,
   );
@@ -189,20 +195,29 @@ function compareKeys(a: Key, b: Key): number {
 
 /** `rest` holds every item after the cursor in order, or at least `limit + 1` of them. */
 function pageOf(
-  rest: { row: Row; clock: ReturnType<typeof requestClock> | null; key: Key }[],
+  rest: {
+    row: Row;
+    clock: ReturnType<typeof requestClock> | null;
+    openQuestion: OpenQuestion | null;
+    key: Key;
+  }[],
   limit: number,
   order: Order,
 ) {
   const page = rest.slice(0, limit);
   const last = page.at(-1);
   return {
-    items: page.map(({ row, clock }) => summaryOf(row, clock)),
+    items: page.map(({ row, clock, openQuestion }) => summaryOf(row, clock, openQuestion)),
     nextCursor: rest.length > limit && last ? encodeTimeCursor(order, last.key) : null,
   };
 }
 
 /** The contract's `RequestSummary`. */
-function summaryOf(row: Row, clock: ReturnType<typeof requestClock> | null) {
+function summaryOf(
+  row: Row,
+  clock: ReturnType<typeof requestClock> | null,
+  openQuestion: OpenQuestion | null,
+) {
   return {
     id: row.id,
     reference: row.reference,
@@ -217,6 +232,7 @@ function summaryOf(row: Row, clock: ReturnType<typeof requestClock> | null) {
       : null,
     submittedAt: row.submitted_at.toISOString(),
     clock: clock && clockReply(clock),
+    openQuestion: openQuestionReply(openQuestion),
   };
 }
 

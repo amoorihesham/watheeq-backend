@@ -2,6 +2,7 @@ import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
+import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
 import {
   allowedActionsFor,
   allowedCloseOutcomesFor,
@@ -60,11 +61,6 @@ export async function getRequestDetail(
   const pauses =
     (await findPausesByRequest(db, actor.tenantId, [request.id])).get(request.id) ?? [];
   const open = pauses.find((p) => p.endedAt === null);
-  // Null on a closed or rejected request even if its pause row is still open (contract).
-  const openQuestion =
-    request.state === 'open' && open?.questionMessageId
-      ? { messageId: open.questionMessageId, askedAt: open.startedAt.toISOString() }
-      : null;
   const clock = seesDeadlines(actor.permissions)
     ? requestClock(
         {
@@ -125,11 +121,16 @@ export async function getRequestDetail(
       sizeBytes: file.size_bytes,
       uploadedAt: file.uploaded_at.toISOString(),
     })),
-    openQuestion,
+    openQuestion: openQuestionReply(openQuestionOf(request.state, pauses)),
     allowedActions: allowedActionsFor(actor, policyRequest),
     allowedMoveTargets: allowedMoveTargetsFor(actor, policyRequest, definition),
     allowedCloseOutcomes: allowedCloseOutcomesFor(actor, policyRequest, definition),
   };
+}
+
+/** The contract's `openQuestion`: the instant as ISO text. Shared with the list's `RequestSummary`. */
+export function openQuestionReply(question: OpenQuestion | null) {
+  return question && { messageId: question.messageId, askedAt: question.askedAt.toISOString() };
 }
 
 /** The contract's `Clock`: instants as ISO text. Shared with the list's `RequestSummary`. */
