@@ -21,4 +21,7 @@ Stage keys are never renamed or reused within a definition version.
 - When configurable stages arrive, tenant definitions become version 2 and above in a table, and old requests keep pointing at their own version.
 - Moving between stages, skipping the optional Appeal, and moving back are rules read from the definition, not hard-coded per type.
 - The API sends stage keys, and the frontend owns their Arabic and English labels.
+- While stages are defined in code, `StageKey` is a closed enum in the contract, so the frontend can prove every key has both labels (issue #22).
+  Tenant-defined stages are the trigger to reopen it: their keys and names are tenant data the frontend cannot know in advance, so each definition then carries its stages' names.
+  Reopening is a breaking contract change, made in the same release as tenant definitions.
 - B was rejected because inserting a stage would silently move every stored request; C was rejected as building the workflow engine before it is sold.

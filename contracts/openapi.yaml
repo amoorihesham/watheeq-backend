@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.6.1
+  version: 0.7.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -18,7 +18,8 @@ info:
     - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
     - Requester responses never contain deadlines (`clock` is null); `clock` is also null for every caller once a request is rejected or closed.
     - While a request is paused, a legal caller's `clock.deadlineAt` is null and `clock.pause` says why; the requester learns of a question waiting on them from `RequestDetail.openQuestion`, never from `clock`.
-    - Field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
+    - A problem's `code` is always one of `ProblemCode`, and field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
+    - A stage is always one of `StageKey`; the frontend owns every stage's Arabic and English label.
     - A field error's `field` is the dotted path to the value (`onBehalfOf.email`, `attachmentIds.0`); an error about the body as a whole uses the field `""`.
     - Every operation that takes a body or query parameters answers 422 `validation_failed` when they break its schema, and lists that 422.
     - A query key the operation does not define is refused with 422 `validation_failed` and the field code `unknown_field`.
@@ -1831,7 +1832,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes include `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (reserved for the section path), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (reserved for the section path), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -1972,7 +1973,29 @@ components:
         - delete
     StageKey:
       type: string
-      description: Stable key within a service type definition version, for example `in_review` (ADR 0004).
+      description: |
+        The closed list of stage keys across every service type; the API never sends any other.
+        A key is stable within a service type definition version and never reused (ADR 0004); `GET /service-types` says which keys each type uses, in order.
+        The list is closed while stages are defined in code; tenant-defined stages would reopen it and send each stage's names with its definition (ADR 0004).
+      enum:
+        - new
+        - assigned
+        - in_review
+        - negotiation
+        - drafting
+        - requester_review
+        - research
+        - fact_gathering
+        - analysis
+        - report
+        - case_preparation
+        - filed
+        - hearings
+        - judgment
+        - appeal
+        - enforcement
+        - approval
+        - closed
       example: in_review
     TimeOfDay:
       type: string
@@ -2014,7 +2037,7 @@ components:
         title: { type: string }
         status: { type: integer }
         detail: { type: [string, 'null'] }
-        code: { type: string }
+        code: { $ref: '#/components/schemas/ProblemCode' }
         errors:
           type: array
           items:
@@ -2023,6 +2046,36 @@ components:
             properties:
               field: { type: string }
               code: { $ref: '#/components/schemas/FieldErrorCode' }
+    ProblemCode:
+      type: string
+      description: |
+        The closed list of problem codes; the API never sends any other.
+        Each response's description names the codes it can carry.
+        Codes reserved for a later phase are listed so the frontend can translate them before they first appear:
+        `self_approval`, `domain_taken`, `email_taken`, `handler_in_other_section`, `is_active_gc`, `is_last_tenant_admin`.
+      enum:
+        - bad_request
+        - token_invalid
+        - unauthenticated
+        - invalid_credentials
+        - forbidden
+        - origin_not_allowed
+        - not_found
+        - invalid_transition
+        - not_in_triage
+        - not_in_approval
+        - self_approval
+        - question_already_open
+        - already_paused
+        - domain_taken
+        - email_taken
+        - handler_in_other_section
+        - is_active_gc
+        - is_last_tenant_admin
+        - file_too_large
+        - validation_failed
+        - too_many_attempts
+        - internal_error
     FieldErrorCode:
       type: string
       description: |
