@@ -32,6 +32,7 @@ services:
 
   mailpit:
     image: axllent/mailpit:v1.27
+    init: true
     ports:
       - '127.0.0.1:51025:1025'
       - '127.0.0.1:58025:8025'
@@ -42,6 +43,7 @@ services:
   # Auto-create is off so a wrong bucket name fails the way it would against production storage.
   s3:
     image: chrislusf/seaweedfs:4.52
+    init: true
     command:
       - mini
       - -bucket=watheeq-attachments
