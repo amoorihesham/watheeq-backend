@@ -2,8 +2,15 @@ import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
-import { allowedActionsFor, seesDeadlines } from './core/policies.ts';
+import {
+  allowedActionsFor,
+  allowedCloseOutcomesFor,
+  allowedMoveTargetsFor,
+  type PolicyRequest,
+  seesDeadlines,
+} from './core/policies.ts';
 import { type RequestClock, requestClock } from './core/request-clock.ts';
+import { definitionOf } from './core/service-types.ts';
 import { findPausesByRequest, findPeople, findRequestAttachments } from './queries.ts';
 import { visibleRequests } from './visibility.ts';
 
@@ -18,7 +25,9 @@ export type PersonRef = { id: string; name: string | null; erased: boolean };
  * `clock` is derived at `now()` from the tenant's live calendar for legal users and is null for
  * anyone else, the requester included (FR-2.9). `allowedActions` lists the actions whose policies,
  * the same ones the commands call, pass for this caller and request; an action enters it only
- * once its endpoint is live (`ACTION_POLICIES`).
+ * once its endpoint is live (`ACTION_POLICIES`). `allowedMoveTargets` and `allowedCloseOutcomes`
+ * say where that move may go and how that close may end, from the request's own definition
+ * version, which is the one the commands judge against.
  */
 export async function getRequestDetail(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -71,6 +80,16 @@ export async function getRequestDetail(
       )
     : null;
 
+  const policyRequest: PolicyRequest = {
+    requesterId: request.requester_id,
+    handlerId: request.handler_id,
+    state: request.state,
+    stageKey: request.stage_key,
+    serviceType: request.service_type,
+    openPause: open ? { kind: open.kind } : null,
+  };
+  const definition = definitionOf(request.service_type, request.definition_version);
+
   return {
     id: request.id,
     reference: request.reference,
@@ -107,14 +126,9 @@ export async function getRequestDetail(
       uploadedAt: file.uploaded_at.toISOString(),
     })),
     openQuestion,
-    allowedActions: allowedActionsFor(actor, {
-      requesterId: request.requester_id,
-      handlerId: request.handler_id,
-      state: request.state,
-      stageKey: request.stage_key,
-      serviceType: request.service_type,
-      openPause: open ? { kind: open.kind } : null,
-    }),
+    allowedActions: allowedActionsFor(actor, policyRequest),
+    allowedMoveTargets: allowedMoveTargetsFor(actor, policyRequest, definition),
+    allowedCloseOutcomes: allowedCloseOutcomesFor(actor, policyRequest, definition),
   };
 }
 
