@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.8.0
+  version: 0.9.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -470,7 +470,7 @@ paths:
         Audience: a caller who holds `request.work` or `request.read_all` (so the outgoing GC reads it), may see the request, and is not its requester.
         The requester of this request is 403 `forbidden` even though the request is visible to them, whatever their role (a handler who filed the request is its requester), since the record is for legal.
         A request the caller may not see, such as an investigation outside their access, is 404; so is another handler's request for a handler who is not assigned to it and holds no `request.read_all`, since they cannot see it at all.
-        Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`.
+        Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`, as is every person inside its `data` (for example `request.accepted`'s `handler`), so a handler who may not call `GET /users/{id}` still sees who each event names.
         The action codes and the `data` keys of each are listed under `AuditEvent`.
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -2688,11 +2688,13 @@ components:
     AuditEvent:
       type: object
       description: |
-        IDs and codes only, never names or free text (ADR 0005).
+        The stored record holds IDs and codes only, never names or free text (ADR 0005).
+        The reply resolves people at read time: `actor` and every `data` key that names a person are a `PersonRef`, so a person erased later (FR-8.13) shows as `{ id, name: null, erased: true }` in every event that names them.
+        A person key in `data` carries no `Id` suffix (`handler`, not `handlerId`); a key ending in `Id` or `Ids` (such as `messageId`, `attachmentIds`) holds plain IDs.
         Request events (`targetType` `request`, read through `GET /requests/{id}/history`) and the `data` keys each carries; every key is always present:
         - `request.submitted`: `serviceType`, `priority`, `attachmentIds`.
         - `request.edited`: `serviceType`, `priority`, `changedFields`.
-        - `request.accepted`: `handlerId`, `slaMinutes`.
+        - `request.accepted`: `handler` (a `PersonRef`, the handler assigned), `slaMinutes`.
         - `request.rejected`: no keys.
         - `request.moved`: `fromStageKey`, `toStageKey`.
         - `request.approved`: `selfApproval`, true when the approver is also the request's handler or its requester (FR-5.11). Approving closes the request and writes no separate `request.closed`.
@@ -2713,7 +2715,7 @@ components:
         targetId: { $ref: '#/components/schemas/Id' }
         data:
           type: object
-          description: IDs, enums, numbers, and dates only.
+          description: IDs, enums, numbers, and dates, and a `PersonRef` for each key that names a person.
           additionalProperties: true
           example: { fromStageKey: in_review, toStageKey: negotiation }
         at: { type: string, format: date-time }
@@ -3056,7 +3058,9 @@ components:
             actor: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false }
             targetType: request
             targetId: 01933b6e-5555-7000-8000-000000000b01
-            data: { handlerId: 01933b6e-0000-7000-8000-00000000a002, slaMinutes: 2400 }
+            data:
+              handler: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+              slaMinutes: 2400
             at: '2026-11-04T08:30:00Z'
           - id: 01933b6f-2222-7000-8000-0000000000f2
             action: request.moved
