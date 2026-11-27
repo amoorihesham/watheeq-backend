@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { allowedContentType } from './file-types.ts';
+import { parse } from 'yaml';
+import { allowedContentType, MAX_FILE_BYTES } from './file-types.ts';
 
 const bytes = (...values: number[]) => Uint8Array.from([...values, 0, 0, 0, 0, 0, 0, 0, 0]);
 const PDF = bytes(0x25, 0x50, 0x44, 0x46, 0x2d);
@@ -25,5 +27,18 @@ describe('allowedContentType', () => {
 
   it('refuses a name with no extension', () => {
     expect(allowedContentType('README', PDF)).toBeNull();
+  });
+});
+
+describe('MAX_FILE_BYTES', () => {
+  it('is the byte count the contract publishes, since the frontend refuses larger files before uploading', () => {
+    const contract = parse(
+      readFileSync(new URL('../../../contracts/openapi.yaml', import.meta.url), 'utf8'),
+    );
+    const upload = contract.paths['/attachments'].post;
+
+    expect(upload.operationId).toBe('uploadAttachment');
+    expect(upload['x-max-file-bytes']).toBe(MAX_FILE_BYTES);
+    expect(upload.description).toContain(MAX_FILE_BYTES.toLocaleString('en-US'));
   });
 });

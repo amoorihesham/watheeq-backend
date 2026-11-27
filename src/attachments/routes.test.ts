@@ -126,7 +126,7 @@ describe('POST /attachments', () => {
     expect(res.statusCode).toBe(201);
   });
 
-  it('answers 413 file_too_large over 25 MB and leaves no row and no partial upload', async () => {
+  it('answers 413 file_too_large over 25 MiB and leaves no row and no partial upload', async () => {
     const before = (await storedRows()).length;
 
     const res = await upload('huge.pdf', PDF_HEAD, 26 * 1024 * 1024);
