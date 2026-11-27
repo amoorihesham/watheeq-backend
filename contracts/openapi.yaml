@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.11.1
+  version: 0.11.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2080,7 +2080,13 @@ components:
     # -------------------------------------------------------------- errors
     Problem:
       type: object
-      description: RFC 9457 problem details with a stable code.
+      description: |
+        RFC 9457 problem details with a stable code.
+        `code` is the only field to branch on or translate; `errors` adds per-field codes for `validation_failed` and is `[]` otherwise.
+        `type` is always `about:blank`, which in RFC 9457 means the error carries no meaning beyond its HTTP status and `code`.
+        `title` is the standard English HTTP status phrase (for example `Unauthorized`); it is never shown to users.
+        `detail` is always `null`, because the API never sends display text; the key stays present like every other key.
+        `status` repeats the HTTP status code.
       required: [type, title, status, detail, code, errors]
       properties:
         type: { type: string }
