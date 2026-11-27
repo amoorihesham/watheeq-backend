@@ -78,8 +78,7 @@ const storedRows = () =>
     .where('tenant_id', '=', tenant.tenantId)
     .execute();
 
-// Only this file's tenant: the bucket outlives every test run, so a run killed mid-upload leaves
-// an unfinished upload under its own tenant that would otherwise fail every later run.
+// Only this file's tenant: other test files upload into the same test bucket at the same time.
 const unfinishedUploads = async () => {
   const { client, bucket } = t.deps.storage;
   const listed = await client.send(

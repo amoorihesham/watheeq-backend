@@ -10,7 +10,8 @@ import { useTestDatabase } from './database.ts';
 /**
  * The local values of `.env.example`, fixed here so a test never depends on the machine's env,
  * except `DATABASE_URL`, which names a database that does not exist: a test that queries without
- * asking for its own database (`useTestDeps`) fails loudly instead of writing to the dev database.
+ * asking for its own database (`useTestDeps`) fails loudly instead of writing to the dev database,
+ * and `S3_BUCKET`, the test bucket that global setup empties at the start of each run (issue #29).
  */
 export const localEnv = {
   HOST: '127.0.0.1',
@@ -18,7 +19,7 @@ export const localEnv = {
   DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55432/watheeq_test_no_database',
   S3_ENDPOINT: 'http://127.0.0.1:58333',
   S3_REGION: 'us-east-1',
-  S3_BUCKET: 'watheeq-attachments',
+  S3_BUCKET: 'watheeq-test',
   S3_ACCESS_KEY_ID: 'watheeq-dev-access',
   S3_SECRET_ACCESS_KEY: 'watheeq-dev-secret-not-for-production',
   SMTP_HOST: '127.0.0.1',
