@@ -4,7 +4,12 @@ import { loadContract } from '../../src/platform/contract/contract.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
 import { DEMO_PASSWORD } from '../../src/scripts/demo-tenant.ts';
 import { createSweep } from '../../src/sweep/sweep.ts';
-import { browser as browserOn, type DemoServer, startDemoServer } from '../support/demo-server.ts';
+import {
+  browser as browserOn,
+  DEMO_TEST_TIMEOUT,
+  type DemoServer,
+  startDemoServer,
+} from '../support/demo-server.ts';
 import { localEnv, useTestDeps } from '../support/deps.ts';
 import { clearMailTo, mailTo } from '../support/mailpit.ts';
 import { NOT_BUILT } from '../support/operations.ts';
@@ -147,7 +152,9 @@ function workingMinutes(from: string, to: string): number {
   return total;
 }
 
-describe('phase 4 exit demos, against a running server with the clock pinned', () => {
+describe('phase 4 exit demos, against a running server with the clock pinned', {
+  timeout: DEMO_TEST_TIMEOUT,
+}, () => {
   it('counts working minutes the way the demo expects: a Monday 10:00 to Thursday 10:00 pause is three working days', () => {
     // Monday 420 (10:00 to 17:00), Tuesday 540, Wednesday 540, Thursday 120 (08:00 to 10:00).
     expect(workingMinutes(new Date(DAY_2).toISOString(), new Date(DAY_5).toISOString())).toBe(

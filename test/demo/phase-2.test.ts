@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_PASSWORD } from '../../src/scripts/demo-tenant.ts';
 import { createSweep } from '../../src/sweep/sweep.ts';
-import { browser as browserOn, type DemoServer, startDemoServer } from '../support/demo-server.ts';
+import {
+  browser as browserOn,
+  DEMO_TEST_TIMEOUT,
+  type DemoServer,
+  startDemoServer,
+} from '../support/demo-server.ts';
 import { DEMO_INSTANT, localEnv, useTestDeps } from '../support/deps.ts';
 import { clearMailTo, mailTo } from '../support/mailpit.ts';
 
@@ -39,7 +44,9 @@ async function loggedIn(email: string, password = DEMO_PASSWORD) {
   return person;
 }
 
-describe('phase 2 exit demos, against a running server with the clock pinned', () => {
+describe('phase 2 exit demos, against a running server with the clock pinned', {
+  timeout: DEMO_TEST_TIMEOUT,
+}, () => {
   it('pins the server clock to Sunday 2026-11-08 10:00 Riyadh', () => {
     expect(new Date(PINNED)).toEqual(DEMO_INSTANT);
     expect(server.log()).toContain('clock pinned by WATHEEQ_NOW');

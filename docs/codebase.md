@@ -190,6 +190,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   Run full runs and loops from a terminal not started by VS Code; from inside VS Code, start them with `systemd-run --user` so they inherit systemd's limits instead.
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
+- Test users share one password hash at a cheap scrypt cost (2^10, about 1 ms per login), since `verifyPassword` reads the cost from the stored hash; production keeps 2^17, about 230 ms.
+  Logins still at full cost are the dummy hash for an email nobody holds, and every user the phase demos create; the demos get a 30 s per-test timeout for that (`DEMO_TEST_TIMEOUT`).
+  A test that logs in repeatedly as a missing account or a demo user pays about 230 ms per login, and in CI a dozen of those crossed the 5 s timeout.
 - One command: `pnpm check` runs typecheck, lint, and every test, with the stack up first (`pnpm infra:up`).
 - Two vitest projects: `unit` runs every `core` test with no global setup, so `pnpm vitest run --project unit` works with the stack down; `integration` runs the rest after building the template database.
 - The e2e test profile (`compose.e2e.yaml`, [test-profile.md](test-profile.md), ADR 0012) is what the frontend's end-to-end suite runs against.

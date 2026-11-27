@@ -4,6 +4,7 @@ import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import {
   addRequester,
+  addUser,
   makeTenant,
   TEST_PASSWORD,
   testPasswordHashOf,
@@ -351,7 +352,9 @@ describe('POST /auth/login', () => {
 
 describe('POST /auth/login lockout', () => {
   it('answers 429 with Retry-After on the sixth attempt, even with the right password', async () => {
-    const email = `locked-${randomUUID()}@${tenant.domain}`;
+    // A user of its own, so the lockout touches no other test; an email nobody holds would have
+    // no right password, and would run the full-cost dummy hash on each attempt.
+    const { email } = await addUser(t.deps, tenant, `locked-${randomUUID()}`, 'handler');
     for (let n = 0; n < 5; n++) await logIn(email, 'wrong-password-here');
 
     const res = await logIn(email);
