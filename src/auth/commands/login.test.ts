@@ -3,8 +3,9 @@ import type { Updateable } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, withoutWaiting } from '../../../test/support/lock-waiters.ts';
-import { makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
+import { addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import type { Users } from '../../platform/db/schema.ts';
+import { hashPassword } from '../password.ts';
 import { insertLoginFailure, lockLoginCountsOf, recentLoginFailures } from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 import { login } from './login.ts';
@@ -185,7 +186,16 @@ describe('login: lockout (T14)', () => {
   });
 
   it('keeps a failure reserved while a successful login was still checking its password', async () => {
-    const email = gc.email;
+    // The window this test needs is the password check itself, so its user gets a hash at the
+    // production cost (about 230 ms). The shared test hash takes about 1 ms: a whole login then
+    // fits between two polls below, and the reserved row is never seen.
+    const { id, email } = await addUser(t.deps, tenant, `slow-${randomUUID()}`, 'handler');
+    await t.deps.db
+      .updateTable('users')
+      .set({ password_hash: await hashPassword(PASSWORD) })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', id)
+      .execute();
     const ip = ipOf();
     const rows = () =>
       t.deps.db.selectFrom('login_failures').select('id').where('email', '=', email).execute();

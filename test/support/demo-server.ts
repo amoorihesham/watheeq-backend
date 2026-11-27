@@ -10,6 +10,14 @@ import { localEnv } from './deps.ts';
  * pinned, both as real processes on the calling file's own database, and every step over HTTP
  * with nothing but `fetch`.
  */
+/**
+ * Per-test timeout of the phase demos, instead of vitest's 5 s. A demo is a whole user journey
+ * at production cost: every sign-up, email verification, and login runs scrypt at N = 2^17
+ * (about 230 ms here, more in CI and when files run side by side), and email steps wait for the
+ * sweep. A journey has a fixed number of those steps, so it is slow but bounded.
+ */
+export const DEMO_TEST_TIMEOUT = 30_000;
+
 export type DemoServer = { base: string; log: () => string; stop: () => Promise<void> };
 
 /** How long the server may take to listen; under the callers' 30 s `beforeAll` limit, so this fails first. */
