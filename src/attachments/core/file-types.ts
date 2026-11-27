@@ -1,4 +1,4 @@
-/** The most bytes one uploaded file may hold (FR-2.6, the contract's 25 MB). */
+/** The most bytes one uploaded file may hold (FR-2.6): 25 MiB, published as `x-max-file-bytes` on uploadAttachment. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /** Enough leading bytes to tell every allowed type apart. */

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.11.0
+  version: 0.11.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -993,9 +993,11 @@ paths:
     post:
       tags: [attachments]
       operationId: uploadAttachment
+      x-max-file-bytes: 26214400
       summary: Upload a file before linking it to a request or message
       description: |
-        At most 25 MB per file.
+        At most 26,214,400 bytes (25 MiB, 25 * 1024 * 1024) per file; a larger file is refused with `413 file_too_large`.
+        `x-max-file-bytes` carries the same number for a client to read, so it can refuse a larger file before uploading it.
         Allowed types: PDF, Word (.doc, .docx), Excel (.xls, .xlsx), JPEG, PNG; others are refused with `file_type_not_allowed`.
         Unlinked uploads are removed after 24 hours.
       requestBody:

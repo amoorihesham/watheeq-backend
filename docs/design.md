@@ -93,7 +93,7 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
   Each pass fires escalations (unique per request and level), sends outbox emails (growing retry delays, failed after 8 attempts), and cleans expired sessions, login counters, and unlinked uploads.
 - **Expiry is derived, not scheduled**: time-bound access (outgoing GC, sessions) is checked against `ends_at` and the current time on every use.
 - **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
-- **Attachments**: at most 25 MB; PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
+- **Attachments**: at most 25 MiB (26,214,400 bytes); PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
   No virus scanning yet; add a self-hosted scanner when a customer security review asks for it.
 
 ## 6. Stack
