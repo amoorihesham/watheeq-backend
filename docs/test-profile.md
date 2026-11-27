@@ -61,12 +61,14 @@ Every "now" is that instant, for the whole run.
 One tenant, Acme, on the domain `acme.sa`.
 Every user has the password `16734950TestUser!`.
 
-| Email | Role | Notes |
-|---|---|---|
-| `gc@acme.sa` | GC (General Counsel) | sees triage |
-| `admin@acme.sa` | Tenant Admin | |
-| `handler1@acme.sa` | Handler | |
-| `handler2@acme.sa` | Handler | |
+| Email | Role | Name | Locale | Notes |
+|---|---|---|---|---|
+| `gc@acme.sa` | GC (General Counsel) | `Acme GC` | `ar` | sees triage |
+| `admin@acme.sa` | Tenant Admin | `Acme Admin` | `ar` | |
+| `handler1@acme.sa` | Handler | `Acme Handler 1` | `ar` | |
+| `handler2@acme.sa` | Handler | `Acme Handler 2` | `ar` | |
+
+Name and locale are `user.name` and `user.locale` as `GET /me` returns them at the start of a run.
 
 - Sign-up is open on `acme.sa`: use a fresh address per run such as `e2e-<uuid>@acme.sa`.
   Any other domain is refused with 422, field code `domain_not_registered`.
@@ -79,6 +81,22 @@ Every user has the password `16734950TestUser!`.
 Every email lands in Mailpit, which keeps it in memory for the run.
 Emails leave through the sweep, which runs once a second in the profile, so an email arrives within about a second of the action that caused it.
 Read them through Mailpit's API, for example `GET /api/v1/search?query=to:"<address>"`, then `GET /api/v1/message/<ID>` for the text with the link.
+
+Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
+
+| Email | Link |
+|---|---|
+| Verify your email (sign-up, resend, and a password reset for an account not yet verified) | `/verify-email?token=<token>` |
+| Reset your password | `/reset-password?token=<token>` |
+| Sign-up for an address that already has an account | `/login` |
+| A request event (accepted, rejected, approved, closed, new message) | `/requests/<request id>` |
+
+- `<token>` is opaque: 43 characters from `A-Z a-z 0-9 - _`.
+- To find a given email, match the link's path, not the email's position in the results.
+
+The order of Mailpit's search results is not part of the profile: it belongs to Mailpit and may change with its version.
+Sort by `Created` when the newest email matters.
+`Created` is when Mailpit received the email, on the real clock, so it is not frozen like the API's clock.
 
 ## Attachments
 
@@ -94,3 +112,4 @@ Its constants are this page's values; a change to either is a change to both.
 ## Changes
 
 - 2026-11-26: first version (issue #21).
+- 2026-11-27: seed names and locales, email link paths, and Mailpit result order (issue #30).

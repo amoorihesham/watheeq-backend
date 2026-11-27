@@ -17,7 +17,17 @@ const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:3000';
 const MAIL = process.env.E2E_MAIL_URL ?? 'http://127.0.0.1:58125';
 const ORIGIN = process.env.E2E_APP_BASE_URL ?? 'http://localhost:5173';
 
-const GC = { email: 'gc@acme.sa', password: '16734950TestUser!' };
+const PASSWORD = '16734950TestUser!';
+const GC = { email: 'gc@acme.sa', password: PASSWORD };
+// Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
+// session left behind is the GC's.
+const SEED = [
+  { email: 'admin@acme.sa', name: 'Acme Admin', locale: 'ar' },
+  { email: 'handler1@acme.sa', name: 'Acme Handler 1', locale: 'ar' },
+  { email: 'handler2@acme.sa', name: 'Acme Handler 2', locale: 'ar' },
+  { email: GC.email, name: 'Acme GC', locale: 'ar' },
+];
+const TOKEN = '[A-Za-z0-9_-]{43}';
 const PINNED_NOW = '2026-11-08T07:00:00.000Z'; // 2026-11-08 10:00 Riyadh, a working Sunday
 // A normal legal_opinion submitted at the pinned instant: notice due Monday 09:00 Riyadh.
 const NOTICE_DEADLINE = '2026-11-09T06:00:00.000Z';
@@ -51,7 +61,8 @@ async function call(method: string, path: string, body?: unknown) {
   return { status: response.status, body: text === '' ? null : JSON.parse(text) };
 }
 
-const login = (password: string) => call('POST', '/auth/login', { email: GC.email, password });
+const login = (password: string, email = GC.email) =>
+  call('POST', '/auth/login', { email, password });
 
 function submitRequest() {
   return call('POST', '/requests', {
@@ -66,12 +77,16 @@ function submitRequest() {
   });
 }
 
-/** The verification link sent to `address`, waiting up to `ms` for the sweep to send it. */
-async function verificationLink(address: string, ms: number): Promise<string | null> {
+/**
+ * The link in the newest email to `address`, waiting up to `ms` for the sweep to send it.
+ * Sorts by `Created` itself: the profile does not promise Mailpit's result order.
+ */
+async function latestLink(address: string, ms: number): Promise<string | null> {
   const query = encodeURIComponent(`to:"${address}"`);
   for (const deadline = Date.now() + ms; Date.now() < deadline; ) {
     const found = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
-    const id = found.messages?.[0]?.ID;
+    const messages: { ID: string; Created: string }[] = found.messages ?? [];
+    const id = messages.toSorted((a, b) => Date.parse(b.Created) - Date.parse(a.Created))[0]?.ID;
     if (id) {
       const message = await (await fetch(`${MAIL}/api/v1/message/${id}`)).json();
       return (message.Text as string).match(/https?:\/\/\S+/)?.[0] ?? null;
@@ -81,9 +96,28 @@ async function verificationLink(address: string, ms: number): Promise<string | n
   return null;
 }
 
+function checkLink(link: string | null, path: RegExp, what: string) {
+  const escaped = ORIGIN.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  check(
+    link !== null && new RegExp(`^${escaped}${path.source}$`).test(link),
+    `${what} reaches the mail sink within 5 s, linking to the frontend`,
+    link,
+  );
+}
+
 async function beforeRestart() {
-  const signedIn = await login(GC.password);
-  check(signedIn.status === 200, 'the documented GC signs in', signedIn.status);
+  const ids = new Map<string, string>();
+  for (const account of SEED) {
+    const signedIn = await login(PASSWORD, account.email);
+    check(signedIn.status === 200, `${account.email} signs in`, signedIn.status);
+    const { user } = (await call('GET', '/me')).body ?? {};
+    check(
+      user?.name === account.name && user?.locale === account.locale,
+      `${account.email} is named "${account.name}" with locale ${account.locale}`,
+      { name: user?.name, locale: user?.locale },
+    );
+    ids.set(account.email, user?.id);
+  }
   const me = await call('GET', '/me');
   check(me.body?.roles?.includes('gc'), 'the GC has the gc role', me.body?.roles);
 
@@ -113,11 +147,42 @@ async function beforeRestart() {
     locale: 'en',
   });
   check(signedUp.status === 202, 'sign-up on the registered domain is accepted', signedUp.status);
-  const link = await verificationLink(address, 5_000);
+  checkLink(
+    await latestLink(address, 5_000),
+    new RegExp(`/verify-email\\?token=${TOKEN}`),
+    'the verification email',
+  );
+
+  const resetAsked = await call('POST', '/auth/password-reset/request', {
+    email: 'handler2@acme.sa',
+  });
+  check(resetAsked.status === 202, 'a seeded handler asks for a password reset', resetAsked.status);
+  checkLink(
+    await latestLink('handler2@acme.sa', 5_000),
+    new RegExp(`/reset-password\\?token=${TOKEN}`),
+    'the password reset email',
+  );
+
+  const signedUpAgain = await call('POST', '/auth/signup', {
+    email: 'admin@acme.sa',
+    name: 'E2E',
+    locale: 'en',
+  });
   check(
-    link?.startsWith(`${ORIGIN}/verify-email?token=`) ?? false,
-    'the verification email reaches the mail sink within 5 s, linking to the frontend',
-    link,
+    signedUpAgain.status === 202,
+    'sign-up on a taken address is accepted',
+    signedUpAgain.status,
+  );
+  checkLink(await latestLink('admin@acme.sa', 5_000), /\/login/, 'the account-exists email');
+
+  const accepted = await call('POST', `/requests/${submitted.body.id}/accept`, {
+    handlerId: ids.get('handler1@acme.sa'),
+  });
+  check(accepted.status === 200, 'the GC accepts the request for a handler', accepted.status);
+  checkLink(
+    await latestLink(GC.email, 5_000),
+    new RegExp(`/requests/${submitted.body.id}`),
+    'the request-accepted email',
   );
 
   // Set up the restart check: lock the GC out, which only a fresh database undoes.
