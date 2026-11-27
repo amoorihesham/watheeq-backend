@@ -182,7 +182,10 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
 - A test judges only the state it created: it filters by its own tenant, user, or storage prefix, and never asserts on a whole shared resource.
-  The S3 bucket and Mailpit outlive every run, so a check over "everything" fails forever once a killed run leaves something behind (phase 2 T3: one leftover upload failed 167 runs in a row).
+  Test files run in parallel and share Mailpit and the test bucket, and Mailpit outlives every run, so a check over "everything" fails at random or forever once a killed run leaves something behind (phase 2 T3: one leftover upload failed 167 runs in a row).
+- Tests upload into their own bucket, `watheeq-test`, never the dev bucket `watheeq-attachments` (issue #29: tests filled the dev bucket with 8.8 GB in 2.5 weeks).
+  Compose creates both buckets, because the app's S3 key cannot create buckets, as in production.
+  Global setup empties the test bucket at the start of each run, inside the run lock, which also clears what a killed run left.
 - Where tests run: VS Code starts with the hard limit "Max realtime timeout" at 0, and everything launched from it inherits it; under that limit the kernel kills a test worker with SIGKILL about once in 15 full runs (phase 2 T3).
   Run full runs and loops from a terminal not started by VS Code; from inside VS Code, start them with `systemd-run --user` so they inherit systemd's limits instead.
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.

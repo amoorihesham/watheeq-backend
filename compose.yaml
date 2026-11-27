@@ -38,15 +38,18 @@ services:
       - '127.0.0.1:58025:8025'
 
   # S3-compatible object storage for attachments. `weed mini` runs master, volume, filer, and
-  # the S3 gateway in one process, and `-bucket` creates the bucket at startup if it is missing,
-  # so the bucket exists on every `compose up` with no init script.
+  # the S3 gateway in one process, and `-bucket` creates the buckets at startup if they are missing,
+  # so they exist on every `compose up` with no init script. The app's key cannot create buckets
+  # (compose/seaweedfs-s3.json), as in production, so every bucket is made here:
+  # - watheeq-attachments: dev uploads, kept across restarts;
+  # - watheeq-test: integration test uploads, emptied at the start of each test run (issue #29).
   # Auto-create is off so a wrong bucket name fails the way it would against production storage.
   s3:
     image: chrislusf/seaweedfs:4.52
     init: true
     command:
       - mini
-      - -bucket=watheeq-attachments
+      - -bucket=watheeq-attachments,watheeq-test
       - -s3.config=/etc/seaweedfs/s3.json
       - -s3.autoCreateBucket=false
     ports:
@@ -56,7 +59,7 @@ services:
       - s3data:/data
     # Healthy only once a write can succeed, checked in three steps:
     # - the S3 gateway answers;
-    # - the bucket exists: mini creates it a moment after the gateway is up, and the internal
+    # - both buckets exist: mini creates them a moment after the gateway is up, and the internal
     #   filer keeps each bucket as a /buckets folder;
     # - the master hands out file IDs: for about 13 seconds after start it answers
     #   /dir/assign with 503 "master is warming up, topology is still loading", and every S3
@@ -67,6 +70,7 @@ services:
         - >-
           wget -q -O /dev/null http://127.0.0.1:8333/healthz &&
           wget -q -O /dev/null http://127.0.0.1:8888/buckets/watheeq-attachments/ &&
+          wget -q -O /dev/null http://127.0.0.1:8888/buckets/watheeq-test/ &&
           wget -q -O /dev/null http://127.0.0.1:9333/dir/assign
       interval: 2s
       timeout: 3s
