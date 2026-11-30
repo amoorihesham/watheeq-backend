@@ -6,6 +6,7 @@ import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
 import {
   allowedActionsFor,
   allowedCloseOutcomesFor,
+  allowedEditServiceTypesFor,
   allowedMoveTargetsFor,
   type PolicyRequest,
   seesDeadlines,
@@ -28,7 +29,8 @@ export type PersonRef = { id: string; name: string | null; erased: boolean };
  * the same ones the commands call, pass for this caller and request; an action enters it only
  * once its endpoint is live (`ACTION_POLICIES`). `allowedMoveTargets` and `allowedCloseOutcomes`
  * say where that move may go and how that close may end, from the request's own definition
- * version, which is the one the commands judge against.
+ * version, which is the one the commands judge against. `allowedEditServiceTypes` says which types
+ * that triage edit may pick, from the current definitions, which the edit command judges against.
  */
 export async function getRequestDetail(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -125,6 +127,7 @@ export async function getRequestDetail(
     allowedActions: allowedActionsFor(actor, policyRequest),
     allowedMoveTargets: allowedMoveTargetsFor(actor, policyRequest, definition),
     allowedCloseOutcomes: allowedCloseOutcomesFor(actor, policyRequest, definition),
+    allowedEditServiceTypes: allowedEditServiceTypesFor(actor, policyRequest, request.service_type),
   };
 }
 

@@ -7,8 +7,9 @@ import { Refusal } from '../core/refusal.ts';
 import { acceptRequest } from './commands/accept-request.ts';
 import { closeRequest } from './commands/close-request.ts';
 import { createRequest } from './commands/create-request.ts';
+import { editRequestInTriage } from './commands/edit-request-in-triage.ts';
 import { moveRequestStage } from './commands/move-request-stage.ts';
-import { SERVICE_TYPES, type ServiceTypeKey } from './core/service-types.ts';
+import { SERVICE_TYPE_KEYS, SERVICE_TYPES, type ServiceTypeKey } from './core/service-types.ts';
 import { getRequestDetail } from './request-detail.ts';
 
 const t = useTestDeps();
@@ -53,6 +54,31 @@ async function openAt(serviceType: ServiceTypeKey, stageKey: string) {
   await acceptRequest(t.deps, gc, id, { handlerId: handler.userId });
   await setStage(id, stageKey, serviceType);
   return id;
+}
+
+/** A request in triage, of this type; set on the row, since no requester may submit an investigation. */
+async function inTriageAs(serviceType: ServiceTypeKey) {
+  const id = await createRequest(t.deps, sara, {
+    serviceType: 'legal_opinion',
+    priority: 'normal',
+    urgentReason: null,
+    subject: 'Overtime policy for Ramadan',
+    description: 'Does the new overtime policy comply with the labour law?',
+    attachmentIds: [],
+    onBehalfOf: null,
+    acceptNow: null,
+  });
+  await setType(id, serviceType);
+  return id;
+}
+
+async function setType(id: string, serviceType: ServiceTypeKey) {
+  await t.deps.db
+    .updateTable('requests')
+    .set({ service_type: serviceType })
+    .where('tenant_id', '=', acme.tenantId)
+    .where('id', '=', id)
+    .execute();
 }
 
 async function setStage(id: string, stageKey: string, serviceType?: ServiceTypeKey) {
@@ -133,5 +159,55 @@ describe('allowedMoveTargets and allowedCloseOutcomes', () => {
     const detail = await getRequestDetail(t.deps, handler, id);
     expect(detail.allowedMoveTargets).toEqual([]);
     expect(detail.allowedCloseOutcomes).toEqual([]);
+  });
+});
+
+// The contract's promise (#38): the types the triage edit picker lists are exactly the types the
+// edit accepts, from every current type, so the form and the 422 cannot disagree.
+describe('allowedEditServiceTypes', () => {
+  it.each(SERVICE_TYPE_KEYS)('from %s: edit accepts exactly the listed types', async (from) => {
+    const id = await inTriageAs(from);
+    const { allowedEditServiceTypes } = await getRequestDetail(t.deps, gc, id);
+
+    const acceptedTypes: string[] = [];
+    for (const serviceType of SERVICE_TYPES.map((type) => type.key)) {
+      await setType(id, from);
+      const edit = {
+        serviceType,
+        priority: 'normal' as const,
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+      };
+      if (await accepted(() => editRequestInTriage(t.deps, gc, id, edit)))
+        acceptedTypes.push(serviceType);
+    }
+
+    expect(allowedEditServiceTypes).toEqual(acceptedTypes);
+  });
+
+  // Only becoming an investigation is refused: one the GC logged may stay one or change type.
+  it.each([
+    ['legal_opinion', ['contract_review', 'draft_contract', 'legal_opinion', 'litigation_case']],
+    [
+      'investigation',
+      ['contract_review', 'draft_contract', 'legal_opinion', 'investigation', 'litigation_case'],
+    ],
+  ] as const)('from %s lists %j', async (from, expected) => {
+    const id = await inTriageAs(from);
+    const detail = await getRequestDetail(t.deps, gc, id);
+    expect(detail.allowedEditServiceTypes).toEqual(expected);
+  });
+
+  it('lists nothing for the requester, who may not edit', async () => {
+    const id = await inTriageAs('legal_opinion');
+    const detail = await getRequestDetail(t.deps, sara, id);
+    expect(detail.allowedEditServiceTypes).toEqual([]);
+  });
+
+  it('lists nothing once the request leaves triage', async () => {
+    const id = await openAt('legal_opinion', 'assigned');
+    const detail = await getRequestDetail(t.deps, gc, id);
+    expect(detail.allowedEditServiceTypes).toEqual([]);
   });
 });
