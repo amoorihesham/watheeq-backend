@@ -17,9 +17,12 @@ const t = useTestDeps();
  * - R3: Khalid's investigation, assigned to Omar; it sits in every case, so FR-R11 is checked
  *   against every actor.
  * - R4: Khalid's, logged by Omar on a call, assigned to Lina; logging grants nothing (FR-R10).
+ * - R5: Khalid's investigation, logged by the GC on a call, assigned to Omar; it is the case
+ *   where only the requester, Omar, and the GC may see it (FR-R11), so Lina, a handler it is not
+ *   assigned to, and a section manager must not.
  */
 type Fixture = Awaited<ReturnType<typeof seed>>;
-type Key = 'r1' | 'r2' | 'r3' | 'r4';
+type Key = 'r1' | 'r2' | 'r3' | 'r4' | 'r5';
 
 async function addRequester(tenantId: string, domain: string, name: string) {
   return t.deps.db
@@ -115,6 +118,13 @@ async function seed() {
       loggedBy: omar,
       channel: 'call',
     }),
+    r5: await addRequest(tenant.tenantId, 5, {
+      requesterId: khalid.id,
+      serviceType: 'investigation',
+      handlerId: omar,
+      loggedBy: tenant.gc.id,
+      channel: 'call',
+    }),
   };
 
   return {
@@ -152,7 +162,7 @@ function idsOf(fixture: Fixture, keys: Key[]) {
   return keys.map((key) => fixture.requests[key]).sort();
 }
 
-const ALL: Key[] = ['r1', 'r2', 'r3', 'r4'];
+const ALL: Key[] = ['r1', 'r2', 'r3', 'r4', 'r5'];
 
 describe('visibleRequests', () => {
   // Every case asserts the exact set: the bug to catch is seeing too much, which a
@@ -168,18 +178,24 @@ describe('visibleRequests', () => {
       name: 'Khalid, a requester, sees his own, investigation included',
       user: 'khalid',
       roles: ['requester'],
-      sees: ['r3', 'r4'],
+      sees: ['r3', 'r4', 'r5'],
     },
     {
       name: 'Omar, a handler, sees his assigned ones, not the one he only logged',
       user: 'omar',
       roles: ['handler'],
-      sees: ['r2', 'r3'],
+      sees: ['r2', 'r3', 'r5'],
     },
     {
       name: 'Lina, a handler, sees her assigned one',
       user: 'lina',
       roles: ['handler'],
+      sees: ['r4'],
+    },
+    {
+      name: 'Lina as a section manager sees only what is assigned to her, no investigation',
+      user: 'lina',
+      roles: ['section_manager'],
       sees: ['r4'],
     },
     {
@@ -239,7 +255,7 @@ describe('findVisibleRequestForUpdate', () => {
   }
 
   it('makes a second transaction wait for the first, then read what the first committed', async () => {
-    const requestId = await freshRequest(5);
+    const requestId = await freshRequest(6);
     const gc = gcOf(a);
     let firstHoldsLock!: () => void;
     let firstMayCommit!: () => void;

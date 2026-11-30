@@ -3,6 +3,7 @@ import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import type { Locale } from '../platform/db/schema.ts';
+import { type AcceptInviteInput, acceptInvite } from './commands/accept-invite.ts';
 import {
   type ConfirmPasswordResetInput,
   confirmPasswordReset,
@@ -45,6 +46,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
 
   registerOperation(app, 'verifyEmail', async (request, reply) => {
     await verifyEmail(deps, request.body as VerifyEmailInput);
+    return reply.code(204).send();
+  });
+
+  registerOperation(app, 'acceptInvite', async (request, reply) => {
+    await acceptInvite(deps, request.body as AcceptInviteInput);
     return reply.code(204).send();
   });
 

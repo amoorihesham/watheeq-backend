@@ -1,7 +1,8 @@
 /** Mailpit's HTTP API, the way a test (or the phase demo) reads what the app emailed. */
 const MAILPIT = 'http://127.0.0.1:58025/api/v1';
 
-export type CaughtEmail = { subject: string; text: string };
+/** `created` is when Mailpit received it, an ISO time, so the newest of several can be told apart. */
+export type CaughtEmail = { subject: string; text: string; created: string };
 
 async function call(path: string, init?: RequestInit) {
   const response = await fetch(`${MAILPIT}${path}`, init);
@@ -16,11 +17,13 @@ export async function clearMailTo(address: string) {
 
 export async function mailTo(address: string): Promise<CaughtEmail[]> {
   const found = await call(`/search?query=${encodeURIComponent(`to:"${address}"`)}`);
-  const { messages } = (await found.json()) as { messages: { ID: string; Subject: string }[] };
+  const { messages } = (await found.json()) as {
+    messages: { ID: string; Subject: string; Created: string }[];
+  };
   return Promise.all(
-    messages.map(async ({ ID, Subject }) => {
+    messages.map(async ({ ID, Subject, Created }) => {
       const detail = (await (await call(`/message/${ID}`)).json()) as { Text: string };
-      return { subject: Subject, text: detail.Text };
+      return { subject: Subject, text: detail.Text, created: Created };
     }),
   );
 }

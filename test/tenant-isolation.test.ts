@@ -135,6 +135,54 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await userRow(pending.id)).toMatchObject({ tenant_id: b.tenantId, status: 'active' });
   },
 
+  // The token is the only thing that names the tenant: A's session, sent along, completes B's
+  // account inside B and touches nothing of A's.
+  async acceptInvite() {
+    const email = `invitee-${randomUUID()}@${b.domain}`;
+    const logged = await call('POST', '/requests', {
+      cookie: await sessionOf(b.gc),
+      json: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Logged for a new person',
+        description: 'The person has no account yet.',
+        attachmentIds: [],
+        onBehalfOf: { email, name: 'Invitee', channel: 'call' },
+        acceptNow: null,
+      },
+    });
+    expect(logged.status).toBe(201);
+    const row = await t.deps.db
+      .selectFrom('users as u')
+      .innerJoin('outbox_emails as e', (join) =>
+        join.onRef('e.tenant_id', '=', 'u.tenant_id').onRef('e.user_id', '=', 'u.id'),
+      )
+      .select(['u.id', 'u.tenant_id', 'e.link_path'])
+      .where('u.email', '=', email)
+      .executeTakeFirstOrThrow();
+    const token = new URL(row.link_path ?? '', 'http://x').searchParams.get('token') ?? '';
+    const activeInA = async () =>
+      (
+        await t.deps.db
+          .selectFrom('users')
+          .select((eb) => eb.fn.countAll<string>().as('n'))
+          .where('tenant_id', '=', a.tenantId)
+          .where('status', '=', 'active')
+          .executeTakeFirstOrThrow()
+      ).n;
+    const before = await activeInA();
+
+    const res = await call('POST', '/auth/accept-invite', {
+      cookie: await sessionOf(a.gc),
+      json: { token, name: 'Invitee', password: TEST_PASSWORD, locale: 'en' },
+    });
+
+    expect(res.status).toBe(204);
+    expect(await userRow(row.id)).toMatchObject({ tenant_id: b.tenantId, status: 'active' });
+    expect(await activeInA()).toBe(before);
+  },
+
   async resendVerification() {
     const pending = await pendingUserOf(b);
 
@@ -497,6 +545,52 @@ const CASES: Record<string, () => Promise<void>> = {
       .where('id', '=', b.requestId)
       .executeTakeFirstOrThrow();
     expect(after).toEqual(before);
+  },
+
+  async reassignRequest() {
+    const requestOf = (id: string) =>
+      t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    const before = { a: await requestOf(a.requestId), b: await requestOf(b.requestId) };
+    const cookie = await sessionOf(a.gc);
+
+    // B's request in A's session: invisible, so 404, whoever the handler is.
+    const theirs = await call('POST', `/requests/${b.requestId}/reassign`, {
+      cookie,
+      json: { handlerId: a.handlerOne.id },
+    });
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+
+    // A's own open request handed to B's handler: not a user A may assign, so 422, never a 500
+    // from the composite foreign key. A fresh request, since A's shared one still waits for triage.
+    const submit = await call('POST', '/requests', {
+      cookie: await sessionOf(a.requester),
+      json: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Open request of tenant A',
+        description: 'Does the overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+    });
+    const accepted = await call('POST', `/requests/${submit.body.id}/accept`, {
+      cookie,
+      json: { handlerId: a.handlerOne.id },
+    });
+    expect(accepted.status).toBe(200);
+    const foreignHandler = await call('POST', `/requests/${submit.body.id}/reassign`, {
+      cookie,
+      json: { handlerId: b.handlerOne.id },
+    });
+    expect(foreignHandler.status).toBe(422);
+    expect(foreignHandler.body.errors).toEqual([
+      { field: 'handlerId', code: 'handler_not_eligible' },
+    ]);
+
+    expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
   },
 
   async withdrawRequest() {

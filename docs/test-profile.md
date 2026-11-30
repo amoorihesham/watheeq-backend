@@ -55,6 +55,8 @@ Every "now" is that instant, for the whole run.
 - Records created in one run share the same timestamp.
   Lists stay in a fixed order because every list breaks ties by ID, and IDs grow in creation order: newest first where a list is newest first.
 - Nothing becomes overdue, escalates, or expires during a run.
+- The shared budget of 60 lookups and loggings per user per hour is counted on this clock, so it never refills during a run: a user's 61st lookup or logging answers 429 `too_many_attempts`.
+  Spread a suite over several users, or restart the profile, if one user needs more.
 
 ## SLA deadlines
 
@@ -85,6 +87,8 @@ A request accepted at the pinned instant (Sunday 10:00 Riyadh) gives a legal cal
 | `legal_opinion` | `2026-11-22T07:00:00.000Z` | `2026-11-12T07:00:00.000Z` |
 | `investigation` | `2026-12-06T07:00:00.000Z` | `2026-11-22T07:00:00.000Z` |
 | `litigation_case` | `2026-11-29T07:00:00.000Z` | `2026-11-15T07:00:00.000Z` |
+
+A request logged with `acceptNow` (`POST /requests` with `onBehalfOf`) at the pinned instant gets the same `clock.deadlineAt` from this table, because logging and accepting happen at one instant.
 
 The calendar and policy endpoints (`GET /calendar`, `GET /sla-policies`) arrive in phase 7 and answer 404 until then.
 Until they do, this page is the source for the values above, and the deadlines are what the check verifies: a change to the calendar or to any policy moves at least one of them.
@@ -123,9 +127,16 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | Reset your password | `/reset-password?token=<token>` |
 | Sign-up for an address that already has an account | `/login` |
 | A request event (accepted, rejected, approved, closed, new message) | `/requests/<request id>` |
+| Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
+| Request logged for you, to an account in any other status | `/requests/<request id>` |
 
 - `<token>` is opaque: 43 characters from `A-Z a-z 0-9 - _`.
 - To find a given email, match the link's path, not the email's position in the results.
+- An address has one live invite link, so only the newest `request_logged` link for it works.
+  An older link answers `POST /auth/accept-invite` with 400 `token_invalid`.
+  Pick the newest by Mailpit's `Created` time, never by result order.
+- The clock is frozen, so two loggings for one address share a submit instant, and the later call wins.
+  An older logging that loses a real race never replaces the newer invite, and its email links to `/requests/<request id>` instead.
 
 The order of Mailpit's search results is not part of the profile: it belongs to Mailpit and may change with its version.
 Sort by `Created` when the newest email matters.
@@ -147,3 +158,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-11-26: first version (issue #21).
 - 2026-11-27: seed names and locales, email link paths, and Mailpit result order (issue #30).
 - 2026-11-30: the seeded calendar and SLA policies, and the deadline of every type and priority accepted at the pinned instant (issue #39).
+- 2026-11-30: the `request_logged` email and its two links, that only the newest invite link for an address works, and that a request logged with `acceptNow` gets the SLA table's deadline (phase 5, T11).

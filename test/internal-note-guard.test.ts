@@ -5,7 +5,7 @@ import { insertAttachment } from '../src/attachments/queries.ts';
 import { assertMatchesContract } from './support/contract-response.ts';
 import { useTestDeps } from './support/deps.ts';
 import { builtOperations } from './support/operations.ts';
-import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -792,6 +792,189 @@ describe('internal note guard', () => {
 
   // The rule is "every endpoint", so the list of endpoints is read from the contract and a new
   // one cannot be forgotten: it fails here until someone decides it is a door or a non-door.
+  /**
+   * FR-R10 and FR-R11 are about what is absent, so these cases read every list, queue, and alert
+   * of the people who must not see a logged request, and search the whole raw reply for it.
+   * They have a tenant of their own, so the tenant-wide cases above and below keep their data.
+   */
+  describe('requests logged on behalf (FR-R10, FR-R11)', () => {
+    type Logged = { id: string; reference: string; subject: string };
+    let gc: Agent;
+    let assignee: Agent; // the handler the GC-logged investigation is assigned to; the positive control
+    let logger: Agent; // a handler who logged a request for someone else, and is not assigned to it
+    let manager: Agent; // a section manager, assigned to nothing
+    let investigation: Logged; // logged by the GC, assigned to `assignee`
+    let waitingInvestigation: Logged; // logged by the GC, still in triage
+    let loggedByHandler: Logged; // logged by `logger`, then assigned to `assignee` by the GC
+
+    async function log(by: Agent, serviceType: string, subject: string, acceptNow: boolean) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/requests',
+        payload: {
+          serviceType,
+          priority: 'normal',
+          urgentReason: null,
+          subject,
+          description: 'Logged on a call.',
+          attachmentIds: [],
+          onBehalfOf: { email: `khalid@${visibilityTenant.domain}`, name: null, channel: 'call' },
+          acceptNow: acceptNow ? { handlerId: assignee.id } : null,
+        },
+        headers: by.headers,
+      });
+      expect(res.statusCode, `log ${subject}: ${res.body}`).toBe(201);
+      return { ...(res.json() as { id: string; reference: string }), subject };
+    }
+
+    let visibilityTenant: Awaited<ReturnType<typeof makeTenant>>;
+
+    beforeAll(async () => {
+      visibilityTenant = await makeTenant(t.deps, { domain: `logged-${randomUUID()}.sa` });
+      await addRequester(t.deps, visibilityTenant, 'Khalid');
+      gc = await agentOf(visibilityTenant.gc);
+      assignee = await agentOf(visibilityTenant.handlerOne);
+      logger = await agentOf(visibilityTenant.handlerTwo);
+      manager = await agentOf(await addUser(t.deps, visibilityTenant, 'Mona', 'section_manager'));
+
+      investigation = await log(gc, 'investigation', 'Visibility investigation assigned', true);
+      waitingInvestigation = await log(
+        gc,
+        'investigation',
+        'Visibility investigation waiting',
+        false,
+      );
+      loggedByHandler = await log(logger, 'legal_opinion', 'Visibility logged by handler', false);
+      const accepted = await app.inject({
+        method: 'POST',
+        url: `/requests/${loggedByHandler.id}/accept`,
+        payload: { handlerId: assignee.id },
+        headers: gc.headers,
+      });
+      expect(accepted.statusCode, `accept: ${accepted.body}`).toBe(200);
+    });
+
+    const QUEUES = [
+      'triage',
+      'open',
+      'at_risk',
+      'overdue',
+      'paused_requester',
+      'paused_court',
+      'assigned_to_me',
+      'closed',
+      'rejected',
+    ];
+
+    /** Every way `GET /requests` can be asked for by a legal user, each as a URL. */
+    function listUrls(handlerId: string) {
+      return [
+        '/requests',
+        ...QUEUES.map((queue) => `/requests?queue=${queue}`),
+        '/requests?serviceType=investigation',
+        `/requests?handlerId=${handlerId}`,
+        `/requests?queue=open&handlerId=${handlerId}`,
+        '/requests?limit=1',
+      ];
+    }
+
+    async function idsListed(agent: Agent, url: string) {
+      const res = await app.inject({ method: 'GET', url, headers: agent.headers });
+      assertMatchesContract('listRequests', res);
+      expect(res.statusCode, `${url}: ${res.body}`).toBe(200);
+      return { ids: res.json().items.map((r: { id: string }) => r.id) as string[], body: res.body };
+    }
+
+    function secretsOfLogged(logged: Logged[]) {
+      return logged.flatMap((l) => [l.id, l.reference, l.subject]);
+    }
+
+    describe.each([
+      ['an unassigned handler', () => logger, () => [investigation, waitingInvestigation]],
+      [
+        'a section manager',
+        () => manager,
+        () => [investigation, waitingInvestigation, loggedByHandler],
+      ],
+      // The logger is the person FR-R10 is about: the request they logged is not theirs to read.
+      ['the handler who logged a request', () => logger, () => [loggedByHandler]],
+    ] as const)('%s', (_name, who, hidden) => {
+      it('lists none of the hidden requests in any list or queue', async () => {
+        for (const url of listUrls(assignee.id)) {
+          const { body } = await idsListed(who(), url);
+          expectNoTraceOf(body, secretsOfLogged([...hidden()]));
+        }
+      });
+
+      it('reads none of them: detail, history, and messages are 404', async () => {
+        for (const logged of hidden()) {
+          for (const path of ['', '/history', '/messages']) {
+            const res = await app.inject({
+              method: 'GET',
+              url: `/requests/${logged.id}${path}`,
+              headers: who().headers,
+            });
+            expect(res.statusCode, `${path}: ${res.body}`).toBe(404);
+            expectNoTraceOf(res.body, secretsOfLogged([logged]));
+          }
+        }
+      });
+
+      it('has no alert and no unread count for any of them', async () => {
+        for (const url of ['/notifications', '/notifications?unreadOnly=true']) {
+          const res = await app.inject({ method: 'GET', url, headers: who().headers });
+          assertMatchesContract('listNotifications', res);
+          expect(res.statusCode).toBe(200);
+          expectNoTraceOf(res.body, secretsOfLogged([...hidden()]));
+        }
+      });
+    });
+
+    it('the section manager, assigned to nothing, has empty lists and no alerts', async () => {
+      for (const url of listUrls(assignee.id)) {
+        expect((await idsListed(manager, url)).ids, url).toEqual([]);
+      }
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: manager.headers,
+      });
+      expect(res.json()).toMatchObject({ items: [], unreadCount: 0 });
+    });
+
+    it('the logging handler is not the requester either: their lists and alerts are empty', async () => {
+      expect((await idsListed(logger, '/requests')).ids).toEqual([]);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: logger.headers,
+      });
+      expect(res.json()).toMatchObject({ items: [], unreadCount: 0 });
+    });
+
+    // Positive controls: the same reads do see the requests when the person may, so the absences
+    // above are the filter at work and not an empty tenant.
+    it('positive control: the assigned handler lists both, and has the alert for the investigation', async () => {
+      const { ids } = await idsListed(assignee, '/requests');
+      expect(ids).toContain(investigation.id);
+      expect(ids).toContain(loggedByHandler.id);
+      expect(ids).not.toContain(waitingInvestigation.id);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: assignee.headers,
+      });
+      expect(res.body).toContain(investigation.id);
+    });
+
+    it('positive control: the GC lists all three', async () => {
+      const { ids } = await idsListed(gc, '/requests');
+      expect(ids).toEqual(
+        expect.arrayContaining([investigation.id, waitingInvestigation.id, loggedByHandler.id]),
+      );
+    });
+  });
+
   describe('completeness', () => {
     const doors = [
       'listMessages',
@@ -812,7 +995,7 @@ describe('internal note guard', () => {
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [
       // No data about a request or a message.
-      ...['signup', 'verifyEmail', 'resendVerification', 'login', 'logout'],
+      ...['signup', 'acceptInvite', 'verifyEmail', 'resendVerification', 'login', 'logout'],
       ...['requestPasswordReset', 'confirmPasswordReset', 'getMe', 'updateMe', 'listServiceTypes'],
       ...['uploadAttachment', 'markNotificationRead'],
       // Tenant setup, for the GC and the Tenant-Admin; the data is not about a request.
@@ -833,6 +1016,10 @@ describe('internal note guard', () => {
       // Refused for a requester by a policy with its own table test; success replies with the same
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
+      // GC only, so a requester is refused 403 by a policy with its own table test; success replies
+      // with the request detail, which holds no note, and its two notifications carry only the
+      // request's ID and reference (the notification block reads them).
+      'reassignRequest',
       'closeRequest',
       // GC only, like approve. The note and the alert it creates are not covered by its reply but
       // by the send-back cases above, which read every door as the requester afterwards.

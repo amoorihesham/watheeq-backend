@@ -8,9 +8,7 @@ import { loadContract } from '../../src/platform/contract/contract.ts';
  * response, and a cross-tenant case in `test/tenant-isolation.test.ts`.
  */
 export const NOT_BUILT: ReadonlySet<string> = new Set([
-  'acceptInvite',
   'deleteRequest',
-  'reassignRequest',
   'changeRequester',
   'getOversight',
   'listEmailDomains',

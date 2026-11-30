@@ -905,7 +905,7 @@ describe('POST /requests/{id}/accept', () => {
       // Urgent legal_opinion: 4 working days (2160 minutes) from 10:00 Riyadh on Sunday ends at
       // 10:00 Riyadh on Thursday.
       clock: { kind: 'sla', deadlineAt: '2026-11-12T07:00:00.000Z' },
-      allowedActions: ['post_message', 'post_internal_note'],
+      allowedActions: ['reassign', 'post_message', 'post_internal_note'],
     });
   });
 
@@ -1257,6 +1257,199 @@ describe('POST /requests/{id}/move', () => {
     const id = await assigned();
 
     const res = await move(id, null, { toStageKey: 'research' });
+
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests/{id}/reassign', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `reassign-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `reassign-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  const send = async (
+    method: 'GET' | 'POST',
+    url: string,
+    email: string | null,
+    payload?: Record<string, unknown>,
+  ) =>
+    app.inject({
+      method,
+      url,
+      ...(payload ? { payload } : {}),
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  /** Noura's legal_opinion, accepted by the GC for handler one, so it is open at Assigned. */
+  async function assigned() {
+    const created = await send('POST', '/requests', noura.email, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    const id = created.json().id as string;
+    await send('POST', `/requests/${id}/accept`, acme.gc.email, { handlerId: acme.handlerOne.id });
+    return id;
+  }
+
+  const reassign = (id: string, email: string | null, handlerId: string) =>
+    send('POST', `/requests/${id}/reassign`, email, { handlerId });
+
+  it('answers 200 with the request detail, the new handler, and an unchanged clock', async () => {
+    const id = await assigned();
+    const before = await send('GET', `/requests/${id}`, acme.gc.email);
+
+    const res = await reassign(id, acme.gc.email, acme.handlerTwo.id);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('reassignRequest', res);
+    expect(res.json()).toMatchObject({
+      id,
+      state: 'open',
+      stageKey: 'assigned',
+      handler: { id: acme.handlerTwo.id, erased: false },
+      acceptedAt: before.json().acceptedAt,
+      clock: { kind: 'sla', deadlineAt: before.json().clock.deadlineAt },
+    });
+  });
+
+  it('shows the old handler 404 on the request, its messages, and its history', async () => {
+    const id = await assigned();
+    await reassign(id, acme.gc.email, acme.handlerTwo.id);
+
+    for (const path of ['', '/messages', '/history']) {
+      const res = await send('GET', `/requests/${id}${path}`, acme.handlerOne.email);
+      expect(res.statusCode, path).toBe(404);
+      assertMatchesContract(
+        path === '' ? 'getRequest' : path === '/messages' ? 'listMessages' : 'getRequestHistory',
+        res,
+      );
+    }
+  });
+
+  it('writes request.reassigned in the history with both handlers as people', async () => {
+    const id = await assigned();
+    await reassign(id, acme.gc.email, acme.handlerTwo.id);
+
+    const res = await send('GET', `/requests/${id}/history`, acme.handlerTwo.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequestHistory', res);
+    const event = res
+      .json()
+      .items.find((i: { action: string }) => i.action === 'request.reassigned');
+    expect(event.data).toEqual({
+      fromHandler: { id: acme.handlerOne.id, name: expect.any(String), erased: false },
+      toHandler: { id: acme.handlerTwo.id, name: expect.any(String), erased: false },
+    });
+  });
+
+  it('gives the old handler an unassigned notification with the reference, and the new one assigned', async () => {
+    const id = await assigned();
+    const reference = (await send('GET', `/requests/${id}`, acme.gc.email)).json().reference;
+    await reassign(id, acme.gc.email, acme.handlerTwo.id);
+
+    const old = await send('GET', '/notifications', acme.handlerOne.email);
+    const fresh = await send('GET', '/notifications', acme.handlerTwo.email);
+
+    assertMatchesContract('listNotifications', old);
+    assertMatchesContract('listNotifications', fresh);
+    expect(old.json().items).toContainEqual(
+      expect.objectContaining({ kind: 'unassigned', requestId: id, reference }),
+    );
+    expect(fresh.json().items).toContainEqual(
+      expect.objectContaining({ kind: 'assigned', requestId: id, reference }),
+    );
+  });
+
+  it('lists reassign for the GC on an open request, and not for the handler', async () => {
+    const id = await assigned();
+
+    const gc = await send('GET', `/requests/${id}`, acme.gc.email);
+    const handler = await send('GET', `/requests/${id}`, acme.handlerOne.email);
+
+    expect(gc.json().allowedActions).toContain('reassign');
+    expect(handler.json().allowedActions).not.toContain('reassign');
+  });
+
+  it('answers 409 invalid_transition to a request waiting for triage', async () => {
+    const created = await send('POST', '/requests', noura.email, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+
+    const res = await reassign(created.json().id, acme.gc.email, acme.handlerTwo.id);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('reassignRequest', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 403 to the assigned handler and to the requester', async () => {
+    const id = await assigned();
+
+    for (const email of [acme.handlerOne.email, noura.email]) {
+      const res = await reassign(id, email, acme.handlerTwo.id);
+      expect(res.statusCode).toBe(403);
+      assertMatchesContract('reassignRequest', res);
+      expect(res.json().code).toBe('forbidden');
+    }
+  });
+
+  it('answers 422 handler_not_eligible for a user who may not work, and for the requester', async () => {
+    const id = await assigned();
+
+    const res = await reassign(id, acme.gc.email, noura.id);
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('reassignRequest', res);
+    expect(res.json().errors).toEqual([{ field: 'handlerId', code: 'handler_not_eligible' }]);
+  });
+
+  it('answers 422 invalid_value when the request is already theirs', async () => {
+    const id = await assigned();
+
+    const res = await reassign(id, acme.gc.email, acme.handlerOne.id);
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('reassignRequest', res);
+    expect(res.json().errors).toEqual([{ field: 'handlerId', code: 'invalid_value' }]);
+  });
+
+  it("answers 404 to another tenant's GC", async () => {
+    const id = await assigned();
+
+    const res = await reassign(id, globex.gc.email, globex.handlerOne.id);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('reassignRequest', res);
+    expect(res.json().code).toBe('not_found');
+  });
+
+  it('answers 401 with no session', async () => {
+    const id = await assigned();
+
+    const res = await reassign(id, null, acme.handlerTwo.id);
 
     expect(res.statusCode).toBe(401);
   });

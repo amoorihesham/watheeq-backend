@@ -8,3 +8,7 @@
   Host memory fell from 4.9 GB to 2.6 GB available during that run with memory pressure rising (avg10 0.84); a review agent was running typecheck at the time, and quiet runs took 27 s against about 50 s for the others.
   Likely the same flake as T4 and phase 3's hook timeouts: the clone queues behind other clones under memory or CPU pressure and passes the 10 s hook limit.
   Too big for the quality-bar boundary (it needs a decision on how clones are made or limited), so it is for the retro and a /bugfix after this phase.
+- 2026-11-30 T7: load average 18 to 29 during slice B came from the frontend repo's vitest (another session working on watheeq-front, workers at 100% CPU each), not from this repo.
+  That fits the clone timeouts above: the per-file database clone has to survive a busy machine, since two repos' suites will often run at once on one laptop; the /bugfix should reproduce it by running both suites together.
+- 2026-11-30 T8: one full run failed `src/auth/commands/login.test.ts` ("limits an email nobody holds exactly like a real one", 5 s timeout) at load 22.9 with the frontend suite running; the rerun passed at load 25.
+  That test logs in repeatedly as a missing account, which pays the full-cost dummy hash (about 230 ms each, codebase.md section 8), so it is the CPU-bound sibling of the clone timeouts; include it in the same /bugfix.

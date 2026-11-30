@@ -70,8 +70,9 @@ describe('allowedActionsFor', () => {
     ]);
   });
 
-  it('offers the GC nothing once the request left triage', () => {
+  it('offers the GC only reassign and the thread once the request left triage', () => {
     expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([
+      'reassign',
       'post_message',
       'post_internal_note',
     ]);
@@ -87,6 +88,7 @@ describe('allowedActionsFor', () => {
       openPause: null,
     });
     expect(allowedActionsFor(actorWith(['gc']), inApproval('approval'))).toEqual([
+      'reassign',
       'approve',
       'send_back',
       'post_message',
@@ -209,18 +211,25 @@ describe('reassign policy: canReassign', () => {
     expect(canReassign(actor, request)).toBe(expected);
   });
 
-  it('is not offered in allowedActions until its route exists', () => {
-    const roles: Role[] = ['gc'];
-    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
-    const request: PolicyRequest = {
+  it('is offered in allowedActions to the GC on an open request, whoever handles it, and to nobody else', () => {
+    const open = (handlerId: string): PolicyRequest => ({
       requesterId: 'someone',
-      handlerId: 'other',
+      handlerId,
       state: 'open',
       stageKey: 'assigned',
       serviceType: 'contract_review',
       openPause: null,
-    };
-    expect(allowedActionsFor(actor, request)).not.toContain('reassign');
+    });
+    const actorOf = (roles: Role[]) => ({
+      tenantId: 't',
+      userId: 'me',
+      roles,
+      permissions: permissionsOf(roles),
+    });
+    expect(allowedActionsFor(actorOf(['gc']), open('other'))).toContain('reassign');
+    expect(allowedActionsFor(actorOf(['gc']), open('me'))).toContain('reassign');
+    for (const roles of [['handler'], ['requester'], ['section_manager']] as Role[][])
+      expect(allowedActionsFor(actorOf(roles), open('other'))).not.toContain('reassign');
   });
 });
 

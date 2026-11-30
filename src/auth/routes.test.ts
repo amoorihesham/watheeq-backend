@@ -10,6 +10,7 @@ import {
   testPasswordHashOf,
 } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import { issueInvitation, prepareRequester } from './commands/prepare-requester.ts';
 import { activatePendingUser, insertPendingRequester } from './queries.ts';
 
 // A clock the session tests move; every test starts at the demo instant.
@@ -141,6 +142,69 @@ describe('POST /auth/verify-email', () => {
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe('token_invalid');
     assertMatchesContract('verifyEmail', res);
+  });
+});
+
+describe('POST /auth/accept-invite', () => {
+  /** A prepared account with its live invitation, as a logging leaves one. */
+  async function preparedWithToken() {
+    const email = `invitee-${randomUUID()}@${domain}`;
+    const token = await t.deps.db.transaction().execute(async (tx) => {
+      const userId = await prepareRequester(
+        { db: tx, now: t.deps.now },
+        {
+          tenantId: tenant.tenantId,
+          email,
+          name: 'Khalid',
+        },
+      );
+      if (!userId) throw new Error('account not prepared');
+      return issueInvitation({ db: tx, now: t.deps.now }, { tenantId: tenant.tenantId, userId });
+    });
+    if (!token) throw new Error('invitation not issued');
+    return { email, token };
+  }
+  const body = (token: string, overrides: object = {}) => ({
+    token,
+    name: 'Khalid Hassan',
+    password: PASSWORD,
+    locale: 'en',
+    ...overrides,
+  });
+
+  it('answers 204 with no body, opens no session, and then the person can log in', async () => {
+    const { email, token } = await preparedWithToken();
+
+    const res = await post('/auth/accept-invite', body(token));
+
+    expect(res.statusCode).toBe(204);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    assertMatchesContract('acceptInvite', res);
+    expect((await logIn(email)).statusCode).toBe(200);
+  });
+
+  it('answers 400 token_invalid for an unknown token and for a used one', async () => {
+    const { token } = await preparedWithToken();
+    await post('/auth/accept-invite', body(token));
+
+    for (const bad of ['never-issued', token]) {
+      const res = await post('/auth/accept-invite', body(bad));
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('token_invalid');
+      assertMatchesContract('acceptInvite', res);
+    }
+  });
+
+  it('answers 422 password_too_common on password and keeps the link usable', async () => {
+    const { token } = await preparedWithToken();
+
+    const res = await post('/auth/accept-invite', body(token, { password: 'Qwerty123456' }));
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'password', code: 'password_too_common' }]);
+    assertMatchesContract('acceptInvite', res);
+    expect((await post('/auth/accept-invite', body(token))).statusCode).toBe(204);
   });
 });
 

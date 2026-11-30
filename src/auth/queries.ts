@@ -680,3 +680,94 @@ export async function replaceInvitation(
     .executeTakeFirst();
   return stored !== undefined;
 }
+
+/**
+ * Whether a token belongs to a live invitation: a cheap check before the password is hashed.
+ * System-wide: the token hash is unique across tenants and identifies the tenant.
+ */
+export async function isInvitationLive(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('invitations')
+    .select('user_id')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Deletes the invitation a token belongs to, if it has not expired, and says whose it was.
+ * Deleting in the same statement that finds it is what makes a link work once: of two accepts at
+ * the same instant, the second waits on the row, then finds it gone and gets nothing back.
+ */
+export async function takeInvitation(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .deleteFrom('invitations')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .returning(['tenant_id', 'user_id'])
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/**
+ * Completes an account still `prepared` or `invited`: name, language, password, and `active`,
+ * which is also what "email verified" means here, since only the inbox's owner held the link.
+ * False when the account is in any other status.
+ */
+export async function completeInvitedUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  account: { name: string; locale: Locale; passwordHash: string },
+): Promise<boolean> {
+  const result = await db
+    .updateTable('users')
+    .set({
+      status: 'active',
+      name: account.name,
+      locale: account.locale,
+      password_hash: account.passwordHash,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', 'in', ['prepared', 'invited'])
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
+
+/**
+ * Cancels a user's invitation, if it has one. Sign-up on a prepared address calls it first, so it
+ * takes the invitation's row lock before the user's, the order `acceptInvite` takes them in: two
+ * transactions that lock the same two rows in the same order wait for each other, never in a circle.
+ */
+export async function deleteInvitationOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('invitations')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/**
+ * Turns a `prepared` account into one waiting for email verification, with the name and language
+ * of this sign-up. False when the account is in any other status, so a sign-up cannot move an
+ * account an accept-invite just completed back to waiting. The status test is in the update's own
+ * WHERE, so a sign-up that waited on the row's lock re-reads the winner's status before it writes:
+ * of a sign-up and an accept-invite at the same instant, exactly one completes the account.
+ */
+export async function turnPreparedIntoPending(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  profile: { name: string; locale: Locale },
+): Promise<boolean> {
+  const result = await db
+    .updateTable('users')
+    .set({ status: 'pending_verification', name: profile.name, locale: profile.locale })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'prepared')
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}

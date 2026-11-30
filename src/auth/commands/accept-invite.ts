@@ -1,0 +1,51 @@
+import { Refusal } from '../../core/refusal.ts';
+import type { Deps } from '../../deps.ts';
+import type { Locale } from '../../platform/db/schema.ts';
+import { isCommonPassword } from '../common-passwords.ts';
+import { hashPassword } from '../password.ts';
+import { completeInvitedUser, isInvitationLive, takeInvitation } from '../queries.ts';
+import { hashToken } from '../verification-token.ts';
+
+export type AcceptInviteInput = { token: string; name: string; password: string; locale: Locale };
+
+/**
+ * Completes the `prepared` or `invited` account an invitation link belongs to (FR-2.2, FR-3.4).
+ * It has the shape of `verifyEmail`: the link is a bearer token, so whoever holds it gets the
+ * account, which is why only its hash is stored, it lives 7 days, and it works once. Unknown,
+ * expired, used, replaced, and wrong-status all get the same `token_invalid`. A refused password
+ * is checked first and leaves the link unused. No session is opened; the person logs in next.
+ */
+export async function acceptInvite(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  { token, name, password, locale }: AcceptInviteInput,
+): Promise<void> {
+  if (isCommonPassword(password)) {
+    throw new Refusal('invalid', 'validation_failed', {
+      errors: [{ field: 'password', code: 'password_too_common' }],
+    });
+  }
+  // Hashing costs a quarter second of CPU and this endpoint needs no session, so a token that
+  // could never work is refused before it; the transaction below still decides, since the link
+  // may be used up or replaced in between.
+  if (!(await isInvitationLive(db, hashToken(token), now()))) {
+    throw new Refusal('bad_request', 'token_invalid');
+  }
+  // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
+  const passwordHash = await hashPassword(password);
+
+  await db.transaction().execute(async (tx) => {
+    const invitation = await takeInvitation(tx, hashToken(token), now());
+    if (!invitation) throw new Refusal('bad_request', 'token_invalid');
+    // An account that signed up or was deactivated meanwhile is not taken over by an old link; the
+    // refusal rolls back the delete, so the invitation stays as it was.
+    if (
+      !(await completeInvitedUser(tx, invitation.tenantId, invitation.userId, {
+        name,
+        locale,
+        passwordHash,
+      }))
+    ) {
+      throw new Refusal('bad_request', 'token_invalid');
+    }
+  });
+}
