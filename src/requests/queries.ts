@@ -291,6 +291,26 @@ export async function updateAcceptedRequest(
 }
 
 /**
+ * Gives an open request another handler (FR-4.9) and changes nothing else: the deadline is
+ * computed from `accepted_at`, `sla_minutes`, and the pauses, so leaving them alone is what keeps
+ * the clock. The caller holds the row lock and has made every check. The database still refuses
+ * an open request without a handler (migration 0011).
+ */
+export async function updateRequestHandler(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  handlerId: string,
+) {
+  await db
+    .updateTable('requests')
+    .set({ handler_id: handlerId })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
+/**
  * Writes what rejecting records (FR-4.4): the `rejected` state, the trimmed reason, and its time.
  * The caller holds the row lock and has made every check. The database refuses a rejected
  * request without a reason, a reason on any other state, and a rejection of an accepted request

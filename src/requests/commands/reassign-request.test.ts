@@ -1,0 +1,526 @@
+import { randomUUID } from 'node:crypto';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
+import type { Actor } from '../../core/actor.ts';
+import { permissionsOf, type Role } from '../../core/permissions.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { fixedNow } from '../../platform/time/now.ts';
+import type { ServiceTypeKey } from '../core/service-types.ts';
+import { getRequestHistory } from '../history.ts';
+import { listRequests } from '../list-requests.ts';
+import { listMessages } from '../messages.ts';
+import { getRequestDetail } from '../request-detail.ts';
+import { acceptRequest } from './accept-request.ts';
+import { closeRequest } from './close-request.ts';
+import { createRequest } from './create-request.ts';
+import { editRequestInTriage } from './edit-request-in-triage.ts';
+import { moveRequestStage } from './move-request-stage.ts';
+import { postMessage } from './post-message.ts';
+import { reassignRequest } from './reassign-request.ts';
+import { startCourtWait } from './start-court-wait.ts';
+
+const t = useTestDeps();
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+let acme: Tenant;
+let globex: Tenant;
+let gc: Actor;
+let oldHandler: Actor;
+let newHandler: Actor;
+let sara: Actor;
+
+const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
+  tenantId,
+  userId,
+  roles,
+  permissions: permissionsOf(roles),
+});
+
+beforeAll(async () => {
+  acme = await makeTenant(t.deps);
+  globex = await makeTenant(t.deps);
+  gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
+  oldHandler = actorOf(acme.tenantId, acme.handlerOne.id, ['handler']);
+  newHandler = actorOf(acme.tenantId, acme.handlerTwo.id, ['handler']);
+  const saraRow = await addRequester(t.deps, acme, 'Sara');
+  sara = actorOf(acme.tenantId, saraRow.id, ['requester']);
+});
+
+/** The same deps with the clock pinned to `at`, so a read can look at a later moment. */
+const depsAt = (at: string) => ({ ...t.deps, now: fixedNow(new Date(at)) });
+const LATER = '2026-11-10T08:00:00Z';
+
+/** `filedBy`'s request of the type, waiting for triage. */
+async function submit(serviceType: ServiceTypeKey = 'legal_opinion', filedBy: Actor = sara) {
+  const { id } = await createRequest(t.deps, filedBy, {
+    serviceType: 'legal_opinion',
+    priority: 'normal',
+    urgentReason: null,
+    subject: 'Overtime policy for Ramadan',
+    description: 'Does the new overtime policy comply with the labour law?',
+    attachmentIds: [],
+    onBehalfOf: null,
+    acceptNow: null,
+  });
+  if (serviceType !== 'legal_opinion')
+    await editRequestInTriage(t.deps, gc, id, {
+      serviceType,
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+    });
+  return id;
+}
+
+/** An open request assigned to the old handler. */
+async function open(serviceType: ServiceTypeKey = 'legal_opinion', filedBy: Actor = sara) {
+  const id = await submit(serviceType, filedBy);
+  await acceptRequest(t.deps, gc, id, { handlerId: oldHandler.userId });
+  return id;
+}
+
+const requestRow = (id: string) =>
+  t.deps.db
+    .selectFrom('requests')
+    .selectAll()
+    .where('tenant_id', '=', acme.tenantId)
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+const eventsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('audit_events')
+    .select(['actor_id', 'action', 'data', 'at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('target_id', '=', id)
+    .orderBy('at')
+    .orderBy('id')
+    .execute();
+
+const notificationsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('notifications')
+    .select(['user_id', 'kind', 'request_id', 'created_at', 'read_at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('request_id', '=', id)
+    .orderBy('id')
+    .execute();
+
+const emailsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('outbox_emails')
+    .select(['user_id', 'template', 'link_path', 'created_at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('request_id', '=', id)
+    .orderBy('id')
+    .execute();
+
+/** Everything reassigning writes, so a refusal can be checked to have written none of it. */
+const everythingAbout = async (id: string) => ({
+  request: await requestRow(id),
+  events: await eventsOf(id),
+  notifications: await notificationsOf(id),
+  emails: await emailsOf(id),
+});
+
+/** Runs a reassign expected to be refused, and checks that nothing it writes has changed. */
+async function expectRefusedWithNoChange(actor: Actor, id: string, handlerId: string) {
+  const before = await everythingAbout(id);
+  const refusal = await reassignRequest(t.deps, actor, id, { handlerId }).then(
+    () => expect.unreachable('the reassign went through'),
+    (error: unknown) => error,
+  );
+  expect(refusal).toBeInstanceOf(Refusal);
+  expect(await everythingAbout(id)).toEqual(before);
+  return refusal as Refusal;
+}
+
+describe('reassignRequest', () => {
+  it('changes the handler and nothing else on the row', async () => {
+    const id = await open();
+    const before = await requestRow(id);
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+
+    expect(await requestRow(id)).toEqual({ ...before, handler_id: newHandler.userId });
+  });
+
+  it('writes request.reassigned with both handlers as IDs, by the GC, at one instant', async () => {
+    const id = await open();
+    const events = (await eventsOf(id)).length;
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+
+    const written = (await eventsOf(id)).slice(events);
+    expect(written).toEqual([
+      {
+        actor_id: gc.userId,
+        action: 'request.reassigned',
+        data: { fromHandlerId: oldHandler.userId, toHandlerId: newHandler.userId },
+        at: DEMO_INSTANT,
+      },
+    ]);
+  });
+
+  it('gives the new handler assigned and the old one unassigned, in-app only, no email', async () => {
+    const id = await open();
+    const notifications = (await notificationsOf(id)).length;
+    const emails = (await emailsOf(id)).length;
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+
+    const written = (await notificationsOf(id)).slice(notifications);
+    expect(written).toEqual([
+      expect.objectContaining({
+        user_id: newHandler.userId,
+        kind: 'assigned',
+        request_id: id,
+        read_at: null,
+      }),
+      expect.objectContaining({
+        user_id: oldHandler.userId,
+        kind: 'unassigned',
+        request_id: id,
+        read_at: null,
+      }),
+    ]);
+    expect(await emailsOf(id)).toHaveLength(emails);
+  });
+
+  it('lets the GC reassign a request assigned to themselves, and to themselves', async () => {
+    const id = await submit();
+    await acceptRequest(t.deps, gc, id, { handlerId: gc.userId });
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    expect((await requestRow(id)).handler_id).toBe(newHandler.userId);
+
+    await reassignRequest(t.deps, gc, id, { handlerId: gc.userId });
+    expect((await requestRow(id)).handler_id).toBe(gc.userId);
+  });
+});
+
+describe('reassignRequest, the clock', () => {
+  /**
+   * The deadline is computed from `accepted_at`, the SLA minutes, and the pauses, none of which
+   * a reassign touches; this reads the clock before and after, now and later, and compares.
+   */
+  async function expectClockUnchanged(id: string, nowReader: Actor) {
+    const read = (deps: typeof t.deps, actor: Actor) => getRequestDetail(deps, actor, id);
+    const before = {
+      now: (await read(t.deps, nowReader)).clock,
+      later: (await read(depsAt(LATER), nowReader)).clock,
+    };
+    const row = await requestRow(id);
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+
+    const after = {
+      now: (await read(t.deps, gc)).clock,
+      later: (await read(depsAt(LATER), gc)).clock,
+    };
+    expect(after).toEqual(before);
+    const kept = await requestRow(id);
+    expect(kept).toMatchObject({
+      accepted_at: row.accepted_at,
+      sla_minutes: row.sla_minutes,
+      stage_key: row.stage_key,
+      state: 'open',
+    });
+    return before;
+  }
+
+  it('keeps deadlineAt on a running request', async () => {
+    const id = await open();
+
+    const before = await expectClockUnchanged(id, gc);
+
+    expect(before.now).toMatchObject({ kind: 'sla', pause: null });
+    expect(before.now?.deadlineAt).toEqual(expect.any(String));
+  });
+
+  it('keeps the clock of a request paused by an open question, the pause still open', async () => {
+    const id = await open();
+    await postMessage(t.deps, oldHandler, id, {
+      kind: 'question',
+      body: 'Which entity signed the offer?',
+      attachmentIds: [],
+      answersMessageId: null,
+    });
+
+    const before = await expectClockUnchanged(id, oldHandler);
+
+    expect(before.now).toMatchObject({ deadlineAt: null, pause: { kind: 'requester' } });
+    const pauses = await t.deps.db
+      .selectFrom('clock_pauses')
+      .select(['kind', 'started_at', 'ended_at'])
+      .where('tenant_id', '=', acme.tenantId)
+      .where('request_id', '=', id)
+      .execute();
+    expect(pauses).toEqual([{ kind: 'requester', started_at: DEMO_INSTANT, ended_at: null }]);
+  });
+
+  it('keeps the clock of a request waiting on the court, the pause still open', async () => {
+    const id = await open('litigation_case');
+    await startCourtWait(t.deps, oldHandler, id, { nextHearingDate: '2099-12-14' });
+
+    const before = await expectClockUnchanged(id, oldHandler);
+
+    expect(before.now).toMatchObject({ deadlineAt: null, pause: { kind: 'court' } });
+  });
+
+  it('keeps deadlineAt on a request in Approval', async () => {
+    const id = await open('contract_review');
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', id)
+      .execute();
+
+    const before = await expectClockUnchanged(id, gc);
+
+    expect(before.now).toMatchObject({ kind: 'sla', pause: null });
+    expect(before.now?.deadlineAt).toEqual(expect.any(String));
+  });
+});
+
+describe('reassignRequest, who sees the request afterwards', () => {
+  it('answers the old handler 404 on the request, its messages, and its history', async () => {
+    const id = await open();
+    await postMessage(t.deps, oldHandler, id, {
+      kind: 'internal_note',
+      body: 'The client is slow to answer.',
+      attachmentIds: [],
+      answersMessageId: null,
+    });
+    // Before: all three are readable by the old handler.
+    await getRequestDetail(t.deps, oldHandler, id);
+    await listMessages(t.deps, oldHandler, id, {});
+    await getRequestHistory(t.deps, oldHandler, id, {});
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+
+    for (const read of [
+      () => getRequestDetail(t.deps, oldHandler, id),
+      () => listMessages(t.deps, oldHandler, id, {}),
+      () => getRequestHistory(t.deps, oldHandler, id, {}),
+    ])
+      await expect(read()).rejects.toMatchObject({ kind: 'not_found', code: 'not_found' });
+    // The new handler reads all three, including what was written before they held it.
+    await getRequestDetail(t.deps, newHandler, id);
+    expect((await listMessages(t.deps, newHandler, id, {})).items).toHaveLength(1);
+    expect((await getRequestHistory(t.deps, newHandler, id, {})).items.length).toBeGreaterThan(0);
+  });
+
+  it('moves the request from the old handler list to the new one', async () => {
+    const id = await open();
+    const idsOf = async (actor: Actor) =>
+      (await listRequests(t.deps, actor, { queue: 'assigned_to_me', limit: 100 })).items.map(
+        (item) => item.id,
+      );
+    expect(await idsOf(oldHandler)).toContain(id);
+    expect(await idsOf(newHandler)).not.toContain(id);
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+
+    expect(await idsOf(oldHandler)).not.toContain(id);
+    expect(await idsOf(newHandler)).toContain(id);
+    const all = await listRequests(t.deps, oldHandler, { limit: 100 });
+    expect(all.items.map((item) => item.id)).not.toContain(id);
+  });
+
+  it("notifies the new handler, not the old one, of the requester's answer", async () => {
+    const id = await open();
+    const questionId = await postMessage(t.deps, oldHandler, id, {
+      kind: 'question',
+      body: 'Which entity signed the offer?',
+      attachmentIds: [],
+      answersMessageId: null,
+    });
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    // The question is still open: the pause is not touched.
+    expect((await getRequestDetail(t.deps, sara, id)).openQuestion).not.toBeNull();
+
+    await postMessage(depsAt(LATER), sara, id, {
+      kind: 'answer',
+      body: 'Acme Holdings.',
+      attachmentIds: [],
+      answersMessageId: questionId,
+    });
+
+    const answered = (await notificationsOf(id)).filter((n) => n.kind === 'question_answered');
+    expect(answered.map((n) => n.user_id)).toEqual([newHandler.userId]);
+  });
+});
+
+describe('reassignRequest, refusals in D2 order', () => {
+  it('404: a handler who cannot see it, and another tenant GC', async () => {
+    const id = await open();
+    const otherGc = actorOf(globex.tenantId, globex.gc.id, ['gc']);
+
+    for (const actor of [newHandler, otherGc]) {
+      const refusal = await expectRefusedWithNoChange(actor, id, newHandler.userId);
+      expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+    }
+  });
+
+  it('404 before 409: a handler who cannot see a request that is not open', async () => {
+    const id = await submit();
+
+    const refusal = await expectRefusedWithNoChange(newHandler, id, newHandler.userId);
+
+    expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+  });
+
+  it('409 invalid_transition: waiting for triage, closed, and rejected', async () => {
+    const waiting = await submit();
+    const closed = await open();
+    await closeRequest(t.deps, oldHandler, closed, { outcome: 'withdrawn' });
+
+    for (const id of [waiting, closed]) {
+      const refusal = await expectRefusedWithNoChange(gc, id, newHandler.userId);
+      expect(refusal).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    }
+  });
+
+  it('409 before 403: the requester of a request waiting for triage', async () => {
+    const id = await submit();
+
+    const refusal = await expectRefusedWithNoChange(sara, id, newHandler.userId);
+
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+  });
+
+  it('403: the requester and the assigned handler, who can see an open request', async () => {
+    const id = await open();
+
+    for (const actor of [sara, oldHandler]) {
+      const refusal = await expectRefusedWithNoChange(actor, id, newHandler.userId);
+      expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+    }
+  });
+
+  it('403 before 422: someone who may not reassign learns nothing about user IDs', async () => {
+    const id = await open();
+
+    const refusal = await expectRefusedWithNoChange(sara, id, randomUUID());
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('422 handler_not_eligible: an unknown ID, a user who may not work, and another tenant handler', async () => {
+    const id = await open();
+
+    for (const handlerId of [randomUUID(), sara.userId, globex.handlerOne.id]) {
+      const refusal = await expectRefusedWithNoChange(gc, id, handlerId);
+      expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+      expect(refusal.errors).toEqual([{ field: 'handlerId', code: 'handler_not_eligible' }]);
+    }
+  });
+
+  it('422 handler_not_eligible: a deactivated handler', async () => {
+    const id = await open();
+    const gone = await addUser(t.deps, acme, 'Gone', 'handler');
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('id', '=', gone.id)
+      .execute();
+
+    const refusal = await expectRefusedWithNoChange(gc, id, gone.id);
+
+    expect(refusal.errors).toEqual([{ field: 'handlerId', code: 'handler_not_eligible' }]);
+  });
+
+  it('422 handler_not_eligible: the requester of the request, even a handler who filed it', async () => {
+    const id = await open('legal_opinion', newHandler);
+
+    const refusal = await expectRefusedWithNoChange(gc, id, newHandler.userId);
+
+    expect(refusal.errors).toEqual([{ field: 'handlerId', code: 'handler_not_eligible' }]);
+  });
+
+  it('422 invalid_value on handlerId: the request is already theirs', async () => {
+    const id = await open();
+
+    const refusal = await expectRefusedWithNoChange(gc, id, oldHandler.userId);
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'handlerId', code: 'invalid_value' }]);
+  });
+});
+
+describe('reassignRequest, racing the old handler', () => {
+  const movesOf = async (id: string) =>
+    (await eventsOf(id)).filter((event) => event.action === 'request.moved');
+
+  /** Holds the row lock, so the calls started inside `during` are all queued behind it. */
+  async function behindTheLock(id: string, during: () => Promise<unknown>[]) {
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute(),
+    );
+    const outcomes = Promise.allSettled(during());
+    return { gate, outcomes };
+  }
+
+  it('lets the reassign win: the old handler move finds nothing, and no move is written', async () => {
+    const id = await open();
+
+    // The reassign queues first, then the move, so the order at the lock is fixed. Without the
+    // lock both read the old handler, pass every check, and the move goes through.
+    const { gate, outcomes } = await behindTheLock(id, () => [
+      reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const moving = moveRequestStage(t.deps, oldHandler, id, { toStageKey: 'research' });
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const settled = [...(await outcomes), ...(await Promise.allSettled([moving]))];
+
+    expect(settled[0].status).toBe('fulfilled');
+    expect(settled[1].status).toBe('rejected');
+    expect(settled[1].status === 'rejected' && settled[1].reason).toMatchObject({
+      kind: 'not_found',
+      code: 'not_found',
+    });
+    expect(await requestRow(id)).toMatchObject({
+      handler_id: newHandler.userId,
+      stage_key: 'assigned',
+    });
+    expect(await movesOf(id)).toEqual([]);
+  });
+
+  it('lets the move win: it runs as the old handler, then the reassign keeps its stage', async () => {
+    const id = await open();
+
+    const { gate, outcomes } = await behindTheLock(id, () => [
+      moveRequestStage(t.deps, oldHandler, id, { toStageKey: 'research' }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const reassigning = reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const moved = await outcomes;
+    const settled = [...moved, ...(await Promise.allSettled([reassigning]))];
+
+    expect(settled.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await requestRow(id)).toMatchObject({
+      handler_id: newHandler.userId,
+      stage_key: 'research',
+    });
+    const actions = (await eventsOf(id)).map((event) => event.action);
+    expect(actions.slice(-2)).toEqual(['request.moved', 'request.reassigned']);
+  });
+});
