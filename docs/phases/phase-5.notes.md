@@ -8,3 +8,5 @@
   Host memory fell from 4.9 GB to 2.6 GB available during that run with memory pressure rising (avg10 0.84); a review agent was running typecheck at the time, and quiet runs took 27 s against about 50 s for the others.
   Likely the same flake as T4 and phase 3's hook timeouts: the clone queues behind other clones under memory or CPU pressure and passes the 10 s hook limit.
   Too big for the quality-bar boundary (it needs a decision on how clones are made or limited), so it is for the retro and a /bugfix after this phase.
+- 2026-11-30 T7: load average 18 to 29 during slice B came from the frontend repo's vitest (another session working on watheeq-front, workers at 100% CPU each), not from this repo.
+  That fits the clone timeouts above: the per-file database clone has to survive a busy machine, since two repos' suites will often run at once on one laptop; the /bugfix should reproduce it by running both suites together.
