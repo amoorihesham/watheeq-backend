@@ -1,14 +1,9 @@
 import type { Actor } from '../../core/actor.ts';
-import { secondsUntilFree } from '../../core/attempt-window.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { canBeLoggedFor, canLogOnBehalf } from '../core/on-behalf.ts';
+import { takeLookupSlot } from '../lookup-limit.ts';
 import { type OnBehalfAccount, onBehalfAddressOf } from '../on-behalf-address.ts';
-import { insertLookup, lockLookupsOf, recentLookupsOf } from '../queries.ts';
-
-/** Contract: `GET /requesters/lookup` is limited to 60 calls per user per hour. */
-export const LOOKUP_LIMIT = 60;
-export const LOOKUP_WINDOW_MS = 60 * 60 * 1000;
 
 export type LookupRequesterAnswer = {
   account: { person: Omit<OnBehalfAccount, 'status'>; status: OnBehalfAccount['status'] } | null;
@@ -26,8 +21,8 @@ export type LookupRequesterAnswer = {
  * (NFR-3). `canBeLogged` is `canBeLoggedFor`, the rule `POST /requests` applies to
  * `onBehalfOf.email`.
  *
- * The count is the only write: one transaction counts the call under the caller's lock, then the
- * answer is read. A refused call (403 or 429) is not counted.
+ * The count is the only write (`takeLookupSlot`, the budget `POST /requests` with `onBehalfOf`
+ * shares); then the answer is read. A refused call (403 or 429) is not counted.
  */
 export async function lookupRequester(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -37,20 +32,7 @@ export async function lookupRequester(
   if (!canLogOnBehalf(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
 
   const at = now();
-  await db.transaction().execute(async (tx) => {
-    await lockLookupsOf(tx, actor.tenantId, actor.userId);
-    const recent = await recentLookupsOf(
-      tx,
-      actor.tenantId,
-      actor.userId,
-      new Date(at.getTime() - LOOKUP_WINDOW_MS),
-    );
-    const retryAfterSeconds = secondsUntilFree(recent, LOOKUP_LIMIT, LOOKUP_WINDOW_MS, at);
-    if (retryAfterSeconds !== null) {
-      throw new Refusal('rate_limited', 'too_many_attempts', { retryAfterSeconds });
-    }
-    await insertLookup(tx, actor.tenantId, actor.userId, at);
-  });
+  await takeLookupSlot({ db }, actor, at);
 
   const { address, account } = await onBehalfAddressOf(db, actor.tenantId, input.email, at);
   return {
