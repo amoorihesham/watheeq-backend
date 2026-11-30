@@ -56,6 +56,39 @@ Every "now" is that instant, for the whole run.
   Lists stay in a fixed order because every list breaks ties by ID, and IDs grow in creation order: newest first where a list is newest first.
 - Nothing becomes overdue, escalates, or expires during a run.
 
+## SLA deadlines
+
+When the GC accepts a request (`POST /requests/{id}/accept`), its SLA (the deadline promised for the work) starts.
+It is copied from the tenant's SLA policy for the request's confirmed type and priority, so a triage edit before the accept changes it.
+
+The seeded working calendar: Sunday to Thursday, 08:00 to 17:00, time zone `Asia/Riyadh`.
+No holiday falls before 2026-12-07, so every deadline below counts plain working days.
+
+The seeded SLA policies, as working days, with the notice time in working hours:
+
+| Service type | Normal | Urgent |
+|---|---|---|
+| `contract_review` | 5 days | 2 days |
+| `draft_contract` | 7 days | 3 days |
+| `legal_opinion` | 10 days | 4 days |
+| `investigation` | 20 days | 10 days |
+| `litigation_case` | 15 days | 5 days |
+
+Notice time is 8 working hours for every normal request and 2 for every urgent one.
+
+A request accepted at the pinned instant (Sunday 10:00 Riyadh) gives a legal caller `clock.kind` `sla` and this `clock.deadlineAt`, 10:00 Riyadh on the last working day:
+
+| Service type | Normal | Urgent |
+|---|---|---|
+| `contract_review` | `2026-11-15T07:00:00.000Z` | `2026-11-10T07:00:00.000Z` |
+| `draft_contract` | `2026-11-17T07:00:00.000Z` | `2026-11-11T07:00:00.000Z` |
+| `legal_opinion` | `2026-11-22T07:00:00.000Z` | `2026-11-12T07:00:00.000Z` |
+| `investigation` | `2026-12-06T07:00:00.000Z` | `2026-11-22T07:00:00.000Z` |
+| `litigation_case` | `2026-11-29T07:00:00.000Z` | `2026-11-15T07:00:00.000Z` |
+
+The calendar and policy endpoints (`GET /calendar`, `GET /sla-policies`) arrive in phase 7 and answer 404 until then.
+Until they do, this page is the source for the values above, and the deadlines are what the check verifies: a change to the calendar or to any policy moves at least one of them.
+
 ## Seed
 
 One tenant, Acme, on the domain `acme.sa`.
@@ -113,3 +146,4 @@ Its constants are this page's values; a change to either is a change to both.
 
 - 2026-11-26: first version (issue #21).
 - 2026-11-27: seed names and locales, email link paths, and Mailpit result order (issue #30).
+- 2026-11-30: the seeded calendar and SLA policies, and the deadline of every type and priority accepted at the pinned instant (issue #39).

@@ -47,20 +47,28 @@ export function requestFieldErrors(fields: RequestFields): FieldError[] {
 }
 
 /**
- * The business rules of a triage edit: the field rules, plus no new type that only the GC logs.
- * An investigation exists only when the GC logs it and chooses its requester (FR-3.3, FR-R11);
- * turning a submitted request into one would make whoever submitted it its requester without
- * that choice. A request that is already of such a type keeps it, so the GC can still correct
- * an investigation it logged. The type error comes first, as the type is the first field.
+ * May a triage edit change a request of type `from` to type `to`? Not to a new type that only
+ * the GC logs. An investigation exists only when the GC logs it and chooses its requester
+ * (FR-3.3, FR-R11); turning a submitted request into one would make whoever submitted it its
+ * requester without that choice. A request that is already of such a type keeps it, so the GC
+ * can still correct an investigation it logged.
+ * The one home of this rule: the edit command and the detail's `allowedEditServiceTypes` both ask it.
+ */
+export function mayEditTypeTo(from: ServiceTypeDefinition, to: ServiceTypeDefinition): boolean {
+  return to.requesterCanSubmit || to.key === from.key;
+}
+
+/**
+ * The business rules of a triage edit: the type rule of `mayEditTypeTo`, then the field rules.
+ * The type error comes first, as the type is the first field.
  */
 export function triageEditErrors(
   from: ServiceTypeDefinition,
   to: ServiceTypeDefinition,
   fields: RequestFields,
 ): FieldError[] {
-  const becomesGcOnly = !to.requesterCanSubmit && to.key !== from.key;
   return [
-    ...(becomesGcOnly ? [{ field: 'serviceType', code: 'invalid_value' }] : []),
+    ...(mayEditTypeTo(from, to) ? [] : [{ field: 'serviceType', code: 'invalid_value' }]),
     ...requestFieldErrors(fields),
   ];
 }

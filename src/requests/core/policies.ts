@@ -1,8 +1,14 @@
 import type { Actor } from '../../core/actor.ts';
 import type { Permission } from '../../core/permissions.ts';
 import type { RequestState } from './request-state.ts';
-import type { ServiceTypeDefinition } from './service-types.ts';
+import {
+  currentDefinition,
+  SERVICE_TYPES,
+  type ServiceTypeDefinition,
+  type ServiceTypeKey,
+} from './service-types.ts';
 import { canCloseCompleted, checkMove } from './stage-rules.ts';
+import { mayEditTypeTo } from './submission.ts';
 
 /** The one open pause of a request, as far as a policy cares: which kind (Q1: at most one at a time). */
 export type PolicyPause = { kind: 'requester' | 'court' };
@@ -282,6 +288,22 @@ export function allowedCloseOutcomesFor(
 ): CloseOutcome[] {
   if (!canClose(actor, request)) return [];
   return canCloseCompleted(def, request.stageKey) ? ['completed', 'withdrawn'] : ['withdrawn'];
+}
+
+/**
+ * The service types `edit` accepts now from this caller (FR-4.3), in the order of
+ * `GET /service-types`. Asks `canEdit` and then `mayEditTypeTo` against the type's current
+ * definition, like the command, so a listed type is accepted. Holds the current type, even an
+ * investigation, which keeps its type. Empty whenever `edit` is not in `allowedActions`.
+ */
+export function allowedEditServiceTypesFor(
+  actor: Actor,
+  request: RequestFacts,
+  currentType: ServiceTypeKey,
+): ServiceTypeKey[] {
+  if (!canEdit(actor, request)) return [];
+  const from = currentDefinition(currentType);
+  return SERVICE_TYPES.filter((to) => mayEditTypeTo(from, to)).map((to) => to.key);
 }
 
 /**

@@ -32,6 +32,14 @@ const PINNED_NOW = '2026-11-08T07:00:00.000Z'; // 2026-11-08 10:00 Riyadh, a wor
 // A normal legal_opinion submitted at the pinned instant: notice due Monday 09:00 Riyadh.
 const NOTICE_DEADLINE = '2026-11-09T06:00:00.000Z';
 const ACCOUNT_FAILURE_LIMIT = 5;
+// docs/test-profile.md "SLA deadlines": accepted at the pinned instant, by type and priority.
+const SLA_DEADLINES = {
+  contract_review: { normal: '2026-11-15T07:00:00.000Z', urgent: '2026-11-10T07:00:00.000Z' },
+  draft_contract: { normal: '2026-11-17T07:00:00.000Z', urgent: '2026-11-11T07:00:00.000Z' },
+  legal_opinion: { normal: '2026-11-22T07:00:00.000Z', urgent: '2026-11-12T07:00:00.000Z' },
+  investigation: { normal: '2026-12-06T07:00:00.000Z', urgent: '2026-11-22T07:00:00.000Z' },
+  litigation_case: { normal: '2026-11-29T07:00:00.000Z', urgent: '2026-11-15T07:00:00.000Z' },
+} as const;
 
 let cookie = '';
 
@@ -64,17 +72,56 @@ async function call(method: string, path: string, body?: unknown) {
 const login = (password: string, email = GC.email) =>
   call('POST', '/auth/login', { email, password });
 
-function submitRequest() {
+function submitRequest(
+  serviceType = 'legal_opinion',
+  priority: 'normal' | 'urgent' = 'normal',
+  attachmentIds: string[] = [],
+) {
   return call('POST', '/requests', {
-    serviceType: 'legal_opinion',
-    priority: 'normal',
-    urgentReason: null,
+    serviceType,
+    priority,
+    urgentReason: priority === 'urgent' ? 'Profile check.' : null,
     subject: 'Profile check',
     description: 'Checks the pinned clock through a real submission.',
-    attachmentIds: [],
+    attachmentIds,
     onBehalfOf: null,
     acceptNow: null,
   });
+}
+
+/** Uploads a one-page PDF, for the types that need an attachment. */
+async function uploadPdf(): Promise<string> {
+  const form = new FormData();
+  form.append('file', new Blob(['%PDF-1.4\n%%EOF\n'], { type: 'application/pdf' }), 'check.pdf');
+  const response = await fetch(`${API}/attachments`, {
+    method: 'POST',
+    headers: { origin: ORIGIN, cookie },
+    body: form,
+  });
+  check(response.status === 201, 'the GC uploads a PDF', response.status);
+  return (await response.json()).id;
+}
+
+/** Accepts one request of every type and priority and checks its documented SLA deadline. */
+async function checkSlaDeadlines(handlerId: string | undefined) {
+  for (const [serviceType, byPriority] of Object.entries(SLA_DEADLINES)) {
+    for (const [priority, deadline] of Object.entries(byPriority)) {
+      // contract_review needs a file (attachmentRequired), and a file links to one request only.
+      const files = serviceType === 'contract_review' ? [await uploadPdf()] : [];
+      const submitted = await submitRequest(serviceType, priority as 'normal' | 'urgent', files);
+      check(
+        submitted.status === 201,
+        `the GC submits ${priority} ${serviceType}`,
+        submitted.status,
+      );
+      const accepted = await call('POST', `/requests/${submitted.body.id}/accept`, { handlerId });
+      check(
+        accepted.body?.clock?.kind === 'sla' && accepted.body?.clock?.deadlineAt === deadline,
+        `${priority} ${serviceType} accepted now is due ${deadline}`,
+        accepted.body?.clock,
+      );
+    }
+  }
 }
 
 /**
@@ -184,6 +231,8 @@ async function beforeRestart() {
     new RegExp(`/requests/${submitted.body.id}`),
     'the request-accepted email',
   );
+
+  await checkSlaDeadlines(ids.get('handler1@acme.sa'));
 
   // Set up the restart check: lock the GC out, which only a fresh database undoes.
   for (let attempt = 0; attempt < ACCOUNT_FAILURE_LIMIT; attempt++) await login('wrong password');
