@@ -664,3 +664,14 @@ export async function insertLookup(db: Db, tenantId: string, userId: string, at:
     .values({ tenant_id: tenantId, user_id: userId, called_at: at })
     .execute();
 }
+
+/** The reference number of one request, read by ID and tenant with no visibility rule; see `getRequestCreated`. */
+export async function findRequestReference(db: Db, tenantId: string, requestId: string) {
+  const row = await db
+    .selectFrom('requests')
+    .select('reference')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+  return row.reference;
+}

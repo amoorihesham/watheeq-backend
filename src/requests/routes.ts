@@ -19,6 +19,7 @@ import { serviceTypesFor } from './core/service-types.ts';
 import { getRequestHistory, type RequestHistoryQuery } from './history.ts';
 import { type ListRequestsQuery, listRequests } from './list-requests.ts';
 import { getMessage, type ListMessagesQuery, listMessages } from './messages.ts';
+import { getRequestCreated } from './request-created.ts';
 import { getRequestDetail } from './request-detail.ts';
 
 /** The requests operations. */
@@ -30,7 +31,7 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'createRequest', async (request, reply) => {
     const actor = actorOf(request);
     const id = await createRequest(deps, actor, request.body as CreateRequestInput);
-    return reply.code(201).send(await getRequestDetail(deps, actor, id));
+    return reply.code(201).send(await getRequestCreated(deps, actor, id));
   });
 
   registerOperation(app, 'lookupRequester', async (request) =>

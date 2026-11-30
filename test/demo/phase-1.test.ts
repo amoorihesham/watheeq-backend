@@ -101,7 +101,9 @@ describe('phase 1 exit demos, against a running server with the clock pinned', {
       }),
     );
     expect(submit.status).toBe(201);
-    expect(submit.json().submittedAt).toBe('2026-11-08T07:00:00.000Z');
+    expect(submit.json()).toEqual({ id: expect.any(String), reference: expect.any(String) });
+    const detail = await requester.call('getRequest', `/requests/${submit.json().id}`);
+    expect(detail.json().submittedAt).toBe('2026-11-08T07:00:00.000Z');
 
     const gc = browser();
     const gcLogin = await gc.call(

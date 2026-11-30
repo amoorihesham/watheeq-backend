@@ -90,7 +90,7 @@ describe('POST /requests', () => {
       },
     });
 
-  it('answers 201 with the request detail, its file, and a null clock for the requester', async () => {
+  it('answers 201 with only the id and reference, and the detail it names has its file and a null clock', async () => {
     const attachment = await insertAttachment(t.deps.db, {
       tenantId: tenant.tenantId,
       uploadedBy: requester.id,
@@ -111,7 +111,15 @@ describe('POST /requests', () => {
 
     expect(res.statusCode).toBe(201);
     assertMatchesContract('createRequest', res);
-    expect(res.json()).toMatchObject({
+    expect(res.json()).toEqual({ id: expect.any(String), reference: '2026-0001' });
+
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toMatchObject({
       reference: '2026-0001',
       serviceType: 'contract_review',
       stageKey: 'new',
