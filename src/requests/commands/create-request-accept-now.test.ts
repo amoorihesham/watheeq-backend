@@ -84,7 +84,17 @@ const emailsOf = (id: string) =>
     .execute();
 
 async function countRows() {
-  const count = async (table: 'requests' | 'audit_events' | 'notifications' | 'outbox_emails') =>
+  const count = async (
+    table:
+      | 'requests'
+      | 'audit_events'
+      | 'notifications'
+      | 'outbox_emails'
+      | 'users'
+      | 'role_grants'
+      | 'invitations'
+      | 'request_counters',
+  ) =>
     Number(
       (
         await t.deps.db
@@ -99,6 +109,10 @@ async function countRows() {
     events: await count('audit_events'),
     notifications: await count('notifications'),
     emails: await count('outbox_emails'),
+    users: await count('users'),
+    roleGrants: await count('role_grants'),
+    invitations: await count('invitations'),
+    counters: await count('request_counters'),
   };
 }
 
@@ -265,6 +279,22 @@ describe('createRequest with acceptNow: refusals leave no rows', () => {
       });
     },
   );
+
+  it('rolls back the prepared account and its role grant when a new address meets an ineligible handler', async () => {
+    const email = `fresh-${randomUUID()}@${acme.domain}`;
+
+    const refusal = await expectRefusedWithNoRows(gc, logAndAccept(email, randomUUID()));
+
+    expect(refusal).toMatchObject({
+      errors: [{ field: 'acceptNow.handlerId', code: 'handler_not_eligible' }],
+    });
+    const users = await t.deps.db
+      .selectFrom('users')
+      .select('id')
+      .where('email', '=', email)
+      .execute();
+    expect(users).toEqual([]);
+  });
 
   it('refuses the requester as handler with 422 handler_not_eligible', async () => {
     const lawyer = await addUser(t.deps, acme, `Lawyer${randomUUID().slice(0, 8)}`, 'handler');

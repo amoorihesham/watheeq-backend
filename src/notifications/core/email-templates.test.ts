@@ -5,17 +5,14 @@ import {
   type EmailLocale,
   type EmailTemplate,
   emailInputOf,
+  REQUEST_TEMPLATES,
   type RequestTemplate,
   renderEmail,
 } from './email-templates.ts';
 
 const accountTemplates: AccountTemplate[] = ['verify_email', 'account_exists', 'reset_password'];
-const requestTemplates: RequestTemplate[] = [
-  'request_accepted',
-  'request_rejected',
-  'request_closed',
-  'question_asked',
-];
+// Built from the source's own list, so a new request template is tested without anyone remembering to.
+const requestTemplates: readonly RequestTemplate[] = REQUEST_TEMPLATES;
 const templates: EmailTemplate[] = [...accountTemplates, ...requestTemplates];
 const locales: EmailLocale[] = ['ar', 'en'];
 
