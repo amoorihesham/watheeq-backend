@@ -735,3 +735,39 @@ export async function completeInvitedUser(
     .executeTakeFirst();
   return result.numUpdatedRows === 1n;
 }
+
+/**
+ * Cancels a user's invitation, if it has one. Sign-up on a prepared address calls it first, so it
+ * takes the invitation's row lock before the user's, the order `acceptInvite` takes them in: two
+ * transactions that lock the same two rows in the same order wait for each other, never in a circle.
+ */
+export async function deleteInvitationOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('invitations')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/**
+ * Turns a `prepared` account into one waiting for email verification, with the name and language
+ * of this sign-up. False when the account is in any other status, so a sign-up cannot move an
+ * account an accept-invite just completed back to waiting. The status test is in the update's own
+ * WHERE, so a sign-up that waited on the row's lock re-reads the winner's status before it writes:
+ * of a sign-up and an accept-invite at the same instant, exactly one completes the account.
+ */
+export async function turnPreparedIntoPending(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  profile: { name: string; locale: Locale },
+): Promise<boolean> {
+  const result = await db
+    .updateTable('users')
+    .set({ status: 'pending_verification', name: profile.name, locale: profile.locale })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', '=', 'prepared')
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
