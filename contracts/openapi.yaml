@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.11.2
+  version: 0.12.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -613,7 +613,8 @@ paths:
         A new service type moves the request to that type's current definition, at its first stage `new`.
         The type cannot become `investigation`: that is 422 with `serviceType: invalid_value`, reported with the other field errors.
         An investigation exists only when the GC logs it and chooses its requester (FR-3.3, FR-R11); reclassifying would make whoever submitted the request its requester without that choice.
-        To turn a request into an investigation, the GC rejects it and logs the investigation. A request that is already an investigation keeps its type.
+        To turn a request into an investigation, the GC rejects it and logs the investigation. A request that is already an investigation may stay one or change to another type.
+        `RequestDetail.allowedEditServiceTypes` lists the types this endpoint accepts for the request; offer only those.
         The notice clock does not change: it keeps counting from the requester's original type and priority (FR-4.7); the SLA set at acceptance uses the confirmed ones (FR-4.6).
       requestBody:
         required: true
@@ -2489,6 +2490,7 @@ components:
             - allowedActions
             - allowedMoveTargets
             - allowedCloseOutcomes
+            - allowedEditServiceTypes
           properties:
             definitionVersion: { type: integer }
             urgentReason: { type: [string, 'null'] }
@@ -2528,6 +2530,13 @@ components:
                 `withdrawn` is listed whenever `close` is; `completed` only for a type with no `approval` stage, at the stage just before `closed` (litigation_case at `enforcement`).
                 Empty whenever `close` is not in `allowedActions`.
               items: { type: string, enum: [completed, withdrawn] }
+            allowedEditServiceTypes:
+              type: array
+              description: |
+                The service types `POST /requests/{id}/edit` accepts now from this caller, in the order of `GET /service-types`; the frontend offers types from this list only.
+                Computed by the same rule as the edit command: every type a requester can submit, plus the request's current type, so `investigation` is listed only when the request already is one.
+                Empty whenever `edit` is not in `allowedActions`.
+              items: { $ref: '#/components/schemas/ServiceTypeKey' }
     RequestPage:
       type: object
       required: [items, nextCursor]
@@ -2922,6 +2931,7 @@ components:
         allowedActions: [withdraw, post_message]
         allowedMoveTargets: []
         allowedCloseOutcomes: []
+        allowedEditServiceTypes: []
     RequestDetailHandler:
       summary: The assigned handler's view while waiting on the requester
       value:
@@ -2962,6 +2972,7 @@ components:
         allowedActions: [move, close, post_message, post_internal_note]
         allowedMoveTargets: [assigned, negotiation]
         allowedCloseOutcomes: [withdrawn]
+        allowedEditServiceTypes: []
     RequestDetailRequesterAsked:
       summary: The requester of the same request after the handler asked a question; still no clock, but `openQuestion` says legal is waiting and `answer` is offered
       value:
@@ -3001,6 +3012,7 @@ components:
         allowedActions: [withdraw, answer, post_message]
         allowedMoveTargets: []
         allowedCloseOutcomes: []
+        allowedEditServiceTypes: []
     RequestDetailHandlerCourtWait:
       summary: A litigation_case while the handler waits on the court; no question is open, and `court_wait` and `court_resume` are both offered
       value:
@@ -3041,6 +3053,7 @@ components:
         allowedActions: [move, close, court_wait, court_resume, post_message, post_internal_note]
         allowedMoveTargets: [assigned, case_preparation, filed, judgment]
         allowedCloseOutcomes: [withdrawn]
+        allowedEditServiceTypes: []
     RequestDetailClosed:
       summary: A draft_contract the requester withdrew after acceptance; every caller sees this shape, with no clock
       value:
@@ -3075,6 +3088,7 @@ components:
         allowedActions: []
         allowedMoveTargets: []
         allowedCloseOutcomes: []
+        allowedEditServiceTypes: []
     MessagePageHandler:
       summary: The handler's list on a contract_review sent back from Approval, with a question and its answer; the note carries `sendBack` and the thread message carries a file
       value:
