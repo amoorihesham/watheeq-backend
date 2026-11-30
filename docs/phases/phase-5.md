@@ -226,3 +226,105 @@ Check early: T1's handoff includes the handler's 201, the GC's `acceptNow` 201, 
 - Phase growth: 12 tasks against the roadmap's S; the growth is T8 (phase 1 carry-over), T11 (profile), T2 (#37), and Q4's column; T8 is required by FR-3.4's check, so if anything goes it is Q4 (b).
 - Reassign races: an old handler acting while the GC reassigns is new; the race test must be mutation-checked, since phase 3 showed a race test can pass without the lock.
 - Load-related test timeouts: the cheap test password cost (`86802cd`) removed the login cost behind the last sighting, but accept-invite and the demo still hash at production cost, so the demo keeps `DEMO_TEST_TIMEOUT`; capture the failing file names on any sighting.
+
+## Retro (2026-11-30)
+
+Written while the owner was away: nothing below was asked of them, and the roadmap is untouched (see "Proposed for the owner").
+
+### Exit criteria
+
+- Demo, logging for a new address (lookup, `whatsapp` contract_review, `request_logged` from Mailpit, accept the invite, login, `queue=mine`): met, `test/demo/phase-5.test.ts` (first case); the newest invite is picked by Mailpit's `Created`, per the test profile.
+- Demo, the GC's investigation is 404 and in no list for an unassigned handler: partly.
+  The demo (`test/demo/phase-5.test.ts`, second case) checks the 404, the plain list, and the notifications, and `test/internal-note-guard.test.ts` ("requests logged on behalf") and `src/requests/visibility.test.ts` (R3, R4, R5) check every list and notification door.
+  "Count" is not shown: no count endpoint exists yet, so there is nothing to read; the criterion's word stays open until phase 6 builds one.
+- Rule, a handler logging an investigation or setting `acceptNow` is 403: met, `src/requests/commands/create-request-on-behalf.test.ts`, `create-request-accept-now.test.ts` (handler and section manager, nothing created), and the demo's fourth case.
+- Rule, `POST /requests` accepts `onBehalfOf` exactly when the lookup says `canBeLogged: true`, with the matching code: met, the address table in `create-request-on-behalf.test.ts` runs each case through both; the shared 60-per-hour budget is tested in the same file (the 61st call is 429, a create without `onBehalfOf` does not count).
+- Rule, after reassignment the old handler gets 404 and `deadlineAt` is unchanged, including paused and in Approval: met, `src/requests/commands/reassign-request.test.ts` (running, open question, court wait, Approval; 404 on the request, messages, and history) and the demo's second and third cases.
+- Rule, a handler who logged a request does not see it unless assigned (FR-R10): met, `src/requests/visibility.test.ts` (R4) and `test/internal-note-guard.test.ts`, with `create-request-on-behalf.test.ts` for the logger's 404.
+- Rule, tenant refusals, contract-validated replies, and the note guard over reassignment: partly.
+  Tenancy is met (`test/tenant-isolation.test.ts` covers `acceptInvite` and `reassignRequest`), contract validation is met in each route test, and `NOT_BUILT` holds no phase 5 operation (`test/contract-coverage.test.ts`).
+  The note guard covers reassignment only as a listed door with a reason (GC only, the reply is the request detail, the notifications carry the ID and reference); there is no case that plants a note and reads reassign's reply or the `unassigned` notification for it.
+  T9 asked for the completeness check, which is met; the stronger reading of the exit line is not.
+- Carry-over, sign-up on a prepared address completes that account: met, `src/auth/commands/signup-prepared.test.ts` and the demo's fifth case (the old invite link is dead, the logged requests are in `mine` after verifying).
+
+### Changes versus plan
+
+- No task added, dropped, or resized; T1 to T12 are ticked.
+- Contract went from v0.12.0 to v0.13.0; `contract_sha` stays `1f3874b` on this branch and moves in a sync commit on `dev` after the merge.
+- Slice A merged as PR #42 with green CI (merge `7104653`); slice B is `feat/phase-5b-invite-reassign`.
+- The owner handed every task to Claude, including T7 and T9, so the two learn tasks were done tests-first by Claude, and the phase report points to the files.
+- T1 review decisions, taken in the owner's absence (each is in "Defaults" above): creates with `onBehalfOf` share the lookup's 60-per-hour budget; `acceptNow` needs `onBehalfOf`; accept-invite also completes `invited` accounts; the `request_logged` link is `/accept-invite?token=...` for a prepared account and `/requests/<id>` for every other status.
+  The planner also fixed a cross-tenant leak in the old draft's codes: another tenant's address now gets `domain_not_registered`, as the lookup does.
+- Slice A review fix: the invite race.
+  Two loggings for one new address could commit in either order, and the one that waited on the row lock could overwrite the live token while its email carried an older time, leaving the newest email with a dead link.
+  A logging now stamps its user, invite, request, and email with one instant, an older logging never replaces a newer invite, and its email links to `/requests/<id>` (`925f766`).
+- Slice A review fix: the accept-now rollback test counted a hand-written list of templates and skipped `request_logged`; it reads `REQUEST_TEMPLATES` and counts users, grants, invites, and counters (`9ebec26`).
+- Slice A review fix: `createRequest` returned the new request through a separate read outside `visibility.ts`; it now returns `{ id, reference }` itself (`4d98367`, `902bfe4`).
+- Slice B review fix: T9's race test guarded the wrong lock.
+  The mutation (removing the lock) removed `.forUpdate()` from `findVisibleRequestForUpdate`, which every command shares, so the move's own lock was what was left to prove, not reassign's.
+  The tests now race reassign against reassign and reassign behind a close (`d407807`), which fail only when reassign's own guard goes.
+- Slice B review fix: a visibility case repeated the Lina handler case and was dropped (`57748d9`); the demo picks the newest invite by `Created` and checks the plain list and notifications (`58930d4`).
+
+### What the build taught us
+
+One lesson, seen three times: a race test can pass without the guard it names, and a mutation check can remove the wrong thing.
+- Phase 3 found a race test that passed without its lock.
+- Slice A's T8 first race test passed without its guard because an earlier lock hid it.
+- Slice B's T9 race test passed with the mutation applied, because the mutation edited a function shared with another command, so the lock it removed was the move's, and reassign's own lock was never reached.
+- The reasonable assumption was that "remove the lock and see the test fail" is a complete check.
+  It is complete only if the lock lives in code only this command runs; the signal that would have caught it earlier is the mutation's diff touching a file another command imports.
+- The fix is a rule, written into codebase.md section 8 (see Edits below), and the habit of naming in the test which guard it removes and from which file.
+
+### Edits to design and codebase docs
+
+- `docs/codebase.md` section 8: new bullet, "a race test must fail with only this command's guard removed; a mutation check that edits a function another command shares proves nothing about this command".
+- `docs/design.md`: no edit; the invitation (data model and the one-live-invite line) was added in T3.
+- `docs/codebase.md` line 43 (commands may return the reference they allocated) was already updated in slice A.
+- No edit for "only the owning feature writes its tables": it held.
+  `requests` does not write `users` or `invitations`; it calls `prepareRequester` and `issueInvitation` from `auth`, whose `commands/` is that feature's public surface, and `signup` deletes the invite inside `auth`.
+
+### Decisions
+
+- Q1 to Q4 (a), as written under each question above.
+- The owner-absence decisions listed in "Changes versus plan" stand until the owner overrides them; each already sits in "Defaults" with its reason.
+- An "is live" handoff opens only when its code is on `dev` (decided 2026-11-30 in the owner's absence), so T7, T9, and T11 handoffs open after the slice B merge.
+
+### Notes decided
+
+- T4's failed run (4 tests in 9 files, one file named): drop as a separate item; it is the same flake as the next three and joins the bugfix below.
+- After T6, the loop's failed run 4 of 30 (three files at once, "Hook timed out in 10000ms" in the per-file database clone): next phase, as a `/bugfix` before phase 6.
+- T7, the load average of 18 to 29 came from the frontend repo's suite running on the same machine: kept as the bugfix's reproduction, run both suites together.
+- T8, `src/auth/commands/login.test.ts` ("limits an email nobody holds exactly like a real one", 5 s) at load 22.9: next phase, same bugfix.
+- One `/bugfix`, proposed to run before phase 6: clones and the login test time out when another repo's suite loads the machine.
+  Root cause so far: the per-file clone and the full-cost dummy hash both need CPU the other suite is taking; it is not a defect in this repo's code.
+  The bugfix decides how clones are made or limited, and whether the login test should use a cheap dummy hash like the other logins.
+
+### Carry-overs
+
+- `/bugfix` before phase 6: the clone and login timeouts under load (above).
+- Phase 6: a count endpoint, so "no count" can be shown for a logged investigation; FR-6.6 (alert a new handler past 70%) with the escalations; the overdue-at-pause rule from phase 4; the paused queues.
+- Deferred to the owner: #41 (optimistic concurrency); an ADR is needed before any contract work, and reassign is on the list of commands it covers.
+- Not done, small: a note guard case that plants a note and reads reassign's reply and the `unassigned` notification (see the criteria).
+
+### Issues
+
+- #37 (`question`, CSP hash line): closed by PR #42 with a comment, T2.
+- #41 (`contract-request`, optimistic concurrency): opened 2026-11-30 during the phase, deferred to the owner with a comment on the issue; stays open.
+- Handoffs opened on the frontend: #49 (v0.13.0 contract) and #50 (logging is live); both open.
+- Handoffs still to open after the slice B merge, bodies already written: accept-invite and sign-up (T7), reassign (T9), test profile (T11).
+  The backend handles these after the merge; this retro opens and closes nothing.
+- Contract changes this phase: v0.13.0 only; its handoff is #49, so none is missing.
+
+### Proposed for the owner
+
+- Roadmap, phase 6: add a count endpoint for the queues (or name which queue count FR-4 expects), since two exit lines mention "list or count" and none exists.
+- Roadmap, phase 6: keep FR-6.6 there, with the escalations (moved by this phase's plan).
+- Roadmap, before phase 6: a `/bugfix` for the load timeouts above.
+- Decide #41 with an ADR (field or `ETag`, 409 or 412, required or optional, which commands) before phase 6 adds commands that it would have to cover.
+- Make a note guard case for reassign's reply a phase 6 task, or say the listed-door reason is enough.
+
+### Learning
+
+Left for the owner and the launching agent: not written to `~/notes/learning-log.md`.
+Search term for the lesson: "mutation testing".
+Next likely integration mistake: promising the frontend an "is live" behaviour before it is on `dev`, and a form that trusts `canBeLogged` without handling a 422 when the account changes between the check and the submit.
