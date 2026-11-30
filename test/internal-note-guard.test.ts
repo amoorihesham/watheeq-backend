@@ -812,7 +812,7 @@ describe('internal note guard', () => {
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [
       // No data about a request or a message.
-      ...['signup', 'verifyEmail', 'resendVerification', 'login', 'logout'],
+      ...['signup', 'acceptInvite', 'verifyEmail', 'resendVerification', 'login', 'logout'],
       ...['requestPasswordReset', 'confirmPasswordReset', 'getMe', 'updateMe', 'listServiceTypes'],
       ...['uploadAttachment', 'markNotificationRead'],
       // Tenant setup, for the GC and the Tenant-Admin; the data is not about a request.
