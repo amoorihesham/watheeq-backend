@@ -680,3 +680,58 @@ export async function replaceInvitation(
     .executeTakeFirst();
   return stored !== undefined;
 }
+
+/**
+ * Whether a token belongs to a live invitation: a cheap check before the password is hashed.
+ * System-wide: the token hash is unique across tenants and identifies the tenant.
+ */
+export async function isInvitationLive(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('invitations')
+    .select('user_id')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Deletes the invitation a token belongs to, if it has not expired, and says whose it was.
+ * Deleting in the same statement that finds it is what makes a link work once: of two accepts at
+ * the same instant, the second waits on the row, then finds it gone and gets nothing back.
+ */
+export async function takeInvitation(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .deleteFrom('invitations')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .returning(['tenant_id', 'user_id'])
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/**
+ * Completes an account still `prepared` or `invited`: name, language, password, and `active`,
+ * which is also what "email verified" means here, since only the inbox's owner held the link.
+ * False when the account is in any other status.
+ */
+export async function completeInvitedUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  account: { name: string; locale: Locale; passwordHash: string },
+): Promise<boolean> {
+  const result = await db
+    .updateTable('users')
+    .set({
+      status: 'active',
+      name: account.name,
+      locale: account.locale,
+      password_hash: account.passwordHash,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .where('status', 'in', ['prepared', 'invited'])
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
