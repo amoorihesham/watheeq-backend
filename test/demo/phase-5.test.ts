@@ -124,9 +124,15 @@ async function inAnyList(person: Person, id: string): Promise<boolean> {
   return false;
 }
 
-/** The first email to `address` whose text holds `part`, read from Mailpit after the sweep sent it. */
+/**
+ * The newest email to `address` whose text holds `part`, read from Mailpit after the sweep sent
+ * it. The result order is Mailpit's, so the newest is picked by `Created`: when two loggings
+ * replace an invite, only the newest link is live.
+ */
 async function mailWith(address: string, part: string) {
-  const mail = (await mailTo(address)).find((m) => m.text.includes(part));
+  const mail = (await mailTo(address))
+    .filter((m) => m.text.includes(part))
+    .sort((a, b) => b.created.localeCompare(a.created))[0];
   if (!mail) throw new Error(`No email to ${address} with ${part}`);
   return mail;
 }
@@ -196,6 +202,8 @@ describe('phase 5 exit demos, against a running server with the clock pinned', {
     const handlerOne = await userId(gc, 'handler1@acme.sa');
     const handlerTwo = await userId(gc, 'handler2@acme.sa');
 
+    const unreadBefore = (await two.call('listNotifications', '/notifications')).json().unreadCount;
+
     const logged = await log(gc, {
       serviceType: 'investigation',
       email: newAddress(),
@@ -209,6 +217,12 @@ describe('phase 5 exit demos, against a running server with the clock pinned', {
       expect((await read(two, id, suffix)).status, `handler 2 ${suffix}`).toBe(404);
     }
     expect(await inAnyList(two, id)).toBe(false);
+    const plain = await two.call('listRequests', '/requests');
+    expect(plain.status).toBe(200);
+    expect(plain.json().items.some((i: { id: string }) => i.id === id)).toBe(false);
+    const alerts = (await two.call('listNotifications', '/notifications')).json();
+    expect(alerts.items.some((n: { requestId: string }) => n.requestId === id)).toBe(false);
+    expect(alerts.unreadCount).toBe(unreadBefore);
     expect((await read(one, id)).status).toBe(200);
     expect(await inAnyList(one, id)).toBe(true);
 
@@ -329,7 +343,7 @@ describe('phase 5 exit demos, against a running server with the clock pinned', {
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     await sendEmails();
-    const oldInvite = tokenIn((await mailWith(email, '/accept-invite?token=')).text);
+    const liveInvite = tokenIn((await mailWith(email, '/accept-invite?token=')).text);
 
     // The person never opens the invite and signs up instead.
     const person = browserOn(server.base);
@@ -353,7 +367,7 @@ describe('phase 5 exit demos, against a running server with the clock pinned', {
     const stale = await person.call(
       'acceptInvite',
       '/auth/accept-invite',
-      person.json('POST', { token: oldInvite, name: 'Omar Haddad', password, locale: 'en' }),
+      person.json('POST', { token: liveInvite, name: 'Omar Haddad', password, locale: 'en' }),
     );
     expect(stale.status).toBe(400);
     expect(stale.json().code).toBe('token_invalid');
