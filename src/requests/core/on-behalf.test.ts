@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
-import { canAcceptNow, canBeLoggedFor, canLogInvestigation, canLogOnBehalf } from './on-behalf.ts';
+import {
+  canAcceptNow,
+  canBeLoggedFor,
+  canLogInvestigation,
+  canLogOnBehalf,
+  onBehalfErrors,
+} from './on-behalf.ts';
 import { SERVICE_TYPE_KEYS } from './service-types.ts';
 
 describe('canLogOnBehalf', () => {
@@ -98,5 +104,81 @@ describe('canAcceptNow', () => {
 
   it.each(Object.entries(allowed))('%s may log and accept in one step: %s', (role, expected) => {
     expect(canAcceptNow(permissionsOf([role as Role]))).toBe(expected);
+  });
+});
+
+describe('onBehalfErrors', () => {
+  const email = (code: string) => ({ field: 'onBehalfOf.email', code });
+  const name = { field: 'onBehalfOf.name', code: 'required' };
+  const requester = {
+    kind: 'account' as const,
+    deactivated: false,
+    permissions: permissionsOf(['requester']),
+  };
+
+  it.each([
+    ['an active account', requester, 'Khalid', []],
+    ['an active account, whatever name was typed', requester, null, []],
+    [
+      'a deactivated account',
+      { ...requester, deactivated: true },
+      'Khalid',
+      [email('requester_not_eligible')],
+    ],
+    [
+      'an account that cannot submit',
+      { ...requester, permissions: permissionsOf(['it_admin']) },
+      'Khalid',
+      [email('requester_not_eligible')],
+    ],
+    [
+      'an address another tenant holds',
+      { kind: 'held_elsewhere' as const },
+      'Khalid',
+      [email('domain_not_registered')],
+    ],
+    [
+      'an unregistered domain',
+      { kind: 'none' as const, domainRegistered: false },
+      'Khalid',
+      [email('domain_not_registered')],
+    ],
+    [
+      'an unregistered domain, no name',
+      { kind: 'none' as const, domainRegistered: false },
+      null,
+      [email('domain_not_registered')],
+    ],
+    ['a new address with a name', { kind: 'none' as const, domainRegistered: true }, 'Khalid', []],
+    [
+      'a new address without a name',
+      { kind: 'none' as const, domainRegistered: true },
+      null,
+      [name],
+    ],
+    [
+      'a new address with a name of only spaces',
+      { kind: 'none' as const, domainRegistered: true },
+      '   ',
+      [name],
+    ],
+  ])('%s: %j', (_label, address, typedName, expected) => {
+    expect(onBehalfErrors(address, typedName)).toEqual(expected);
+  });
+});
+
+describe('onBehalfErrors against canBeLoggedFor', () => {
+  it('refuses exactly where the lookup says canBeLogged is false, given a name', () => {
+    const addresses = [
+      { kind: 'account' as const, deactivated: false, permissions: permissionsOf(['handler']) },
+      { kind: 'account' as const, deactivated: true, permissions: permissionsOf(['handler']) },
+      { kind: 'account' as const, deactivated: false, permissions: permissionsOf(['it_admin']) },
+      { kind: 'held_elsewhere' as const },
+      { kind: 'none' as const, domainRegistered: true },
+      { kind: 'none' as const, domainRegistered: false },
+    ];
+    for (const address of addresses) {
+      expect(onBehalfErrors(address, 'Khalid').length === 0).toBe(canBeLoggedFor(address));
+    }
   });
 });
