@@ -338,6 +338,54 @@ const CASES: Record<string, () => Promise<void>> = {
       .where('id', '=', b.attachmentId)
       .executeTakeFirstOrThrow();
     expect(file.request_id).toBeNull();
+
+    // Logging for B's people is refused with the answer an unregistered domain gets, and leaves
+    // no account, request, or email in either tenant (the create reveals no more than the lookup).
+    const cookieOfA = await sessionOf(a.handlerOne);
+    const countRows = async () => {
+      const count = async (table: 'users' | 'requests' | 'outbox_emails' | 'invitations') =>
+        Number(
+          (
+            await t.deps.db
+              .selectFrom(table)
+              .select((eb) => eb.fn.countAll<string>().as('n'))
+              .executeTakeFirstOrThrow()
+          ).n,
+        );
+      return [
+        await count('users'),
+        await count('requests'),
+        await count('outbox_emails'),
+        await count('invitations'),
+      ];
+    };
+    const before = await countRows();
+    const log = (email: string) =>
+      call('POST', '/requests', {
+        cookie: cookieOfA,
+        json: {
+          serviceType: 'legal_opinion',
+          priority: 'normal',
+          urgentReason: null,
+          subject: 'Logging for another tenant',
+          description: 'This must be refused.',
+          attachmentIds: [],
+          onBehalfOf: { email, name: 'Someone', channel: 'call' },
+          acceptNow: null,
+        },
+      });
+    const unknown = await log(`nobody@unregistered-${randomUUID()}.sa`);
+    expect(unknown.status).toBe(422);
+    expect(unknown.body.errors).toEqual([
+      { field: 'onBehalfOf.email', code: 'domain_not_registered' },
+    ]);
+    for (const email of [b.requester.email, b.gc.email, `new-${randomUUID()}@${b.domain}`]) {
+      const refused = await log(email);
+
+      expect(refused.status).toBe(422);
+      expect(refused.body).toEqual(unknown.body);
+    }
+    expect(await countRows()).toEqual(before);
   },
 
   async getRequest() {

@@ -279,12 +279,12 @@ describe('createRequest', () => {
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });
 
-  it.each([
-    ['onBehalfOf', { onBehalfOf: { email: 'khalid@acme.sa', name: null, channel: 'call' } }],
-    ['acceptNow', { acceptNow: { handlerId: randomUUID() } }],
-  ])('refuses %s until phase 5', async (_name, overrides) => {
+  it('refuses acceptNow until log-and-accept is built (T6)', async () => {
     const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
-    const refusal = await expectRefusedWithNoRows(gc, input(overrides));
+    const refusal = await expectRefusedWithNoRows(
+      gc,
+      input({ acceptNow: { handlerId: randomUUID() } }),
+    );
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });
 });
