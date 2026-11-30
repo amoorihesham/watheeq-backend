@@ -135,6 +135,54 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await userRow(pending.id)).toMatchObject({ tenant_id: b.tenantId, status: 'active' });
   },
 
+  // The token is the only thing that names the tenant: A's session, sent along, completes B's
+  // account inside B and touches nothing of A's.
+  async acceptInvite() {
+    const email = `invitee-${randomUUID()}@${b.domain}`;
+    const logged = await call('POST', '/requests', {
+      cookie: await sessionOf(b.gc),
+      json: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Logged for a new person',
+        description: 'The person has no account yet.',
+        attachmentIds: [],
+        onBehalfOf: { email, name: 'Invitee', channel: 'call' },
+        acceptNow: null,
+      },
+    });
+    expect(logged.status).toBe(201);
+    const row = await t.deps.db
+      .selectFrom('users as u')
+      .innerJoin('outbox_emails as e', (join) =>
+        join.onRef('e.tenant_id', '=', 'u.tenant_id').onRef('e.user_id', '=', 'u.id'),
+      )
+      .select(['u.id', 'u.tenant_id', 'e.link_path'])
+      .where('u.email', '=', email)
+      .executeTakeFirstOrThrow();
+    const token = new URL(row.link_path ?? '', 'http://x').searchParams.get('token') ?? '';
+    const activeInA = async () =>
+      (
+        await t.deps.db
+          .selectFrom('users')
+          .select((eb) => eb.fn.countAll<string>().as('n'))
+          .where('tenant_id', '=', a.tenantId)
+          .where('status', '=', 'active')
+          .executeTakeFirstOrThrow()
+      ).n;
+    const before = await activeInA();
+
+    const res = await call('POST', '/auth/accept-invite', {
+      cookie: await sessionOf(a.gc),
+      json: { token, name: 'Invitee', password: TEST_PASSWORD, locale: 'en' },
+    });
+
+    expect(res.status).toBe(204);
+    expect(await userRow(row.id)).toMatchObject({ tenant_id: b.tenantId, status: 'active' });
+    expect(await activeInA()).toBe(before);
+  },
+
   async resendVerification() {
     const pending = await pendingUserOf(b);
 
