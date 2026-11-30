@@ -55,6 +55,8 @@ Every "now" is that instant, for the whole run.
 - Records created in one run share the same timestamp.
   Lists stay in a fixed order because every list breaks ties by ID, and IDs grow in creation order: newest first where a list is newest first.
 - Nothing becomes overdue, escalates, or expires during a run.
+- The shared budget of 60 lookups and loggings per user per hour is counted on this clock, so it never refills during a run: a user's 61st lookup or logging answers 429 `too_many_attempts`.
+  Spread a suite over several users, or restart the profile, if one user needs more.
 
 ## SLA deadlines
 
@@ -125,7 +127,7 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | Reset your password | `/reset-password?token=<token>` |
 | Sign-up for an address that already has an account | `/login` |
 | A request event (accepted, rejected, approved, closed, new message) | `/requests/<request id>` |
-| Request logged for you, to an address with no account yet (the logger's `POST /requests` makes a prepared account) | `/accept-invite?token=<token>` |
+| Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
 | Request logged for you, to an account in any other status | `/requests/<request id>` |
 
 - `<token>` is opaque: 43 characters from `A-Z a-z 0-9 - _`.
