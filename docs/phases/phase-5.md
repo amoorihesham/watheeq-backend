@@ -38,7 +38,9 @@ Sync result: `last_issue_seen: frontend=39`; issues #17 to #39 on this repo are 
   T2 adds it and closes #37 with a comment.
 - Closed before this phase, and shaping it: #20 built the address rule `POST /requests` must call; #19 sets the data keys of the new audit events; #21, #30, and #39 make the new email a test profile promise; #17 and #38 are the "every listed choice is accepted" pattern T5 follows; #22 closed the code lists.
 - Closed and not touching this phase: #18, #29, #32.
-- Deferred: none.
+- Deferred: #41 (`contract-request`, opened 2026-11-30 during this phase): optimistic concurrency, so a triage edit based on a stale copy is refused instead of silently undoing another GC's edit.
+  Its choices (a `version` field or an `ETag` header, 409 or 412, required or optional, and which commands carry it) shape every command's contract and are hard to reverse, so they wait for the owner and an ADR; reassign (T9) is on the list of commands it will cover.
+  Commented on #41 on 2026-11-30.
 - Our handoffs on the frontend still open: #13 to #15, #17 to #21, #24 to #27 (the "is live" notes) and #46 (v0.12.0); none blocks this phase.
 
 ## Carry-overs into this phase
