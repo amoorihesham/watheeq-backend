@@ -52,7 +52,7 @@ beforeAll(async () => {
 const DESCRIPTION = 'Does the new overtime policy comply with the labour law?';
 
 async function waiting(serviceType: ServiceTypeKey = 'litigation_case') {
-  const id = await createRequest(t.deps, sara, {
+  const { id } = await createRequest(t.deps, sara, {
     serviceType: 'legal_opinion',
     priority: 'normal',
     urgentReason: null,

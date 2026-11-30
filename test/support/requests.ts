@@ -13,7 +13,7 @@ export async function submitRequest(
   requesterName: string,
 ) {
   const requester = await addRequester(deps, tenant, requesterName);
-  const id = await createRequest(
+  const { id, reference } = await createRequest(
     deps,
     {
       tenantId: tenant.tenantId,
@@ -32,11 +32,5 @@ export async function submitRequest(
       acceptNow: null,
     },
   );
-  const { reference } = await deps.db
-    .selectFrom('requests')
-    .select('reference')
-    .where('tenant_id', '=', tenant.tenantId)
-    .where('id', '=', id)
-    .executeTakeFirstOrThrow();
   return { id, reference, requester };
 }

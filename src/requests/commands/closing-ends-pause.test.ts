@@ -43,7 +43,7 @@ beforeAll(async () => {
 
 /** A contract_review at Approval, the one stage where all three closing commands can run. */
 async function atApproval() {
-  const id = await createRequest(t.deps, sara, {
+  const { id } = await createRequest(t.deps, sara, {
     serviceType: 'legal_opinion',
     priority: 'normal',
     urgentReason: null,

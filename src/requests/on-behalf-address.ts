@@ -14,8 +14,8 @@ export type OnBehalfAccount = {
 
 /**
  * Loads what `canBeLoggedFor` judges about one typed `onBehalfOf.email`, plus the tenant's
- * account behind it, if any. `GET /requesters/lookup` reads through it now, and `POST /requests`
- * will in phase 5, so the lookup and the submit see the same facts.
+ * account behind it, if any. `GET /requesters/lookup` and `POST /requests` with `onBehalfOf` both read through
+ * it, so the lookup and the submit see the same facts.
  * The match is on the whole address, case-insensitive (emails are stored lowercase); nothing
  * about another tenant's user leaves this function but the fact that one holds the address.
  */

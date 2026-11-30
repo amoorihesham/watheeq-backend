@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.12.0
+  version: 0.13.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -28,10 +28,11 @@ info:
 
     Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
-    - `/accept-invite?token=<token>`: complete an invited account (FR-2.2); the page calls `POST /auth/accept-invite`.
+    - `/accept-invite?token=<token>`: complete an invited or prepared account (FR-2.2, FR-3.4); the page calls `POST /auth/accept-invite`.
+      The "request logged for you" email carries this link when the account is `prepared`, and so does the invitation email sent by `POST /users/invitations` for an `invited` account.
     - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
-    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", and "question asked" emails link here.
+    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", "question asked", and "request logged for you" emails link here; the last one does so when the requester's account is in any status other than `prepared`.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
 servers:
   - url: /
@@ -82,8 +83,11 @@ paths:
         An account that is active or deactivated receives a "you already have an account" email instead of a verification email.
         An account still waiting for verification receives a fresh verification link, the previous link stops working, and its name and language are replaced by this call's; such a call counts in the `/auth/resend-verification` limit, and past it no email is sent while the answer stays 202.
         Sign-up sets no password: the password is chosen on the verification page, once the owner of the inbox has proven it (`/auth/verify-email`).
-        A prepared account (FR-3.4) is completed by this call.
+        A prepared account (FR-3.4), created when someone logged a request for this address, is completed by this call: it becomes an account waiting for verification, with this call's name and language, and gets the usual verification link.
+        The invitation link in the earlier "request logged for you" email then stops working, so exactly one path completes the account, and the requests already logged for the address are in its `mine` list once it is verified.
+        The answer is the same 202 as for every other address.
         An email whose domain belongs to no tenant is refused with 422 and the field code `domain_not_registered` on `email`.
+        The same code is used when logging on behalf, on `onBehalfOf.email` (see `createRequest`).
         A verification link is valid for 24 hours.
       security: []
       requestBody:
@@ -102,7 +106,15 @@ paths:
     post:
       tags: [auth]
       operationId: acceptInvite
-      summary: Complete an invited account (FR-2.2, J3)
+      summary: Complete an invited or prepared account (FR-2.2, FR-3.4, J3)
+      description: |
+        Completes an account that has a live invitation and is `prepared` or `invited`; any other status is 400 `token_invalid`.
+        The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` (for an invited account).
+        An account has one live invitation at a time, valid 7 days; each newer logging for the same address replaces it, so only the newest email's link works.
+        Newer means the later submit instant: when two loggings overlap, the earlier one never replaces the later one's invitation, and its email links to `/requests/<id>` instead of a token.
+        A link that has been replaced, expired, or used, an unknown token, and a token whose account is neither `prepared` nor `invited` any more (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead.
+        The call sets the name, language, and password, makes the account `active` with its email verified, and opens no session: the page then sends the person to log in.
+        A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and the link stays usable.
       security: []
       requestBody:
         required: true
@@ -385,7 +397,42 @@ paths:
         A requester submits for themselves: `onBehalfOf` and `acceptNow` are null.
         A handler or the GC logs on behalf: `onBehalfOf` is set with the channel (FR-3.2).
         Only the GC may log an investigation (FR-3.3) or set `acceptNow` to create it already assigned (FR-3.7).
+        `acceptNow` needs `onBehalfOf`: log-and-accept is a logging feature (FR-3.7), so `acceptNow` set with `onBehalfOf` null is 422 `invalid_value` on `acceptNow`.
+        A section manager holds `request.log_on_behalf` and may log, but lacks `request.triage`, so `acceptNow` and an investigation are 403 for them.
         `attachmentIds` come from `POST /attachments`; contract_review needs at least one (FR-2.6).
+
+        The answer is `RequestCreated`, `{ id, reference }`, for every caller, because a reply must not grant more than a read would: a handler who logs a request does not see it unless it is assigned to them (FR-R10), so a detail in the 201 could point at a page that is 404 for them.
+        A caller who may see the request reads it with `GET /requests/{id}`: the GC (`request.read_all`), and the requester, who is the caller in a self-submission and the person at `onBehalfOf.email` otherwise.
+        The logging handler, a section manager, and any other caller get 404 there unless the request is assigned to them.
+        The 201 is silent: it never says whether the requester's account existed before.
+        A 422 on `onBehalfOf` does say, exactly what `GET /requesters/lookup` would answer for the address (`requester_not_eligible` says an account exists; `required` on `onBehalfOf.name` says there is none), so a call that carries `onBehalfOf` counts one unit against the same limit as the lookup: 60 per user per hour, one budget shared by both operations and kept under one key.
+        A call is counted once it passes 403 and the schema checks, whatever its answer (201 or 422); past the limit it is 429 with `Retry-After` in seconds, and a 429 is not counted.
+        A call with `onBehalfOf` null does not count.
+
+        Logging judges `onBehalfOf.email` with the same rule as `GET /requesters/lookup`, so the check and the submit cannot disagree:
+        - An account of the caller's tenant that is not deactivated and holds `request.submit` is the requester; its stored name is never changed, and `onBehalfOf.name` is ignored. The caller's own address is accepted when the lookup accepts it, and the request is then theirs, with the channel.
+        - A new address on a registered domain gets a prepared account with the requester role (FR-3.4), named by `onBehalfOf.name`, which is then required (422 `required` on `onBehalfOf.name`).
+          Two loggings for the same new address at once create one account.
+        - Otherwise the answer is 422 `validation_failed` on `onBehalfOf.email`, by the lookup's answer:
+
+        | Lookup answer for the address | `POST /requests` | Field code on `onBehalfOf.email` |
+        |---|---|---|
+        | `canBeLogged: true`, an account or a new address on a registered domain | 201 | none |
+        | `{ account: null, canBeLogged: false }`: a domain the tenant has not registered, or an address another tenant holds (NFR-3) | 422 | `domain_not_registered` |
+        | `{ account: { ... }, canBeLogged: false }`: a deactivated account, or one that cannot submit requests (an IT-Admin and nothing else) | 422 | `requester_not_eligible` |
+
+        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 429 (the shared limit above), then 422; there is no resource to 404 or 409 on.
+        A refused call creates nothing: no request, account, invitation, or email.
+
+        `acceptNow` follows the accept rules (`POST /requests/{id}/accept`): the handler must be an active user who may work requests and is not the requester, otherwise 422 `handler_not_eligible` on `acceptNow.handlerId`.
+        The request is created `open` at stage `assigned` with the notice clock ended at the same instant, and its SLA is copied from the policy for the type and priority at that moment.
+        The history shows `request.logged` and then `request.accepted`; the handler gets an `assigned` notification.
+
+        The requester gets one email, "request logged for you", naming only the reference (NFR-2), and none for acceptance.
+        Its one link is `/accept-invite?token=<token>` for a prepared account and `/requests/<id>` for an account in any other status.
+        A prepared account has one live invitation, valid 7 days; each newer logging for the same address replaces it.
+        Newer means the later submit instant: when two loggings overlap, the earlier one leaves the later one's invitation in place and its email links to `/requests/<id>`, so no email carries a link that cannot work.
+        The record keeps whether the requester's account was active at that moment (`requesterWasActive` in `request.logged`), for the report in FR-7.3.
       requestBody:
         required: true
         content:
@@ -412,18 +459,32 @@ paths:
                   attachmentIds: []
                   onBehalfOf: { email: khalid@acme.sa, name: Khalid Al-Harbi, channel: whatsapp }
                   acceptNow: null
+              gcLogsAndAccepts:
+                summary: The GC logs a phone call and assigns it in the same step (FR-3.7)
+                value:
+                  serviceType: contract_review
+                  priority: normal
+                  urgentReason: null
+                  subject: Renewal of the Riyadh warehouse lease
+                  description: The landlord's counsel called with revised terms; please review before Sunday.
+                  attachmentIds: [01933b6e-7a10-7c2e-9f4e-2b1d5a6c7e81]
+                  onBehalfOf: { email: khalid@acme.sa, name: Khalid Al-Harbi, channel: call }
+                  acceptNow: { handlerId: 01933b6e-0000-7000-8000-00000000a002 }
       responses:
         '201':
-          description: Created; the response includes the reference number.
+          description: Created. The body is the new request's ID and reference number, the same for every caller; read the detail with `GET /requests/{id}` when the caller may see it.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RequestDetail' }
+              schema: { $ref: '#/components/schemas/RequestCreated' }
               examples:
-                asRequester: { $ref: '#/components/examples/RequestDetailRequester' }
+                requesterSubmits: { value: { id: 01933b6e-5555-7000-8000-000000000b01, reference: 2026-0042 } }
+                handlerLogsFromWhatsapp: { value: { id: 01933b6e-5555-7000-8000-000000000b05, reference: 2026-0046 } }
+                gcLogsAndAccepts: { value: { id: 01933b6e-5555-7000-8000-000000000b06, reference: 2026-0047 } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requesters/lookup:
     get:
@@ -434,13 +495,14 @@ paths:
         Needs `request.log_on_behalf` (handlers, section managers, the GC); anyone else gets 403.
         Exact, case-insensitive match on the whole address; there is no partial or name matching, so the caller learns only about the address they typed (FR-R10).
         `account` is null when no user of the caller's tenant has the address; otherwise it names that user and their status.
-        `canBeLogged` says whether `POST /requests` with this `onBehalfOf.email` would be accepted as far as the address goes, by the same rule:
+        `canBeLogged` says whether `POST /requests` with this `onBehalfOf.email` is accepted as far as the address goes; `POST /requests` applies this same rule, and refuses with `domain_not_registered` or `requester_not_eligible` where it answers false (see `createRequest`):
         - true for an account of the tenant that is not deactivated and may submit requests (any role holding `request.submit`);
         - true for a new address on one of the tenant's registered domains, which gets a prepared account (FR-3.4); an IT-Admin exception (FR-2.2) is an invited account, so it is answered as an account;
         - false otherwise: a deactivated account, an account that cannot submit requests (an IT-Admin and nothing else), or a new address on a domain the tenant has not registered.
         An address that belongs to a user of another tenant answers exactly like an unknown address on an unregistered domain (NFR-3): `{ account: null, canBeLogged: false }`.
         Limited to 60 calls per user per hour, counted whatever the answer; past the limit the answer is 429 with `Retry-After` in seconds.
         A refused call (403, 422, 429) is not counted.
+        The budget is shared: `POST /requests` with `onBehalfOf` counts against the same 60 calls, under the same key, because its 422 answers reveal what this lookup would (see `createRequest`).
       parameters:
         - name: email
           in: query
@@ -642,7 +704,17 @@ paths:
     post:
       tags: [triage]
       operationId: reassignRequest
-      summary: GC moves the request to another handler; the clock is unchanged (FR-4.9, FR-4.10, FR-6.6)
+      summary: GC moves the request to another handler; the clock is unchanged (FR-4.9, FR-4.10)
+      description: |
+        Needs `request.triage` (the GC); only an `open` request can be reassigned, so a request waiting for triage, closed, or rejected is 409 `invalid_transition`.
+        Refusals come in the order 404 (the caller cannot see it), 409, 403, then 422:
+        - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester;
+        - 422 with `{ field: handlerId, code: invalid_value }` when `handlerId` is already the request's handler.
+        Only the handler changes: `acceptedAt`, the SLA minutes and so `clock.deadlineAt`, the stage, and any open pause or open question stay as they were; a requester's answer to an open question then notifies the new handler.
+        The previous handler loses access at once (FR-4.10): the request, its messages, and its history are 404 for them.
+        The new handler gets an `assigned` notification and the previous one an `unassigned` notification, both in-app with no email (FR-4.11).
+        The history shows `request.reassigned` with both handlers.
+        Alerting a new handler about a request already past 70% of its time (FR-6.6) arrives with escalations in a later phase.
       requestBody:
         required: true
         content:
@@ -2003,6 +2075,7 @@ components:
         `answer` is listed for the requester of the request while a question is open on it, and `post_message` stays listed beside it.
         `court_wait` is listed for the assigned handler of an open litigation_case that has no question open, including while it already waits on the court (the call then changes the hearing date), and never on another service type.
         `court_resume` is listed for the assigned handler while the request waits on the court.
+        `reassign` is listed for a caller with `request.triage` on an `open` request, whoever its handler is, since the GC may move a request between any two handlers.
         A closed request lists no work action.
       enum:
         - accept
@@ -2141,8 +2214,9 @@ components:
         `invalid_format` (format or pattern), `invalid_value` (not one of the allowed values), `invalid_type`, `unknown_field` (a key the schema does not define).
         Business rules: `password_too_common` (on the common-password list), `required_when_urgent` (urgent request without a reason),
         `attachment_required` (contract_review without a file), `attachment_not_usable` (an attachment that is not the caller's own unlinked upload),
-        `domain_not_registered` (sign-up email domain belongs to no tenant), `file_type_not_allowed` (upload type outside the allowed list),
-        `handler_not_eligible` (the chosen handler is not an active user who may work requests).
+        `domain_not_registered` (on sign-up `email`: the domain belongs to no tenant; on `onBehalfOf.email`: not this tenant's domain, or another tenant holds the address), `file_type_not_allowed` (upload type outside the allowed list),
+        `handler_not_eligible` (the chosen handler is not an active user who may work requests),
+        `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`).
       enum:
         - required
         - too_short
@@ -2160,6 +2234,7 @@ components:
         - domain_not_registered
         - file_type_not_allowed
         - handler_not_eligible
+        - requester_not_eligible
 
     # -------------------------------------------------------------- people
     PersonRef:
@@ -2184,7 +2259,7 @@ components:
                 status: { $ref: '#/components/schemas/UserStatus' }
         canBeLogged:
           type: boolean
-          description: Whether `POST /requests` would accept this address as `onBehalfOf.email`.
+          description: Whether `POST /requests` accepts this address as `onBehalfOf.email`; it applies this same rule.
     Me:
       type: object
       required: [user, tenant, roles, permissions, sectionId]
@@ -2361,12 +2436,25 @@ components:
                   required: [email, name, channel]
                   properties:
                     email: { type: string, format: email }
-                    name: { type: [string, 'null'] }
+                    name:
+                      type: [string, 'null']
+                      minLength: 1
+                      maxLength: 200
+                      description: Required (422 `required`) when a prepared account is created, and a name of only spaces counts as missing; ignored when the account exists. Send null when the lookup found an account.
                     channel: { $ref: '#/components/schemas/Channel' }
             acceptNow:
               oneOf:
                 - type: 'null'
                 - $ref: '#/components/schemas/HandlerInput'
+    RequestCreated:
+      type: object
+      description: |
+        The answer to `POST /requests`, the same for every caller; it holds no more than a read would grant (FR-R10).
+        Read the request with `GET /requests/{id}` when the caller may see it.
+      required: [id, reference]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        reference: { type: string, description: 'The reference number, for example 2026-0042.' }
     TriageEditInput:
       $ref: '#/components/schemas/RequestFields'
     HandlerInput:
@@ -2616,6 +2704,7 @@ components:
           description: |
             `request_sent_back` goes to the handler, in-app only with no email, when the GC sends their request back from Approval.
             `question_answered` goes to the request's assigned handler, in-app only with no email, when the requester answers their question; the clock has already resumed, so it tells the handler their time is running again.
+            `unassigned` goes to the previous handler, in-app only with no email, when the GC reassigns their request; show it with its `reference` and without a link to the request page, since that page is now 404 for them.
             Its payload is the same as every kind: `requestId` and `reference`; the reason or the answer is in the request's messages, never in the notification.
           enum:
             - assigned
@@ -2629,6 +2718,7 @@ components:
             - gc_replaced
             - request_sent_back
             - question_answered
+            - unassigned
         requestId: { type: [string, 'null'], format: uuid }
         reference: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }
@@ -2774,8 +2864,10 @@ components:
         A person key in `data` carries no `Id` suffix (`handler`, not `handlerId`); a key ending in `Id` or `Ids` (such as `messageId`, `attachmentIds`) holds plain IDs.
         Request events (`targetType` `request`, read through `GET /requests/{id}/history`) and the `data` keys each carries; every key is always present:
         - `request.submitted`: `serviceType`, `priority`, `attachmentIds`.
+        - `request.logged`: `serviceType`, `priority`, `attachmentIds`, `channel`, `requester` (a `PersonRef`), `requesterWasActive` (true when the requester's account was `active` at that moment, false for every other status: `prepared`, `invited`, `pending_verification`, `deactivated`, and an account prepared by this very call). Written instead of `request.submitted` when a handler or the GC logs on behalf; with `acceptNow` a `request.accepted` follows at the same instant.
         - `request.edited`: `serviceType`, `priority`, `changedFields`.
         - `request.accepted`: `handler` (a `PersonRef`, the handler assigned), `slaMinutes`.
+        - `request.reassigned`: `fromHandler` and `toHandler` (both a `PersonRef`), written by `POST /requests/{id}/reassign`.
         - `request.rejected`: no keys.
         - `request.moved`: `fromStageKey`, `toStageKey`.
         - `request.approved`: `selfApproval`, true when the approver is also the request's handler or its requester (FR-5.11). Approving closes the request and writes no separate `request.closed`.

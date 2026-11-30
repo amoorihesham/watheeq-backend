@@ -98,7 +98,7 @@ describe('createRequest', () => {
   it('stores an urgent contract_review with its file, notice snapshot, reference, and audit event', async () => {
     const attachmentId = await upload(acme.tenantId, sara.userId);
 
-    const id = await createRequest(
+    const { id, reference } = await createRequest(
       t.deps,
       sara,
       input({
@@ -109,6 +109,7 @@ describe('createRequest', () => {
         attachmentIds: [attachmentId],
       }),
     );
+    expect(reference).toBe('2026-0001');
 
     const request = await t.deps.db
       .selectFrom('requests')
@@ -161,7 +162,7 @@ describe('createRequest', () => {
   });
 
   it('snapshots the normal notice duration for a normal request', async () => {
-    const id = await createRequest(t.deps, khalid, input());
+    const { id } = await createRequest(t.deps, khalid, input());
     const request = await t.deps.db
       .selectFrom('requests')
       .select(['notice_minutes', 'requested_urgent_reason'])
@@ -233,7 +234,7 @@ describe('createRequest', () => {
     const noura = actorOf(tenant.tenantId, requester.id, ['requester']);
 
     await expectRefusedWithNoRows(noura, input({ attachmentIds: [randomUUID()] }));
-    const id = await createRequest(t.deps, noura, input());
+    const { id } = await createRequest(t.deps, noura, input());
 
     const request = await t.deps.db
       .selectFrom('requests')
@@ -269,7 +270,7 @@ describe('createRequest', () => {
     const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
     await expect(
       createRequest(t.deps, gc, input({ serviceType: 'investigation' })),
-    ).resolves.toEqual(expect.any(String));
+    ).resolves.toEqual({ id: expect.any(String), reference: expect.any(String) });
   });
 
   it('refuses a role without request.submit', async () => {
@@ -278,12 +279,11 @@ describe('createRequest', () => {
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });
 
-  it.each([
-    ['onBehalfOf', { onBehalfOf: { email: 'khalid@acme.sa', name: null, channel: 'call' } }],
-    ['acceptNow', { acceptNow: { handlerId: randomUUID() } }],
-  ])('refuses %s until phase 5', async (_name, overrides) => {
-    const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
-    const refusal = await expectRefusedWithNoRows(gc, input(overrides));
+  it('refuses a requester setting acceptNow with 403, since accepting is triage', async () => {
+    const refusal = await expectRefusedWithNoRows(
+      sara,
+      input({ acceptNow: { handlerId: acme.handlerOne.id } }),
+    );
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });
 });

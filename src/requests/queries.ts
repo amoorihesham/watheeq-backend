@@ -50,13 +50,27 @@ export async function allocateReference(db: Db, tenantId: string, at: Date) {
   return { year, number };
 }
 
+/**
+ * Who logged the request. Both fields are set together or both are null; the database checks it
+ * too, and the type makes the half-set pair impossible to write.
+ */
+type Logging =
+  | { loggedBy: null; requesterWasActive?: null }
+  | { loggedBy: string; requesterWasActive: boolean };
+
+/**
+ * Where the request starts. A request logged and accepted in one step (FR-3.7) is `open` with its
+ * acceptance; any other starts in triage with none. The database checks the pairing too.
+ */
+type Start =
+  | { state: 'waiting_triage'; acceptance?: undefined }
+  | { state: 'open'; acceptance: Acceptance };
+
 export type NewRequest = {
   tenantId: string;
   reference: { year: number; number: number };
   requesterId: string;
-  loggedBy: string | null;
   channel: RequestChannel | null;
-  state: 'waiting_triage';
   serviceType: ServiceType;
   definitionVersion: number;
   stageKey: string;
@@ -66,7 +80,8 @@ export type NewRequest = {
   subject: string;
   description: string;
   submittedAt: Date;
-};
+} & Logging &
+  Start;
 
 export type Acceptance = {
   handlerId: string;
@@ -91,6 +106,7 @@ export async function insertRequest(db: Db, row: NewRequest) {
       requester_id: row.requesterId,
       logged_by: row.loggedBy,
       channel: row.channel,
+      requester_was_active: row.requesterWasActive ?? null,
       state: row.state,
       service_type: row.serviceType,
       definition_version: row.definitionVersion,
@@ -106,6 +122,11 @@ export async function insertRequest(db: Db, row: NewRequest) {
       confirmed_subject: row.subject,
       confirmed_description: row.description,
       submitted_at: row.submittedAt,
+      ...(row.acceptance && {
+        handler_id: row.acceptance.handlerId,
+        accepted_at: row.acceptance.acceptedAt,
+        sla_minutes: row.acceptance.slaMinutes,
+      }),
     })
     .returning(['id', 'reference'])
     .executeTakeFirstOrThrow();

@@ -57,7 +57,7 @@ async function submitFor(requester: Actor) {
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
 }
 
 /** Sara's request waiting for triage, or open and assigned to `handler`. */

@@ -6,6 +6,7 @@ import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/sup
 import { buildApp } from '../app.ts';
 import { insertAttachment } from '../attachments/queries.ts';
 import { insertAuditEvent } from '../audit/queries.ts';
+import { insertLookup } from './queries.ts';
 
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -90,7 +91,7 @@ describe('POST /requests', () => {
       },
     });
 
-  it('answers 201 with the request detail, its file, and a null clock for the requester', async () => {
+  it('answers 201 with only the id and reference, and the detail it names has its file and a null clock', async () => {
     const attachment = await insertAttachment(t.deps.db, {
       tenantId: tenant.tenantId,
       uploadedBy: requester.id,
@@ -111,7 +112,15 @@ describe('POST /requests', () => {
 
     expect(res.statusCode).toBe(201);
     assertMatchesContract('createRequest', res);
-    expect(res.json()).toMatchObject({
+    expect(res.json()).toEqual({ id: expect.any(String), reference: '2026-0001' });
+
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}`,
+      headers: { cookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toMatchObject({
       reference: '2026-0001',
       serviceType: 'contract_review',
       stageKey: 'new',
@@ -168,6 +177,218 @@ describe('POST /requests', () => {
 
   it('answers 401 with no session', async () => {
     const res = await submit({}, null);
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests on behalf', () => {
+  const log = async (email: string | null, onBehalfOf: Record<string, unknown> | null) =>
+    app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'HR asks whether the new overtime policy complies with the labour law.',
+        attachmentIds: [],
+        onBehalfOf,
+        acceptNow: null,
+      },
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+  const handlerFor = async () => {
+    const row = await addUser(t.deps, tenant, `Logger${randomUUID().slice(0, 8)}`, 'handler');
+    return row.email;
+  };
+
+  it('answers 201 { id, reference } for a new address; the handler gets 404 on it, and the GC reads it', async () => {
+    const handler = await handlerFor();
+    const email = `route-new-${randomUUID()}@${tenant.domain}`;
+
+    const res = await log(handler, { email, name: 'Khalid Al-Harbi', channel: 'whatsapp' });
+
+    expect(res.statusCode).toBe(201);
+    assertMatchesContract('createRequest', res);
+    expect(res.json()).toEqual({ id: expect.any(String), reference: expect.any(String) });
+    const asHandler = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}`,
+      headers: { cookie: await cookieFor(handler) },
+    });
+    expect(asHandler.statusCode).toBe(404);
+    const asGc = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}`,
+      headers: { cookie: await cookieFor(tenant.gc.email) },
+    });
+    expect(asGc.statusCode).toBe(200);
+    expect(asGc.json()).toMatchObject({
+      loggedBy: { name: expect.stringMatching(/^Logger/) },
+      channel: 'whatsapp',
+      requester: { name: 'Khalid Al-Harbi' },
+    });
+    assertMatchesContract('getRequest', asGc);
+
+    const history = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}/history`,
+      headers: { cookie: await cookieFor(tenant.gc.email) },
+    });
+    expect(history.statusCode).toBe(200);
+    assertMatchesContract('getRequestHistory', history);
+    expect(history.json().items).toEqual([
+      expect.objectContaining({
+        action: 'request.logged',
+        data: {
+          serviceType: 'legal_opinion',
+          priority: 'normal',
+          attachmentIds: [],
+          channel: 'whatsapp',
+          requester: { id: asGc.json().requester.id, name: 'Khalid Al-Harbi', erased: false },
+          requesterWasActive: false,
+        },
+      }),
+    ]);
+  });
+
+  it('answers the lookup-matching 422 codes, validated against the contract', async () => {
+    const handler = await handlerFor();
+    const admin = await addUser(t.deps, tenant, `Admin${randomUUID().slice(0, 8)}`, 'it_admin');
+
+    const unregistered = await log(handler, {
+      email: `x@unregistered-${randomUUID()}.sa`,
+      name: null,
+      channel: 'call',
+    });
+    const notEligible = await log(handler, { email: admin.email, name: null, channel: 'call' });
+    const noName = await log(handler, {
+      email: `noname-${randomUUID()}@${tenant.domain}`,
+      name: null,
+      channel: 'call',
+    });
+
+    for (const res of [unregistered, notEligible, noName]) {
+      expect(res.statusCode).toBe(422);
+      assertMatchesContract('createRequest', res);
+    }
+    expect(unregistered.json().errors).toEqual([
+      { field: 'onBehalfOf.email', code: 'domain_not_registered' },
+    ]);
+    expect(notEligible.json().errors).toEqual([
+      { field: 'onBehalfOf.email', code: 'requester_not_eligible' },
+    ]);
+    expect(noName.json().errors).toEqual([{ field: 'onBehalfOf.name', code: 'required' }]);
+  });
+
+  it('answers 403 to a requester, and 429 with Retry-After past the shared hourly limit', async () => {
+    const requester = await addRequester(t.deps, tenant, `Plain${randomUUID().slice(0, 6)}`);
+    const forbidden = await log(requester.email, {
+      email: tenant.gc.email,
+      name: null,
+      channel: 'call',
+    });
+    expect(forbidden.statusCode).toBe(403);
+    assertMatchesContract('createRequest', forbidden);
+
+    const handler = await addUser(t.deps, tenant, `Spent${randomUUID().slice(0, 8)}`, 'handler');
+    for (let call = 0; call < 60; call++) {
+      await insertLookup(t.deps.db, tenant.tenantId, handler.id, t.deps.now());
+    }
+    const limited = await log(handler.email, {
+      email: tenant.gc.email,
+      name: null,
+      channel: 'call',
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBe('3600');
+    assertMatchesContract('createRequest', limited);
+  });
+
+  it('answers 201 to the GC logging and accepting at once (the gcLogsAndAccepts example), and the detail shows it assigned', async () => {
+    const gcCookie = await cookieFor(tenant.gc.email);
+    const attachment = await insertAttachment(t.deps.db, {
+      tenantId: tenant.tenantId,
+      uploadedBy: tenant.gc.id,
+      filename: 'lease.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 2048,
+      storageKey: randomUUID(),
+      uploadedAt: new Date('2026-11-08T06:55:00Z'),
+    });
+    const logAndAccept = (payload: Record<string, unknown>, cookie: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/requests',
+        payload: {
+          serviceType: 'contract_review',
+          priority: 'normal',
+          urgentReason: null,
+          subject: 'Renewal of the Riyadh warehouse lease',
+          description: "The landlord's counsel called with revised terms; please review.",
+          attachmentIds: [attachment.id],
+          onBehalfOf: {
+            email: `accept-now-${randomUUID()}@${tenant.domain}`,
+            name: 'Khalid Al-Harbi',
+            channel: 'call',
+          },
+          acceptNow: { handlerId: tenant.handlerOne.id },
+          ...payload,
+        },
+        headers: { origin: t.deps.config.APP_BASE_URL, cookie },
+      });
+
+    const res = await logAndAccept({}, gcCookie);
+
+    expect(res.statusCode).toBe(201);
+    assertMatchesContract('createRequest', res);
+    expect(res.json()).toEqual({ id: expect.any(String), reference: expect.any(String) });
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}`,
+      headers: { cookie: gcCookie },
+    });
+    expect(detail.json()).toMatchObject({
+      state: 'open',
+      stageKey: 'assigned',
+      handler: { id: tenant.handlerOne.id },
+      clock: { kind: 'sla', deadlineAt: '2026-11-15T07:00:00.000Z' },
+    });
+    assertMatchesContract('getRequest', detail);
+    const history = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}/history`,
+      headers: { cookie: gcCookie },
+    });
+    assertMatchesContract('getRequestHistory', history);
+    expect(history.json().items.map((item: { action: string }) => item.action)).toEqual([
+      'request.logged',
+      'request.accepted',
+    ]);
+
+    const withoutOnBehalf = await logAndAccept({ onBehalfOf: null }, gcCookie);
+    expect(withoutOnBehalf.statusCode).toBe(422);
+    assertMatchesContract('createRequest', withoutOnBehalf);
+    expect(withoutOnBehalf.json().errors).toEqual([{ field: 'acceptNow', code: 'invalid_value' }]);
+
+    const ineligible = await logAndAccept({ acceptNow: { handlerId: randomUUID() } }, gcCookie);
+    expect(ineligible.statusCode).toBe(422);
+    assertMatchesContract('createRequest', ineligible);
+    expect(ineligible.json().errors).toEqual([
+      { field: 'acceptNow.handlerId', code: 'handler_not_eligible' },
+    ]);
+
+    const asHandler = await logAndAccept({}, await cookieFor(await handlerFor()));
+    expect(asHandler.statusCode).toBe(403);
+    assertMatchesContract('createRequest', asHandler);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await log(null, { email: tenant.gc.email, name: null, channel: 'call' });
     expect(res.statusCode).toBe(401);
   });
 });

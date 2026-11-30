@@ -19,6 +19,7 @@ const LIST = 'history';
  */
 const PERSON_KEYS: { readonly [action: string]: { readonly [stored: string]: string } } = {
   'request.accepted': { handlerId: 'handler' },
+  'request.logged': { requesterId: 'requester' },
 };
 
 type HistoryRow = Awaited<ReturnType<typeof findRequestHistory>>[number];

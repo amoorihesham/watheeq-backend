@@ -49,7 +49,7 @@ const submit = () =>
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
 
 /** Sara's request, accepted for `handler`, put straight at `stageKey`. */
 async function openAt(stageKey: string) {

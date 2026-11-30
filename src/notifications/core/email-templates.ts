@@ -5,7 +5,8 @@ export type RequestTemplate =
   | 'request_accepted'
   | 'request_rejected'
   | 'request_closed'
-  | 'question_asked';
+  | 'question_asked'
+  | 'request_logged';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
@@ -14,6 +15,7 @@ export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'request_rejected',
   'request_closed',
   'question_asked',
+  'request_logged',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -111,6 +113,18 @@ const REQUEST_TEMPLATE_TEXTS: Record<
     ar: (link, reference) => ({
       subject: `لدى الشؤون القانونية سؤال على الطلب ${reference} - وثيق`,
       text: `طرحت الشؤون القانونية سؤالًا على طلبك رقم ${reference}. أجب عنه من هنا:\n${link}`,
+    }),
+  },
+  // Says that a request was logged for the person, never by whom or about what (NFR-2). The one
+  // link is the request page, or the invite page for a prepared account; the text fits both.
+  request_logged: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} was logged for you - Watheeq`,
+      text: `Legal logged request ${reference} on your behalf. Open it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `سُجّل الطلب ${reference} نيابةً عنك - وثيق`,
+      text: `سجّلت الشؤون القانونية الطلب رقم ${reference} نيابةً عنك. افتحه من هنا:\n${link}`,
     }),
   },
 };

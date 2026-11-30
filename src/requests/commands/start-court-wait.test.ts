@@ -55,7 +55,7 @@ const DESCRIPTION = 'Does the new overtime policy comply with the labour law?';
 
 /** Sara's request waiting for triage, as a litigation_case unless said otherwise. */
 async function waiting(serviceType: ServiceTypeKey = 'litigation_case') {
-  const id = await createRequest(t.deps, sara, {
+  const { id } = await createRequest(t.deps, sara, {
     serviceType: 'legal_opinion',
     priority: 'normal',
     urgentReason: null,

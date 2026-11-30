@@ -28,9 +28,8 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
   }));
 
   registerOperation(app, 'createRequest', async (request, reply) => {
-    const actor = actorOf(request);
-    const id = await createRequest(deps, actor, request.body as CreateRequestInput);
-    return reply.code(201).send(await getRequestDetail(deps, actor, id));
+    const created = await createRequest(deps, actorOf(request), request.body as CreateRequestInput);
+    return reply.code(201).send(created);
   });
 
   registerOperation(app, 'lookupRequester', async (request) =>

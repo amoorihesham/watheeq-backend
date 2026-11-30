@@ -282,7 +282,7 @@ beforeAll(async () => {
     attachmentIds: [file.onRequest],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
   await acceptRequest(t.deps, gc, requestId, { handlerId: handler.userId });
 
   file.thread = await storedFile(sara.id, 'thread.pdf');
@@ -353,7 +353,7 @@ describe('GET /attachments/{id}/download-link', () => {
   it('answers 404 to the requester for an internal note file, and to a lawyer who filed the request', async () => {
     expect((await link(sara.email, file.note)).statusCode).toBe(404);
 
-    const lawyerRequest = await createRequest(
+    const { id: lawyerRequest } = await createRequest(
       t.deps,
       actorOf(site.tenantId, site.handlerTwo.id, ['handler']),
       {

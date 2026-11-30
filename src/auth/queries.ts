@@ -605,3 +605,78 @@ export async function deleteOldLoginFailures(db: Db, since: Date) {
     .executeTakeFirst();
   return Number(result.numDeletedRows);
 }
+
+/**
+ * A new account for someone a handler logged a request for (FR-3.4): `prepared`, no password, the
+ * requester role granted by the system. Like `insertPendingRequester`, it returns null when the
+ * email already has an account, including one created by a logging at the same instant: the
+ * unique index decides, and the loser re-reads instead of failing.
+ */
+export async function insertPreparedRequester(
+  db: Db,
+  tenantId: string,
+  user: { email: string; name: string },
+  at: Date,
+): Promise<string | null> {
+  const row = await db
+    .insertInto('users')
+    .values({
+      tenant_id: tenantId,
+      email: user.email,
+      name: user.name,
+      status: 'prepared',
+      created_at: at,
+    })
+    .onConflict((conflict) => conflict.column('email').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!row) return null;
+  await db
+    .insertInto('role_grants')
+    .values({ tenant_id: tenantId, user_id: row.id, role: 'requester', granted_at: at })
+    .execute();
+  return row.id;
+}
+
+/**
+ * Gives a user their one live invitation, replacing the previous one, so an older emailed link
+ * stops working (Q2). One row per user, like `replaceEmailVerification`: the upsert is the whole
+ * "invalidate the old one".
+ * The replace happens only when the stored invitation is not newer than this one, judged inside
+ * the upsert so a logging that waited on the row lock sees what the winner committed. Returns
+ * whether this invitation is now the live one; false means a newer logging already holds it, and
+ * the caller must not send a link to a token that was never stored.
+ */
+export async function replaceInvitation(
+  db: Db,
+  invitation: {
+    tenantId: string;
+    userId: string;
+    tokenHash: Buffer;
+    expiresAt: Date;
+    at: Date;
+  },
+): Promise<boolean> {
+  const stored = await db
+    .insertInto('invitations')
+    .values({
+      tenant_id: invitation.tenantId,
+      user_id: invitation.userId,
+      token_hash: invitation.tokenHash,
+      expires_at: invitation.expiresAt,
+      created_at: invitation.at,
+    })
+    .onConflict((conflict) =>
+      conflict
+        .columns(['tenant_id', 'user_id'])
+        .doUpdateSet({
+          token_hash: invitation.tokenHash,
+          expires_at: invitation.expiresAt,
+          created_at: invitation.at,
+        })
+        .where('invitations.created_at', '<=', invitation.at),
+    )
+    .returning('user_id')
+    .executeTakeFirst();
+  return stored !== undefined;
+}

@@ -16,6 +16,7 @@ import {
   canPostMessage,
   canReadHistory,
   canReadInternalNotes,
+  canReassign,
   canReject,
   canSendBack,
   canStartCourtWait,
@@ -176,6 +177,50 @@ describe('triage policies: canAccept, canReject, canEdit', () => {
     expect(canAccept(actor, request)).toBe(expected);
     expect(canReject(actor, request)).toBe(expected);
     expect(canEdit(actor, request)).toBe(expected);
+  });
+});
+
+describe('reassign policy: canReassign', () => {
+  const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
+  // Listed by hand: the GC, on an open request, and nobody else.
+  const ALLOWED: Array<[Role, RequestState]> = [['gc', 'open']];
+
+  const cases = ROLES.flatMap((role) =>
+    STATES.flatMap((state) =>
+      (['requester', 'handler', 'stranger'] as const).map((relation) => ({
+        role,
+        state,
+        relation,
+        expected: ALLOWED.some(([r, s]) => r === role && s === state),
+      })),
+    ),
+  );
+
+  it.each(cases)('$role as $relation, $state: $expected', ({ role, state, relation, expected }) => {
+    const roles: Role[] = [role];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const request: RequestFacts = {
+      requesterId: relation === 'requester' ? 'me' : 'someone',
+      handlerId: relation === 'handler' ? 'me' : 'other',
+      state,
+      stageKey: 'assigned',
+    };
+
+    expect(canReassign(actor, request)).toBe(expected);
+  });
+
+  it('is not offered in allowedActions until its route exists', () => {
+    const roles: Role[] = ['gc'];
+    const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
+    const request: PolicyRequest = {
+      requesterId: 'someone',
+      handlerId: 'other',
+      state: 'open',
+      stageKey: 'assigned',
+      serviceType: 'contract_review',
+      openPause: null,
+    };
+    expect(allowedActionsFor(actor, request)).not.toContain('reassign');
   });
 });
 

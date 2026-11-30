@@ -13,3 +13,6 @@ export function newToken(): { token: string; hash: Buffer } {
   const token = randomBytes(32).toString('base64url');
   return { token, hash: hashToken(token) };
 }
+
+/** How long an invitation link works (contract: `/auth/accept-invite`, 7 days). */
+export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;

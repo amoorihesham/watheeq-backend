@@ -37,7 +37,7 @@ beforeAll(async () => {
 
 /** Sara's request, waiting for triage. Triage may confirm another type, so the type is a parameter. */
 async function submit(serviceType: ServiceTypeKey) {
-  const id = await createRequest(t.deps, sara, {
+  const { id } = await createRequest(t.deps, sara, {
     serviceType: 'legal_opinion',
     priority: 'normal',
     urgentReason: null,
@@ -172,7 +172,7 @@ describe('approveRequest', () => {
   });
 
   it('records selfApproval true when the GC is the requester and another user handles it (FR-5.11)', async () => {
-    const id = await createRequest(t.deps, gc, {
+    const { id } = await createRequest(t.deps, gc, {
       serviceType: 'legal_opinion',
       priority: 'normal',
       urgentReason: null,

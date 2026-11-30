@@ -41,7 +41,7 @@ beforeAll(async () => {
  * every stage through moves would test the moves, not the lists.
  */
 async function openAt(serviceType: ServiceTypeKey, stageKey: string) {
-  const id = await createRequest(t.deps, sara, {
+  const { id } = await createRequest(t.deps, sara, {
     serviceType: 'legal_opinion',
     priority: 'normal',
     urgentReason: null,
@@ -58,7 +58,7 @@ async function openAt(serviceType: ServiceTypeKey, stageKey: string) {
 
 /** A request in triage, of this type; set on the row, since no requester may submit an investigation. */
 async function inTriageAs(serviceType: ServiceTypeKey) {
-  const id = await createRequest(t.deps, sara, {
+  const { id } = await createRequest(t.deps, sara, {
     serviceType: 'legal_opinion',
     priority: 'normal',
     urgentReason: null,

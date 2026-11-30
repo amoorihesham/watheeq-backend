@@ -176,15 +176,13 @@ async function beforeRestart() {
 
   const submitted = await submitRequest();
   check(submitted.status === 201, 'the GC submits a request', submitted.status);
+  // The 201 holds only { id, reference } (contract v0.13.0); the clock is read like any caller does.
+  const detail = await call('GET', `/requests/${submitted.body.id}`);
+  check(detail.body?.submittedAt === PINNED_NOW, 'the clock is pinned', detail.body?.submittedAt);
   check(
-    submitted.body.submittedAt === PINNED_NOW,
-    'the clock is pinned',
-    submitted.body.submittedAt,
-  );
-  check(
-    submitted.body.clock?.deadlineAt === NOTICE_DEADLINE,
+    detail.body?.clock?.deadlineAt === NOTICE_DEADLINE,
     'the notice deadline is the documented one',
-    submitted.body.clock?.deadlineAt,
+    detail.body?.clock?.deadlineAt,
   );
 
   const address = `e2e-${randomUUID()}@acme.sa`;

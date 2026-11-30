@@ -1,6 +1,5 @@
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
-import { rolesWith } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
@@ -8,7 +7,8 @@ import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { slaMinutesFor } from '../../organization/sla-duration.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canAccept } from '../core/policies.ts';
-import { findAssignableUser, updateAcceptedRequest } from '../queries.ts';
+import { isEligibleHandler } from '../handler-eligibility.ts';
+import { updateAcceptedRequest } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 export type AcceptInput = {
@@ -60,16 +60,7 @@ export async function acceptRequest(
     if (!canAccept(actor, policyRequest)) throw new Refusal('forbidden', 'forbidden');
 
     // A requester never handles their own request, even a GC or lawyer who filed it (D1, phase 3).
-    const assignable =
-      input.handlerId !== request.requester_id &&
-      (await findAssignableUser(
-        tx,
-        actor.tenantId,
-        input.handlerId,
-        rolesWith('request.work'),
-        at,
-      ));
-    if (!assignable)
+    if (!(await isEligibleHandler(tx, actor.tenantId, input.handlerId, request.requester_id, at)))
       throw new Refusal('invalid', 'validation_failed', {
         errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
       });

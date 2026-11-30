@@ -57,8 +57,10 @@ async function addRequest(
     tenantId,
     reference: { year: 2026, number },
     requesterId,
-    loggedBy,
     channel,
+    ...(loggedBy === null
+      ? { loggedBy: null, requesterWasActive: null }
+      : { loggedBy, requesterWasActive: true }),
     state: 'waiting_triage',
     serviceType,
     definitionVersion: 1,
