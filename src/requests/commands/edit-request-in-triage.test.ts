@@ -42,7 +42,7 @@ const submit = () =>
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
 
 /** The GC's downgrade of Sara's request to normal, with a sharper subject. */
 const downgrade = (overrides: Partial<TriageEditInput> = {}): TriageEditInput => ({
@@ -174,7 +174,7 @@ describe('editRequestInTriage', () => {
   });
 
   it('lets the GC correct an investigation they logged, which keeps its type', async () => {
-    const id = await createRequest(t.deps, gc, {
+    const { id } = await createRequest(t.deps, gc, {
       serviceType: 'investigation',
       priority: 'normal',
       urgentReason: null,

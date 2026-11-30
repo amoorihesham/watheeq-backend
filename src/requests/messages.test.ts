@@ -65,7 +65,7 @@ beforeAll(async () => {
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
   await acceptRequest(t.deps, gc, requestId, { handlerId: handler.userId });
 
   const file = await insertAttachment(t.deps.db, {

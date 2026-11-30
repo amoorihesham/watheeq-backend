@@ -22,7 +22,7 @@ export type CreateRequestInput = {
 };
 
 /**
- * A person submits a request for themselves (FR-2.6 to FR-2.8) and gets its ID back.
+ * A person submits a request for themselves (FR-2.6 to FR-2.8) and gets its ID and reference back.
  *
  * Everything that can be judged without the database is judged first, so a refused submission
  * never opens a transaction. Then one transaction does the rest: it copies the notice duration
@@ -34,7 +34,7 @@ export async function createRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   actor: Actor,
   input: CreateRequestInput,
-): Promise<string> {
+): Promise<{ id: string; reference: string }> {
   // Logging on behalf and creating already assigned arrive in phase 5 (phase 1 decisions).
   // Phase 5 judges `onBehalfOf.email` with `canBeLoggedFor(onBehalfAddressOf(...))`, the rule
   // `GET /requesters/lookup` already answers with, so the check and the submit cannot disagree.
@@ -59,10 +59,10 @@ export async function createRequest(
       input.priority,
     );
     // Taken as late as possible: the counter row stays locked until this transaction ends.
-    const reference = await allocateReference(tx, actor.tenantId, at);
-    const { id } = await insertRequest(tx, {
+    const allocated = await allocateReference(tx, actor.tenantId, at);
+    const { id, reference } = await insertRequest(tx, {
       tenantId: actor.tenantId,
-      reference,
+      reference: allocated,
       requesterId: actor.userId,
       loggedBy: null,
       channel: null,
@@ -101,6 +101,8 @@ export async function createRequest(
         },
       },
     );
-    return id;
+    // The column is generated from the year and number, so it is never null; the type cannot say so.
+    if (reference === null) throw new Error(`Request ${id} has no reference`);
+    return { id, reference };
   });
 }

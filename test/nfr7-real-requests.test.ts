@@ -67,7 +67,7 @@ async function replay(c: DeadlineCase, way: Way) {
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
   if (way === 'court')
     await editRequestInTriage(at(c.start), gc, requestId, {
       serviceType: 'litigation_case',

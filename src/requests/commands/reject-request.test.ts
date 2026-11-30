@@ -45,7 +45,7 @@ const submit = () =>
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
 
 const requestRow = (id: string) =>
   t.deps.db

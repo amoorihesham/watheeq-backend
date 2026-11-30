@@ -51,7 +51,7 @@ const submit = (priority: Priority = 'normal', filedBy: Actor = sara) =>
     attachmentIds: [],
     onBehalfOf: null,
     acceptNow: null,
-  });
+  }).then(({ id }) => id);
 
 const requestRow = (id: string) =>
   t.deps.db
