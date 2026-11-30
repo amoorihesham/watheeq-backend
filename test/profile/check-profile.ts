@@ -102,6 +102,63 @@ async function uploadPdf(): Promise<string> {
   return (await response.json()).id;
 }
 
+/** The GC logs a legal_opinion for `email`, who may have no account yet. */
+function logOnBehalf(email: string, acceptNow: { handlerId: string | undefined } | null = null) {
+  return call('POST', '/requests', {
+    serviceType: 'legal_opinion',
+    priority: 'normal',
+    urgentReason: null,
+    subject: 'Profile check',
+    description: 'Checks the request_logged email through a real logging.',
+    attachmentIds: [],
+    onBehalfOf: { email, name: 'E2E Requester', channel: 'call' },
+    acceptNow,
+  });
+}
+
+/**
+ * The `request_logged` email: a new address gets `/accept-invite?token=...`, and only the newest
+ * link works; an account in any other status gets `/requests/<id>`. Also checks that a request
+ * logged with acceptNow at the pinned instant gets the SLA table's deadline.
+ */
+async function checkRequestLogged(handlerId: string | undefined) {
+  const address = `e2e-${randomUUID()}@acme.sa`;
+  const invite = new RegExp(`/accept-invite\\?token=${TOKEN}`);
+
+  const first = await logOnBehalf(address);
+  check(first.status === 201, 'the GC logs a request for a new address', first.status);
+  const second = await logOnBehalf(address, { handlerId });
+  check(second.status === 201, 'the GC logs and accepts a second one for it', second.status);
+  const detail = await call('GET', `/requests/${second.body?.id}`);
+  check(
+    detail.body?.clock?.kind === 'sla' &&
+      detail.body?.clock?.deadlineAt === SLA_DEADLINES.legal_opinion.normal,
+    `a request logged with acceptNow is due ${SLA_DEADLINES.legal_opinion.normal}`,
+    detail.body?.clock,
+  );
+
+  const [newest, older] = await links(address, 5_000, 2);
+  checkLink(newest ?? null, invite, 'the newest request-logged email');
+  checkLink(older ?? null, invite, 'the older request-logged email');
+  check(newest !== older, 'the two request-logged links differ');
+  const tokenOf = (link: string | undefined) => new URL(link ?? '').searchParams.get('token');
+
+  const body = { name: 'E2E Requester', password: 'a-long-passphrase-for-e2e', locale: 'en' };
+  const stale = await call('POST', '/auth/accept-invite', { token: tokenOf(older), ...body });
+  check(stale.status === 400, 'the older invite link no longer works', stale.status);
+  const live = await call('POST', '/auth/accept-invite', { token: tokenOf(newest), ...body });
+  check(live.status === 204, 'the newest invite link works', live.status);
+
+  const third = await logOnBehalf(address);
+  check(third.status === 201, 'the GC logs for the now active account', third.status);
+  const all = await links(address, 5_000, 3);
+  checkLink(
+    all[0] ?? null,
+    new RegExp(`/requests/${third.body?.id}`),
+    'the request-logged email for an active account',
+  );
+}
+
 /** Accepts one request of every type and priority and checks its documented SLA deadline. */
 async function checkSlaDeadlines(handlerId: string | undefined) {
   for (const [serviceType, byPriority] of Object.entries(SLA_DEADLINES)) {
@@ -125,22 +182,34 @@ async function checkSlaDeadlines(handlerId: string | undefined) {
 }
 
 /**
- * The link in the newest email to `address`, waiting up to `ms` for the sweep to send it.
- * Sorts by `Created` itself: the profile does not promise Mailpit's result order.
+ * The links in the emails to `address`, newest first, waiting up to `ms` for the sweep to send
+ * `count` of them. Sorts by `Created` itself: the profile does not promise Mailpit's result order.
  */
-async function latestLink(address: string, ms: number): Promise<string | null> {
+async function links(address: string, ms: number, count = 1): Promise<string[]> {
   const query = encodeURIComponent(`to:"${address}"`);
+  let found: string[] = [];
   for (const deadline = Date.now() + ms; Date.now() < deadline; ) {
-    const found = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
-    const messages: { ID: string; Created: string }[] = found.messages ?? [];
-    const id = messages.toSorted((a, b) => Date.parse(b.Created) - Date.parse(a.Created))[0]?.ID;
-    if (id) {
-      const message = await (await fetch(`${MAIL}/api/v1/message/${id}`)).json();
-      return (message.Text as string).match(/https?:\/\/\S+/)?.[0] ?? null;
+    const result = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
+    const messages: { ID: string; Created: string }[] = result.messages ?? [];
+    if (messages.length >= count) {
+      const newestFirst = messages.toSorted(
+        (a, b) => Date.parse(b.Created) - Date.parse(a.Created),
+      );
+      found = [];
+      for (const { ID } of newestFirst) {
+        const message = await (await fetch(`${MAIL}/api/v1/message/${ID}`)).json();
+        found.push((message.Text as string).match(/https?:\/\/\S+/)?.[0] ?? '');
+      }
+      return found;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  return null;
+  return found;
+}
+
+/** The link in the newest email to `address`, or null if none arrives within `ms`. */
+async function latestLink(address: string, ms: number): Promise<string | null> {
+  return (await links(address, ms))[0] ?? null;
 }
 
 function checkLink(link: string | null, path: RegExp, what: string) {
@@ -231,6 +300,7 @@ async function beforeRestart() {
   );
 
   await checkSlaDeadlines(ids.get('handler1@acme.sa'));
+  await checkRequestLogged(ids.get('handler1@acme.sa'));
 
   // Set up the restart check: lock the GC out, which only a fresh database undoes.
   for (let attempt = 0; attempt < ACCOUNT_FAILURE_LIMIT; attempt++) await login('wrong password');
