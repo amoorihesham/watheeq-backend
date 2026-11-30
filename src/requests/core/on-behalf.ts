@@ -1,8 +1,29 @@
 import type { Permission } from '../../core/permissions.ts';
+import type { ServiceTypeKey } from './service-types.ts';
 
 /** May the caller log requests for someone else, and so check an address first (FR-3.1)? */
 export function canLogOnBehalf(permissions: readonly Permission[]): boolean {
   return permissions.includes('request.log_on_behalf');
+}
+
+/**
+ * May the caller log a request of this service type (FR-2.5, FR-3.3)? Every type but
+ * investigation is open to whoever may log on behalf; an investigation is the GC's alone, so it
+ * takes `request.triage`. Asked after `canLogOnBehalf`, in the same 403 step of the create.
+ */
+export function canLogInvestigation(
+  permissions: readonly Permission[],
+  serviceType: ServiceTypeKey,
+): boolean {
+  return serviceType !== 'investigation' || permissions.includes('request.triage');
+}
+
+/**
+ * May the caller log and accept in one step (FR-3.7)? Accepting is triage, so `acceptNow`
+ * follows accept's rule: only a holder of `request.triage`.
+ */
+export function canAcceptNow(permissions: readonly Permission[]): boolean {
+  return permissions.includes('request.triage');
 }
 
 /**

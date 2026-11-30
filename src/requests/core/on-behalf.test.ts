@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
-import { canBeLoggedFor, canLogOnBehalf } from './on-behalf.ts';
+import { canAcceptNow, canBeLoggedFor, canLogInvestigation, canLogOnBehalf } from './on-behalf.ts';
+import { SERVICE_TYPE_KEYS } from './service-types.ts';
 
 describe('canLogOnBehalf', () => {
   const allowed: Record<Role, boolean> = {
@@ -57,5 +58,45 @@ describe('canBeLoggedFor', () => {
 
   it("refuses an address another tenant holds, like an unregistered domain's", () => {
     expect(canBeLoggedFor({ kind: 'held_elsewhere' })).toBe(false);
+  });
+});
+
+describe('canLogInvestigation', () => {
+  const triages: Record<Role, boolean> = {
+    requester: false,
+    handler: false,
+    section_manager: false,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+
+  const cases = Object.entries(triages).flatMap(([role, triage]) =>
+    SERVICE_TYPE_KEYS.map((serviceType) => ({
+      role: role as Role,
+      serviceType,
+      expected: serviceType === 'investigation' ? triage : true,
+    })),
+  );
+
+  it.each(cases)('$role logging $serviceType: $expected', ({ role, serviceType, expected }) => {
+    expect(canLogInvestigation(permissionsOf([role]), serviceType)).toBe(expected);
+  });
+});
+
+describe('canAcceptNow', () => {
+  const allowed: Record<Role, boolean> = {
+    requester: false,
+    handler: false,
+    section_manager: false,
+    gc: true,
+    it_admin: false,
+    tenant_admin: false,
+    outgoing_gc: false,
+  };
+
+  it.each(Object.entries(allowed))('%s may log and accept in one step: %s', (role, expected) => {
+    expect(canAcceptNow(permissionsOf([role as Role]))).toBe(expected);
   });
 });

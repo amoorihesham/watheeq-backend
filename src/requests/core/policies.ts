@@ -82,6 +82,15 @@ export const canAccept: FactsPolicy = canTriage;
 /** Reject with a reason. */
 export const canReject: FactsPolicy = canTriage;
 
+/**
+ * Reassign an open request to another handler (FR-4.11): only a holder of `request.triage` (the
+ * GC), and only while the request is open. Unlike accept it does not need a request waiting for
+ * triage, and the relationship plays no part. The command checks the state first, as the 409
+ * `invalid_transition`; whether the new handler is eligible is its check too, not the policy's.
+ */
+export const canReassign: FactsPolicy = (actor, request) =>
+  actor.permissions.includes('request.triage') && request.state === 'open';
+
 /** Confirm or correct the type, priority, and text before accepting. */
 export const canEdit: FactsPolicy = canTriage;
 
