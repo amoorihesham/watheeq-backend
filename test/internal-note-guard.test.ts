@@ -833,6 +833,10 @@ describe('internal note guard', () => {
       // Refused for a requester by a policy with its own table test; success replies with the same
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
+      // GC only, so a requester is refused 403 by a policy with its own table test; success replies
+      // with the request detail, which holds no note, and its two notifications carry only the
+      // request's ID and reference (the notification block reads them).
+      'reassignRequest',
       'closeRequest',
       // GC only, like approve. The note and the alert it creates are not covered by its reply but
       // by the send-back cases above, which read every door as the requester afterwards.

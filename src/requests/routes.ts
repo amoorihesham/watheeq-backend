@@ -11,6 +11,7 @@ import { endCourtWait } from './commands/end-court-wait.ts';
 import { lookupRequester } from './commands/lookup-requester.ts';
 import { type MoveStageInput, moveRequestStage } from './commands/move-request-stage.ts';
 import { type PostMessageInput, postMessage } from './commands/post-message.ts';
+import { type ReassignInput, reassignRequest } from './commands/reassign-request.ts';
 import { type RejectInput, rejectRequest } from './commands/reject-request.ts';
 import { type SendBackInput, sendBackRequest } from './commands/send-back-request.ts';
 import { type CourtWaitInput, startCourtWait } from './commands/start-court-wait.ts';
@@ -63,6 +64,13 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
     await rejectRequest(deps, actor, id, request.body as RejectInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'reassignRequest', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await reassignRequest(deps, actor, id, request.body as ReassignInput);
     return getRequestDetail(deps, actor, id);
   });
 

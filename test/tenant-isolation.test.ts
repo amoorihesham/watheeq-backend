@@ -547,6 +547,52 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(after).toEqual(before);
   },
 
+  async reassignRequest() {
+    const requestOf = (id: string) =>
+      t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    const before = { a: await requestOf(a.requestId), b: await requestOf(b.requestId) };
+    const cookie = await sessionOf(a.gc);
+
+    // B's request in A's session: invisible, so 404, whoever the handler is.
+    const theirs = await call('POST', `/requests/${b.requestId}/reassign`, {
+      cookie,
+      json: { handlerId: a.handlerOne.id },
+    });
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+
+    // A's own open request handed to B's handler: not a user A may assign, so 422, never a 500
+    // from the composite foreign key. A fresh request, since A's shared one still waits for triage.
+    const submit = await call('POST', '/requests', {
+      cookie: await sessionOf(a.requester),
+      json: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Open request of tenant A',
+        description: 'Does the overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+    });
+    const accepted = await call('POST', `/requests/${submit.body.id}/accept`, {
+      cookie,
+      json: { handlerId: a.handlerOne.id },
+    });
+    expect(accepted.status).toBe(200);
+    const foreignHandler = await call('POST', `/requests/${submit.body.id}/reassign`, {
+      cookie,
+      json: { handlerId: b.handlerOne.id },
+    });
+    expect(foreignHandler.status).toBe(422);
+    expect(foreignHandler.body.errors).toEqual([
+      { field: 'handlerId', code: 'handler_not_eligible' },
+    ]);
+
+    expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
+  },
+
   async withdrawRequest() {
     const before = await t.deps.db
       .selectFrom('requests')
