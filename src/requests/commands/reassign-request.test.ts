@@ -486,11 +486,12 @@ describe('reassignRequest, racing the old handler', () => {
     await waitForLockWaiters(t.deps.db, 2);
     gate.release();
     await gate.done;
-    const settled = [...(await outcomes), ...(await Promise.allSettled([moving]))];
+    const reassigned = await outcomes;
+    const [moved] = await Promise.allSettled([moving]);
 
-    expect(settled[0].status).toBe('fulfilled');
-    expect(settled[1].status).toBe('rejected');
-    expect(settled[1].status === 'rejected' && settled[1].reason).toMatchObject({
+    expect(reassigned.map((outcome) => outcome.status)).toEqual(['fulfilled']);
+    expect(moved?.status).toBe('rejected');
+    expect(moved?.status === 'rejected' && moved.reason).toMatchObject({
       kind: 'not_found',
       code: 'not_found',
     });
