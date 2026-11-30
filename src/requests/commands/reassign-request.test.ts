@@ -454,7 +454,7 @@ describe('reassignRequest, refusals in D2 order', () => {
   });
 });
 
-describe('reassignRequest, racing the old handler', () => {
+describe('reassignRequest, racing other commands on the same request', () => {
   const movesOf = async (id: string) =>
     (await eventsOf(id)).filter((event) => event.action === 'request.moved');
 
@@ -473,11 +473,12 @@ describe('reassignRequest, racing the old handler', () => {
     return { gate, outcomes };
   }
 
+  // These two guard the move's own lock (the move is what is racing), not the reassign's.
   it('lets the reassign win: the old handler move finds nothing, and no move is written', async () => {
     const id = await open();
 
     // The reassign queues first, then the move, so the order at the lock is fixed. Without the
-    // lock both read the old handler, pass every check, and the move goes through.
+    // move's lock both read the old handler, pass every check, and the move goes through.
     const { gate, outcomes } = await behindTheLock(id, () => [
       reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
     ]);
@@ -523,5 +524,87 @@ describe('reassignRequest, racing the old handler', () => {
     });
     const actions = (await eventsOf(id)).map((event) => event.action);
     expect(actions.slice(-2)).toEqual(['request.moved', 'request.reassigned']);
+  });
+});
+
+describe("reassignRequest's own row lock", () => {
+  /** Holds the row lock from a separate transaction, so everything started in `during` queues. */
+  async function behindTheLock(id: string, during: () => Promise<unknown>[]) {
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute(),
+    );
+    return { gate, outcomes: Promise.allSettled(during()) };
+  }
+
+  it('runs two reassigns one after the other: the second names the middle handler as the one it took from', async () => {
+    const id = await open();
+    const thirdRow = await addUser(t.deps, acme, 'Third', 'handler');
+
+    // Without the reassign's lock both read the old handler: the second records the wrong
+    // fromHandler, tells the old handler (not the middle one) it lost the request, and the middle
+    // handler is never told.
+    const { gate, outcomes } = await behindTheLock(id, () => [
+      reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const second = reassignRequest(t.deps, gc, id, { handlerId: thirdRow.id });
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const settled = [...(await outcomes), ...(await Promise.allSettled([second]))];
+
+    expect(settled.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await requestRow(id)).toMatchObject({ handler_id: thirdRow.id });
+    const reassigns = (await eventsOf(id)).filter((event) => event.action === 'request.reassigned');
+    expect(reassigns.map((event) => event.data)).toEqual([
+      { fromHandlerId: oldHandler.userId, toHandlerId: newHandler.userId },
+      { fromHandlerId: newHandler.userId, toHandlerId: thirdRow.id },
+    ]);
+    const told = (await notificationsOf(id)).filter(
+      (note) => note.kind === 'assigned' || note.kind === 'unassigned',
+    );
+    expect(told.map((note) => [note.user_id, note.kind])).toEqual(
+      expect.arrayContaining([
+        [oldHandler.userId, 'unassigned'],
+        [newHandler.userId, 'assigned'],
+        [newHandler.userId, 'unassigned'],
+        [thirdRow.id, 'assigned'],
+      ]),
+    );
+    expect(told.filter((note) => note.kind === 'unassigned')).toHaveLength(2);
+  });
+
+  it('409 invalid_transition: a reassign queued behind a close finds the request closed', async () => {
+    const id = await open();
+
+    // Without the reassign's lock it reads the request while it is still open and moves a
+    // closed request to another handler.
+    const { gate, outcomes } = await behindTheLock(id, () => [
+      closeRequest(t.deps, oldHandler, id, { outcome: 'withdrawn' }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const reassigning = reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    const closed = await outcomes;
+    const [reassigned] = await Promise.allSettled([reassigning]);
+
+    expect(closed.map((outcome) => outcome.status)).toEqual(['fulfilled']);
+    expect(reassigned?.status).toBe('rejected');
+    expect(reassigned?.status === 'rejected' && reassigned.reason).toMatchObject({
+      kind: 'conflict',
+      code: 'invalid_transition',
+    });
+    expect(await requestRow(id)).toMatchObject({
+      state: 'closed',
+      handler_id: oldHandler.userId,
+    });
   });
 });
