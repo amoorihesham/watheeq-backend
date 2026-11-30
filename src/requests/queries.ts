@@ -56,6 +56,8 @@ export type NewRequest = {
   requesterId: string;
   loggedBy: string | null;
   channel: RequestChannel | null;
+  /** Set exactly when `loggedBy` is (the database checks it); null for a self-submission. */
+  requesterWasActive?: boolean | null;
   state: 'waiting_triage';
   serviceType: ServiceType;
   definitionVersion: number;
@@ -91,6 +93,7 @@ export async function insertRequest(db: Db, row: NewRequest) {
       requester_id: row.requesterId,
       logged_by: row.loggedBy,
       channel: row.channel,
+      requester_was_active: row.requesterWasActive ?? null,
       state: row.state,
       service_type: row.serviceType,
       definition_version: row.definitionVersion,

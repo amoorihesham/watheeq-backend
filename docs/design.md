@@ -46,7 +46,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         │
         ├─< Request ──── requester → User
         │     │    ──── handler   → User?        (null until accepted)
-        │     │    ──── logged_by → User?, channel
+        │     │    ──── logged_by → User?, channel, requester_was_active? (set with logged_by)
         │     │    stage: (service_type, definition_version, stage_key)
         │     │    snapshots: notice_minutes (at submit), sla_minutes (at accept)
         │     │    requested_* and confirmed_* (priority, type, subject, description)
@@ -55,6 +55,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         │     │     └─< Attachment   (object key in S3 storage)
         │     └─< EscalationFired    (unique: request × level)
         │
+        ├─< Invitation               (one live invite per prepared User: token hash, expires_at)
         ├─< Notification             (in-app, per user)
         ├─< OutboxEmail              (template, recipient id, status, attempts)
         └─< AuditEvent               (actor id, action, target id, at; append-only)
@@ -67,6 +68,8 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
 - Settings that apply "from now on" are copied onto the request (SLA and notice durations, FR-1.5); settings that apply "everywhere" are read live (the calendar, FR-1.6).
 - Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
 - One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
+- A prepared account (made when a handler logs a request for a new address) holds at most one live invite: `Invitation` is keyed by user, like the email verification, a newer logging replaces it, and accepting deletes it (phase 5).
+  `requester_was_active` is kept at logging because users keep no activation date, and it is null exactly when `logged_by` is null.
 - Fire-once escalation is a unique rule on `EscalationFired (request, level)`, so a repeated sweep cannot double-alert (FR-6.5).
 - Emails are written to `OutboxEmail` in the same transaction as the change that causes them.
 

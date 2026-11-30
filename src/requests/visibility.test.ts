@@ -59,6 +59,7 @@ async function addRequest(
     requesterId,
     loggedBy,
     channel,
+    requesterWasActive: loggedBy === null ? null : true,
     state: 'waiting_triage',
     serviceType,
     definitionVersion: 1,
