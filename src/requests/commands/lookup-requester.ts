@@ -2,8 +2,8 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { canBeLoggedFor, canLogOnBehalf } from '../core/on-behalf.ts';
-import { takeLookupSlot } from '../lookup-limit.ts';
 import { type OnBehalfAccount, onBehalfAddressOf } from '../on-behalf-address.ts';
+import { takeLookupSlot } from './take-lookup-slot.ts';
 
 export type LookupRequesterAnswer = {
   account: { person: Omit<OnBehalfAccount, 'status'>; status: OnBehalfAccount['status'] } | null;

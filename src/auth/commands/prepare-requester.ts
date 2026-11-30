@@ -21,18 +21,20 @@ export async function prepareRequester(
  * Gives a prepared account its one live invitation, valid 7 days, and returns the raw token for
  * the email's link. Only the token's hash is stored, so a leaked row opens nothing. A newer call
  * replaces the invitation, so only the newest email's link works (Q2).
+ * Returns null when a logging with a later instant already holds the invitation: this call's token
+ * was never stored, so no link may carry it, and the newer logging's email is the one that works.
  */
 export async function issueInvitation(
   { db, now }: { db: Transaction<DB>; now: Deps['now'] },
   input: { tenantId: string; userId: string },
-): Promise<string> {
+): Promise<string | null> {
   const at = now();
   const { token, hash } = newToken();
-  await replaceInvitation(db, {
+  const stored = await replaceInvitation(db, {
     ...input,
     tokenHash: hash,
     expiresAt: new Date(at.getTime() + INVITATION_LIFETIME_MS),
     at,
   });
-  return token;
+  return stored ? token : null;
 }

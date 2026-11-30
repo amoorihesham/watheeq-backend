@@ -50,15 +50,27 @@ export async function allocateReference(db: Db, tenantId: string, at: Date) {
   return { year, number };
 }
 
+/**
+ * Who logged the request. Both fields are set together or both are null; the database checks it
+ * too, and the type makes the half-set pair impossible to write.
+ */
+type Logging =
+  | { loggedBy: null; requesterWasActive?: null }
+  | { loggedBy: string; requesterWasActive: boolean };
+
+/**
+ * Where the request starts. A request logged and accepted in one step (FR-3.7) is `open` with its
+ * acceptance; any other starts in triage with none. The database checks the pairing too.
+ */
+type Start =
+  | { state: 'waiting_triage'; acceptance?: undefined }
+  | { state: 'open'; acceptance: Acceptance };
+
 export type NewRequest = {
   tenantId: string;
   reference: { year: number; number: number };
   requesterId: string;
-  loggedBy: string | null;
   channel: RequestChannel | null;
-  /** Set exactly when `loggedBy` is (the database checks it); null for a self-submission. */
-  requesterWasActive?: boolean | null;
-  state: 'waiting_triage' | 'open';
   serviceType: ServiceType;
   definitionVersion: number;
   stageKey: string;
@@ -68,9 +80,8 @@ export type NewRequest = {
   subject: string;
   description: string;
   submittedAt: Date;
-  /** Set for a request logged and accepted in one step (FR-3.7); the database checks the set. */
-  acceptance?: Acceptance | undefined;
-};
+} & Logging &
+  Start;
 
 export type Acceptance = {
   handlerId: string;

@@ -81,7 +81,10 @@ describe('issueInvitation', () => {
               .where('email', '=', email)
               .executeTakeFirstOrThrow()
           ).id;
-        return { userId, token: await issueInvitation(deps, { tenantId: acme.tenantId, userId }) };
+        const token = await issueInvitation(deps, { tenantId: acme.tenantId, userId });
+        // The clock is pinned, so neither call is older than the other and both store their token.
+        if (token === null) throw new Error('the invitation was not stored');
+        return { userId, token };
       });
 
     const first = await issue();

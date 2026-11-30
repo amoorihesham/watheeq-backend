@@ -1,8 +1,8 @@
-import type { Actor } from '../core/actor.ts';
-import { secondsUntilFree } from '../core/attempt-window.ts';
-import { Refusal } from '../core/refusal.ts';
-import type { Deps } from '../deps.ts';
-import { insertLookup, lockLookupsOf, recentLookupsOf } from './queries.ts';
+import type { Actor } from '../../core/actor.ts';
+import { secondsUntilFree } from '../../core/attempt-window.ts';
+import { Refusal } from '../../core/refusal.ts';
+import type { Deps } from '../../deps.ts';
+import { insertLookup, lockLookupsOf, recentLookupsOf } from '../queries.ts';
 
 /** Contract: 60 calls per user per hour, one budget for `GET /requesters/lookup` and `POST /requests` with `onBehalfOf`. */
 export const LOOKUP_LIMIT = 60;

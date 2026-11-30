@@ -20,9 +20,9 @@ import {
 import { currentDefinition, type ServiceTypeKey } from '../core/service-types.ts';
 import { canSubmit, submissionErrors } from '../core/submission.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
-import { takeLookupSlot } from '../lookup-limit.ts';
 import { onBehalfAddressOf } from '../on-behalf-address.ts';
 import { allocateReference, insertRequest } from '../queries.ts';
+import { takeLookupSlot } from './take-lookup-slot.ts';
 
 /** The `CreateRequestInput` body, already checked against the contract's schema. */
 export type CreateRequestInput = {
@@ -52,12 +52,11 @@ type LoggedFor = { userId: string; status: UserStatus };
  */
 async function findOrPrepareRequester(
   tx: Transaction<DB>,
-  { now }: Pick<Deps, 'now'>,
+  at: Date,
   actor: Actor,
   onBehalf: NonNullable<CreateRequestInput['onBehalfOf']>,
   fieldErrors: FieldError[],
 ): Promise<LoggedFor> {
-  const at = now();
   const email = onBehalf.email.toLowerCase();
   let { address, account } = await onBehalfAddressOf(tx, actor.tenantId, email, at);
   let errors = [...fieldErrors, ...onBehalfErrors(address, onBehalf.name)];
@@ -65,7 +64,7 @@ async function findOrPrepareRequester(
 
   if (account === null) {
     const userId = await prepareRequester(
-      { db: tx, now },
+      { db: tx, now: fixedNow(at) },
       { tenantId: actor.tenantId, email, name: onBehalf.name ?? '' },
     );
     if (userId !== null) return { userId, status: 'prepared' };
@@ -135,7 +134,7 @@ export async function createRequest(
   return db.transaction().execute(async (tx) => {
     const at = now();
     const requester = onBehalf
-      ? await findOrPrepareRequester(tx, { now }, actor, onBehalf, fieldErrors)
+      ? await findOrPrepareRequester(tx, at, actor, onBehalf, fieldErrors)
       : null;
     // The handler rule is accept's own. It is judged once the requester is known, since the
     // requester can never be the handler; a prepared account is not a user who may work.
@@ -161,11 +160,12 @@ export async function createRequest(
             stageKey: 'assigned',
           };
     // Only a prepared account has an invite to carry; one that already exists gets a newer one
-    // that replaces the old (Q2).
+    // that replaces the old (Q2), unless a logging with a later instant already did: then the
+    // invite is null and the email links to the request page instead of a token never stored.
     const invite =
       requester?.status === 'prepared'
         ? await issueInvitation(
-            { db: tx, now },
+            { db: tx, now: fixedNow(at) },
             { tenantId: actor.tenantId, userId: requester.userId },
           )
         : null;
@@ -181,12 +181,13 @@ export async function createRequest(
       tenantId: actor.tenantId,
       reference: allocated,
       requesterId: requester?.userId ?? actor.userId,
-      loggedBy: onBehalf ? actor.userId : null,
       channel: onBehalf?.channel ?? null,
       // True only for an account that could already log in; every other status, and an account
       // this call prepared, is false (Q4, FR-7.3).
-      requesterWasActive: requester ? requester.status === 'active' : null,
-      state: acceptance ? 'open' : 'waiting_triage',
+      ...(requester
+        ? { loggedBy: actor.userId, requesterWasActive: requester.status === 'active' }
+        : { loggedBy: null, requesterWasActive: null }),
+      ...(acceptance ? { state: 'open', acceptance } : { state: 'waiting_triage' }),
       serviceType: input.serviceType,
       definitionVersion: definition.version,
       stageKey: acceptance?.stageKey ?? firstStage.key,
@@ -196,7 +197,6 @@ export async function createRequest(
       subject: input.subject,
       description: input.description,
       submittedAt: at,
-      acceptance,
     });
     await linkAttachments(
       { db: tx },

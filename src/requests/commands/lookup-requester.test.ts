@@ -5,9 +5,9 @@ import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { LOOKUP_LIMIT } from '../lookup-limit.ts';
 import { insertLookup } from '../queries.ts';
 import { lookupRequester } from './lookup-requester.ts';
+import { LOOKUP_LIMIT } from './take-lookup-slot.ts';
 
 const t = useTestDeps();
 const minute = 60 * 1000;

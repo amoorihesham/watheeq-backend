@@ -8,11 +8,12 @@ import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { UserStatus } from '../../platform/db/schema.ts';
-import { LOOKUP_LIMIT } from '../lookup-limit.ts';
+import { fixedNow } from '../../platform/time/now.ts';
 import { insertLookup } from '../queries.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { type CreateRequestInput, createRequest } from './create-request.ts';
 import { lookupRequester } from './lookup-requester.ts';
+import { LOOKUP_LIMIT } from './take-lookup-slot.ts';
 
 const t = useTestDeps();
 
@@ -465,8 +466,15 @@ describe('createRequest on behalf: what a logging writes', () => {
     expect(await requestRow(id)).toMatchObject({
       requester_id: handler.userId,
       logged_by: handler.userId,
+      channel: 'whatsapp',
       requester_was_active: true,
     });
+    const event = await t.deps.db
+      .selectFrom('audit_events')
+      .select(['action', 'data'])
+      .where('target_id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(event).toMatchObject({ action: 'request.logged', data: { channel: 'whatsapp' } });
   });
 
   it('lets a newer logging replace the invite, so only the newest email link is live', async () => {
@@ -591,6 +599,56 @@ describe('createRequest on behalf: two loggings for one new address', () => {
   });
 });
 
+describe('createRequest on behalf: two loggings for one prepared address, an older one waiting', () => {
+  it('leaves the live invite to the email with the latest instant, whichever logging commits first', async () => {
+    const [older, newer] = [await freshHandler(), await freshHandler()];
+    const email = `overlap-${randomUUID()}@${acme.domain}`;
+    const at = (minutes: number) => fixedNow(new Date(DEMO_INSTANT.getTime() + minutes * 60_000));
+    const prepared = await createRequest({ ...t.deps, now: at(0) }, older, logging(email));
+    const user = await t.deps.db
+      .selectFrom('users')
+      .select('id')
+      .where('email', '=', email)
+      .executeTakeFirstOrThrow();
+    // Someone holds the invite row, so both loggings wait on it, the newer one first in line.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('invitations')
+        .select('user_id')
+        .where('user_id', '=', user.id)
+        .forUpdate()
+        .execute(),
+    );
+    const newerLogging = createRequest({ ...t.deps, now: at(2) }, newer, logging(email));
+    await waitForLockWaiters(t.deps.db, 1);
+    const olderLogging = createRequest({ ...t.deps, now: at(1) }, older, logging(email));
+    await waitForLockWaiters(t.deps.db, 2);
+    holder.release();
+    await holder.done;
+    const [latest, earlier] = [await newerLogging, await olderLogging];
+
+    const live = await t.deps.db
+      .selectFrom('invitations')
+      .select('token_hash')
+      .where('user_id', '=', user.id)
+      .executeTakeFirstOrThrow();
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select(['request_id', 'link_path', 'created_at'])
+      .where('request_id', 'in', [prepared.id, latest.id, earlier.id])
+      .orderBy('created_at', 'desc')
+      .execute();
+    expect(emails[0]).toMatchObject({ request_id: latest.id });
+    expect(live.token_hash.equals(hashToken(emails[0]?.link_path?.split('token=')[1] ?? ''))).toBe(
+      true,
+    );
+    // The older logging lost the replace, so its email links to the request, not to a dead token.
+    expect(emails.find((row) => row.request_id === earlier.id)?.link_path).toBe(
+      `/requests/${earlier.id}`,
+    );
+  });
+});
+
 async function expectOneAccountTwoRequestsOneInvite(email: string, requestIds: string[]) {
   const users = await t.deps.db
     .selectFrom('users')
@@ -607,10 +665,26 @@ async function expectOneAccountTwoRequestsOneInvite(email: string, requestIds: s
   expect(requests).toEqual(requestIds.map(() => ({ requester_id: users[0]?.id })));
   const invites = await t.deps.db
     .selectFrom('invitations')
-    .select('user_id')
+    .select('token_hash')
     .where('user_id', '=', users[0]?.id ?? '')
     .execute();
   expect(invites).toHaveLength(1);
+  // The primary key allows one invite row, so what can go wrong is its token: the live one must
+  // be one that an email actually carries.
+  const emailed = await tokensEmailedFor(requestIds);
+  expect(emailed.some((token) => invites[0]?.token_hash.equals(hashToken(token)))).toBe(true);
+}
+
+/** The invite tokens in the links of the emails queued for these requests, in queue order. */
+async function tokensEmailedFor(requestIds: string[]) {
+  const emails = await t.deps.db
+    .selectFrom('outbox_emails')
+    .select('link_path')
+    .where('request_id', 'in', requestIds)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+  return emails.flatMap((row) => row.link_path?.split('token=')[1] ?? []);
 }
 
 describe('createRequest on behalf: the shared hourly budget', () => {

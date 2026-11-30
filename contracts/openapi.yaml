@@ -111,6 +111,7 @@ paths:
         Completes an account that has a live invitation and is `prepared` or `invited`; any other status is 400 `token_invalid`.
         The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` (for an invited account).
         An account has one live invitation at a time, valid 7 days; each newer logging for the same address replaces it, so only the newest email's link works.
+        Newer means the later submit instant: when two loggings overlap, the earlier one never replaces the later one's invitation, and its email links to `/requests/<id>` instead of a token.
         A link that has been replaced, expired, or used, an unknown token, and a token whose account is neither `prepared` nor `invited` any more (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead.
         The call sets the name, language, and password, makes the account `active` with its email verified, and opens no session: the page then sends the person to log in.
         A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and the link stays usable.
@@ -430,6 +431,7 @@ paths:
         The requester gets one email, "request logged for you", naming only the reference (NFR-2), and none for acceptance.
         Its one link is `/accept-invite?token=<token>` for a prepared account and `/requests/<id>` for an account in any other status.
         A prepared account has one live invitation, valid 7 days; each newer logging for the same address replaces it.
+        Newer means the later submit instant: when two loggings overlap, the earlier one leaves the later one's invitation in place and its email links to `/requests/<id>`, so no email carries a link that cannot work.
         The record keeps whether the requester's account was active at that moment (`requesterWasActive` in `request.logged`), for the report in FR-7.3.
       requestBody:
         required: true
