@@ -29,10 +29,10 @@ info:
     Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
     - `/accept-invite?token=<token>`: complete an invited or prepared account (FR-2.2, FR-3.4); the page calls `POST /auth/accept-invite`.
-      The "request logged for you" email carries this link when the account is still prepared.
+      The "request logged for you" email carries this link when the account is `prepared`, and so does the invitation email sent by `POST /users/invitations` for an `invited` account.
     - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
-    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", "question asked", and "request logged for you" emails link here; the last one does so when the requester's account can already log in.
+    - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", "question asked", and "request logged for you" emails link here; the last one does so when the requester's account is in any status other than `prepared`.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
 servers:
   - url: /
@@ -87,6 +87,7 @@ paths:
         The invitation link in the earlier "request logged for you" email then stops working, so exactly one path completes the account, and the requests already logged for the address are in its `mine` list once it is verified.
         The answer is the same 202 as for every other address.
         An email whose domain belongs to no tenant is refused with 422 and the field code `domain_not_registered` on `email`.
+        The same code is used when logging on behalf, on `onBehalfOf.email` (see `createRequest`).
         A verification link is valid for 24 hours.
       security: []
       requestBody:
@@ -107,10 +108,10 @@ paths:
       operationId: acceptInvite
       summary: Complete an invited or prepared account (FR-2.2, FR-3.4, J3)
       description: |
-        Completes an account that has a live invitation: one created by logging a request on behalf of a new address (a prepared account), or an invited one.
-        The token comes from the link in the "request logged for you" email (`/accept-invite?token=<token>`).
+        Completes an account that has a live invitation and is `prepared` or `invited`; any other status is 400 `token_invalid`.
+        The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` (for an invited account).
         An account has one live invitation at a time, valid 7 days; each newer logging for the same address replaces it, so only the newest email's link works.
-        A link that has been replaced, expired, or used, an unknown token, and a token whose account is no longer prepared (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead.
+        A link that has been replaced, expired, or used, an unknown token, and a token whose account is neither `prepared` nor `invited` any more (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead.
         The call sets the name, language, and password, makes the account `active` with its email verified, and opens no session: the page then sends the person to log in.
         A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and the link stays usable.
       security: []
@@ -395,11 +396,17 @@ paths:
         A requester submits for themselves: `onBehalfOf` and `acceptNow` are null.
         A handler or the GC logs on behalf: `onBehalfOf` is set with the channel (FR-3.2).
         Only the GC may log an investigation (FR-3.3) or set `acceptNow` to create it already assigned (FR-3.7).
+        `acceptNow` needs `onBehalfOf`: log-and-accept is a logging feature (FR-3.7), so `acceptNow` set with `onBehalfOf` null is 422 `invalid_value` on `acceptNow`.
+        A section manager holds `request.log_on_behalf` and may log, but lacks `request.triage`, so `acceptNow` and an investigation are 403 for them.
         `attachmentIds` come from `POST /attachments`; contract_review needs at least one (FR-2.6).
 
         The answer is `RequestCreated`, `{ id, reference }`, for every caller, because a reply must not grant more than a read would: a handler who logs a request does not see it unless it is assigned to them (FR-R10), so a detail in the 201 could point at a page that is 404 for them.
-        A caller who may see the request reads it with `GET /requests/{id}`.
-        The answer never says whether the requester's account existed before; ask `GET /requesters/lookup` first.
+        A caller who may see the request reads it with `GET /requests/{id}`: the GC (`request.read_all`), and the requester, who is the caller in a self-submission and the person at `onBehalfOf.email` otherwise.
+        The logging handler, a section manager, and any other caller get 404 there unless the request is assigned to them.
+        The 201 is silent: it never says whether the requester's account existed before.
+        A 422 on `onBehalfOf` does say, exactly what `GET /requesters/lookup` would answer for the address (`requester_not_eligible` says an account exists; `required` on `onBehalfOf.name` says there is none), so a call that carries `onBehalfOf` counts one unit against the same limit as the lookup: 60 per user per hour, one budget shared by both operations and kept under one key.
+        A call is counted once it passes 403 and the schema checks, whatever its answer (201 or 422); past the limit it is 429 with `Retry-After` in seconds, and a 429 is not counted.
+        A call with `onBehalfOf` null does not count.
 
         Logging judges `onBehalfOf.email` with the same rule as `GET /requesters/lookup`, so the check and the submit cannot disagree:
         - An account of the caller's tenant that is not deactivated and holds `request.submit` is the requester; its stored name is never changed, and `onBehalfOf.name` is ignored. The caller's own address is accepted when the lookup accepts it, and the request is then theirs, with the channel.
@@ -413,7 +420,7 @@ paths:
         | `{ account: null, canBeLogged: false }`: a domain the tenant has not registered, or an address another tenant holds (NFR-3) | 422 | `domain_not_registered` |
         | `{ account: { ... }, canBeLogged: false }`: a deactivated account, or one that cannot submit requests (an IT-Admin and nothing else) | 422 | `requester_not_eligible` |
 
-        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 422; there is no resource to 404 or 409 on.
+        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 429 (the shared limit above), then 422; there is no resource to 404 or 409 on.
         A refused call creates nothing: no request, account, invitation, or email.
 
         `acceptNow` follows the accept rules (`POST /requests/{id}/accept`): the handler must be an active user who may work requests and is not the requester, otherwise 422 `handler_not_eligible` on `acceptNow.handlerId`.
@@ -421,7 +428,7 @@ paths:
         The history shows `request.logged` and then `request.accepted`; the handler gets an `assigned` notification.
 
         The requester gets one email, "request logged for you", naming only the reference (NFR-2), and none for acceptance.
-        Its one link is `/requests/<id>` when the account can already log in, or `/accept-invite?token=<token>` for a prepared account.
+        Its one link is `/accept-invite?token=<token>` for a prepared account and `/requests/<id>` for an account in any other status.
         A prepared account has one live invitation, valid 7 days; each newer logging for the same address replaces it.
         The record keeps whether the requester's account was active at that moment (`requesterWasActive` in `request.logged`), for the report in FR-7.3.
       requestBody:
@@ -475,6 +482,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
   /requesters/lookup:
     get:
@@ -492,6 +500,7 @@ paths:
         An address that belongs to a user of another tenant answers exactly like an unknown address on an unregistered domain (NFR-3): `{ account: null, canBeLogged: false }`.
         Limited to 60 calls per user per hour, counted whatever the answer; past the limit the answer is 429 with `Retry-After` in seconds.
         A refused call (403, 422, 429) is not counted.
+        The budget is shared: `POST /requests` with `onBehalfOf` counts against the same 60 calls, under the same key, because its 422 answers reveal what this lookup would (see `createRequest`).
       parameters:
         - name: email
           in: query
@@ -2203,7 +2212,7 @@ components:
         `invalid_format` (format or pattern), `invalid_value` (not one of the allowed values), `invalid_type`, `unknown_field` (a key the schema does not define).
         Business rules: `password_too_common` (on the common-password list), `required_when_urgent` (urgent request without a reason),
         `attachment_required` (contract_review without a file), `attachment_not_usable` (an attachment that is not the caller's own unlinked upload),
-        `domain_not_registered` (sign-up email domain belongs to no tenant), `file_type_not_allowed` (upload type outside the allowed list),
+        `domain_not_registered` (on sign-up `email`: the domain belongs to no tenant; on `onBehalfOf.email`: not this tenant's domain, or another tenant holds the address), `file_type_not_allowed` (upload type outside the allowed list),
         `handler_not_eligible` (the chosen handler is not an active user who may work requests),
         `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`).
       enum:
@@ -2425,7 +2434,11 @@ components:
                   required: [email, name, channel]
                   properties:
                     email: { type: string, format: email }
-                    name: { type: [string, 'null'] }
+                    name:
+                      type: [string, 'null']
+                      minLength: 1
+                      maxLength: 200
+                      description: Required (422 `required`) when a prepared account is created, and a name of only spaces counts as missing; ignored when the account exists. Send null when the lookup found an account.
                     channel: { $ref: '#/components/schemas/Channel' }
             acceptNow:
               oneOf:
@@ -2849,7 +2862,7 @@ components:
         A person key in `data` carries no `Id` suffix (`handler`, not `handlerId`); a key ending in `Id` or `Ids` (such as `messageId`, `attachmentIds`) holds plain IDs.
         Request events (`targetType` `request`, read through `GET /requests/{id}/history`) and the `data` keys each carries; every key is always present:
         - `request.submitted`: `serviceType`, `priority`, `attachmentIds`.
-        - `request.logged`: `serviceType`, `priority`, `attachmentIds`, `channel`, `requester` (a `PersonRef`), `requesterWasActive` (true when the requester's account was `active` at that moment, false for a prepared, pending, or newly prepared account). Written instead of `request.submitted` when a handler or the GC logs on behalf; with `acceptNow` a `request.accepted` follows at the same instant.
+        - `request.logged`: `serviceType`, `priority`, `attachmentIds`, `channel`, `requester` (a `PersonRef`), `requesterWasActive` (true when the requester's account was `active` at that moment, false for every other status: `prepared`, `invited`, `pending_verification`, `deactivated`, and an account prepared by this very call). Written instead of `request.submitted` when a handler or the GC logs on behalf; with `acceptNow` a `request.accepted` follows at the same instant.
         - `request.edited`: `serviceType`, `priority`, `changedFields`.
         - `request.accepted`: `handler` (a `PersonRef`, the handler assigned), `slaMinutes`.
         - `request.reassigned`: `fromHandler` and `toHandler` (both a `PersonRef`), written by `POST /requests/{id}/reassign`.
