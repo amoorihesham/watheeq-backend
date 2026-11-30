@@ -5,12 +5,21 @@ import { issueInvitation, prepareRequester } from '../../auth/commands/prepare-r
 import type { Actor } from '../../core/actor.ts';
 import { type FieldError, Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { noticeMinutesFor } from '../../organization/notice-duration.ts';
+import { slaMinutesFor } from '../../organization/sla-duration.ts';
 import type { DB, Priority, RequestChannel, UserStatus } from '../../platform/db/schema.ts';
-import { canLogInvestigation, canLogOnBehalf, onBehalfErrors } from '../core/on-behalf.ts';
+import { fixedNow } from '../../platform/time/now.ts';
+import {
+  canAcceptNow,
+  canLogInvestigation,
+  canLogOnBehalf,
+  onBehalfErrors,
+} from '../core/on-behalf.ts';
 import { currentDefinition, type ServiceTypeKey } from '../core/service-types.ts';
 import { canSubmit, submissionErrors } from '../core/submission.ts';
+import { isEligibleHandler } from '../handler-eligibility.ts';
 import { takeLookupSlot } from '../lookup-limit.ts';
 import { onBehalfAddressOf } from '../on-behalf-address.ts';
 import { allocateReference, insertRequest } from '../queries.ts';
@@ -24,8 +33,8 @@ export type CreateRequestInput = {
   description: string;
   attachmentIds: string[];
   onBehalfOf: { email: string; name: string | null; channel: RequestChannel } | null;
-  /** Log and accept in one step is T6; until then a request that sets it is refused. */
-  acceptNow: unknown;
+  /** Log and accept in one step (FR-3.7): the handler the request is assigned to at once. */
+  acceptNow: { handlerId: string } | null;
 };
 
 /** The person a request is for, as the logging found or made them. */
@@ -83,6 +92,11 @@ async function findOrPrepareRequester(
  * the event, plus the invite and the email when someone is logged for. A refusal anywhere inside,
  * such as an upload that is not the caller's, rolls all of it back, including a prepared account
  * and the reference counter, so no number is skipped.
+ *
+ * `acceptNow` (FR-3.7, the GC logging for someone) makes the same transaction store the request
+ * already `open` at the `assigned` stage, with the notice clock ended at the submit instant, write
+ * `request.logged` then `request.accepted` at that instant, and notify the handler. The handler
+ * rule is accept's (`isEligibleHandler`); the requester still gets the one `request_logged` email.
  */
 export async function createRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -90,8 +104,11 @@ export async function createRequest(
   input: CreateRequestInput,
 ): Promise<{ id: string; reference: string }> {
   const onBehalf = input.onBehalfOf;
-  // Log and accept in one step arrives with T6; until then it is refused as before.
-  if (input.acceptNow !== null) throw new Refusal('forbidden', 'forbidden');
+  const acceptNow = input.acceptNow;
+  // Accepting is triage, so setting `acceptNow` needs `request.triage` (403), as accept does.
+  if (acceptNow !== null && !canAcceptNow(actor.permissions)) {
+    throw new Refusal('forbidden', 'forbidden');
+  }
   const allowed =
     onBehalf === null
       ? canSubmit(actor.permissions, input.serviceType)
@@ -104,8 +121,13 @@ export async function createRequest(
   const fieldErrors = submissionErrors(definition, input);
   // A self-submission is judged without the database; a logging joins the address's errors to
   // these inside the transaction, so one 422 lists everything.
-  if (onBehalf === null && fieldErrors.length > 0) {
-    throw new Refusal('invalid', 'validation_failed', { errors: fieldErrors });
+  if (onBehalf === null) {
+    // Log-and-accept is a logging feature (FR-3.7): `acceptNow` needs `onBehalfOf`.
+    const errors =
+      acceptNow === null
+        ? fieldErrors
+        : [...fieldErrors, { field: 'acceptNow', code: 'invalid_value' }];
+    if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
   }
   const firstStage = definition.stages[0];
   if (!firstStage) throw new Error(`${definition.key} has no stages`);
@@ -115,6 +137,29 @@ export async function createRequest(
     const requester = onBehalf
       ? await findOrPrepareRequester(tx, { now }, actor, onBehalf, fieldErrors)
       : null;
+    // The handler rule is accept's own. It is judged once the requester is known, since the
+    // requester can never be the handler; a prepared account is not a user who may work.
+    if (
+      acceptNow !== null &&
+      requester !== null &&
+      !(await isEligibleHandler(tx, actor.tenantId, acceptNow.handlerId, requester.userId, at))
+    ) {
+      throw new Refusal('invalid', 'validation_failed', {
+        errors: [{ field: 'acceptNow.handlerId', code: 'handler_not_eligible' }],
+      });
+    }
+    // One instant for everything a log-and-accept writes: the notice clock ends where the SLA
+    // clock starts (FR-4.6), and both events carry it.
+    const acceptance =
+      acceptNow === null
+        ? undefined
+        : {
+            handlerId: acceptNow.handlerId,
+            acceptedAt: at,
+            slaMinutes: await slaMinutesFor(tx, actor.tenantId, input.serviceType, input.priority),
+            state: 'open' as const,
+            stageKey: 'assigned',
+          };
     // Only a prepared account has an invite to carry; one that already exists gets a newer one
     // that replaces the old (Q2).
     const invite =
@@ -141,16 +186,17 @@ export async function createRequest(
       // True only for an account that could already log in; every other status, and an account
       // this call prepared, is false (Q4, FR-7.3).
       requesterWasActive: requester ? requester.status === 'active' : null,
-      state: 'waiting_triage',
+      state: acceptance ? 'open' : 'waiting_triage',
       serviceType: input.serviceType,
       definitionVersion: definition.version,
-      stageKey: firstStage.key,
+      stageKey: acceptance?.stageKey ?? firstStage.key,
       noticeMinutes,
       priority: input.priority,
       urgentReason: input.urgentReason,
       subject: input.subject,
       description: input.description,
       submittedAt: at,
+      acceptance,
     });
     await linkAttachments(
       { db: tx },
@@ -167,7 +213,7 @@ export async function createRequest(
       attachmentIds: [...new Set(input.attachmentIds)],
     };
     await recordAuditEvent(
-      { db: tx, now },
+      { db: tx, now: fixedNow(at) },
       {
         tenantId: actor.tenantId,
         actorId: actor.userId,
@@ -185,11 +231,29 @@ export async function createRequest(
             : submission,
       },
     );
+    if (acceptance) {
+      await recordAuditEvent(
+        { db: tx, now: fixedNow(at) },
+        {
+          tenantId: actor.tenantId,
+          actorId: actor.userId,
+          action: 'request.accepted',
+          targetType: 'request',
+          targetId: id,
+          data: { handlerId: acceptance.handlerId, slaMinutes: acceptance.slaMinutes },
+        },
+      );
+      await notifyUser(
+        { db: tx, now: fixedNow(at) },
+        { userId: acceptance.handlerId, tenantId: actor.tenantId, kind: 'assigned', requestId: id },
+      );
+    }
     if (requester) {
       // The reference and one link, nothing else (NFR-2): the invite page for a prepared account,
       // the request page for any other status.
+      // With `acceptNow` this is still the only email: no `request_accepted` follows it.
       await queueEmail(
-        { db: tx, now },
+        { db: tx, now: fixedNow(at) },
         {
           tenantId: actor.tenantId,
           userId: requester.userId,

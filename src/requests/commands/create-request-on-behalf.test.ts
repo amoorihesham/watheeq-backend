@@ -288,18 +288,6 @@ describe('createRequest on behalf: who may log', () => {
       createRequest(t.deps, gc, logging(email, { serviceType: 'investigation' })),
     ).resolves.toEqual({ id: expect.any(String), reference: expect.any(String) });
   });
-
-  it('keeps acceptNow refused until log-and-accept is built (T6)', async () => {
-    const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
-    const email = (await addAccount('active')).email;
-
-    const refusal = await expectRefusedWithNoRows(
-      gc,
-      logging(email, { acceptNow: { handlerId: acme.handlerOne.id } }),
-    );
-
-    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
-  });
 });
 
 describe('createRequest on behalf: what a logging writes', () => {

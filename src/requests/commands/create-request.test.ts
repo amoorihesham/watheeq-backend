@@ -279,11 +279,10 @@ describe('createRequest', () => {
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });
 
-  it('refuses acceptNow until log-and-accept is built (T6)', async () => {
-    const gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
+  it('refuses a requester setting acceptNow with 403, since accepting is triage', async () => {
     const refusal = await expectRefusedWithNoRows(
-      gc,
-      input({ acceptNow: { handlerId: randomUUID() } }),
+      sara,
+      input({ acceptNow: { handlerId: acme.handlerOne.id } }),
     );
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
   });

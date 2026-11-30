@@ -58,7 +58,7 @@ export type NewRequest = {
   channel: RequestChannel | null;
   /** Set exactly when `loggedBy` is (the database checks it); null for a self-submission. */
   requesterWasActive?: boolean | null;
-  state: 'waiting_triage';
+  state: 'waiting_triage' | 'open';
   serviceType: ServiceType;
   definitionVersion: number;
   stageKey: string;
@@ -68,6 +68,8 @@ export type NewRequest = {
   subject: string;
   description: string;
   submittedAt: Date;
+  /** Set for a request logged and accepted in one step (FR-3.7); the database checks the set. */
+  acceptance?: Acceptance | undefined;
 };
 
 export type Acceptance = {
@@ -109,6 +111,11 @@ export async function insertRequest(db: Db, row: NewRequest) {
       confirmed_subject: row.subject,
       confirmed_description: row.description,
       submitted_at: row.submittedAt,
+      ...(row.acceptance && {
+        handler_id: row.acceptance.handlerId,
+        accepted_at: row.acceptance.acceptedAt,
+        sla_minutes: row.acceptance.slaMinutes,
+      }),
     })
     .returning(['id', 'reference'])
     .executeTakeFirstOrThrow();

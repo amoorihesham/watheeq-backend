@@ -1,0 +1,279 @@
+import { randomUUID } from 'node:crypto';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
+import { insertAttachment } from '../../attachments/queries.ts';
+import type { Actor } from '../../core/actor.ts';
+import { permissionsOf, type Role } from '../../core/permissions.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { getRequestDetail } from '../request-detail.ts';
+import { acceptRequest } from './accept-request.ts';
+import { type CreateRequestInput, createRequest } from './create-request.ts';
+
+const t = useTestDeps();
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+let acme: Tenant;
+let other: Tenant;
+let gc: Actor;
+
+const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
+  tenantId,
+  userId,
+  roles,
+  permissions: permissionsOf(roles),
+});
+
+beforeAll(async () => {
+  acme = await makeTenant(t.deps, { domain: `accept-now-${randomUUID()}.sa` });
+  other = await makeTenant(t.deps, { domain: `other-${randomUUID()}.sa` });
+  gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
+});
+
+/** A requester account of Acme that can be logged for. */
+const newRequester = () => addRequester(t.deps, acme, `Khalid${randomUUID().slice(0, 6)}`);
+
+const logAndAccept = (
+  email: string,
+  handlerId: string | null,
+  overrides: Partial<CreateRequestInput> = {},
+): CreateRequestInput => ({
+  serviceType: 'legal_opinion',
+  priority: 'normal',
+  urgentReason: null,
+  subject: 'Lease renewal',
+  description: 'The landlord called with revised terms.',
+  attachmentIds: [],
+  onBehalfOf: { email, name: 'Khalid Al-Harbi', channel: 'call' },
+  acceptNow: handlerId === null ? null : { handlerId },
+  ...overrides,
+});
+
+const requestRow = (id: string) =>
+  t.deps.db
+    .selectFrom('requests')
+    .selectAll()
+    .where('tenant_id', '=', acme.tenantId)
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+const eventsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('audit_events')
+    .select(['actor_id', 'action', 'data', 'at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('target_id', '=', id)
+    .orderBy('at')
+    .orderBy('id')
+    .execute();
+
+const notificationsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('notifications')
+    .select(['user_id', 'kind', 'created_at'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('request_id', '=', id)
+    .execute();
+
+const emailsOf = (id: string) =>
+  t.deps.db
+    .selectFrom('outbox_emails')
+    .select(['user_id', 'template', 'link_path'])
+    .where('tenant_id', '=', acme.tenantId)
+    .where('request_id', '=', id)
+    .execute();
+
+async function countRows() {
+  const count = async (table: 'requests' | 'audit_events' | 'notifications' | 'outbox_emails') =>
+    Number(
+      (
+        await t.deps.db
+          .selectFrom(table)
+          .select((eb) => eb.fn.countAll<string>().as('n'))
+          .where('tenant_id', '=', acme.tenantId)
+          .executeTakeFirstOrThrow()
+      ).n,
+    );
+  return {
+    requests: await count('requests'),
+    events: await count('audit_events'),
+    notifications: await count('notifications'),
+    emails: await count('outbox_emails'),
+  };
+}
+
+async function expectRefusedWithNoRows(actor: Actor, body: CreateRequestInput) {
+  const before = await countRows();
+  const refusal = await createRequest(t.deps, actor, body).then(
+    () => expect.unreachable('the create went through'),
+    (error: unknown) => error,
+  );
+  expect(refusal).toBeInstanceOf(Refusal);
+  expect(await countRows()).toEqual(before);
+  return refusal as Refusal;
+}
+
+describe('createRequest with acceptNow', () => {
+  it('stores the request open at assigned, with the handler, the SLA copy, and the notice ended at the submit instant', async () => {
+    const khalid = await newRequester();
+
+    const { id } = await createRequest(t.deps, gc, logAndAccept(khalid.email, acme.handlerOne.id));
+
+    expect(await requestRow(id)).toMatchObject({
+      requester_id: khalid.id,
+      logged_by: gc.userId,
+      state: 'open',
+      stage_key: 'assigned',
+      handler_id: acme.handlerOne.id,
+      submitted_at: DEMO_INSTANT,
+      accepted_at: DEMO_INSTANT,
+      sla_minutes: 5400,
+    });
+    const detail = await getRequestDetail(t.deps, gc, id);
+    expect(detail.clock).toMatchObject({ kind: 'sla' });
+  });
+
+  it('writes request.logged then request.accepted at one instant', async () => {
+    const khalid = await newRequester();
+
+    const { id } = await createRequest(t.deps, gc, logAndAccept(khalid.email, acme.handlerOne.id));
+
+    expect(await eventsOf(id)).toEqual([
+      expect.objectContaining({ action: 'request.logged', actor_id: gc.userId, at: DEMO_INSTANT }),
+      {
+        actor_id: gc.userId,
+        action: 'request.accepted',
+        data: { handlerId: acme.handlerOne.id, slaMinutes: 5400 },
+        at: DEMO_INSTANT,
+      },
+    ]);
+  });
+
+  it('gives the handler an assigned notification', async () => {
+    const khalid = await newRequester();
+
+    const { id } = await createRequest(t.deps, gc, logAndAccept(khalid.email, acme.handlerOne.id));
+
+    expect(await notificationsOf(id)).toEqual([
+      { user_id: acme.handlerOne.id, kind: 'assigned', created_at: DEMO_INSTANT },
+    ]);
+  });
+
+  it('gives the requester one request_logged email and no request_accepted', async () => {
+    const khalid = await newRequester();
+
+    const { id } = await createRequest(t.deps, gc, logAndAccept(khalid.email, acme.handlerOne.id));
+
+    expect(await emailsOf(id)).toEqual([
+      { user_id: khalid.id, template: 'request_logged', link_path: `/requests/${id}` },
+    ]);
+  });
+
+  it('gives a normal contract_review the deadline of a separate accept at the same instant: 2026-11-15T07:00:00.000Z', async () => {
+    const khalid = await newRequester();
+    const upload = () =>
+      insertAttachment(t.deps.db, {
+        tenantId: acme.tenantId,
+        uploadedBy: gc.userId,
+        filename: 'lease.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: 2048,
+        storageKey: randomUUID(),
+        uploadedAt: new Date('2026-11-08T06:55:00Z'),
+      });
+    const contractReview = async (handlerId: string | null) =>
+      createRequest(
+        t.deps,
+        gc,
+        logAndAccept(khalid.email, handlerId, {
+          serviceType: 'contract_review',
+          attachmentIds: [(await upload()).id],
+        }),
+      );
+
+    const together = await contractReview(acme.handlerOne.id);
+    const apart = await contractReview(null);
+    await acceptRequest(t.deps, gc, apart.id, { handlerId: acme.handlerOne.id });
+
+    const a = await getRequestDetail(t.deps, gc, together.id);
+    const b = await getRequestDetail(t.deps, gc, apart.id);
+    expect(a.clock?.deadlineAt).toBe('2026-11-15T07:00:00.000Z');
+    expect(b.clock?.deadlineAt).toBe(a.clock?.deadlineAt);
+  });
+});
+
+describe('createRequest with acceptNow: refusals leave no rows', () => {
+  it('refuses a handler with 403', async () => {
+    const khalid = await newRequester();
+    const row = await addUser(t.deps, acme, `Logger${randomUUID().slice(0, 8)}`, 'handler');
+    const handler = actorOf(acme.tenantId, row.id, ['handler']);
+
+    const refusal = await expectRefusedWithNoRows(
+      handler,
+      logAndAccept(khalid.email, acme.handlerOne.id),
+    );
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('refuses a section manager with 403', async () => {
+    const khalid = await newRequester();
+    const row = await addUser(
+      t.deps,
+      acme,
+      `Manager${randomUUID().slice(0, 8)}`,
+      'section_manager',
+    );
+    const manager = actorOf(acme.tenantId, row.id, ['section_manager']);
+
+    const refusal = await expectRefusedWithNoRows(
+      manager,
+      logAndAccept(khalid.email, acme.handlerOne.id),
+    );
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('refuses acceptNow without onBehalfOf with 422 invalid_value on acceptNow', async () => {
+    const refusal = await expectRefusedWithNoRows(
+      gc,
+      logAndAccept('unused@example.sa', acme.handlerOne.id, { onBehalfOf: null }),
+    );
+
+    expect(refusal).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'acceptNow', code: 'invalid_value' }],
+    });
+  });
+
+  it.each([
+    ['an unknown user', () => randomUUID()],
+    ['a user who may not work requests', async () => (await newRequester()).id],
+    ['a user of another tenant', async () => other.handlerOne.id],
+  ])(
+    'refuses %s as handler with 422 handler_not_eligible on acceptNow.handlerId',
+    async (_name, pick) => {
+      const khalid = await newRequester();
+      const handlerId = await pick();
+
+      const refusal = await expectRefusedWithNoRows(gc, logAndAccept(khalid.email, handlerId));
+
+      expect(refusal).toMatchObject({
+        kind: 'invalid',
+        errors: [{ field: 'acceptNow.handlerId', code: 'handler_not_eligible' }],
+      });
+    },
+  );
+
+  it('refuses the requester as handler with 422 handler_not_eligible', async () => {
+    const lawyer = await addUser(t.deps, acme, `Lawyer${randomUUID().slice(0, 8)}`, 'handler');
+
+    const refusal = await expectRefusedWithNoRows(gc, logAndAccept(lawyer.email, lawyer.id));
+
+    expect(refusal).toMatchObject({
+      kind: 'invalid',
+      errors: [{ field: 'acceptNow.handlerId', code: 'handler_not_eligible' }],
+    });
+  });
+});

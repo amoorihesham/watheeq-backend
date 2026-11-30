@@ -309,6 +309,84 @@ describe('POST /requests on behalf', () => {
     assertMatchesContract('createRequest', limited);
   });
 
+  it('answers 201 to the GC logging and accepting at once (the gcLogsAndAccepts example), and the detail shows it assigned', async () => {
+    const gcCookie = await cookieFor(tenant.gc.email);
+    const attachment = await insertAttachment(t.deps.db, {
+      tenantId: tenant.tenantId,
+      uploadedBy: tenant.gc.id,
+      filename: 'lease.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 2048,
+      storageKey: randomUUID(),
+      uploadedAt: new Date('2026-11-08T06:55:00Z'),
+    });
+    const logAndAccept = (payload: Record<string, unknown>, cookie: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/requests',
+        payload: {
+          serviceType: 'contract_review',
+          priority: 'normal',
+          urgentReason: null,
+          subject: 'Renewal of the Riyadh warehouse lease',
+          description: "The landlord's counsel called with revised terms; please review.",
+          attachmentIds: [attachment.id],
+          onBehalfOf: {
+            email: `accept-now-${randomUUID()}@${tenant.domain}`,
+            name: 'Khalid Al-Harbi',
+            channel: 'call',
+          },
+          acceptNow: { handlerId: tenant.handlerOne.id },
+          ...payload,
+        },
+        headers: { origin: t.deps.config.APP_BASE_URL, cookie },
+      });
+
+    const res = await logAndAccept({}, gcCookie);
+
+    expect(res.statusCode).toBe(201);
+    assertMatchesContract('createRequest', res);
+    expect(res.json()).toEqual({ id: expect.any(String), reference: expect.any(String) });
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}`,
+      headers: { cookie: gcCookie },
+    });
+    expect(detail.json()).toMatchObject({
+      state: 'open',
+      stageKey: 'assigned',
+      handler: { id: tenant.handlerOne.id },
+      clock: { kind: 'sla', deadlineAt: '2026-11-15T07:00:00.000Z' },
+    });
+    assertMatchesContract('getRequest', detail);
+    const history = await app.inject({
+      method: 'GET',
+      url: `/requests/${res.json().id}/history`,
+      headers: { cookie: gcCookie },
+    });
+    assertMatchesContract('getRequestHistory', history);
+    expect(history.json().items.map((item: { action: string }) => item.action)).toEqual([
+      'request.logged',
+      'request.accepted',
+    ]);
+
+    const withoutOnBehalf = await logAndAccept({ onBehalfOf: null }, gcCookie);
+    expect(withoutOnBehalf.statusCode).toBe(422);
+    assertMatchesContract('createRequest', withoutOnBehalf);
+    expect(withoutOnBehalf.json().errors).toEqual([{ field: 'acceptNow', code: 'invalid_value' }]);
+
+    const ineligible = await logAndAccept({ acceptNow: { handlerId: randomUUID() } }, gcCookie);
+    expect(ineligible.statusCode).toBe(422);
+    assertMatchesContract('createRequest', ineligible);
+    expect(ineligible.json().errors).toEqual([
+      { field: 'acceptNow.handlerId', code: 'handler_not_eligible' },
+    ]);
+
+    const asHandler = await logAndAccept({}, await cookieFor(await handlerFor()));
+    expect(asHandler.statusCode).toBe(403);
+    assertMatchesContract('createRequest', asHandler);
+  });
+
   it('answers 401 with no session', async () => {
     const res = await log(null, { email: tenant.gc.email, name: null, channel: 'call' });
     expect(res.statusCode).toBe(401);
