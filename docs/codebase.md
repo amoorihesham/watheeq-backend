@@ -40,8 +40,9 @@ File names are fixed in section 3.
 4. The command, in one transaction: finds the request through the visibility builder, checks `canAccept`, checks the stage rule, checks the handler, snapshots `sla_minutes`, updates the request, appends the audit event, the notification, and the outbox email, then commits.
 5. The route calls `getRequestDetail(actor, id)`, the same read `GET /requests/{id}` uses, and returns it.
 
-- Commands change state and return nothing or an ID; reads answer and change nothing (command-query separation).
+- Commands change state and return nothing, an ID, or an ID with the reference the command allocated; reads answer and change nothing (command-query separation).
   Why: `clock`, its `null` for requesters, and `allowedActions` are built in one function for all thirteen endpoints that return `RequestDetail`.
+  `createRequest` returns `{ id, reference }` because the reference is allocated inside its transaction, and reading it back afterwards would be a read outside `visibility.ts`.
 - A command never sees `reply`, a status code, or a Fastify type.
   Why: the sweep loop and operator scripts call the same commands.
 
