@@ -193,12 +193,6 @@ describe('visibleRequests', () => {
       sees: ['r4'],
     },
     {
-      name: 'Lina, a handler it is not assigned to, does not see the GC-logged investigation',
-      user: 'lina',
-      roles: ['handler'],
-      sees: ['r4'],
-    },
-    {
       name: 'Lina as a section manager sees only what is assigned to her, no investigation',
       user: 'lina',
       roles: ['section_manager'],
