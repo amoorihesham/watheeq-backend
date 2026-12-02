@@ -20,8 +20,8 @@ export type OversightPeriod = { from?: string; to?: string; bucket?: Bucket };
  * The live figures (everything but the period ones) are counted from the visible open and triage
  * sets, whose clock statuses come from the same classifier the `GET /requests` queues use, so each
  * count equals the length of the list that opens it. The period figures (closed, time to accept,
- * logged on behalf) are plain SQL over stored facts, in `queries.ts`, tenant-wide because this view
- * is the GC's; with sections (phase 8) they will go through the visibility builder instead.
+ * logged on behalf) are plain SQL over stored facts, in `queries.ts`, built on the visibility
+ * builder like every request read, so with sections (phase 8) a narrower scope narrows them too.
  * A caller who may not see the view is refused before the period is judged.
  */
 export async function getOversight(
@@ -49,9 +49,9 @@ export async function getOversight(
 
   const [{ open, triage }, closed, buckets, logged] = await Promise.all([
     readLiveRequests(deps, actor),
-    countClosedInPeriod(deps.db, range),
-    findTimeToAcceptBuckets(deps.db, range, bucket),
-    countLoggedOnBehalfInPeriod(deps.db, range),
+    countClosedInPeriod(deps.db, actor, range),
+    findTimeToAcceptBuckets(deps.db, actor, range, bucket),
+    countLoggedOnBehalfInPeriod(deps.db, actor, range),
   ]);
   const countOpen = (keep: (request: LiveOpenRequest) => boolean) => open.filter(keep).length;
 

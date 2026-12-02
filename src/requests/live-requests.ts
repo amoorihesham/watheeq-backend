@@ -30,7 +30,7 @@ export type LiveTriageRequest = { id: string; status: ClockStatus | null };
  * behind it read the same rows through the same visibility builder and cannot drift.
  *
  * The caller must hold the permissions to see deadlines; oversight checks `oversight.tenant`
- * first, and the GC holds it. A status is null only for a caller who sees no clock.
+ * first, and the GC holds it. A status is null only when the request itself has no clock.
  */
 export async function readLiveRequests(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -93,6 +93,8 @@ export async function readLiveRequests(
       handlerErased: row.handler_erased_at !== null,
       priority: row.confirmed_priority,
       status,
+      // The same rule as the `EXISTS` on `clock_pauses` in list-requests.ts (the paused queues);
+      // both rely on there being at most one open pause per request.
       pausedOn: (pauses.get(row.id) ?? []).find((pause) => pause.endedAt === null)?.kind ?? null,
     });
   }

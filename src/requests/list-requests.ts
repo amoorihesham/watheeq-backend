@@ -52,6 +52,9 @@ export async function listRequests(
   const queue = query.queue ?? defaultQueue(actor.permissions);
   if (queue && !mayUseQueue(actor.permissions, queue)) throw new Refusal('forbidden', 'forbidden');
 
+  // One instant for the filter and for every item's clock, so a request crossing a threshold
+  // mid-call cannot be listed as `at_risk` while its item says overdue.
+  const at = now();
   const limit = query.limit ?? DEFAULT_LIMIT;
   const order = queue === 'triage' ? 'deadline' : 'newest';
   const after = query.cursor === undefined ? null : decodeTimeCursor(query.cursor, order);
@@ -65,6 +68,8 @@ export async function listRequests(
   if (pauseKind) {
     // The stored fact, so SQL can filter and page it: an open pause of this kind on an open
     // request. How late the request is does not matter here (Q1): an overdue one stays listed.
+    // The same rule is in JS in live-requests.ts (`pausedOn`); both rely on the constraint that a
+    // request has at most one open pause.
     rows = rows
       .where('requests.state', '=', 'open')
       .where((eb) =>
@@ -107,7 +112,7 @@ export async function listRequests(
         pauses: pauses.get(row.id) ?? [],
       },
       calendar,
-      now(),
+      at,
     );
 
   if (order === 'deadline') {
@@ -147,7 +152,7 @@ export async function listRequests(
               pauses: pauses.get(row.id) ?? [],
             },
             calendar,
-            now(),
+            at,
           ) === derived,
       )
       .map((row) => ({

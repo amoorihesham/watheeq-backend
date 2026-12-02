@@ -91,6 +91,21 @@ describe('the at_risk and overdue queues', () => {
     });
   });
 
+  it('read the clock once per call, so the queue and each item agree when time moves between reads', async () => {
+    const tenant = await makeTenant(t.deps);
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    // At the deadline (minute 70 of 70) the request is at risk; one minute later it is overdue.
+    const atDeadline = await openWith(tenant, 70);
+    // A clock that moves a minute on every read: a second read would tip the item into overdue.
+    let reads = 0;
+    const movingNow = () => at(70 + reads++);
+
+    const page = await listRequests({ ...t.deps, now: movingNow }, gc, { queue: 'at_risk' });
+
+    expect(page.items.map((i) => [i.id, i.clock?.status])).toEqual([[atDeadline, 'at_risk']]);
+    expect(reads).toBe(1);
+  });
+
   it('classify a paused request by the counted time used when the pause began', async () => {
     const tenant = await makeTenant(t.deps);
     const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');

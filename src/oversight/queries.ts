@@ -1,5 +1,7 @@
 import { type RawBuilder, sql } from 'kysely';
+import type { Actor } from '../core/actor.ts';
 import type { Db } from '../platform/db/db.ts';
+import { visibleRequests } from '../requests/visibility.ts';
 
 export type Bucket = 'week' | 'month';
 
@@ -10,6 +12,22 @@ export type Bucket = 'week' | 'month';
  * Sunday belongs to that Sunday although UTC still says Saturday.
  */
 export type PeriodQuery = { tenantId: string; from: string; to: string };
+
+/**
+ * The requests the actor may see, with the columns the period figures read, as a subquery named
+ * `requests`: every period query starts here (design.md, codebase.md section 4), so a narrower
+ * scope such as a section inherits the visibility rules without touching these queries.
+ */
+const visibleSet = (db: Db, actor: Actor) =>
+  sql`(${visibleRequests(db, actor).select([
+    'requests.state',
+    'requests.outcome',
+    'requests.logged_by',
+    'requests.requester_was_active',
+    'requests.submitted_at',
+    'requests.accepted_at',
+    'requests.closed_at',
+  ])}) AS requests`;
 
 const dayIn = (instant: RawBuilder<unknown>) =>
   sql`(${instant} AT TIME ZONE calendar.time_zone)::date`;
@@ -28,13 +46,19 @@ const bucketStart = (day: RawBuilder<unknown>, bucket: Bucket) =>
  * One row per bucket overlapping the period, in order, with the median wall-clock minutes from
  * submission to acceptance of the requests accepted in it (null and 0 when none).
  *
+ * Minutes are elapsed time, which equals wall-clock minutes in a zone without daylight saving
+ * (Riyadh); a zone that shifted its clock would need the difference taken in local time.
+ *
  * Left out, by what the row says: a request never accepted (`accepted_at` is null: a withdrawal in
  * triage, a rejection), and one logged and accepted at the same instant (`acceptNow`, which waited
- * in no triage; only a logged request can be one). `percentile_cont(0.5)` is the median, the mean
+ * in no triage; only a logged request can be one). `logged_by IS NOT NULL AND accepted_at =
+ * submitted_at` detects it because createRequest writes one `at` for both; a test that logs, then
+ * accepts without moving the pinned clock, is therefore excluded from the median too. `percentile_cont(0.5)` is the median, the mean
  * of the two middle values when the count is even; `round` on numeric rounds a half up.
  */
 export async function findTimeToAcceptBuckets(
   db: Db,
+  actor: Actor,
   { tenantId, from, to }: PeriodQuery,
   bucket: Bucket,
 ): Promise<{ period_start: string; median_minutes: number | null; count: number }[]> {
@@ -50,9 +74,8 @@ export async function findTimeToAcceptBuckets(
     accepted AS (
       SELECT ${bucketStart(dayIn(sql`requests.accepted_at`), bucket)} AS bucket_start,
              EXTRACT(EPOCH FROM requests.accepted_at - requests.submitted_at) / 60 AS minutes
-      FROM requests CROSS JOIN calendar
-      WHERE requests.tenant_id = ${tenantId}
-        AND requests.accepted_at IS NOT NULL
+      FROM ${visibleSet(db, actor)} CROSS JOIN calendar
+      WHERE requests.accepted_at IS NOT NULL
         AND NOT (requests.logged_by IS NOT NULL AND requests.accepted_at = requests.submitted_at)
         AND ${dayIn(sql`requests.accepted_at`)} BETWEEN ${from}::date AND ${to}::date
     )
@@ -75,14 +98,15 @@ export async function findTimeToAcceptBuckets(
 /** Requests closed in the period, by the date they closed, split by outcome. */
 export async function countClosedInPeriod(
   db: Db,
+  actor: Actor,
   { tenantId, from, to }: PeriodQuery,
 ): Promise<{ completed: number; withdrawn: number }> {
   const result = await sql<{ completed: number; withdrawn: number }>`
     SELECT count(*) FILTER (WHERE requests.outcome = 'completed')::int AS completed,
            count(*) FILTER (WHERE requests.outcome = 'withdrawn')::int AS withdrawn
-    FROM requests
-    JOIN working_calendars AS calendar ON calendar.tenant_id = requests.tenant_id
-    WHERE requests.tenant_id = ${tenantId}
+    FROM ${visibleSet(db, actor)}
+    CROSS JOIN working_calendars AS calendar
+    WHERE calendar.tenant_id = ${tenantId}
       AND requests.state = 'closed'
       AND ${dayIn(sql`requests.closed_at`)} BETWEEN ${from}::date AND ${to}::date
   `.execute(db);
@@ -95,14 +119,15 @@ export async function countClosedInPeriod(
  */
 export async function countLoggedOnBehalfInPeriod(
   db: Db,
+  actor: Actor,
   { tenantId, from, to }: PeriodQuery,
 ): Promise<{ total: number; from_active_accounts: number }> {
   const result = await sql<{ total: number; from_active_accounts: number }>`
     SELECT count(*)::int AS total,
            count(*) FILTER (WHERE requests.requester_was_active)::int AS from_active_accounts
-    FROM requests
-    JOIN working_calendars AS calendar ON calendar.tenant_id = requests.tenant_id
-    WHERE requests.tenant_id = ${tenantId}
+    FROM ${visibleSet(db, actor)}
+    CROSS JOIN working_calendars AS calendar
+    WHERE calendar.tenant_id = ${tenantId}
       AND requests.logged_by IS NOT NULL
       AND ${dayIn(sql`requests.submitted_at`)} BETWEEN ${from}::date AND ${to}::date
   `.execute(db);
