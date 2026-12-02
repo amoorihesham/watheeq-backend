@@ -483,12 +483,16 @@ describe('reassignRequest, racing other commands on the same request', () => {
       reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
     ]);
     await waitForLockWaiters(t.deps.db, 1);
-    const moving = moveRequestStage(t.deps, oldHandler, id, { toStageKey: 'research' });
+    // Settled at once: a refusal that lands while the test waits on the reassign must not count
+    // as an unhandled rejection (it did under full-suite load).
+    const moving = Promise.allSettled([
+      moveRequestStage(t.deps, oldHandler, id, { toStageKey: 'research' }),
+    ]);
     await waitForLockWaiters(t.deps.db, 2);
     gate.release();
     await gate.done;
     const reassigned = await outcomes;
-    const [moved] = await Promise.allSettled([moving]);
+    const [moved] = await moving;
 
     expect(reassigned.map((outcome) => outcome.status)).toEqual(['fulfilled']);
     expect(moved?.status).toBe('rejected');
@@ -510,12 +514,14 @@ describe('reassignRequest, racing other commands on the same request', () => {
       moveRequestStage(t.deps, oldHandler, id, { toStageKey: 'research' }),
     ]);
     await waitForLockWaiters(t.deps.db, 1);
-    const reassigning = reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
+    ]);
     await waitForLockWaiters(t.deps.db, 2);
     gate.release();
     await gate.done;
     const moved = await outcomes;
-    const settled = [...moved, ...(await Promise.allSettled([reassigning]))];
+    const settled = [...moved, ...(await reassigning)];
 
     expect(settled.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled']);
     expect(await requestRow(id)).toMatchObject({
@@ -553,11 +559,13 @@ describe("reassignRequest's own row lock", () => {
       reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
     ]);
     await waitForLockWaiters(t.deps.db, 1);
-    const second = reassignRequest(t.deps, gc, id, { handlerId: thirdRow.id });
+    const second = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: thirdRow.id }),
+    ]);
     await waitForLockWaiters(t.deps.db, 2);
     gate.release();
     await gate.done;
-    const settled = [...(await outcomes), ...(await Promise.allSettled([second]))];
+    const settled = [...(await outcomes), ...(await second)];
 
     expect(settled.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled']);
     expect(await requestRow(id)).toMatchObject({ handler_id: thirdRow.id });
@@ -589,12 +597,14 @@ describe("reassignRequest's own row lock", () => {
       closeRequest(t.deps, oldHandler, id, { outcome: 'withdrawn' }),
     ]);
     await waitForLockWaiters(t.deps.db, 1);
-    const reassigning = reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId }),
+    ]);
     await waitForLockWaiters(t.deps.db, 2);
     gate.release();
     await gate.done;
     const closed = await outcomes;
-    const [reassigned] = await Promise.allSettled([reassigning]);
+    const [reassigned] = await reassigning;
 
     expect(closed.map((outcome) => outcome.status)).toEqual(['fulfilled']);
     expect(reassigned?.status).toBe('rejected');
