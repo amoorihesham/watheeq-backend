@@ -212,9 +212,9 @@ describe('listRequests filters and access', () => {
     ).toEqual([]);
   });
 
-  it('answers the queues of later phases with an empty page', async () => {
+  it('answers the queues of a later task with an empty page', async () => {
     const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
-    for (const queue of ['at_risk', 'overdue', 'paused_requester', 'paused_court'] as const) {
+    for (const queue of ['at_risk', 'overdue'] as const) {
       expect(await listRequests(t.deps, gc, { queue })).toEqual({ items: [], nextCursor: null });
     }
   });
