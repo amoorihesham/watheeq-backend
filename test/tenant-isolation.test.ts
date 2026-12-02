@@ -2,9 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import { permissionsOf } from '../src/core/permissions.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
+import { acceptRequest } from '../src/requests/commands/accept-request.ts';
+import { createRequest } from '../src/requests/commands/create-request.ts';
+import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { useTestDeps } from './support/deps.ts';
 import { NOT_BUILT } from './support/operations.ts';
+import { submitRequest } from './support/requests.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
@@ -779,6 +784,32 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids(`queue=triage&handlerId=${b.handlerOne.id}`)).toEqual([]);
   },
 
+  async getOversight() {
+    const res = await call('GET', '/oversight', { cookie: await sessionOf(a.gc) });
+    const stored = async (tenantId: string, state: 'waiting_triage' | 'open') =>
+      Number(
+        (
+          await t.deps.db
+            .selectFrom('requests')
+            .select((eb) => eb.fn.countAll().as('n'))
+            .where('tenant_id', '=', tenantId)
+            .where('state', '=', state)
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+
+    // The figures equal what A's own tenant holds, and B holds requests of its own that none of
+    // them add up, so the counts would differ if B's rows were read.
+    expect(res.status).toBe(200);
+    expect(await stored(b.tenantId, 'waiting_triage')).toBeGreaterThan(0);
+    expect(res.body.counts.waitingTriage).toBe(await stored(a.tenantId, 'waiting_triage'));
+    expect(res.body.counts.open).toBe(await stored(a.tenantId, 'open'));
+    const handlers = res.body.workload.map((row: { handler: { id: string } }) => row.handler.id);
+    expect(handlers).not.toContain(b.handlerOne.id);
+    expect(handlers).not.toContain(b.handlerTwo.id);
+    await expectPeriodFiguresIsolated();
+  },
+
   async listUsers() {
     const cookie = await sessionOf(a.gc);
     const ids = async (query: string) => {
@@ -820,6 +851,81 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(row.read_at).toBeNull();
   },
 };
+
+// The four period figures too. `theirs` holds an acceptance, a completed and a withdrawn
+// closing, and a request logged on behalf, all inside the default period; `mine` holds nothing,
+// so every figure of `mine` must be empty, and the control reads `theirs` to prove they exist.
+async function expectPeriodFiguresIsolated() {
+  const mine = await makeTenant(t.deps, { domain: `iso-mine-${randomUUID()}.sa` });
+  const theirs = await makeTenant(t.deps, { domain: `iso-theirs-${randomUUID()}.sa` });
+  const now = t.deps.now();
+  const earlier = { ...t.deps, now: () => new Date(now.getTime() - 5 * 60_000) };
+  const gcOf = (tenant: Tenant) => ({
+    tenantId: tenant.tenantId,
+    userId: tenant.gc.id,
+    roles: ['gc' as const],
+    permissions: permissionsOf(['gc']),
+  });
+
+  const accepted = await submitRequest(earlier, theirs, 'Accepted');
+  await acceptRequest(t.deps, gcOf(theirs), accepted.id, { handlerId: theirs.handlerOne.id });
+  const closed = await submitRequest(earlier, theirs, 'Closed');
+  await acceptRequest(t.deps, gcOf(theirs), closed.id, { handlerId: theirs.handlerOne.id });
+  await t.deps.db
+    .updateTable('requests')
+    .set({ state: 'closed', stage_key: 'closed', outcome: 'completed', closed_at: now })
+    .where('id', '=', closed.id)
+    .execute();
+  const withdrawn = await submitRequest(earlier, theirs, 'Withdrawn');
+  await withdrawRequest(
+    t.deps,
+    {
+      tenantId: theirs.tenantId,
+      userId: withdrawn.requester.id,
+      roles: ['requester'],
+      permissions: permissionsOf(['requester']),
+    },
+    withdrawn.id,
+  );
+  await createRequest(t.deps, gcOf(theirs), {
+    serviceType: 'legal_opinion',
+    priority: 'normal',
+    urgentReason: null,
+    subject: 'Lease renewal',
+    description: 'Logged on a call.',
+    attachmentIds: [],
+    onBehalfOf: { email: `new-${randomUUID()}@${theirs.domain}`, name: 'Khalid', channel: 'call' },
+    acceptNow: null,
+  });
+
+  const theirFigures = await call('GET', '/oversight', { cookie: await sessionOf(theirs.gc) });
+  expect(theirFigures.status).toBe(200);
+  expect(theirFigures.body.counts).toMatchObject({ closedCompleted: 1, closedWithdrawn: 1 });
+  expect(theirFigures.body.loggedOnBehalf.total).toBe(1);
+  expect(
+    theirFigures.body.timeToAccept.reduce(
+      (sum: number, row: { count: number }) => sum + row.count,
+      0,
+    ),
+  ).toBeGreaterThan(0);
+
+  const res = await call('GET', '/oversight', { cookie: await sessionOf(mine.gc) });
+  expect(res.status).toBe(200);
+  expect(res.body.counts).toMatchObject({
+    waitingTriage: 0,
+    open: 0,
+    closedCompleted: 0,
+    closedWithdrawn: 0,
+  });
+  expect(res.body.workload).toEqual([]);
+  expect(res.body.loggedOnBehalf).toEqual({ total: 0, fromActiveAccounts: 0 });
+  expect(
+    res.body.timeToAccept.every(
+      (row: { count: number; medianMinutes: number | null }) =>
+        row.count === 0 && row.medianMinutes === null,
+    ),
+  ).toBe(true);
+}
 
 /** A new unread `assigned` notification for this person about their tenant's request; its ID. */
 async function notificationOf(side: Side, userId: string): Promise<string> {

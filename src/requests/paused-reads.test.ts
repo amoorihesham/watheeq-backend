@@ -4,6 +4,7 @@ import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { addRequester, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
+import { fixedNow } from '../platform/time/now.ts';
 import { acceptRequest } from './commands/accept-request.ts';
 import { closeRequest } from './commands/close-request.ts';
 import { listRequests } from './list-requests.ts';
@@ -280,5 +281,146 @@ describe('reading pauses', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(page),
     });
+  });
+});
+
+describe('the paused queues', () => {
+  async function queueIds(actor: Actor, queue: 'paused_requester' | 'paused_court', deps = t.deps) {
+    const page = await listRequests(deps, actor, { queue, limit: 100 });
+    assertMatchesContract('listRequests', {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(page),
+    });
+    return page.items.map((item) => item.id);
+  }
+
+  async function submittedAt(id: string, at: Date) {
+    await t.deps.db
+      .updateTable('requests')
+      .set({ submitted_at: at })
+      .where('id', '=', id)
+      .execute();
+  }
+
+  it('lists exactly the requests with an open pause of its kind, newest first', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const court1 = await openRequest(tenant, sara.id);
+    const court2 = await openRequest(tenant, sara.id);
+    const asked = await openRequest(tenant, sara.id);
+    await openRequest(tenant, sara.id);
+    await courtPause(tenant.tenantId, court1);
+    await courtPause(tenant.tenantId, court2);
+    await requesterPause(tenant, asked);
+    await submittedAt(court1, new Date('2026-11-01T07:00:00Z'));
+    await submittedAt(court2, new Date('2026-11-02T07:00:00Z'));
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+
+    expect(await queueIds(gc, 'paused_court')).toEqual([court2, court1]);
+    expect(await queueIds(gc, 'paused_requester')).toEqual([asked]);
+  });
+
+  it('pages in SQL with no duplicates', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const id = await openRequest(tenant, sara.id);
+      await courtPause(tenant.tenantId, id);
+      ids.push(id);
+    }
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listRequests(t.deps, gc, {
+        queue: 'paused_court',
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+
+    expect([...seen].sort()).toEqual([...ids].sort());
+    expect(new Set(seen).size).toBe(5);
+  });
+
+  it('drops a request once its pause has ended', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const id = await openRequest(tenant, sara.id);
+    await courtPause(tenant.tenantId, id);
+    await t.deps.db
+      .updateTable('clock_pauses')
+      .set({ ended_at: new Date(DEMO_INSTANT.getTime() + 3_600_000) })
+      .where('request_id', '=', id)
+      .execute();
+
+    expect(await queueIds(actorOf(tenant.tenantId, tenant.gc.id, 'gc'), 'paused_court')).toEqual(
+      [],
+    );
+  });
+
+  it('shows a handler only the paused requests assigned to them, and never a closed one', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const mine = await openRequest(tenant, sara.id);
+    const other = await openRequest(tenant, sara.id);
+    const closed = await openRequest(tenant, sara.id);
+    for (const id of [mine, other, closed]) await courtPause(tenant.tenantId, id);
+    await t.deps.db
+      .updateTable('requests')
+      .set({ handler_id: tenant.handlerTwo.id })
+      .where('id', '=', other)
+      .execute();
+    await closeRequest(t.deps, actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler'), closed, {
+      outcome: 'withdrawn',
+    });
+
+    expect(
+      await queueIds(actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler'), 'paused_court'),
+    ).toEqual([mine]);
+    expect(await queueIds(actorOf(tenant.tenantId, tenant.gc.id, 'gc'), 'paused_court')).toEqual(
+      [other, mine].sort().reverse(),
+    );
+  });
+
+  it('refuses a requester', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    for (const queue of ['paused_requester', 'paused_court'] as const) {
+      await expect(
+        listRequests(t.deps, actorOf(tenant.tenantId, sara.id, 'requester'), { queue }),
+      ).rejects.toMatchObject({ kind: 'forbidden' });
+    }
+  });
+
+  it('lists a request that was already overdue when it paused, still overdue', async () => {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tenant, 'Sara');
+    const id = await openRequest(tenant, sara.id);
+    const later = new Date(DEMO_INSTANT.getTime() + 90 * 24 * 3_600_000);
+    await t.deps.db
+      .insertInto('clock_pauses')
+      .values({
+        tenant_id: tenant.tenantId,
+        request_id: id,
+        kind: 'court',
+        started_at: later,
+        ended_at: null,
+        next_hearing_date: '2027-03-01',
+        question_message_id: null,
+      })
+      .execute();
+    const deps = { ...t.deps, now: fixedNow(new Date(later.getTime() + 3_600_000)) };
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+
+    const page = await listRequests(deps, gc, { queue: 'paused_court' });
+
+    expect(page.items.map((item) => [item.id, item.clock?.status, item.clock?.deadlineAt])).toEqual(
+      [[id, 'overdue', null]],
+    );
   });
 });

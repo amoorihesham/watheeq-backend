@@ -1,5 +1,5 @@
 import type { WorkingCalendar } from '../../core/calendar/working-calendar.ts';
-import { type ClockReading, clockAt } from '../../core/clock-engine/clock.ts';
+import { type ClockReading, type ClockStatus, clockAt } from '../../core/clock-engine/clock.ts';
 import type { RequestState } from './request-state.ts';
 
 /** The stored facts a request's clock is derived from. */
@@ -83,6 +83,20 @@ export function requestClock(
     case 'closed':
       return null;
   }
+}
+
+/**
+ * The status a request's clock shows at `now`, or null when it has no clock. The one classifier:
+ * the `at_risk` and `overdue` queues filter on it and the oversight figures count with it, so a
+ * figure and its list cannot disagree. It reads `requestClock`, the same function that builds
+ * `clock.status` in every response, with the same `now`, so the list and the screen agree too.
+ */
+export function clockStatusOf(
+  request: ClockFacts,
+  calendar: WorkingCalendar,
+  now: Date,
+): ClockStatus | null {
+  return requestClock(request, calendar, now)?.status ?? null;
 }
 
 /** The open pause, if any; the database allows at most one per request, so the first is the one. */
