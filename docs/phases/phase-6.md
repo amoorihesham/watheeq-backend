@@ -1,7 +1,7 @@
 # Phase 6 - Alerts and oversight (backend)
 
 Inputs: [roadmap.md](../roadmap.md) phase 6 and sections 2 and 4, [prd.md](../prd.md) J6, J7, FR-5.6, FR-5.13, FR-6.1 to FR-6.10, FR-7.1, FR-7.3, NFR-2, NFR-3, NFR-7, NFR-8, [design.md](../design.md) (escalation table, sweep loop, growth paths), [codebase.md](../codebase.md), [decisions/](../decisions/) (ADR 0002, 0003, 0008, 0012 most), [test-profile.md](../test-profile.md), [phase-4.md](phase-4.md) and [phase-5.md](phase-5.md) retros, [phase-5.notes.md](phase-5.notes.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.13.0 at `925f766`.
-Status: approved by the owner 2026-12-02 (Q1 to Q4 resolved, three slices, T4 and T10 owned by the owner).
+Status: done 2026-12-02 (approved by the owner 2026-12-02 with Q1 to Q4 resolved and three slices; merged as PRs #45, #46, and #47; retro below).
 
 ## Goal
 
@@ -121,7 +121,7 @@ Contract (v0.14.0, T1):
 
 ## Tasks
 
-- [ ] T1 Contract v0.14.0 and handoff - done when: every item of the mini design's contract list is in `openapi.yaml`, the owner reviews T1 alone, and a `handoff` issue opens on the frontend naming each figure's definition, the queue each one opens, and the escalation kinds; `contract_sha` moves in a sync commit on `dev` after slice A merges / test: `pnpm --package=@redocly/cli dlx redocly lint contracts/openapi.yaml` reports no errors; the contract tests and `pnpm typecheck` pass / learn: no / owner: claude / needs: Q1 to Q4
+- [x] T1 Contract v0.14.0 and handoff - done when: every item of the mini design's contract list is in `openapi.yaml`, the owner reviews T1 alone, and a `handoff` issue opens on the frontend naming each figure's definition, the queue each one opens, and the escalation kinds; `contract_sha` moves in a sync commit on `dev` after slice A merges / test: `pnpm --package=@redocly/cli dlx redocly lint contracts/openapi.yaml` reports no errors; the contract tests and `pnpm typecheck` pass / learn: no / owner: claude / needs: Q1 to Q4
 - [x] T2 Schema - done when: migration 0021 adds `escalation_level`, `escalations`, and the three email templates; `pnpm db:types` is rerun; design.md's data model shows `Escalation` / test: the database refuses a second row for one request and level, and a row pointing at another tenant's request / learn: no / owner: claude / needs: T1
 - [x] T3 Escalation rule in core - done when: a pure function in `requests/core/` takes a request's clock facts, its fired levels, the calendar, the GC's ID, and `now`, and returns the levels to fire, in order, each with recipient and channels, and the instant the next unfired level becomes due (null when none, or while paused), per the defaults and Q1 and Q2 / test: a unit table with each threshold at one minute before, at, and one minute after; a request paused at 69% that resumes; an overdue request that pauses; a Ramadan day; the GC as handler; every level already fired returns nothing; the next-due instant equals the instant at which the next level would fire / learn: yes, a threshold is a point on the counted-time axis, not a wall-clock date / owner: claude / needs: T2, Q1
 - [x] T4 Fire escalations in the sweep - done when: a command lists open and waiting-triage requests per tenant, and for each one, in its own transaction, locks the row, re-reads its state and clock, inserts each due level with `ON CONFLICT DO NOTHING RETURNING`, and writes the notification and outbox email only for rows it inserted; the sweep runs it before the emails, each request inside its own try/catch, and logs the pass's escalation duration (Q2 trigger) / test: you write the integration tests first: two passes fire once; a pass at threshold plus one minute fires and at minus one minute does not (NFR-8); a request closed between the listing and the lock fires nothing; a failure after the insert rolls back so the next pass fires it; mutation-checked by removing `ON CONFLICT` from this command's insert and the row lock from this command's own query / learn: yes / owner: me / needs: T3
@@ -190,3 +190,88 @@ Check early: T1's handoff gives one worked example of six requests with the figu
 - Phase growth: 13 tasks against the roadmap's M; the growth is T8 (the derived queues, Q4) and T11's phase 5 carry-over; if anything goes, it is T8, with Q4 (b).
 - Contract churn on the frontend: the `Oversight` schema keeps its keys, but definitions change what the mock should show; T1's worked example is the guard.
 - Load-related test timeouts: fixed on 2026-12-02 except S3 under a synthetic disk flood; no phase 6 task uploads in a loop, so watch only, and capture file names on any sighting.
+
+## Retro (2026-12-02)
+
+Drafted for the owner from the merged code on `dev` at `cd5158b`; nothing was committed, and no issue was opened or closed.
+
+### Exit criteria
+
+- Demo, one contract_review alerts its handler at 70%, the GC at breach, and the GC again one working day later, in-app and by email, each once across repeated passes: met, `test/demo/phase-6.test.ts` (first case), run on 2026-12-02 outside VS Code, 7 of 7 passed in 12.4 s.
+- Demo, the two triage alerts at 70% of the notice time (in-app) and at notice breach (in-app and email): met, same file (second case), with `src/requests/commands/fire-escalations.test.ts` ("alerts the GC twice during triage").
+- Demo, `GET /oversight` over the 20-request seed answers the written table and each count equals its queue's length: met, same file (sixth case), and `test/oversight-seed.test.ts` (counts, workload, time to accept by week and month, each live count against its queue, no other tenant's request in any queue).
+- Rule, every alert within 5 minutes (NFR-8), a pass at threshold plus one minute fires and minus one minute does not: met, the demo's third case (70% and breach) and `fire-escalations.test.ts` ("fires at 70% of the SLA counted in working time, with a pause taken out"); the per-minute edges of all five levels are in `src/requests/core/escalation-rule.test.ts`.
+- Rule, paused at 69% does not alert, and alerts once after it resumes and crosses 70% (FR-6.4): met, the demo's fourth case and the rule table in `escalation-rule.test.ts`.
+- Rule, no level twice, including across reassignment, and a request reassigned past 70% alerts its new handler once (FR-6.6): met, the demo's fifth case and the `reassignRequest past 70%` block of `fire-escalations.test.ts` (one minute either side of 70%, paused before and after 70%, after breach, and both orders of the race with the sweep).
+- Rule, `GET /oversight` 403 without `oversight.tenant`, nothing from another tenant, a contract-valid reply, `getOversight` out of `NOT_BUILT`: met, `src/oversight/routes.test.ts` (handler and requester 403, contract-valid replies, the 422 period cases), `test/tenant-isolation.test.ts` (`getOversight`), and the demo's last case for `NOT_BUILT`.
+- Carry-over, `paused_requester`, `paused_court`, `at_risk`, and `overdue` stop answering an empty page: met, `src/requests/paused-reads.test.ts` ("the paused queues", including the request overdue when it paused) and `src/requests/derived-queues.test.ts`; `UNBUILT_QUEUES` is gone.
+
+### Changes versus plan
+
+- Slices: the owner chose three PRs instead of the planned two, contract first (#45), alerts (#46), and oversight (#47), so each review stayed near 30 minutes and the frontend could mock against v0.14.0 before any code landed.
+- T4 was written by the owner as planned; at the owner's request the implementer then applied six review fixes: a per-request isolation test, a hand-computed NFR-8 instant, a comment on why the withdraw race waits (`FOR KEY SHARE`), a tenant with no GC logged once per pass instead of once per request, a `warn` log for a pass over 1 second, and a compile-time map from emailed level to template.
+- T10 was handed to Claude by the owner; the hand-computed table was written first, then the query.
+- T3 added `reachedAfterCounted` to `src/core/clock-engine/deadline.ts`, because 70% of an SLA can fall between two whole minutes and `reachedAt` takes whole minutes only.
+- Slice B review: `hasReached` was extracted from the rule (`254fc71`), so reassign asks "is this past 70%" directly instead of calling `dueEscalations` with a made-up GC ID and no fired levels.
+- Slice B review: the escalation listing reads each tenant inside its own try/catch (`c7fe4a7`), because one tenant's unreadable calendar stopped every tenant's alerts.
+- Slice C review, must-fix (`f21908e`): the period queries read through `visibleRequests` instead of their own tenant filter (design.md, "the only way to read tenant data"), and `listRequests` reads `now()` once per call, so a queue and its items cannot disagree when time moves between two reads.
+- Contract v0.14.1 (`f25f561`, owner 2026-12-02): the default period is exactly 90 days counting `to` (it was 91), and a period over 731 days is 422 `invalid_value` on `from`.
+- T7 reported typecheck green but it was red; T8 fixed it in `src/requests/paused-reads.test.ts`.
+  The cause is a report written without the command's output; the habit already in CLAUDE.md ("show the output") is the fix.
+- One full run in slice B exited 1 with every test passing; it did not come back in three or more runs (see notes below).
+
+### What the build taught us
+
+One lesson: a second way to read tenant data appears quietly when a query is "just SQL".
+- The period figures were plain SQL over stored facts, so they got their own `tenant_id` filter, which is correct today and wrong in phase 8, where a section manager's scope is narrower than the tenant.
+- The assumption was reasonable: the GC sees the whole tenant, so tenant filter and visibility are the same rows now.
+- The signal that would have caught it earlier: a query in a feature other than `requests` that names `requests` in `FROM` without `visibleRequests`.
+- The sweep is the one deliberate exception: it lists live requests of every tenant with no actor, then scopes each later read and write to the row's tenant; design.md now says so.
+
+### Edits to design and codebase docs
+
+- `docs/design.md` section 2: the sweep is the one reader outside the visibility builder, and what it recomputes each pass.
+- `docs/design.md` section 5: the escalation step of each pass (every live clock, one transaction per request, one tenant at a time).
+- `docs/design.md` section 7: the sweep cost trigger is now logged (`warn` over 1 second), and the derived-list cost covers `at_risk`, `overdue`, and the oversight figures as well as triage.
+- `docs/codebase.md` section 4: `live-requests.ts` is a public read file of `requests`, since `oversight` counts its figures from it.
+- `docs/codebase.md` section 5: the escalation listing catches per tenant, a third catch point beside the error handler and the sweep's per-item catch.
+- `docs/codebase.md` section 7: the sweep's system-wide listings are the exception to "every query takes `tenantId`"; a list filtered by a derived value pages in the app, a stored one in SQL.
+- `docs/codebase.md` section 10: the sweep pass fires escalations before it sends emails.
+- No ADR: Q2 stayed at (a), so nothing hard to reverse was decided.
+
+### Decisions
+
+- Q1 to Q4 (a), as written under each question above.
+- Three slices instead of two (owner).
+- Contract v0.14.1 period rules (owner): exactly 90 days by default, at most 731.
+
+### Notes decided (proposed, for the owner to confirm)
+
+- (a) A GC who handles a request gets no `sla_breached` (FR-6.7), but may get `sla_breached_escalated` if the request is reassigned before that level: phase 8, because phase 8 rewrites who receives each level once section managers exist, and the rule for "who was the handler when the level was due" belongs there.
+- (b) The full run that exited 1 with every test passing: later, as a watch item; on the next sighting keep the whole output and the vitest exit reason, since three clean runs leave nothing to reproduce.
+- (c) Workload rows for handlers who may no longer be assignable (deactivated or role removed with work still open): phase 9, which owns deactivation and handover; today a row only appears while the handler has open work, which is the truth the GC needs.
+- (d) `acceptNow` is detected by `accepted_at = submitted_at`: later, with a trigger; it holds while `createRequest` is the only command that writes both in one transaction, and a stored flag replaces it if a second such path appears.
+- (e) The "open pause of this kind" rule lives in JS (`live-requests.ts`) and SQL (`list-requests.ts`): drop, because `test/oversight-seed.test.ts` compares each paused count with its queue, so a drift fails a test.
+- (f) Q2 trigger, a pass over 1 second logs `warn`: later, standing trigger; when it fires, store `next_check_at` with an ADR, computed by the same `dueEscalations`, which already returns the next due instant.
+- (g) Frontend confirmation of the worked example in #54: next phase, checked in phase 7's sync before planning; no reply yet.
+
+### Carry-overs
+
+- Phase 7: read #54 to #56 for a reply on the worked example and the figure definitions before planning.
+- Phase 8: the escalation recipient rule for a request the GC handled (note a), section scope for `GET /oversight` (403 today).
+- Phase 9: workload rows for handlers no longer assignable (note c).
+- Standing triggers: sweep pass over 1 second (note f), a second same-instant accept path (note d).
+- `.product-sync`: `contract_sha` is still `e4b593e` (v0.14.0); it moves to the v0.14.1 commit in a sync commit on `dev`.
+
+### Issues
+
+- From the frontend on this repo: none newer than #41 this phase; `last_issue_seen: frontend=41` stays.
+- Handoffs opened on the frontend this phase: #54 (contract v0.14.0), #55 (escalation alerts live), #56 (oversight live and v0.14.1); all open, no comments yet.
+- Older handoffs still open on the frontend: #24 to #27 (phase 3 and 4 commands live) and #49 to #53 (phase 5); the frontend closes them, so this retro closes nothing.
+- Contract changes this phase: v0.14.0 (handoff #54) and v0.14.1 (covered in #56); none is missing a handoff.
+
+### Learning
+
+Left for the owner: not written to `~/notes/learning-log.md`.
+Search term for the lesson: "idempotency key receipt pattern" (the escalation row as receipt).
+Next likely integration mistake: the frontend's oversight screen counting an overdue paused request only once, under paused, if it skipped #54's worked example.

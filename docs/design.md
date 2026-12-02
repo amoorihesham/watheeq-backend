@@ -29,9 +29,11 @@ Local development runs the same four pieces on one machine.
 
 - **API**: authentication, input validation, and the HTTP contract in `contracts/openapi.yaml`.
 - **Visibility builder**: the only way to read tenant data; applies the tenant filter, then the need-to-know rules of FR-R9 to FR-R11 and FR-7.2 (ADR 0003).
+  The oversight figures read through it too, the period ones included, so a narrower scope (a section, phase 8) narrows every figure.
+  The sweep is the one exception: it lists live requests of every tenant with no actor, then scopes each read and write to the row's tenant.
 - **Request domain**: triage, assignment, stage moves, approvals, closing, using service type definitions from code (ADR 0004).
 - **Clock engine**: computes notice and SLA deadlines, elapsed fractions, and pauses from stored facts and the live working calendar; it stores no deadlines.
-- **Sweep loop**: every minute finds thresholds crossed and not yet fired, records them, creates notifications, and sends pending outbox emails with retries.
+- **Sweep loop**: every minute recomputes the clock of every open and waiting-triage request, records the thresholds crossed and not yet fired, creates notifications, and sends pending outbox emails with retries.
 - **Audit**: appends an event for every role change, setting change, stage move, and triage action (ADR 0005).
 
 ## 3. Data model
@@ -94,7 +96,7 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 - **Authorization** (ADR 0008): a fixed role-to-permission map plus one policy function per action that checks the permission, then the caller's relationship to the record; the same functions produce `allowedActions`.
 - **Validation** (ADR 0009): input is validated against `openapi.yaml` at runtime and responses against it in tests; business rules return their own `409` or `422` codes.
 - **Background loop**: every 60 seconds, holding a Postgres advisory lock so only one loop runs at a time.
-  Each pass fires escalations (unique per request and level), sends outbox emails (growing retry delays, failed after 8 attempts), and cleans expired sessions, login counters, and unlinked uploads.
+  Each pass fires escalations (unique per request and level, one transaction per request, each tenant's calendar and GC read once), sends outbox emails (growing retry delays, failed after 8 attempts), and cleans expired sessions, login counters, and unlinked uploads.
 - **Expiry is derived, not scheduled**: time-bound access (outgoing GC, sessions) is checked against `ends_at` and the current time on every use.
 - **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
 - **Attachments**: at most 25 MiB (26,214,400 bytes); PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
@@ -122,9 +124,10 @@ Details and rejected options in ADR 0010.
 - **Clock engine correctness** will hurt first: every deadline, alert, and oversight figure depends on it, and Ramadan hours, holidays added mid-request, and pauses interact (NFR-7).
   Fix: build it as a pure function over facts with a fixed table of expected deadlines to the minute, before any endpoint uses it.
 - **Sweep cost** grows with open requests, since each sweep recomputes every clock.
-  Fix: store a `next_check_at` per request, recompute it on every change, and sweep only due rows; move the loop to its own process when a sweep exceeds about 1 second (ADR 0002).
-- **Triage list cost** grows with the triage queue, since its order is the derived notice deadline: every page reads the whole visible queue and sorts it in the app (found in phase 1, T22).
-  Fix: store the deadline and rewrite it on every calendar change, which needs an ADR; trigger is a triage queue in the thousands.
+  Trigger: each pass logs its escalation duration, at `warn` over 1 second (phase 6).
+  Fix: store a `next_check_at` per request from the same escalation rule (it already returns the next due instant), recompute it on every change, and sweep only due rows, with an ADR; move the loop to its own process if that is not enough (ADR 0002).
+- **Derived list cost** grows with the live requests: `triage` is ordered by the derived notice deadline, and `at_risk`, `overdue`, and the oversight figures filter by the derived clock status, so each reads the whole visible set and pages or counts in the app (phase 1 T22, phase 6).
+  Fix: store the deadline or status and rewrite it on every calendar change, which needs an ADR; trigger is a triage queue or open set in the thousands.
 - **Postgres 18 on the Saudi provider**: managed databases lag new major versions.
   Fix: generate UUIDv7 in the app; nothing else needs version 18.
 - **No virus scanning on uploads** will be the first question in a customer IT security review.

@@ -179,6 +179,7 @@ J1 fully, except sections.
 **Exit criteria.**
 - Demo: from a tenant with only a Tenant-Admin, appoint a GC, add a domain, and a requester can submit (FR-1.10).
 - Demo: the IT-Admin adds a holiday next week, and the deadline of an open request crossing it moves by one working day.
+- Rule: a holiday added mid-request delays the request's next escalation alert by one working day, and an alert already sent is neither sent again nor taken back.
 - Rules: an IT-Admin and a Tenant-Admin with no other role get `404` on every request; no tenant role can change or delete an entry in the record of changes (NFR-4).
 
 ### Phase 8. Sections
@@ -227,7 +228,7 @@ The tenant export and deletion at subscription end are operator actions, outside
 - Phase 4 needs phase 3's messages and stage rules.
 - Phase 5 needs phase 2's accept; it can run in parallel with phase 4 if needed.
 - Phase 6 needs phase 4, because escalation and oversight must count pauses correctly.
-- Phase 7 needs phase 6, because calendar edits must move deadlines that are already being escalated.
+- Phase 7 needs phase 6, because calendar edits change when escalation alerts fire; no deadline or threshold is stored (phase 6 Q2), so an edit takes effect on the next sweep pass, and phase 7 must prove that alerts already sent stay as they are.
 - Phase 8 needs phases 3, 6, and 7: it extends approval, escalation, oversight, and role management.
 - Phase 9 needs phases 7 and 8: deactivation and handover touch roles, sections, and open work.
 
