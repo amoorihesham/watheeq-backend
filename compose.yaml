@@ -10,11 +10,8 @@ services:
     # PID 1, adopts them, and treats one exiting non-zero as a crashed backend: it kills every
     # connection and restarts (phase-2.notes.md, T3).
     init: true
-    # Local only, never in a real deployment: skip waiting for the disk on commits and
-    # checkpoints. Each test file drops its database, every drop forces a checkpoint, and a slow
-    # disk flush (15 s seen) made those drops time out (phase-1.notes.md). The cost is that a
-    # machine crash can corrupt this database; rebuild it with infra:reset, db:migrate, seed:demo.
-    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    # Postgres's default durability, so a machine crash cannot corrupt the dev data. Tests run on
+    # db-test instead, which is where the fsync=off settings this server once had now live.
     environment:
       POSTGRES_USER: watheeq
       POSTGRES_PASSWORD: watheeq
