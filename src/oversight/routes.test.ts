@@ -28,10 +28,10 @@ async function cookieFor(email: string) {
   return `${session?.name}=${session?.value}`;
 }
 
-const get = async (email: string | null) =>
+const get = async (email: string | null, query = '') =>
   app.inject({
     method: 'GET',
-    url: '/oversight',
+    url: `/oversight${query}`,
     headers: email ? { cookie: await cookieFor(email) } : {},
   });
 
@@ -46,6 +46,35 @@ describe('GET /oversight', () => {
       counts: { waitingTriage: 1, open: 0 },
       workload: [],
     });
+    assertMatchesContract('getOversight', res);
+  });
+
+  it('answers the period asked for, one item per bucket, matching the contract', async () => {
+    const res = await get(tenant.gc.email, '?from=2026-10-25&to=2026-11-07&bucket=week');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().timeToAccept).toEqual([
+      { periodStart: '2026-10-25', medianMinutes: null, count: 0 },
+      { periodStart: '2026-11-01', medianMinutes: null, count: 0 },
+    ]);
+    assertMatchesContract('getOversight', res);
+  });
+
+  it('refuses from after to with 422 invalid_value on from', async () => {
+    const res = await get(tenant.gc.email, '?from=2026-11-08&to=2026-11-07');
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({
+      code: 'validation_failed',
+      errors: [{ field: 'from', code: 'invalid_value' }],
+    });
+    assertMatchesContract('getOversight', res);
+  });
+
+  it('refuses a bucket outside week and month with 422', async () => {
+    const res = await get(tenant.gc.email, '?bucket=day');
+
+    expect(res.statusCode).toBe(422);
     assertMatchesContract('getOversight', res);
   });
 

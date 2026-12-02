@@ -3,18 +3,56 @@ import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { type LiveOpenRequest, readLiveRequests } from '../requests/live-requests.ts';
 import { canViewTenantOversight } from './core/policies.ts';
+import {
+  type Bucket,
+  countClosedInPeriod,
+  countLoggedOnBehalfInPeriod,
+  findDefaultPeriod,
+  findTimeToAcceptBuckets,
+} from './queries.ts';
+
+/** The period of the figures that follow one: calendar dates in the tenant's zone, both inclusive. */
+export type OversightPeriod = { from?: string; to?: string; bucket?: Bucket };
 
 /**
  * The GC's view of the tenant, for `GET /oversight`, GC scope only for now (phase 6).
  *
  * The live figures (everything but the period ones) are counted from the visible open and triage
  * sets, whose clock statuses come from the same classifier the `GET /requests` queues use, so each
- * count equals the length of the list that opens it. The period figures are the SQL half, T10.
+ * count equals the length of the list that opens it. The period figures (closed, time to accept,
+ * logged on behalf) are plain SQL over stored facts, in `queries.ts`, tenant-wide because this view
+ * is the GC's; with sections (phase 8) they will go through the visibility builder instead.
+ * A caller who may not see the view is refused before the period is judged.
  */
-export async function getOversight(deps: Pick<Deps, 'db' | 'now'>, actor: Actor) {
+export async function getOversight(
+  deps: Pick<Deps, 'db' | 'now'>,
+  actor: Actor,
+  { from, to, bucket = 'week' }: OversightPeriod = {},
+) {
   if (!canViewTenantOversight(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
 
-  const { open, triage } = await readLiveRequests(deps, actor);
+  const period =
+    from !== undefined && to !== undefined
+      ? { from, to }
+      : await findDefaultPeriod(deps.db, {
+          tenantId: actor.tenantId,
+          at: deps.now(),
+          to: to ?? null,
+        });
+  const range = { tenantId: actor.tenantId, from: from ?? period.from, to: period.to };
+  // Dates are `YYYY-MM-DD`, so comparing the text is comparing the days.
+  if (range.from > range.to) {
+    throw new Refusal('invalid', 'validation_failed', {
+      errors: [{ field: 'from', code: 'invalid_value' }],
+    });
+  }
+
+  const [{ open, triage }, closed, buckets, logged] = await Promise.all([
+    readLiveRequests(deps, actor),
+    countClosedInPeriod(deps.db, range),
+    findTimeToAcceptBuckets(deps.db, range, bucket),
+    countLoggedOnBehalfInPeriod(deps.db, range),
+  ]);
   const countOpen = (keep: (request: LiveOpenRequest) => boolean) => open.filter(keep).length;
 
   return {
@@ -28,16 +66,16 @@ export async function getOversight(deps: Pick<Deps, 'db' | 'now'>, actor: Actor)
       overdue: countOpen((request) => request.status === 'overdue'),
       pausedOnRequester: countOpen((request) => request.pausedOn === 'requester'),
       pausedOnCourt: countOpen((request) => request.pausedOn === 'court'),
-      // TODO(T10): period figure, by closing date; T10 replaces this placeholder with the SQL count.
-      closedCompleted: 0,
-      // TODO(T10): period figure, by closing date; T10 replaces this placeholder with the SQL count.
-      closedWithdrawn: 0,
+      closedCompleted: closed.completed,
+      closedWithdrawn: closed.withdrawn,
     },
     workload: workloadOf(open),
-    // TODO(T10): period figure; T10 replaces this placeholder with one item per bucket.
-    timeToAccept: [],
-    // TODO(T10): period figure; T10 replaces this placeholder with the SQL counts.
-    loggedOnBehalf: { total: 0, fromActiveAccounts: 0 },
+    timeToAccept: buckets.map((row) => ({
+      periodStart: row.period_start,
+      medianMinutes: row.median_minutes,
+      count: row.count,
+    })),
+    loggedOnBehalf: { total: logged.total, fromActiveAccounts: logged.from_active_accounts },
   };
 }
 
