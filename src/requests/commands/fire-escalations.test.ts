@@ -208,6 +208,33 @@ describe('fireEscalations', () => {
     ]);
   });
 
+  it('skips a tenant whose calendar cannot be read, logging it, and still lists the other tenants (NFR-8)', async () => {
+    const broken = await makeTenant(t.deps);
+    await submitRequest(t.deps, broken, 'Mona');
+    const { id } = await submit();
+    // A real defect: the tenant's calendar row is gone, so reading it throws.
+    await t.deps.db.deleteFrom('calendar_days').where('tenant_id', '=', broken.tenantId).execute();
+    await t.deps.db
+      .deleteFrom('working_calendars')
+      .where('tenant_id', '=', broken.tenantId)
+      .execute();
+    const errors: { fields: object; message: string }[] = [];
+
+    const candidates = await listEscalationCandidates(depsAt(DEMO_INSTANT), {
+      error: (fields, message) => errors.push({ fields, message }),
+    });
+
+    expect(candidates.filter((c) => c.tenantId === broken.tenantId)).toEqual([]);
+    expect(candidates.map((c) => c.id)).toContain(id);
+    // Other tests' tenants share this database, so only this tenant's log lines are checked.
+    expect(errors.filter((e) => JSON.stringify(e.fields).includes(broken.tenantId))).toMatchObject([
+      {
+        fields: { tenantId: broken.tenantId },
+        message: 'sweep: tenant could not be read, its requests are skipped',
+      },
+    ]);
+  });
+
   it('fires each passed level once, in order, when a pass comes late (the server was down)', async () => {
     const { id } = await open();
     // Past the 70% instant, the rule's next instant is the breach.
@@ -320,7 +347,7 @@ describe('reassignRequest past 70% (FR-6.6)', () => {
   const levelAlerts = async (id: string) =>
     (await notificationsOf(id)).filter((row) => row.kind !== 'unassigned');
 
-  it('alerts the new handler once at 80%, and a following sweep pass adds nothing', async () => {
+  it('alerts the new handler once one minute past 70%, and a following sweep pass adds nothing', async () => {
     const { id } = await open();
     const atRisk = await nextDueAt(id, DEMO_INSTANT);
     const at = shift(atRisk, 1);
@@ -333,6 +360,55 @@ describe('reassignRequest past 70% (FR-6.6)', () => {
     expect(await levelsOf(id)).toEqual(['sla_at_risk']);
     expect(await passAt(id, shift(at, 1))).toEqual([]);
     expect(await levelAlerts(id)).toHaveLength(1);
+  });
+
+  it('alerts nobody one minute before 70%', async () => {
+    const { id } = await open();
+    const atRisk = await nextDueAt(id, DEMO_INSTANT);
+
+    await reassignRequest(depsAt(shift(atRisk, -1)), gc, id, to(acme.handlerTwo.id));
+
+    expect(await levelAlerts(id)).toEqual([]);
+    expect(await levelsOf(id)).toEqual([]);
+  });
+
+  /** A court wait that began at `startedAt` and has not ended, so the clock stays where it was. */
+  const pauseFrom = (id: string, startedAt: Date) =>
+    t.deps.db
+      .insertInto('clock_pauses')
+      .values({
+        tenant_id: acme.tenantId,
+        request_id: id,
+        kind: 'court',
+        started_at: startedAt,
+        ended_at: null,
+        next_hearing_date: '2026-12-30',
+        question_message_id: null,
+      })
+      .execute();
+
+  it('alerts the new handler once for a request paused after it passed 70%', async () => {
+    const { id } = await open();
+    const atRisk = await nextDueAt(id, DEMO_INSTANT);
+    await pauseFrom(id, shift(atRisk, 1));
+
+    await reassignRequest(depsAt(shift(atRisk, 10)), gc, id, to(acme.handlerTwo.id));
+
+    expect(await levelAlerts(id)).toMatchObject([
+      { user_id: acme.handlerTwo.id, kind: 'sla_at_risk' },
+    ]);
+    expect(await levelAlerts(id)).toHaveLength(1);
+  });
+
+  it('alerts nobody for a request paused before it reached 70%, however long ago', async () => {
+    const { id } = await open();
+    const atRisk = await nextDueAt(id, DEMO_INSTANT);
+    await pauseFrom(id, shift(atRisk, -1));
+
+    await reassignRequest(depsAt(shift(atRisk, 10)), gc, id, to(acme.handlerTwo.id));
+
+    expect(await levelAlerts(id)).toEqual([]);
+    expect(await levelsOf(id)).toEqual([]);
   });
 
   it('alerts nobody at 50%, and the sweep still alerts the new handler at 70%', async () => {

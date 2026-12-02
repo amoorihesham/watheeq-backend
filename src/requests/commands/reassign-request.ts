@@ -119,6 +119,7 @@ export async function reassignRequest(
       gcId: actor.userId,
       now: at,
     });
+    // A to B and back to A past 70% alerts A again by design: "the new handler gets one" is per reassignment.
     if (due.some((escalation) => escalation.level === 'sla_at_risk')) {
       // The result is ignored on purpose: the alert does not depend on who wrote the receipt.
       await insertEscalation(tx, {

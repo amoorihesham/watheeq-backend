@@ -57,6 +57,17 @@ export type EscalationCandidate = {
   gcId: string;
 };
 
+/** What the listing reads for one tenant besides its requests. */
+async function readTenant(db: Deps['db'], tenantId: string, ids: string[], at: Date) {
+  const [pauses, fired, calendar, gcId] = await Promise.all([
+    findPausesByRequest(db, tenantId, ids),
+    findFiredLevelsByRequest(db, tenantId, ids),
+    getWorkingCalendar(db, tenantId),
+    findTenantGcId(db, tenantId, at),
+  ]);
+  return { pauses, fired, calendar, gcId };
+}
+
 /**
  * Every waiting-triage and open request, with its clock facts, fired levels, and its tenant's
  * calendar and GC. A list only: each is locked and its state read again before anything fires.
@@ -81,12 +92,15 @@ export async function listEscalationCandidates(
   const candidates: EscalationCandidate[] = [];
   for (const [tenantId, tenantRows] of byTenant) {
     const ids = tenantRows.map((row) => row.id);
-    const [pauses, fired, calendar, gcId] = await Promise.all([
-      findPausesByRequest(db, tenantId, ids),
-      findFiredLevelsByRequest(db, tenantId, ids),
-      getWorkingCalendar(db, tenantId),
-      findTenantGcId(db, tenantId, at),
-    ]);
+    let tenantReads: Awaited<ReturnType<typeof readTenant>>;
+    try {
+      tenantReads = await readTenant(db, tenantId, ids, at);
+    } catch (error) {
+      // One tenant's defect must not stop every other tenant's alerts (NFR-8).
+      log.error({ tenantId, error }, 'sweep: tenant could not be read, its requests are skipped');
+      continue;
+    }
+    const { pauses, fired, calendar, gcId } = tenantReads;
     if (gcId === null) {
       log.error(
         { tenantId, requests: tenantRows.length },

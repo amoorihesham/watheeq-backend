@@ -20,6 +20,8 @@ const t = useTestDeps();
 const NAME = 'Zxqvbrunhilde';
 const SUBJECT = 'Qzjw-subject-ledger-7731';
 const DESCRIPTION = 'Qzjw-description-pledge-9154';
+const HANDLER_NAME = 'Qxzhandlerwilhelmina';
+const GC_NAME = 'Qxzgcbrunhilde';
 
 const A_MONTH_LATER = new Date(DEMO_INSTANT.getTime() + 30 * 24 * 60 * 60_000);
 
@@ -75,6 +77,17 @@ describe.each([
   beforeAll(async () => {
     tenant = await makeTenant(t.deps, { domain: `esc-${locale}-${randomUUID()}.sa` });
     await t.deps.db.updateTable('users').set({ locale }).where('id', '=', tenant.gc.id).execute();
+    // Planted names, so an email that carried the handler's or the GC's name would show it.
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: HANDLER_NAME })
+      .where('id', '=', tenant.handlerOne.id)
+      .execute();
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: GC_NAME })
+      .where('id', '=', tenant.gc.id)
+      .execute();
     await clearMailTo(tenant.gc.email);
   });
 
@@ -118,8 +131,17 @@ describe.each([
       expect(email.text.match(/https?:\/\/\S+/g)).toEqual([linkOf(request.id)]);
       expect(script.test(email.text)).toBe(true);
       const everything = `${email.subject}\n${email.text}`;
-      for (const secret of [NAME, SUBJECT, DESCRIPTION, waiting.requester.email]) {
-        expect(everything).not.toContain(secret);
+      const secrets = {
+        NAME,
+        SUBJECT,
+        DESCRIPTION,
+        HANDLER_NAME,
+        GC_NAME,
+        requesterEmail: waiting.requester.email,
+        handlerEmail: tenant.handlerOne.email,
+      };
+      for (const [label, secret] of Object.entries(secrets)) {
+        expect(everything.includes(secret), `${label} leaked into the email`).toBe(false);
       }
     }
     // The two emails of the accepted request are different events.
