@@ -19,11 +19,12 @@ import { builtOperations, NOT_BUILT } from './support/operations.ts';
  */
 const contract = loadContract();
 const built = builtOperations();
+// No test here queries, so the database-less test deps are enough to assemble every route.
+const deps = testDeps();
 let app: ReturnType<typeof buildApp>;
 
 beforeAll(async () => {
-  // No test here queries, so the database-less test deps are enough to assemble every route.
-  app = buildApp(testDeps());
+  app = buildApp(deps);
   await app.ready();
 });
 afterAll(() => app.close());
@@ -41,6 +42,27 @@ describe('routes', () => {
   // Fails the moment a route lands for a planned operation, so the mark comes off as we build.
   it.each([...NOT_BUILT])('%s, marked x-status: planned, has no route yet', (operationId) => {
     expect(hasRoute(operationId)).toBe(false);
+  });
+});
+
+/**
+ * A browser asks permission (a CORS preflight) before any cross-origin call that is not a plain
+ * GET or POST, and blocks the call when the method is missing from the answer. `hasRoute` cannot
+ * see that, so every method the contract uses, planned operations included, is checked here.
+ */
+const contractMethods = [
+  ...new Set(contract.operationIds.map((id) => contract.operation(id).method)),
+];
+
+describe('CORS', () => {
+  it.each(contractMethods)('lets the frontend send %s', async (method) => {
+    const res = await app.inject({
+      method: 'OPTIONS',
+      url: '/requests',
+      headers: { origin: deps.config.APP_BASE_URL, 'access-control-request-method': method },
+    });
+
+    expect(String(res.headers['access-control-allow-methods']).split(/,\s*/)).toContain(method);
   });
 });
 

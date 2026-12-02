@@ -22,7 +22,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
 
   app.register(cors, {
     origin: deps.config.APP_BASE_URL,
-    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'],
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: true,
   });
   app.register(cookie);
