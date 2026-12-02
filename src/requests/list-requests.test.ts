@@ -212,13 +212,6 @@ describe('listRequests filters and access', () => {
     ).toEqual([]);
   });
 
-  it('answers the queues of a later task with an empty page', async () => {
-    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
-    for (const queue of ['at_risk', 'overdue'] as const) {
-      expect(await listRequests(t.deps, gc, { queue })).toEqual({ items: [], nextCursor: null });
-    }
-  });
-
   it('lists a closed request to the GC with no clock, in the shape the contract declares', async () => {
     const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
     const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler');

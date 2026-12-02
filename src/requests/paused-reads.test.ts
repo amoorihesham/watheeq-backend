@@ -334,7 +334,11 @@ describe('the paused queues', () => {
     const seen: string[] = [];
     let cursor: string | undefined;
     do {
-      const page = await listRequests(t.deps, gc, { queue: 'paused_court', limit: 2, cursor });
+      const page = await listRequests(t.deps, gc, {
+        queue: 'paused_court',
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
       seen.push(...page.items.map((item) => item.id));
       cursor = page.nextCursor ?? undefined;
     } while (cursor);

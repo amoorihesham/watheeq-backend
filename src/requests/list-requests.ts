@@ -7,7 +7,7 @@ import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
 import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
 import { seesDeadlines } from './core/policies.ts';
 import { defaultQueue, mayUseQueue, type RequestQueue } from './core/queues.ts';
-import { requestClock, type StoredPause } from './core/request-clock.ts';
+import { clockStatusOf, requestClock, type StoredPause } from './core/request-clock.ts';
 import { findPausesByRequest } from './queries.ts';
 import { clockReply, openQuestionReply } from './request-detail.ts';
 import { visibleRequests } from './visibility.ts';
@@ -38,8 +38,11 @@ const DEFAULT_LIMIT = 25;
  *   next step, and it needs an ADR.
  * - every other queue is ordered newest first by `(submitted_at, id)`, paged in SQL.
  *
- * `at_risk` and `overdue` are empty until phase 6 builds them; the paused queues are a SQL
- * filter on the open pause's kind.
+ * - `at_risk` and `overdue` are newest first too, but the status is derived like the deadline, so
+ *   the database cannot filter it: the visible open set is read once, `clockStatusOf` classifies
+ *   each request, and the app pages what is left with the same `(submitted_at, id)` cursor. If the
+ *   open set ever reaches thousands, storing the status is the next step, and it needs an ADR.
+ * - the paused queues are a SQL filter on the open pause's kind, a stored fact.
  */
 export async function listRequests(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -53,12 +56,11 @@ export async function listRequests(
   const order = queue === 'triage' ? 'deadline' : 'newest';
   const after = query.cursor === undefined ? null : decodeTimeCursor(query.cursor, order);
 
-  if (queue && UNBUILT_QUEUES.has(queue)) return { items: [], nextCursor: null };
-
   let rows = summaryRows(db, actor);
 
   const state = queue ? QUEUE_STATES[queue] : undefined;
   if (state) rows = rows.where('requests.state', '=', state);
+  if (queue && DERIVED_QUEUE_STATUSES[queue]) rows = rows.where('requests.state', '=', 'open');
   const pauseKind = queue ? PAUSE_QUEUE_KINDS[queue] : undefined;
   if (pauseKind) {
     // The stored fact, so SQL can filter and page it: an open pause of this kind on an open
@@ -120,6 +122,46 @@ export async function listRequests(
     all.sort((a, b) => compareKeys(a.key, b.key));
     const rest = after ? all.filter((item) => compareKeys(item.key, after) > 0) : all;
     return pageOf(rest, limit, order);
+  }
+
+  const derived = queue ? DERIVED_QUEUE_STATUSES[queue] : undefined;
+  if (derived) {
+    // Only legal users may ask for these queues, so they see deadlines and have a calendar.
+    if (!calendar) throw new Error(`Queue ${queue} was read without a calendar`);
+    const open = await rows.execute();
+    pauses = await findPausesByRequest(
+      db,
+      actor.tenantId,
+      open.map((row) => row.id),
+    );
+    const matching = open
+      .filter(
+        (row) =>
+          clockStatusOf(
+            {
+              state: row.state,
+              submittedAt: row.submitted_at,
+              noticeMinutes: row.notice_minutes,
+              acceptedAt: row.accepted_at,
+              slaMinutes: row.sla_minutes,
+              pauses: pauses.get(row.id) ?? [],
+            },
+            calendar,
+            now(),
+          ) === derived,
+      )
+      .map((row) => ({
+        row,
+        clock: clockOf(row),
+        openQuestion: openQuestionOf(row.state, pauses.get(row.id) ?? []),
+        key: { at: row.submitted_at, id: row.id },
+      }));
+    matching.sort((a, b) => compareKeys(b.key, a.key));
+    return pageOf(
+      after ? matching.filter((item) => compareKeys(item.key, after) < 0) : matching,
+      limit,
+      order,
+    );
   }
 
   if (after) {
@@ -205,8 +247,11 @@ const PAUSE_QUEUE_KINDS: Partial<Record<RequestQueue, 'requester' | 'court'>> = 
   paused_court: 'court',
 };
 
-/** Correct only by being empty until the derived queues are built (phase 6, T8). */
-const UNBUILT_QUEUES: ReadonlySet<RequestQueue> = new Set(['at_risk', 'overdue']);
+/** The queues that are a clock status, derived at read time, so the app filters and pages them. */
+const DERIVED_QUEUE_STATUSES: Partial<Record<RequestQueue, 'at_risk' | 'overdue'>> = {
+  at_risk: 'at_risk',
+  overdue: 'overdue',
+};
 
 /** Ascending by instant, then by ID, so two requests with the same instant still have one order. */
 function compareKeys(a: Key, b: Key): number {
