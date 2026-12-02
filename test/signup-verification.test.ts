@@ -13,7 +13,7 @@ import { makeTenant } from './support/tenant.ts';
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
 let domain: string;
-const silent = { info: () => {}, error: () => {} };
+const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
 beforeAll(async () => {
   app = buildApp(t.deps);

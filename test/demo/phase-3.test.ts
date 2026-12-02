@@ -28,7 +28,8 @@ afterAll(() => server?.stop());
 
 type Person = ReturnType<typeof browserOn>;
 const browser = () => browserOn(server.base);
-const sendEmails = () => createSweep(t.deps, { log: { info: () => {}, error: () => {} } }).tick();
+const sendEmails = () =>
+  createSweep(t.deps, { log: { info: () => {}, warn: () => {}, error: () => {} } }).tick();
 
 async function loggedIn(email: string, password = DEMO_PASSWORD) {
   const person = browser();

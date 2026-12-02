@@ -27,7 +27,8 @@ beforeAll(async () => {
 afterAll(() => server?.stop());
 
 const browser = () => browserOn(server.base);
-const sendEmails = () => createSweep(t.deps, { log: { info: () => {}, error: () => {} } }).tick();
+const sendEmails = () =>
+  createSweep(t.deps, { log: { info: () => {}, warn: () => {}, error: () => {} } }).tick();
 
 /** The one link in the newest email to `email`, after the sweep has sent what is pending. */
 async function linkMailedTo(email: string) {

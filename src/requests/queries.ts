@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
 import type {
+  EscalationLevel,
   Priority,
   RequestChannel,
   RequestOutcome,
@@ -704,4 +705,115 @@ export async function insertLookup(db: Db, tenantId: string, userId: string, at:
     .insertInto('requester_lookups')
     .values({ tenant_id: tenantId, user_id: userId, called_at: at })
     .execute();
+}
+
+/**
+ * Every request whose clock can still reach an escalation level: waiting for triage or open.
+ * System-wide on purpose: only the sweep calls it, and each later read and write is scoped to the
+ * row's tenant. Only the columns the escalation rule reads, sorted by tenant so the caller can load
+ * pauses and fired levels one tenant at a time.
+ */
+export function selectEscalationCandidates(db: Db) {
+  return db
+    .selectFrom('requests')
+    .select([
+      'tenant_id',
+      'id',
+      'state',
+      'handler_id',
+      'submitted_at',
+      'notice_minutes',
+      'accepted_at',
+      'sla_minutes',
+    ])
+    .where('state', 'in', ['open', 'waiting_triage'])
+    .orderBy('tenant_id')
+    .orderBy('id')
+    .execute();
+}
+
+/** The escalation levels already recorded for each of these requests of one tenant. */
+export async function findFiredLevelsByRequest(db: Db, tenantId: string, requestIds: string[]) {
+  const byRequest = new Map<string, EscalationLevel[]>();
+  // `IN ()` with nothing in it is not valid SQL, and there is nothing to read anyway.
+  if (requestIds.length === 0) return byRequest;
+
+  const rows = await db
+    .selectFrom('escalations')
+    .select(['request_id', 'level'])
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', 'in', requestIds)
+    .orderBy('request_id')
+    .orderBy('level')
+    .execute();
+  for (const row of rows) {
+    const list = byRequest.get(row.request_id) ?? [];
+    list.push(row.level);
+    byRequest.set(row.request_id, list);
+  }
+  return byRequest;
+}
+
+/**
+ * Locks one request for the sweep's escalation step and reads what the rule needs, as committed.
+ * No actor and no visibility filter: the sweep is the system, and the row's tenant scopes it.
+ * A command already holding the row (a close, an accept) makes this wait, so the state read here
+ * is the one that command left. On the pool the lock would end with the statement, so that is a defect.
+ */
+export function lockRequestForEscalation(db: Db, tenantId: string, requestId: string) {
+  if (!db.isTransaction) throw new Error('lockRequestForEscalation needs a transaction');
+  return db
+    .selectFrom('requests')
+    .select([
+      'id',
+      'state',
+      'handler_id',
+      'submitted_at',
+      'notice_minutes',
+      'accepted_at',
+      'sla_minutes',
+    ])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+/**
+ * Records one escalation level as fired; true only if this call wrote the row.
+ * The primary key (tenant, request, level) is the receipt: a level fired before, by an earlier
+ * pass or by reassign, makes this a no-op that returns false, and only the caller that got true
+ * may notify. That is what keeps a repeated or retried pass from alerting twice (FR-6.5).
+ */
+export async function insertEscalation(
+  db: Db,
+  row: { tenantId: string; requestId: string; level: EscalationLevel; at: Date },
+): Promise<boolean> {
+  const inserted = await db
+    .insertInto('escalations')
+    .values({
+      tenant_id: row.tenantId,
+      request_id: row.requestId,
+      level: row.level,
+      fired_at: row.at,
+    })
+    .onConflict((oc) => oc.doNothing())
+    .returning('level')
+    .executeTakeFirst();
+  return inserted !== undefined;
+}
+
+/**
+ * The user holding the tenant's `gc` grant at `now`. There is one per tenant
+ * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
+ */
+export async function findTenantGcId(db: Db, tenantId: string, now: Date) {
+  const row = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'gc')
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .executeTakeFirst();
+  return row?.user_id ?? null;
 }

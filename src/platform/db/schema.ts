@@ -9,7 +9,9 @@ export type CalendarDayKind = "holiday" | "ramadan";
 
 export type ClockPauseKind = "court" | "requester";
 
-export type EmailTemplate = "account_exists" | "question_asked" | "request_accepted" | "request_closed" | "request_logged" | "request_rejected" | "reset_password" | "verify_email";
+export type EmailTemplate = "account_exists" | "notice_breached" | "question_asked" | "request_accepted" | "request_closed" | "request_logged" | "request_rejected" | "reset_password" | "sla_breached" | "sla_breached_escalated" | "verify_email";
+
+export type EscalationLevel = "notice_at_risk" | "notice_breached" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
@@ -111,6 +113,13 @@ export interface EmailVerifications {
   tenant_id: string;
   token_hash: Buffer;
   user_id: string;
+}
+
+export interface Escalations {
+  fired_at: Timestamp;
+  level: EscalationLevel;
+  request_id: string;
+  tenant_id: string;
 }
 
 export interface Invitations {
@@ -289,6 +298,7 @@ export interface DB {
   clock_pauses: ClockPauses;
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
+  escalations: Escalations;
   invitations: Invitations;
   login_failures: LoginFailures;
   messages: Messages;
