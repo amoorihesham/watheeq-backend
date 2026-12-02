@@ -10,14 +10,15 @@ import { TEST_LOG2_N } from './tenant.ts';
 
 /**
  * The local values of `.env.example`, fixed here so a test never depends on the machine's env,
- * except `DATABASE_URL`, which names a database that does not exist: a test that queries without
- * asking for its own database (`useTestDeps`) fails loudly instead of writing to the dev database,
- * and `S3_BUCKET`, the test bucket that global setup empties at the start of each run (issue #29).
+ * except `DATABASE_URL`, which names a database the test server does not have: a test that
+ * queries without asking for its own database (`useTestDeps`) fails loudly instead of writing to
+ * the dev database, and `S3_BUCKET`, the test bucket that global setup empties at the start of
+ * each run (issue #29).
  */
 export const localEnv = {
   HOST: '127.0.0.1',
   PORT: '3000',
-  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55432/watheeq_test_no_database',
+  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55433/watheeq_test_no_database',
   S3_ENDPOINT: 'http://127.0.0.1:58333',
   S3_REGION: 'us-east-1',
   S3_BUCKET: 'watheeq-test',

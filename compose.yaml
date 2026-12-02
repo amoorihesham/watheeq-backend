@@ -30,6 +30,30 @@ services:
       timeout: 3s
       retries: 30
 
+  # The test server: `pnpm test` builds its template and per-file databases here, never in `db`.
+  # Its data lives in memory (tmpfs), so another program flooding the disk cannot stall it: on the
+  # disk volume, CREATE DATABASE waited up to 57 s and DROP DATABASE 20 s behind such a flood, and
+  # every file's hook passed its 10 s limit (bugfix, 2026-12-02). fsync=off and the like do not
+  # help there: the kernel pauses every writer once a busy disk falls behind, before any fsync.
+  # Nothing here outlives the container, and nothing needs to: each run rebuilds the template.
+  db-test:
+    image: postgres:18
+    init: true
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    environment:
+      POSTGRES_USER: watheeq
+      POSTGRES_PASSWORD: watheeq
+      POSTGRES_DB: watheeq
+    ports:
+      - '127.0.0.1:55433:5432'
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   mailpit:
     image: axllent/mailpit:v1.27
     init: true
