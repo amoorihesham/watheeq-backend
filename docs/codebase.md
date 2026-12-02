@@ -182,6 +182,7 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - No mocks: Postgres, Mailpit, and the S3 store all run locally, and the database rules only exist in a real database.
 - Tests run on their own Postgres server, compose service `db-test`, whose data lives in memory (tmpfs); the dev database `db` never holds a test database.
   Why: on a disk volume, another program flooding the disk stalled `CREATE DATABASE` for up to 57 s and `DROP DATABASE` for 20 s, so every file's hook passed its 10 s limit at once (bugfix, 2026-12-02); in memory, nothing waits on the disk.
+  Mailpit keeps its mail in memory too (`tmpfs` on its `/tmp`), since tests waiting for an email timed out behind the same flood; S3 (SeaweedFS) still writes to disk, because dev uploads share its server (see phase-5.notes.md).
 - Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
 - A test judges only the state it created: it filters by its own tenant, user, or storage prefix, and never asserts on a whole shared resource.

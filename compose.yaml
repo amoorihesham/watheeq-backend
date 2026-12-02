@@ -57,6 +57,11 @@ services:
   mailpit:
     image: axllent/mailpit:v1.27
     init: true
+    # Mailpit keeps its mail in a SQLite file under /tmp, thrown away on restart anyway. In memory,
+    # another program flooding the disk cannot stall it: on the container's disk layer, tests
+    # waiting for an email timed out behind such a flood (bugfix, 2026-12-02).
+    tmpfs:
+      - /tmp
     ports:
       - '127.0.0.1:51025:1025'
       - '127.0.0.1:58025:8025'
