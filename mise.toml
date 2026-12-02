@@ -1,0 +1,5 @@
+# The toolchain this repo runs on; package.json `engines` refuses any other Node major.
+# Used inside this folder by shells where mise is activated, and by Claude sessions through ~/.claude/hooks/session-env.sh.
+# Anywhere else, run commands as `mise exec -- <command>`.
+[tools]
+node = "24"
