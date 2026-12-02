@@ -5,13 +5,22 @@ import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts'
 import { findDueEmails } from '../notifications/due-emails.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { serializeError } from '../platform/http/logging.ts';
+import {
+  type EscalationCandidate,
+  fireEscalations,
+  listEscalationCandidates,
+} from '../requests/commands/fire-escalations.ts';
 
 /** One number names this lock for every process on the database (migrations use 7_291_001). */
 export const SWEEP_LOCK_KEY = 7_291_002;
 
+/** An escalation pass slower than this is the Q2 trigger to store `next_check_at` (phase 6). */
+const ESCALATION_SLOW_MS = 1000;
+
 /** The part of a Fastify or pino logger the sweep uses. */
 export type SweepLog = {
   info(fields: object, message: string): void;
+  warn(fields: object, message: string): void;
   error(fields: object, message: string): void;
 };
 
@@ -34,6 +43,7 @@ export function createSweep(
   { log }: { log: SweepLog },
 ): Sweep {
   async function pass() {
+    await escalate();
     for (const email of await findDueEmails(deps)) {
       try {
         await sendOutboxEmail(deps, email);
@@ -47,6 +57,37 @@ export function createSweep(
       }
     }
     await cleanUp();
+  }
+
+  /**
+   * Fires the escalation levels that are due, before the emails, so a breach email queued now goes
+   * out in this same pass (NFR-8). Each request is apart, so one defect never stops the others; a
+   * failed request rolls back whole and is tried again next pass. The pass logs its duration:
+   * over 1 second is the trigger to store `next_check_at` instead of recomputing every clock (Q2).
+   */
+  async function escalate() {
+    const started = performance.now();
+    let candidates: EscalationCandidate[] = [];
+    try {
+      candidates = await listEscalationCandidates(deps, log);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing escalation candidates failed');
+    }
+    let fired = 0;
+    for (const candidate of candidates) {
+      try {
+        fired += (await fireEscalations(deps, candidate)).length;
+      } catch (error) {
+        log.error(
+          { requestId: candidate.id, tenantId: candidate.tenantId, err: serializeError(error) },
+          'sweep: firing escalations failed',
+        );
+      }
+    }
+    const durationMs = Math.round(performance.now() - started);
+    // Over the Q2 trigger the pass is a warning, so it is seen before it is a problem.
+    const report = durationMs > ESCALATION_SLOW_MS ? log.warn : log.info;
+    report.call(log, { requests: candidates.length, fired, durationMs }, 'sweep: escalations');
   }
 
   /**

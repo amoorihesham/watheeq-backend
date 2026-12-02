@@ -44,7 +44,7 @@ type Person = ReturnType<typeof browserOn>;
 async function sendEmails(at: string) {
   const sweep = createSweep(
     { ...t.deps, now: fixedNow(new Date(at)) },
-    { log: { info: () => {}, error: () => {} } },
+    { log: { info: () => {}, warn: () => {}, error: () => {} } },
   );
   if (!(await sweep.tick()).ran) throw new Error('The sweep lock was taken');
 }

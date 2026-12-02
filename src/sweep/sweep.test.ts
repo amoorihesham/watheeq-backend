@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
@@ -20,6 +21,7 @@ let tenant: Awaited<ReturnType<typeof makeTenant>>;
 const logged: { fields: object; message: string }[] = [];
 const log = {
   info: () => {},
+  warn: () => {},
   error: (fields: object, message: string) => logged.push({ fields, message }),
 };
 
@@ -369,5 +371,130 @@ describe('start and stop', () => {
 
     await delivered(2);
     await sweep.stop();
+  });
+});
+
+describe('the sweep fires escalations', () => {
+  it('fires due levels before the emails, so the breach email goes out in the same pass, and logs the duration', async () => {
+    // Its own tenant, so its GC's mailbox and notifications hold only what this pass sent.
+    const own = await makeTenant(t.deps, { domain: `sweep-esc-${randomUUID()}.sa` });
+    const request = await submitRequest(t.deps, own, 'Noura');
+    const infos: { fields: object; message: string }[] = [];
+    const sweep = createSweep(
+      // Three days after submission: past 70% and past the notice deadline (Monday 09:00 Riyadh).
+      { ...t.deps, now: minutesAfterStart(3 * 24 * 60) },
+      { log: { ...log, info: (fields, message) => infos.push({ fields, message }) } },
+    );
+
+    expect(await sweep.tick()).toEqual({ ran: true });
+
+    const notifications = await t.deps.db
+      .selectFrom('notifications')
+      .select(['user_id', 'kind'])
+      .where('tenant_id', '=', own.tenantId)
+      .where('request_id', '=', request.id)
+      .orderBy('kind')
+      .execute();
+    expect(notifications).toEqual([
+      { user_id: own.gc.id, kind: 'notice_at_risk' },
+      { user_id: own.gc.id, kind: 'notice_breached' },
+    ]);
+    const [email] = await mailTo(own.gc.email);
+    expect(email?.subject).toContain(request.reference);
+    expect(email?.text).toContain(`http://localhost:5173/requests/${request.id}`);
+
+    expect(logged).toEqual([]);
+    expect(infos).toContainEqual({
+      fields: expect.objectContaining({
+        fired: expect.any(Number),
+        durationMs: expect.any(Number),
+      }),
+      message: 'sweep: escalations',
+    });
+    await clearMailTo(own.gc.email);
+  });
+
+  it('does not stop the others when one request fails, and logs it', async () => {
+    const failing = await makeTenant(t.deps, { domain: `sweep-esc-${randomUUID()}.sa` });
+    const fine = await makeTenant(t.deps, { domain: `sweep-esc-${randomUUID()}.sa` });
+    const failingRequest = await submitRequest(t.deps, failing, 'Layla');
+    const fineRequest = await submitRequest(t.deps, fine, 'Salma');
+    const notificationsOf = (tenantId: string) =>
+      t.deps.db
+        .selectFrom('notifications')
+        .select('kind')
+        .where('tenant_id', '=', tenantId)
+        .orderBy('kind')
+        .execute();
+
+    // A defect in one tenant's write, as the rollback test does it: only the per-request catch
+    // can contain it. The trigger is keyed on the tenant, so the other tenant's write is untouched.
+    await sql`
+      create function fail_escalation_notification() returns trigger language plpgsql as
+      $$ begin
+        if new.tenant_id::text = ${sql.lit(failing.tenantId)} then
+          raise exception 'notification refused for the test';
+        end if;
+        return new;
+      end $$
+    `.execute(t.deps.db);
+    await sql`
+      create trigger fail_escalation_notification before insert on notifications
+      for each row execute function fail_escalation_notification()
+    `.execute(t.deps.db);
+    try {
+      await createSweep({ ...t.deps, now: minutesAfterStart(3 * 24 * 60) }, { log }).tick();
+    } finally {
+      await sql`drop trigger fail_escalation_notification on notifications`.execute(t.deps.db);
+      await sql`drop function fail_escalation_notification()`.execute(t.deps.db);
+    }
+
+    expect(await notificationsOf(fine.tenantId)).toEqual([
+      { kind: 'notice_at_risk' },
+      { kind: 'notice_breached' },
+    ]);
+    expect(await notificationsOf(failing.tenantId)).toEqual([]);
+    expect(logged).toContainEqual({
+      fields: expect.objectContaining({
+        requestId: failingRequest.id,
+        tenantId: failing.tenantId,
+      }),
+      message: 'sweep: firing escalations failed',
+    });
+    expect(logged.map((entry) => entry.fields)).not.toContainEqual(
+      expect.objectContaining({ requestId: fineRequest.id }),
+    );
+    await clearMailTo(fine.gc.email);
+  });
+
+  it('logs the pass at warn when it takes over one second, at info otherwise', async () => {
+    const warns: { fields: object; message: string }[] = [];
+    const infos: { fields: object; message: string }[] = [];
+    const sweep = createSweep(t.deps, {
+      log: {
+        ...log,
+        info: (fields, message) => infos.push({ fields, message }),
+        warn: (fields, message) => warns.push({ fields, message }),
+      },
+    });
+    const escalations = (entries: { message: string }[]) =>
+      entries.filter((entry) => entry.message === 'sweep: escalations');
+
+    await sweep.tick();
+    expect(escalations(infos)).toHaveLength(1);
+    expect(escalations(warns)).toHaveLength(0);
+
+    // The pass reads the clock twice: when it starts and when it ends.
+    const now = vi.spyOn(performance, 'now');
+    now.mockReturnValueOnce(1_000).mockReturnValueOnce(2_001);
+    try {
+      await sweep.tick();
+    } finally {
+      now.mockRestore();
+    }
+    expect(escalations(infos)).toHaveLength(1);
+    expect(escalations(warns)).toEqual([
+      { fields: expect.objectContaining({ durationMs: 1_001 }), message: 'sweep: escalations' },
+    ]);
   });
 });

@@ -53,7 +53,7 @@ describe('phase 1 exit demos, against a running server with the clock pinned', {
     );
     expect(signup.status).toBe(202);
 
-    await createSweep(t.deps, { log: { info: () => {}, error: () => {} } }).tick();
+    await createSweep(t.deps, { log: { info: () => {}, warn: () => {}, error: () => {} } }).tick();
     const [message] = await mailTo(email);
     const link = new URL(message?.text.match(/https?:\/\/\S+/)?.[0] ?? '');
     expect(`${link.origin}${link.pathname}`).toBe(`${localEnv.APP_BASE_URL}/verify-email`);
