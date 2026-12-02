@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { clockAt } from '../../core/clock-engine/clock.ts';
 import { defaultCalendar } from '../../organization/core/default-calendar.ts';
-import { type DueEscalation, dueEscalations, type EscalationLevel } from './escalation-rule.ts';
+import {
+  type DueEscalation,
+  dueEscalations,
+  type EscalationLevel,
+  hasReached,
+} from './escalation-rule.ts';
 import type { ClockFacts } from './request-clock.ts';
 
 const HANDLER = 'handler-1';
@@ -332,6 +337,66 @@ describe('the rule and clock.status never disagree', () => {
       expect(due.includes('sla_breached'), `breached at ${now.toISOString()}`).toBe(
         reading.status === 'overdue',
       );
+    }
+  });
+});
+
+describe('hasReached, each level one minute before, at, and after its instant', () => {
+  // [level, now, reached, facts]: at risk and escalated from the instant, breach strictly after it.
+  const table: [EscalationLevel, string, boolean, ClockFacts][] = [
+    ['sla_at_risk', '2026-11-09T13:35', false, open],
+    ['sla_at_risk', '2026-11-09T13:36', true, open],
+    ['sla_at_risk', '2026-11-09T13:37', true, open],
+    ['sla_breached', '2026-11-10T09:59', false, open],
+    ['sla_breached', '2026-11-10T10:00', false, open],
+    ['sla_breached', '2026-11-10T10:01', true, open],
+    ['sla_breached_escalated', '2026-11-11T09:59', false, open],
+    ['sla_breached_escalated', '2026-11-11T10:00', true, open],
+    ['sla_breached_escalated', '2026-11-11T10:01', true, open],
+    ['notice_at_risk', '2026-11-08T11:23', false, waiting],
+    ['notice_at_risk', '2026-11-08T11:24', true, waiting],
+    ['notice_at_risk', '2026-11-08T11:25', true, waiting],
+    ['notice_breached', '2026-11-08T11:59', false, waiting],
+    ['notice_breached', '2026-11-08T12:00', false, waiting],
+    ['notice_breached', '2026-11-08T12:01', true, waiting],
+  ];
+
+  it.each(table)('%s at %s is %s', (level, now, expected, facts) => {
+    expect(hasReached(level, facts, calendar, at(now))).toBe(expected);
+  });
+
+  it('is false for a level the clock does not have', () => {
+    expect(hasReached('notice_at_risk', open, calendar, at('2026-11-12T10:00'))).toBe(false);
+    expect(hasReached('sla_at_risk', waiting, calendar, at('2026-11-12T10:00'))).toBe(false);
+  });
+
+  it('is false on a request with no clock', () => {
+    const closed = { ...open, state: 'closed' } as ClockFacts;
+
+    expect(hasReached('sla_at_risk', closed, calendar, at('2026-11-12T10:00'))).toBe(false);
+  });
+
+  it('is false while an open pause stops the clock before the point', () => {
+    const paused: ClockFacts = {
+      ...open,
+      pauses: [
+        {
+          kind: 'requester',
+          startedAt: at('2026-11-09T12:00'),
+          endedAt: null,
+          nextHearingDate: null,
+          questionMessageId: 'question-1',
+        },
+      ],
+    };
+
+    expect(hasReached('sla_at_risk', paused, calendar, at('2026-11-12T10:00'))).toBe(false);
+  });
+
+  it('agrees with dueEscalations at every boundary instant', () => {
+    for (const [level, now, , facts] of table) {
+      const due = levels(run(facts, at(now)).due).includes(level);
+      expect(hasReached(level, facts, calendar, at(now))).toBe(due);
     }
   });
 });

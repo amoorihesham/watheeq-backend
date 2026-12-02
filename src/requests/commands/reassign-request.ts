@@ -5,7 +5,7 @@ import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { dueEscalations } from '../core/escalation-rule.ts';
+import { hasReached } from '../core/escalation-rule.ts';
 import { canReassign } from '../core/policies.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
 import { findPausesByRequest, insertEscalation, updateRequestHandler } from '../queries.ts';
@@ -102,8 +102,10 @@ export async function reassignRequest(
 
     // The pauses and calendar are read as committed under the lock, like the sweep reads them.
     const pauses = await findPausesByRequest(tx, actor.tenantId, [request.id]);
-    const { due } = dueEscalations({
-      facts: {
+    // Nothing is passed as fired: "at or past 70%" is a fact of the clock, not of the receipt.
+    const reachedAtRisk = hasReached(
+      'sla_at_risk',
+      {
         state: request.state,
         submittedAt: request.submitted_at,
         noticeMinutes: request.notice_minutes,
@@ -111,16 +113,11 @@ export async function reassignRequest(
         slaMinutes: request.sla_minutes,
         pauses: pauses.get(request.id) ?? [],
       },
-      handlerId: input.handlerId,
-      // Nothing is passed as fired: "at or past 70%" is a fact of the clock, not of the receipt.
-      firedLevels: [],
-      calendar: await getWorkingCalendar(tx, actor.tenantId),
-      // Only the GC's levels read this, and they are ignored below.
-      gcId: actor.userId,
-      now: at,
-    });
+      await getWorkingCalendar(tx, actor.tenantId),
+      at,
+    );
     // A to B and back to A past 70% alerts A again by design: "the new handler gets one" is per reassignment.
-    if (due.some((escalation) => escalation.level === 'sla_at_risk')) {
+    if (reachedAtRisk) {
       // The result is ignored on purpose: the alert does not depend on who wrote the receipt.
       await insertEscalation(tx, {
         tenantId: actor.tenantId,

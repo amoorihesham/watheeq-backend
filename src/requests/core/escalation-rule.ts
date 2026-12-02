@@ -77,17 +77,13 @@ export function dueEscalations(input: EscalationInput): EscalationDecision {
   const plan = thresholdsOf(facts, calendar);
   if (plan === null) return { due: [], nextDueAt: null };
 
-  const pauses: Pause[] =
-    facts.state === 'open' ? facts.pauses.map((p) => ({ from: p.startedAt, to: p.endedAt })) : [];
-
   const due: DueEscalation[] = [];
   let nextMs: number | null = null;
   for (const threshold of plan.thresholds) {
     if (firedLevels.includes(threshold.level)) continue;
-    const reached = reachedAfterCounted(plan.start, threshold.countedMs, calendar, pauses);
+    const dueMs = dueInstantMs(facts, plan.start, threshold, calendar);
     // An open pause stops the clock before this point: nothing to fire, no instant.
-    if (reached === null) continue;
-    const dueMs = threshold.strictlyAfter ? reached + 1 : reached;
+    if (dueMs === null) continue;
     if (dueMs <= now.getTime()) {
       due.push({ level: threshold.level, notify: notifyOf(threshold, handlerId, gcId) });
     } else if (nextMs === null || dueMs < nextMs) {
@@ -95,6 +91,39 @@ export function dueEscalations(input: EscalationInput): EscalationDecision {
     }
   }
   return { due, nextDueAt: nextMs === null ? null : new Date(nextMs) };
+}
+
+/**
+ * Whether the request's clock has reached `level` at `now`, whatever was already fired or who
+ * would be told. False when the clock has no such level (a notice level on an open request,
+ * a rejected or closed request) or a pause stops it before the point.
+ * `dueEscalations` decides by the same instant, so the two never disagree on a boundary.
+ */
+export function hasReached(
+  level: EscalationLevel,
+  facts: ClockFacts,
+  calendar: WorkingCalendar,
+  now: Date,
+): boolean {
+  const plan = thresholdsOf(facts, calendar);
+  const threshold = plan?.thresholds.find((t) => t.level === level);
+  if (plan === null || threshold === undefined) return false;
+  const dueMs = dueInstantMs(facts, plan.start, threshold, calendar);
+  return dueMs !== null && dueMs <= now.getTime();
+}
+
+/** The first instant a level is due, or null while an open pause stops the clock before its point. */
+function dueInstantMs(
+  facts: ClockFacts,
+  start: Date,
+  threshold: Threshold,
+  calendar: WorkingCalendar,
+): number | null {
+  const pauses: Pause[] =
+    facts.state === 'open' ? facts.pauses.map((p) => ({ from: p.startedAt, to: p.endedAt })) : [];
+  const reached = reachedAfterCounted(start, threshold.countedMs, calendar, pauses);
+  if (reached === null) return null;
+  return threshold.strictlyAfter ? reached + 1 : reached;
 }
 
 /** The counted-time points of the request's clock, or null when it has none (rejected, closed). */
