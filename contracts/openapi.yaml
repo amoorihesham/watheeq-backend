@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.14.1
+  version: 0.15.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -25,6 +25,8 @@ info:
     - A query key the operation does not define is refused with 422 `validation_failed` and the field code `unknown_field`.
     - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`, like any resource the caller may not see.
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
+    - An operation marked `x-status: planned` is specified but not built yet; the backend answers it with 404 `not_found` until the change that builds it removes the mark.
+      Every operation without the mark is live on the branch this document comes from, so a client learns what went live by comparing two commits of this document; removing a mark bumps the patch version.
 
     Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
@@ -579,6 +581,7 @@ paths:
     delete:
       tags: [requests]
       operationId: deleteRequest
+      x-status: planned
       summary: GC deletes a closed request; only the deletion event is kept (FR-8.12a)
       responses:
         '204': { description: Deleted. }
@@ -961,6 +964,7 @@ paths:
     post:
       tags: [work]
       operationId: changeRequester
+      x-status: planned
       summary: GC moves a departed requester's request to another employee (FR-8.8)
       description: A new address on a registered domain gets a prepared account, as in FR-3.4.
       requestBody:
@@ -1314,6 +1318,7 @@ paths:
     get:
       tags: [organization]
       operationId: listEmailDomains
+      x-status: planned
       summary: Registered email domains (FR-1.1)
       responses:
         '200':
@@ -1334,6 +1339,7 @@ paths:
     post:
       tags: [organization]
       operationId: addEmailDomain
+      x-status: planned
       summary: Register an email domain (FR-1.1)
       requestBody:
         required: true
@@ -1369,6 +1375,7 @@ paths:
     delete:
       tags: [organization]
       operationId: removeEmailDomain
+      x-status: planned
       summary: Remove a domain; existing accounts stay
       responses:
         '204': { description: Removed. }
@@ -1381,6 +1388,7 @@ paths:
     get:
       tags: [organization]
       operationId: getCalendar
+      x-status: planned
       summary: Working week and hours (FR-1.2)
       responses:
         '200':
@@ -1399,6 +1407,7 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendar
+      x-status: planned
       summary: Change the working week and hours; applies to every running clock (FR-1.6)
       requestBody:
         required: true
@@ -1420,6 +1429,7 @@ paths:
     get:
       tags: [organization]
       operationId: listCalendarDays
+      x-status: planned
       summary: Holidays and Ramadan hours (FR-1.2, FR-1.3)
       parameters:
         - name: year
@@ -1460,6 +1470,7 @@ paths:
     post:
       tags: [organization]
       operationId: addCalendarDay
+      x-status: planned
       summary: Add a holiday or Ramadan range (FR-1.3)
       requestBody:
         required: true
@@ -1487,6 +1498,7 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendarDay
+      x-status: planned
       summary: Change a holiday or Ramadan range (FR-1.3)
       requestBody:
         required: true
@@ -1508,6 +1520,7 @@ paths:
     delete:
       tags: [organization]
       operationId: removeCalendarDay
+      x-status: planned
       summary: Remove a holiday or Ramadan range (FR-1.3)
       responses:
         '204': { description: Removed. }
@@ -1522,6 +1535,7 @@ paths:
     get:
       tags: [legal-team]
       operationId: listSlaPolicies
+      x-status: planned
       summary: Deadlines per service type and priority (FR-1.4)
       responses:
         '200':
@@ -1556,6 +1570,7 @@ paths:
     put:
       tags: [legal-team]
       operationId: updateSlaPolicy
+      x-status: planned
       summary: GC changes a deadline; applies to requests accepted or submitted afterwards (FR-1.5)
       requestBody:
         required: true
@@ -1583,6 +1598,7 @@ paths:
     get:
       tags: [legal-team]
       operationId: listSections
+      x-status: planned
       summary: Sections of the legal team (FR-1.8)
       responses:
         '200':
@@ -1603,6 +1619,7 @@ paths:
     post:
       tags: [legal-team]
       operationId: createSection
+      x-status: planned
       summary: GC creates a section with a manager and handlers (FR-1.8, FR-1.9)
       requestBody:
         required: true
@@ -1638,6 +1655,7 @@ paths:
     put:
       tags: [legal-team]
       operationId: updateSection
+      x-status: planned
       summary: GC changes a section's name, manager, or handlers
       requestBody:
         required: true
@@ -1664,6 +1682,7 @@ paths:
     delete:
       tags: [legal-team]
       operationId: deleteSection
+      x-status: planned
       summary: GC removes a section; its handlers become section-less
       responses:
         '204': { description: Removed. }
@@ -1719,6 +1738,7 @@ paths:
     post:
       tags: [users]
       operationId: inviteUser
+      x-status: planned
       summary: Invite a person, optionally with roles (FR-2.2, FR-R6)
       description: |
         The IT-Admin may invite a requester outside the registered domains (FR-2.2).
@@ -1751,6 +1771,7 @@ paths:
     get:
       tags: [users]
       operationId: getUser
+      x-status: planned
       summary: One user
       responses:
         '200':
@@ -1768,6 +1789,7 @@ paths:
     post:
       tags: [users]
       operationId: deactivateUser
+      x-status: planned
       summary: End a user's access immediately; a handler's open work moves to the GC (FR-8.4, FR-8.5, FR-8.7)
       responses:
         '200':
@@ -1791,6 +1813,7 @@ paths:
     post:
       tags: [users]
       operationId: reactivateUser
+      x-status: planned
       summary: Restore a deactivated user's access (FR-8.6)
       responses:
         '200':
@@ -1809,6 +1832,7 @@ paths:
     post:
       tags: [users]
       operationId: grantRole
+      x-status: planned
       summary: Grant a role (FR-R3, FR-R5 to FR-R7)
       description: The GC role is given only through `POST /gc-appointment`; outgoing GC is never granted directly.
       requestBody:
@@ -1844,6 +1868,7 @@ paths:
     delete:
       tags: [users]
       operationId: removeRole
+      x-status: planned
       summary: Remove a role (FR-R12); removing a handler role moves their open work to the GC
       responses:
         '200':
@@ -1865,6 +1890,7 @@ paths:
     post:
       tags: [users]
       operationId: appointGc
+      x-status: planned
       summary: Tenant-Admin appoints a new GC; the previous one becomes outgoing GC for one month (FR-8.9, FR-8.11)
       requestBody:
         required: true
@@ -1892,6 +1918,7 @@ paths:
     post:
       tags: [users]
       operationId: endOutgoingGc
+      x-status: planned
       summary: Tenant-Admin ends the outgoing GC's read-only access early (FR-8.10)
       responses:
         '204': { description: Access ended. }
@@ -1904,6 +1931,7 @@ paths:
     get:
       tags: [users]
       operationId: listAuditEvents
+      x-status: planned
       summary: Tenant-level record of changes (roles, settings, deletions), for the GC and Tenant-Admin (FR-R12)
       description: Request-level events are read through `GET /requests/{id}/history`.
       parameters:
@@ -1926,6 +1954,7 @@ paths:
     get:
       tags: [privacy]
       operationId: listErasureRequests
+      x-status: planned
       summary: Personal-data deletion decisions (FR-8.15)
       responses:
         '200':
@@ -1946,6 +1975,7 @@ paths:
     post:
       tags: [privacy]
       operationId: decideErasureRequest
+      x-status: planned
       summary: GC carries out or refuses a person's deletion request (FR-8.13 to FR-8.15)
       requestBody:
         required: true

@@ -23,6 +23,11 @@ export type Operation = {
    * forgotten declaration leaves a route protected, never open.
    */
   public: boolean;
+  /**
+   * True when the operation says `x-status: planned`: specified, not built yet. Building it means
+   * removing that line; the coverage tests fail until the routes and this flag agree.
+   */
+  planned: boolean;
 };
 
 export type Contract = {
@@ -143,6 +148,10 @@ function buildOperation(
   op: Schema,
 ): Operation {
   const operationId = op.operationId as string;
+  const status = op['x-status'];
+  if (status !== undefined && status !== 'planned') {
+    throw new Error(`${operationId} has x-status "${String(status)}"; the only value is "planned"`);
+  }
   const resolve = (value: unknown) =>
     isObject(value) && typeof value.$ref === 'string' ? pointer(doc, value.$ref) : value;
 
@@ -188,6 +197,7 @@ function buildOperation(
     input,
     responses,
     public: Array.isArray(op.security) && op.security.length === 0,
+    planned: status === 'planned',
   };
 }
 

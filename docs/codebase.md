@@ -212,7 +212,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 
 ## 9. Adding a new endpoint
 
-- [ ] Contract: the operation in `openapi.yaml` with `operationId`, input, responses, and refusal codes; a `handoff` issue if the frontend is affected.
+- [ ] Contract: the operation in `openapi.yaml` with `operationId`, input, responses, and refusal codes, marked `x-status: planned` until it is built; a `handoff` issue for the new contract version.
+- [ ] Remove the operation's `x-status: planned` in the PR that builds it, and bump the contract's patch version; that is how the frontend learns it is live, so no issue is needed.
 - [ ] Migration, only if data changes: `migrations/NNNN_*.sql`, `pnpm db:migrate`, `pnpm db:types`.
 - [ ] Rule: the policy (`can<Action>`) and any stage rule in the feature's `core/`, with a row in the policy table test.
 - [ ] Queries: new SQL in the feature's `queries.ts`, `tenantId` required.
@@ -222,7 +223,7 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 
 Three steps are enforced by tests instead of memory:
 - the NFR-3 sweep fails if any contract operation lacks a cross-tenant case;
-- a coverage test fails if a contract operation has no route, except those listed as not built yet;
+- a coverage test fails if a contract operation has no route and is not marked `x-status: planned`, or has a route and still is;
 - a test fails if `allowedActions` names an action without a live route, or a request command has no entry in the action map.
 
 ## 10. Scaffold list

@@ -50,3 +50,24 @@ describe('operationIds', () => {
     expect(() => contractFrom(doc)).toThrow('operationId "signup" appears twice in the contract');
   });
 });
+
+describe('x-status', () => {
+  it('marks an operation planned only when it says `x-status: planned`', () => {
+    const doc = document();
+    doc.paths['/auth/login'].post['x-status'] = 'planned';
+
+    const marked = contractFrom(doc);
+
+    expect(marked.operation('login').planned).toBe(true);
+    expect(marked.operation('logout').planned).toBe(false);
+  });
+
+  it('refuses any other value, so a typo cannot quietly mark an operation built', () => {
+    const doc = document();
+    doc.paths['/auth/login'].post['x-status'] = 'live';
+
+    expect(() => contractFrom(doc)).toThrow(
+      'login has x-status "live"; the only value is "planned"',
+    );
+  });
+});

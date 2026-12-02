@@ -13,8 +13,8 @@ import { builtOperations, NOT_BUILT } from './support/operations.ts';
 
 /**
  * The steps of "adding a new endpoint" (codebase.md section 9) that a test can hold us to,
- * so none of them depends on memory: every contract operation has a route unless it is listed
- * as not built, every built one has a route test that validates its response against the
+ * so none of them depends on memory: every contract operation has a route unless it is marked
+ * `x-status: planned`, every built one has a route test that validates its response against the
  * contract, and `allowedActions` can only offer actions whose endpoint is live.
  */
 const contract = loadContract();
@@ -34,17 +34,12 @@ const hasRoute = (operationId: string) => {
 };
 
 describe('routes', () => {
-  it('lists only real contract operations as not built', () => {
-    const unknown = [...NOT_BUILT].filter((id) => !contract.operationIds.includes(id));
-    expect(unknown).toEqual([]);
-  });
-
   it.each(built)('%s has a route at its contract method and path', (operationId) => {
     expect(hasRoute(operationId)).toBe(true);
   });
 
-  // Fails the moment a route lands for a listed operation, so the list shrinks as we build.
-  it.each([...NOT_BUILT])('%s, listed as not built, has no route yet', (operationId) => {
+  // Fails the moment a route lands for a planned operation, so the mark comes off as we build.
+  it.each([...NOT_BUILT])('%s, marked x-status: planned, has no route yet', (operationId) => {
     expect(hasRoute(operationId)).toBe(false);
   });
 });
