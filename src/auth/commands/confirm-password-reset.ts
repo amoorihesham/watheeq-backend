@@ -24,7 +24,7 @@ export type ConfirmPasswordResetInput = { token: string; password: string };
  * password is checked first and leaves the link usable.
  */
 export async function confirmPasswordReset(
-  { db, now }: Pick<Deps, 'db' | 'now'>,
+  { db, now, config }: Pick<Deps, 'db' | 'now' | 'config'>,
   { token, password }: ConfirmPasswordResetInput,
 ): Promise<void> {
   if (isCommonPassword(password)) {
@@ -39,7 +39,7 @@ export async function confirmPasswordReset(
     throw new Refusal('bad_request', 'token_invalid');
   }
   // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
-  const passwordHash = await hashPassword(password);
+  const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 
   await db.transaction().execute(async (tx) => {
     const reset = await takePasswordReset(tx, hashToken(token), now());

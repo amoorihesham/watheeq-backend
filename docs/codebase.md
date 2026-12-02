@@ -191,9 +191,10 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   Run full runs and loops from a terminal not started by VS Code; from inside VS Code, start them with `systemd-run --user` so they inherit systemd's limits instead.
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
-- Test users share one password hash at a cheap scrypt cost (2^10, about 1 ms per login), since `verifyPassword` reads the cost from the stored hash; production keeps 2^17, about 230 ms.
-  Logins still at full cost are the dummy hash for an email nobody holds, and every user the phase demos create; the demos get a 30 s per-test timeout for that (`DEMO_TEST_TIMEOUT`).
-  A test that logs in repeatedly as a missing account or a demo user pays about 230 ms per login, and in CI a dozen of those crossed the 5 s timeout.
+- Tests hash every password at a cheap scrypt cost (2^10, about 1 ms) instead of production's 2^17 (about 230 ms): `testDeps` sets `PASSWORD_LOG2_N=10`, which the commands use for new hashes and for the dummy a missing account is checked against, and test users share one hash at that cost.
+  One setting for both keeps the dummy at the cost of real hashes, so a missing email never answers faster than a real one; config refuses the setting outside development and test.
+  Why: at full cost, five logins as a missing email took 1.2 s quietly and over 5 s beside the frontend's suite (bugfix, 2026-12-02).
+  The phase demos still run at full cost, as the owner would, and get a 30 s per-test timeout for that (`DEMO_TEST_TIMEOUT`).
 - A race test must fail with only this command's guard removed: a mutation check names the guard and the file it lives in, and a function another command shares proves nothing about this one.
   Why: phase 5's reassign test passed with the lock removed from `findVisibleRequestForUpdate`, because the move's own lock was the one under test, and an earlier lock can hide a missing one (phases 3 and 5).
 - One command: `pnpm check` runs typecheck, lint, and every test, with the stack up first (`pnpm infra:up`).

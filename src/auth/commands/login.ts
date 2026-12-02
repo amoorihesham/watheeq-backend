@@ -56,7 +56,7 @@ async function reserveAttempt(
 }
 
 export async function login(
-  { db, now }: Pick<Deps, 'db' | 'now'>,
+  { db, now, config }: Pick<Deps, 'db' | 'now' | 'config'>,
   input: LoginInput & { ip: string },
 ): Promise<{ sessionId: string; tenantId: string; userId: string }> {
   const lowerEmail = input.email.toLowerCase();
@@ -66,7 +66,7 @@ export async function login(
   // A pending account has no password yet (migration 0009), so it takes this path too: the same
   // scrypt cost and the same answer as an email nobody holds.
   if (!account || account.passwordHash == null) {
-    await verifyNothing();
+    await verifyNothing(config.PASSWORD_LOG2_N);
     throw new Refusal('unauthenticated', 'invalid_credentials');
   }
 

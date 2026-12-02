@@ -16,7 +16,7 @@ export type VerifyEmailInput = { token: string; password: string };
  * is checked first and leaves the link unused, so the person can try another.
  */
 export async function verifyEmail(
-  { db, now }: Pick<Deps, 'db' | 'now'>,
+  { db, now, config }: Pick<Deps, 'db' | 'now' | 'config'>,
   { token, password }: VerifyEmailInput,
 ): Promise<void> {
   if (isCommonPassword(password)) {
@@ -31,7 +31,7 @@ export async function verifyEmail(
     throw new Refusal('bad_request', 'token_invalid');
   }
   // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
-  const passwordHash = await hashPassword(password);
+  const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 
   await db.transaction().execute(async (tx) => {
     const verification = await takeEmailVerification(tx, hashToken(token), now());

@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, withoutWaiting } from '../../../test/support/lock-waiters.ts';
 import { addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
+import { PRODUCTION_PASSWORD_LOG2_N } from '../../platform/config/config.ts';
 import type { Users } from '../../platform/db/schema.ts';
 import { hashPassword } from '../password.ts';
 import { insertLoginFailure, lockLoginCountsOf, recentLoginFailures } from '../queries.ts';
@@ -192,7 +193,7 @@ describe('login: lockout (T14)', () => {
     const { id, email } = await addUser(t.deps, tenant, `slow-${randomUUID()}`, 'handler');
     await t.deps.db
       .updateTable('users')
-      .set({ password_hash: await hashPassword(PASSWORD) })
+      .set({ password_hash: await hashPassword(PASSWORD, PRODUCTION_PASSWORD_LOG2_N) })
       .where('tenant_id', '=', tenant.tenantId)
       .where('id', '=', id)
       .execute();

@@ -6,6 +6,7 @@ import { createMail } from '../../src/platform/mail/mail.ts';
 import { s3 } from '../../src/platform/storage/s3.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
 import { useTestDatabase } from './database.ts';
+import { TEST_LOG2_N } from './tenant.ts';
 
 /**
  * The local values of `.env.example`, fixed here so a test never depends on the machine's env,
@@ -34,11 +35,17 @@ export const DEMO_INSTANT = new Date('2026-11-08T07:00:00Z');
 /**
  * The test version of the composition root: the same parts `server.ts` builds, from fixed values,
  * with the clock pinned. A test replaces only the part it is about, as in `testDeps({ now })`.
+ * It is a test run (`NODE_ENV=test`), so every password hash costs 2^10 instead of 2^17: a
+ * command that hashes, or checks a missing account's dummy, takes about 1 ms, not 230 ms.
  * Its `db` has no database behind it (see `localEnv`); its pool connects only on a query, so
  * a test that never queries opens nothing. Tests that touch the database use `useTestDeps`.
  */
 export function testDeps(overrides: Partial<Deps> = {}): Deps {
-  const config = loadConfig(localEnv);
+  const config = loadConfig({
+    ...localEnv,
+    NODE_ENV: 'test',
+    PASSWORD_LOG2_N: String(TEST_LOG2_N),
+  });
   return {
     config,
     db: overrides.db ?? createDb(config),

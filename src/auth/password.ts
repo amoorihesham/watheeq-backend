@@ -6,8 +6,10 @@ import { randomBytes, type ScryptOptions, scrypt, timingSafeEqual } from 'node:c
  * about 128 MiB and a quarter of a second. The same cost lands on us: one hash takes about
  * 230 ms here, and Node runs at most four at once on its thread pool, so up to 512 MiB at a peak.
  * The settings are stored inside each hash, so raising them later only affects new hashes.
+ * N is the one setting that varies: callers pass it as log2 of N from `config.PASSWORD_LOG2_N`,
+ * always 17 (`PRODUCTION_PASSWORD_LOG2_N`) in production, and lower only in development and test
+ * runs, where every hash would otherwise cost 230 ms.
  */
-const LOG2_N = 17;
 const R = 8;
 const P = 1;
 const KEY_LENGTH = 32;
@@ -29,26 +31,40 @@ function derive(
  * base64url. A random salt per password means two people with the same password get different
  * hashes, so one cracked hash reveals nobody else's.
  */
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, log2N: number): Promise<string> {
   const salt = randomBytes(SALT_LENGTH);
   const key = await derive(password, salt, KEY_LENGTH, {
-    N: 2 ** LOG2_N,
+    N: 2 ** log2N,
     r: R,
     p: P,
-    maxmem: memoryFor(LOG2_N, R),
+    maxmem: memoryFor(log2N, R),
   });
-  return ['scrypt', LOG2_N, R, P, salt.toString('base64url'), key.toString('base64url')].join('$');
+  return ['scrypt', log2N, R, P, salt.toString('base64url'), key.toString('base64url')].join('$');
 }
 
-let dummy: Promise<string> | undefined;
+/** One dummy per cost, made on first use; a failed attempt is forgotten so the next one retries. */
+const dummies = new Map<number, Promise<string>>();
 
-/** A dummy hash is used to make the time taken to verify a password independent of whether the user exists. */
-export async function verifyNothing(): Promise<false> {
-  dummy ??= hashPassword('dummy').catch((error) => {
-    dummy = undefined;
-    throw error;
-  });
-  await verifyPassword('dummy', await dummy);
+/** The hash `verifyNothing` checks against at this cost. */
+export function dummyHash(log2N: number): Promise<string> {
+  let dummy = dummies.get(log2N);
+  if (!dummy) {
+    dummy = hashPassword('dummy', log2N).catch((error) => {
+      dummies.delete(log2N);
+      throw error;
+    });
+    dummies.set(log2N, dummy);
+  }
+  return dummy;
+}
+
+/**
+ * Checks a password against a dummy hash, so a login for a missing account takes as long as one
+ * for a real account. `log2N` must be the cost real hashes are made at (`config.PASSWORD_LOG2_N`),
+ * or the difference in time tells a caller which emails hold accounts.
+ */
+export async function verifyNothing(log2N: number): Promise<false> {
+  await verifyPassword('dummy', await dummyHash(log2N));
   return false;
 }
 export async function verifyPassword(plain: string, stored: string): Promise<boolean> {

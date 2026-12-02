@@ -122,7 +122,10 @@ describe('acceptInvite', () => {
 
     await expect(
       acceptInvite(
-        { db: t.deps.db, now: fixedNow(new Date(DEMO_INSTANT.getTime() + INVITATION_LIFETIME_MS)) },
+        {
+          ...t.deps,
+          now: fixedNow(new Date(DEMO_INSTANT.getTime() + INVITATION_LIFETIME_MS)),
+        },
         { token, name: 'Khalid Hassan', password: TEST_PASSWORD, locale: 'ar' },
       ),
     ).rejects.toMatchObject(tokenInvalid);

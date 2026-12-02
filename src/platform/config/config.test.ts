@@ -23,6 +23,7 @@ describe('loadConfig', () => {
       WATHEEQ_NOW: null,
       SWEEP_ENABLED: true,
       SWEEP_INTERVAL_MS: 60_000,
+      PASSWORD_LOG2_N: 17,
       devShortcutsAllowed: false,
     });
   });
@@ -155,6 +156,31 @@ describe('the SWEEP_INTERVAL_MS dev override', () => {
   it.each(['0', '-5', '1.5', '1s', 'abc'])('refuses %s', (value) => {
     expect(problemsOf({ ...valid, NODE_ENV: 'test', SWEEP_INTERVAL_MS: value })).toEqual([
       `SWEEP_INTERVAL_MS must be a whole number of milliseconds above 0, got "${value}"`,
+    ]);
+  });
+});
+
+describe('the PASSWORD_LOG2_N dev override', () => {
+  it('lowers the scrypt cost outside production, so tests pay about a millisecond per hash', () => {
+    const config = loadConfig({ ...valid, NODE_ENV: 'test', PASSWORD_LOG2_N: '10' });
+
+    expect(config.PASSWORD_LOG2_N).toBe(10);
+  });
+
+  it('is the production cost, 17, when unset or empty', () => {
+    expect(loadConfig({ ...valid, NODE_ENV: 'test' }).PASSWORD_LOG2_N).toBe(17);
+    expect(loadConfig({ ...valid, PASSWORD_LOG2_N: '' }).PASSWORD_LOG2_N).toBe(17);
+  });
+
+  it.each(['production', 'prod', undefined])('refuses to start when NODE_ENV is %s', (nodeEnv) => {
+    expect(problemsOf({ ...valid, NODE_ENV: nodeEnv, PASSWORD_LOG2_N: '10' })).toEqual([
+      'PASSWORD_LOG2_N must not be set unless NODE_ENV is development or test',
+    ]);
+  });
+
+  it.each(['9', '18', '10.5', 'abc'])('refuses %s', (value) => {
+    expect(problemsOf({ ...valid, NODE_ENV: 'test', PASSWORD_LOG2_N: value })).toEqual([
+      `PASSWORD_LOG2_N must be a whole number from 10 to 17, got "${value}"`,
     ]);
   });
 });
