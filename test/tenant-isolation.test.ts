@@ -779,6 +779,31 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids(`queue=triage&handlerId=${b.handlerOne.id}`)).toEqual([]);
   },
 
+  async getOversight() {
+    const res = await call('GET', '/oversight', { cookie: await sessionOf(a.gc) });
+    const stored = async (tenantId: string, state: 'waiting_triage' | 'open') =>
+      Number(
+        (
+          await t.deps.db
+            .selectFrom('requests')
+            .select((eb) => eb.fn.countAll().as('n'))
+            .where('tenant_id', '=', tenantId)
+            .where('state', '=', state)
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+
+    // The figures equal what A's own tenant holds, and B holds requests of its own that none of
+    // them add up, so the counts would differ if B's rows were read.
+    expect(res.status).toBe(200);
+    expect(await stored(b.tenantId, 'waiting_triage')).toBeGreaterThan(0);
+    expect(res.body.counts.waitingTriage).toBe(await stored(a.tenantId, 'waiting_triage'));
+    expect(res.body.counts.open).toBe(await stored(a.tenantId, 'open'));
+    const handlers = res.body.workload.map((row: { handler: { id: string } }) => row.handler.id);
+    expect(handlers).not.toContain(b.handlerOne.id);
+    expect(handlers).not.toContain(b.handlerTwo.id);
+  },
+
   async listUsers() {
     const cookie = await sessionOf(a.gc);
     const ids = async (query: string) => {

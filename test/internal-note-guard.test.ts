@@ -1009,6 +1009,8 @@ describe('internal note guard', () => {
       ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
       ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
       ...['deleteSection', 'listUsers'],
+      // GC only, so a requester is 403; the reply is counts and handler names, never a message.
+      'getOversight',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.
