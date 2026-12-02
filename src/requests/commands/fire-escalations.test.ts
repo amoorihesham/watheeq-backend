@@ -10,6 +10,7 @@ import { fixedNow } from '../../platform/time/now.ts';
 import { dueEscalations, type EscalationLevel } from '../core/escalation-rule.ts';
 import { acceptRequest } from './accept-request.ts';
 import { fireEscalations, listEscalationCandidates } from './fire-escalations.ts';
+import { reassignRequest } from './reassign-request.ts';
 import { withdrawRequest } from './withdraw-request.ts';
 
 const t = useTestDeps();
@@ -311,5 +312,129 @@ describe('fireEscalations', () => {
     // The GC hears of the 70% point as handler; nobody hears of the breach.
     expect(await notificationsOf(id)).toMatchObject([{ user_id: acme.gc.id, kind: 'sla_at_risk' }]);
     expect(await emailsOf(id)).toEqual([]);
+  });
+});
+
+describe('reassignRequest past 70% (FR-6.6)', () => {
+  const to = (userId: string) => ({ handlerId: userId });
+  const levelAlerts = async (id: string) =>
+    (await notificationsOf(id)).filter((row) => row.kind !== 'unassigned');
+
+  it('alerts the new handler once at 80%, and a following sweep pass adds nothing', async () => {
+    const { id } = await open();
+    const atRisk = await nextDueAt(id, DEMO_INSTANT);
+    const at = shift(atRisk, 1);
+
+    await reassignRequest(depsAt(at), gc, id, to(acme.handlerTwo.id));
+
+    expect(await levelAlerts(id)).toMatchObject([
+      { user_id: acme.handlerTwo.id, kind: 'sla_at_risk' },
+    ]);
+    expect(await levelsOf(id)).toEqual(['sla_at_risk']);
+    expect(await passAt(id, shift(at, 1))).toEqual([]);
+    expect(await levelAlerts(id)).toHaveLength(1);
+  });
+
+  it('alerts nobody at 50%, and the sweep still alerts the new handler at 70%', async () => {
+    const { id } = await open();
+    const atRisk = await nextDueAt(id, DEMO_INSTANT);
+
+    await reassignRequest(depsAt(DEMO_INSTANT), gc, id, to(acme.handlerTwo.id));
+    expect(await levelAlerts(id)).toEqual([]);
+    expect(await levelsOf(id)).toEqual([]);
+
+    expect(await passAt(id, shift(atRisk, 1))).toEqual(['sla_at_risk']);
+    expect(await levelAlerts(id)).toMatchObject([
+      { user_id: acme.handlerTwo.id, kind: 'sla_at_risk' },
+    ]);
+  });
+
+  it('sends no breach alert again after a breach, and alerts the new handler once', async () => {
+    const { id } = await open();
+    const atRisk = await nextDueAt(id, DEMO_INSTANT);
+    const breach = await nextDueAt(id, shift(atRisk, 1));
+    const at = shift(breach, 1);
+    await passAt(id, at);
+    expect(await levelsOf(id)).toEqual(['sla_at_risk', 'sla_breached']);
+    const before = await notificationsOf(id);
+
+    await reassignRequest(depsAt(at), gc, id, to(acme.handlerTwo.id));
+
+    // The new handler gets the person-level alert even though the old handler already got one;
+    // the receipt row stays single and no breach alert is repeated.
+    const after = await notificationsOf(id);
+    expect(after.filter((row) => row.kind === 'sla_breached')).toHaveLength(1);
+    expect(after.filter((row) => row.kind === 'sla_at_risk')).toMatchObject([
+      { user_id: acme.handlerOne.id },
+      { user_id: acme.handlerTwo.id },
+    ]);
+    expect(after).toHaveLength(before.length + 2);
+    expect(await levelsOf(id)).toEqual(['sla_at_risk', 'sla_breached']);
+    expect(await passAt(id, shift(at, 1))).toEqual([]);
+    expect(await emailsOf(id)).toHaveLength(1);
+  });
+
+  /** Holds the row, queues `first` then `second` behind it in that order, and releases. */
+  async function raceInOrder(
+    id: string,
+    first: () => Promise<unknown>,
+    second: () => Promise<unknown>,
+  ) {
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('requests')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', id)
+        .forUpdate()
+        .execute(),
+    );
+    const one = first();
+    await waitForLockWaiters(t.deps.db, 1);
+    const two = second();
+    await waitForLockWaiters(t.deps.db, 2);
+    gate.release();
+    await gate.done;
+    await Promise.all([one, two]);
+  }
+
+  it('gives one receipt and one alert to the new handler when the sweep wins the race', async () => {
+    // Guards reassign's own insert: the pass writes the receipt first, so reassign's insert hits
+    // a row that exists. Without ON CONFLICT DO NOTHING it fails on the primary key.
+    const { id } = await open();
+    const at = shift(await nextDueAt(id, DEMO_INSTANT), 1);
+    const listed = await candidateAt(id, at);
+
+    await raceInOrder(
+      id,
+      () => fireEscalations(depsAt(at), listed),
+      () => reassignRequest(depsAt(at), gc, id, to(acme.handlerTwo.id)),
+    );
+
+    expect(await levelsOf(id)).toEqual(['sla_at_risk']);
+    expect(await levelAlerts(id)).toMatchObject([
+      { user_id: acme.handlerOne.id, kind: 'sla_at_risk' },
+      { user_id: acme.handlerTwo.id, kind: 'sla_at_risk' },
+    ]);
+  });
+
+  it('gives one receipt and one alert to the new handler when reassign wins the race', async () => {
+    // The pass carries a listing taken before the reassign, so only its own insert result stops
+    // it from alerting the old handler about a level reassign already recorded.
+    const { id } = await open();
+    const at = shift(await nextDueAt(id, DEMO_INSTANT), 1);
+    const listed = await candidateAt(id, at);
+
+    await raceInOrder(
+      id,
+      () => reassignRequest(depsAt(at), gc, id, to(acme.handlerTwo.id)),
+      () => fireEscalations(depsAt(at), listed),
+    );
+
+    expect(await levelsOf(id)).toEqual(['sla_at_risk']);
+    expect(await levelAlerts(id)).toMatchObject([
+      { user_id: acme.handlerTwo.id, kind: 'sla_at_risk' },
+    ]);
+    expect(await levelAlerts(id)).toHaveLength(1);
   });
 });

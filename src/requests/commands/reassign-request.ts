@@ -3,10 +3,12 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
+import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { dueEscalations } from '../core/escalation-rule.ts';
 import { canReassign } from '../core/policies.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
-import { updateRequestHandler } from '../queries.ts';
+import { findPausesByRequest, insertEscalation, updateRequestHandler } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 export type ReassignInput = {
@@ -33,6 +35,14 @@ export type ReassignInput = {
  *
  * The request, the audit event, and the two in-app notifications (no email, FR-4.11) commit
  * together at one instant, read once after the lock.
+ *
+ * Past 70% of the SLA the new handler also gets one `sla_at_risk` (FR-6.6), because they now own
+ * work that is nearly late and the previous handler's alert went to the previous handler. Two
+ * facts are kept apart. The escalations row is the level's receipt: it is recorded here when
+ * missing (ON CONFLICT DO NOTHING, shared with the sweep) so the sweep never fires the level
+ * again, and a level already recorded is never rewritten. The alert is for a person, so it is
+ * sent whenever the request is at or past 70%, whether this call or an earlier pass wrote the
+ * receipt. Only `sla_at_risk` is touched: a breach level is the sweep's, never refired here.
  */
 export async function reassignRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -82,12 +92,42 @@ export async function reassignRequest(
       },
     );
 
-    const tell = (userId: string, kind: 'assigned' | 'unassigned') =>
+    const tell = (userId: string, kind: 'assigned' | 'unassigned' | 'sla_at_risk') =>
       notifyUser(
         { db: tx, now: fixedNow(at) },
         { tenantId: actor.tenantId, userId, kind, requestId: request.id },
       );
     await tell(input.handlerId, 'assigned');
     await tell(fromHandlerId, 'unassigned');
+
+    // The pauses and calendar are read as committed under the lock, like the sweep reads them.
+    const pauses = await findPausesByRequest(tx, actor.tenantId, [request.id]);
+    const { due } = dueEscalations({
+      facts: {
+        state: request.state,
+        submittedAt: request.submitted_at,
+        noticeMinutes: request.notice_minutes,
+        acceptedAt: request.accepted_at,
+        slaMinutes: request.sla_minutes,
+        pauses: pauses.get(request.id) ?? [],
+      },
+      handlerId: input.handlerId,
+      // Nothing is passed as fired: "at or past 70%" is a fact of the clock, not of the receipt.
+      firedLevels: [],
+      calendar: await getWorkingCalendar(tx, actor.tenantId),
+      // Only the GC's levels read this, and they are ignored below.
+      gcId: actor.userId,
+      now: at,
+    });
+    if (due.some((escalation) => escalation.level === 'sla_at_risk')) {
+      // The result is ignored on purpose: the alert does not depend on who wrote the receipt.
+      await insertEscalation(tx, {
+        tenantId: actor.tenantId,
+        requestId: request.id,
+        level: 'sla_at_risk',
+        at,
+      });
+      await tell(input.handlerId, 'sla_at_risk');
+    }
   });
 }
