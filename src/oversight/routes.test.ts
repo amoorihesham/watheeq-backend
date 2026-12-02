@@ -71,6 +71,20 @@ describe('GET /oversight', () => {
     assertMatchesContract('getOversight', res);
   });
 
+  it('accepts a period of 731 days inclusive and refuses 732 with 422 invalid_value on from', async () => {
+    const ok = await get(tenant.gc.email, '?from=2024-11-07&to=2026-11-07');
+    expect(ok.statusCode).toBe(200);
+    assertMatchesContract('getOversight', ok);
+
+    const res = await get(tenant.gc.email, '?from=2024-11-06&to=2026-11-07');
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({
+      code: 'validation_failed',
+      errors: [{ field: 'from', code: 'invalid_value' }],
+    });
+    assertMatchesContract('getOversight', res);
+  });
+
   it('refuses a bucket outside week and month with 422', async () => {
     const res = await get(tenant.gc.email, '?bucket=day');
 

@@ -135,15 +135,15 @@ export async function countLoggedOnBehalfInPeriod(
 }
 
 /**
- * The default period's dates: `to` is today in the tenant's zone, `from` is 90 days before `to`
- * (or before the given `to`).
+ * The default period's dates: `to` is today in the tenant's zone, `from` is `to` minus 89 days, so the
+ * period is the 90 days ending on and including `to` (`to` being the given one when there is one).
  */
 export async function findDefaultPeriod(
   db: Db,
   { tenantId, at, to }: { tenantId: string; at: Date; to: string | null },
 ): Promise<{ from: string; to: string }> {
   const result = await sql<{ from: string; to: string }>`
-    SELECT to_char(day - 90, 'YYYY-MM-DD') AS "from", to_char(day, 'YYYY-MM-DD') AS "to"
+    SELECT to_char(day - 89, 'YYYY-MM-DD') AS "from", to_char(day, 'YYYY-MM-DD') AS "to"
     FROM (
       SELECT coalesce(${to}::date, (${at}::timestamptz AT TIME ZONE calendar.time_zone)::date) AS day
       FROM working_calendars AS calendar

@@ -224,12 +224,15 @@ describe('getOversight period figures', () => {
     expect(result.loggedOnBehalf).toEqual({ total: 6, fromActiveAccounts: 2 });
   });
 
-  it('defaults to the 90 days up to today in the tenant zone, with weekly buckets', async () => {
-    // Today is Sun Nov 8 (Riyadh), so the period is Aug 10 to Nov 8 and the weeks run from
-    // Sun Aug 9 to Sun Nov 8: 13 weeks after Aug 9 is 91 days, so 14 buckets.
+  it('defaults to the 90 days ending on and including today in the tenant zone, with weekly buckets', async () => {
+    // Today is Sun Nov 8 (Riyadh) and from is today minus 89 days. Counted by hand: Nov 8 back to
+    // Nov 1 is 7, to Oct 1 is 38 (31 days in October), to Sep 1 is 68 (30 in September), so Sep 1
+    // is 68 back and Aug 11 is 68 + 21 = 89 back: the period is Aug 11 to Nov 8, 90 days with both
+    // ends counted. Aug 9 is a Sunday, so the first bucket starts on Aug 9 (before from) and the
+    // weeks run to Sun Nov 8: 13 weeks after Aug 9 is 91 days, so 14 buckets.
     const fresh = await makeTenant(t.deps);
-    await completedAt(fresh, '2026-08-09 23:59'); // the day before from
-    await completedAt(fresh, '2026-08-10 00:00'); // first instant of from
+    await completedAt(fresh, '2026-08-10 23:59'); // the day before from
+    await completedAt(fresh, '2026-08-11 00:00'); // first instant of from
     await completedAt(fresh, '2026-11-08 09:00'); // today
     await completedAt(fresh, '2026-11-09 00:00'); // tomorrow
 
@@ -239,6 +242,28 @@ describe('getOversight period figures', () => {
     expect(result.timeToAccept).toHaveLength(14);
     expect(result.timeToAccept[0]).toMatchObject({ periodStart: '2026-08-09' });
     expect(result.timeToAccept[13]).toMatchObject({ periodStart: '2026-11-08' });
+  });
+
+  it('defaults from to the given to minus 89 days', async () => {
+    // to Nov 8, from Aug 11 as above; a request closed Aug 10 is out, Aug 11 is in.
+    const fresh = await makeTenant(t.deps);
+    await completedAt(fresh, '2026-08-10 12:00');
+    await completedAt(fresh, '2026-08-11 12:00');
+
+    const result = await getOversight(depsAt(DEMO_INSTANT), gcOf(fresh), { to: '2026-11-08' });
+
+    expect(result.counts.closedCompleted).toBe(1);
+  });
+
+  it('accepts a period of 731 days inclusive and refuses 732 with 422 invalid_value on from', async () => {
+    // 2024-11-07 to 2026-11-07: two years of 365 days (no Feb 29 inside) is 730 days between, so
+    // 731 counting both ends. One day earlier is 732.
+    await expect(period('2024-11-07', '2026-11-07')).resolves.toBeDefined();
+    await expect(period('2024-11-06', '2026-11-07')).rejects.toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'from', code: 'invalid_value' }],
+    });
   });
 
   it('refuses from after to with 422 invalid_value on from', async () => {

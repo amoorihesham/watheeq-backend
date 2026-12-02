@@ -14,6 +14,16 @@ import {
 /** The period of the figures that follow one: calendar dates in the tenant's zone, both inclusive. */
 export type OversightPeriod = { from?: string; to?: string; bucket?: Bucket };
 
+/** Two years of 365 days and a leap day, both ends counted. */
+const MAX_PERIOD_DAYS = 731;
+
+const DAY_MS = 86_400_000;
+
+/** Days from `from` to `to` counting both ends; the dates are `YYYY-MM-DD`, read as UTC days. */
+function daysInclusive({ from, to }: { from: string; to: string }) {
+  return (Date.parse(to) - Date.parse(from)) / DAY_MS + 1;
+}
+
 /**
  * The GC's view of the tenant, for `GET /oversight`, GC scope only for now (phase 6).
  *
@@ -41,7 +51,7 @@ export async function getOversight(
         });
   const range = { tenantId: actor.tenantId, from: from ?? period.from, to: period.to };
   // Dates are `YYYY-MM-DD`, so comparing the text is comparing the days.
-  if (range.from > range.to) {
+  if (range.from > range.to || daysInclusive(range) > MAX_PERIOD_DAYS) {
     throw new Refusal('invalid', 'validation_failed', {
       errors: [{ field: 'from', code: 'invalid_value' }],
     });

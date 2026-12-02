@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.14.0
+  version: 0.14.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1240,8 +1240,8 @@ paths:
         A row's `atRisk` and `overdue` count that handler's open requests by `clock.status`, exclusive like the totals, and `openNormal` and `openUrgent` split their open requests by priority.
         Investigations the GC handles are in the GC's own row like any request assigned to them.
 
-        The period: `from` and `to` are calendar dates in the tenant's time zone, both inclusive, defaulting to the 90 days up to today.
-        `from` after `to` is 422 `validation_failed` with `{ field: from, code: invalid_value }`.
+        The period: `from` and `to` are calendar dates in the tenant's time zone, both inclusive, defaulting to the 90 days ending on and including `to` (so `from` defaults to `to` minus 89 days), and `to` defaulting to today.
+        `from` after `to`, or a period of more than 731 days (two years and a leap day, counting `from` and `to` both), is 422 `validation_failed` with `{ field: from, code: invalid_value }`.
         Only `closedCompleted`, `closedWithdrawn`, `timeToAccept`, and `loggedOnBehalf` follow the period; every other count is as of now.
         `timeToAccept` has one item per bucket that overlaps the period, in order, and an empty bucket is present with `medianMinutes` null and `count` 0.
         `bucket` `week` starts a bucket on Sunday (the Saudi working week) and `month` on the first of the month, and `periodStart` is that first day, which may be earlier than `from`; only acceptances dated inside the period count.
@@ -1251,7 +1251,7 @@ paths:
       parameters:
         - name: from
           in: query
-          description: Start of the period for time-based figures. Defaults to 90 days ago.
+          description: Start of the period for time-based figures. Defaults to the 90 days ending on and including `to` (so `from` defaults to `to` minus 89 days).
           schema: { type: string, format: date }
         - name: to
           in: query
