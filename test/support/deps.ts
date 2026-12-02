@@ -6,17 +6,19 @@ import { createMail } from '../../src/platform/mail/mail.ts';
 import { s3 } from '../../src/platform/storage/s3.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
 import { useTestDatabase } from './database.ts';
+import { TEST_LOG2_N } from './tenant.ts';
 
 /**
  * The local values of `.env.example`, fixed here so a test never depends on the machine's env,
- * except `DATABASE_URL`, which names a database that does not exist: a test that queries without
- * asking for its own database (`useTestDeps`) fails loudly instead of writing to the dev database,
- * and `S3_BUCKET`, the test bucket that global setup empties at the start of each run (issue #29).
+ * except `DATABASE_URL`, which names a database the test server does not have: a test that
+ * queries without asking for its own database (`useTestDeps`) fails loudly instead of writing to
+ * the dev database, and `S3_BUCKET`, the test bucket that global setup empties at the start of
+ * each run (issue #29).
  */
 export const localEnv = {
   HOST: '127.0.0.1',
   PORT: '3000',
-  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55432/watheeq_test_no_database',
+  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55433/watheeq_test_no_database',
   S3_ENDPOINT: 'http://127.0.0.1:58333',
   S3_REGION: 'us-east-1',
   S3_BUCKET: 'watheeq-test',
@@ -34,11 +36,17 @@ export const DEMO_INSTANT = new Date('2026-11-08T07:00:00Z');
 /**
  * The test version of the composition root: the same parts `server.ts` builds, from fixed values,
  * with the clock pinned. A test replaces only the part it is about, as in `testDeps({ now })`.
+ * It is a test run (`NODE_ENV=test`), so every password hash costs 2^10 instead of 2^17: a
+ * command that hashes, or checks a missing account's dummy, takes about 1 ms, not 230 ms.
  * Its `db` has no database behind it (see `localEnv`); its pool connects only on a query, so
  * a test that never queries opens nothing. Tests that touch the database use `useTestDeps`.
  */
 export function testDeps(overrides: Partial<Deps> = {}): Deps {
-  const config = loadConfig(localEnv);
+  const config = loadConfig({
+    ...localEnv,
+    NODE_ENV: 'test',
+    PASSWORD_LOG2_N: String(TEST_LOG2_N),
+  });
   return {
     config,
     db: overrides.db ?? createDb(config),

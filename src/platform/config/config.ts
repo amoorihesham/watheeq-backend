@@ -1,3 +1,8 @@
+/** The scrypt cost of every production password hash, as log2 of N; why 17 is in `auth/password.ts`. */
+export const PRODUCTION_PASSWORD_LOG2_N = 17;
+/** The cheapest scrypt cost a dev or test run may ask for: 2^10, about 1 ms a hash. */
+const MIN_TEST_PASSWORD_LOG2_N = 10;
+
 // An ISO 8601 instant with an explicit offset, so the pin never depends on the machine's time zone.
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -29,6 +34,13 @@ export type Config = {
    * the e2e test profile delivers emails within a second, and production has no reason to change it.
    */
   SWEEP_INTERVAL_MS: number;
+  /**
+   * The scrypt cost of new password hashes and of the dummy a login for a missing account checks
+   * against, as log2 of N (default 17, the production cost). Dev-only, like the clock pin: tests set
+   * 10, about 1 ms a hash instead of 230 ms, and production always hashes at 17. One setting for both
+   * keeps the dummy at the cost of real hashes, so a missing email takes as long as a real one.
+   */
+  PASSWORD_LOG2_N: number;
   /**
    * True only when NODE_ENV is development or test: the one answer to "may a development-only
    * shortcut run here?" (the clock pin, the demo seed). It only ever forbids; it never changes
@@ -102,6 +114,25 @@ function reader(env: Env, problems: string[]) {
       return ms;
     },
 
+    /**
+     * A dev-only override of a whole number from `min` to `fallback`: unset means `fallback`,
+     * anywhere real it is refused like the clock pin, so production always runs the default.
+     */
+    devLowered(name: string, min: number, fallback: number, devShortcutsAllowed: boolean): number {
+      const value = env[name];
+      if (value === undefined || value === '') return fallback;
+      if (!devShortcutsAllowed) {
+        problems.push(`${name} must not be set unless NODE_ENV is development or test`);
+        return fallback;
+      }
+      const number = Number(value);
+      if (!/^\d+$/.test(value) || number < min || number > fallback) {
+        problems.push(`${name} must be a whole number from ${min} to ${fallback}, got "${value}"`);
+        return fallback;
+      }
+      return number;
+    },
+
     url(name: string, protocols: readonly string[]): string {
       const value = read(name);
       if (value === undefined) return '';
@@ -165,6 +196,12 @@ export function loadConfig(env: Env = process.env): Config {
     WATHEEQ_NOW: check.pin('WATHEEQ_NOW', devShortcutsAllowed),
     SWEEP_ENABLED: check.flag('SWEEP_ENABLED', true),
     SWEEP_INTERVAL_MS: check.devMs('SWEEP_INTERVAL_MS', 60_000, devShortcutsAllowed),
+    PASSWORD_LOG2_N: check.devLowered(
+      'PASSWORD_LOG2_N',
+      MIN_TEST_PASSWORD_LOG2_N,
+      PRODUCTION_PASSWORD_LOG2_N,
+      devShortcutsAllowed,
+    ),
     devShortcutsAllowed,
   };
 

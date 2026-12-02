@@ -12,3 +12,8 @@
   That fits the clone timeouts above: the per-file database clone has to survive a busy machine, since two repos' suites will often run at once on one laptop; the /bugfix should reproduce it by running both suites together.
 - 2026-11-30 T8: one full run failed `src/auth/commands/login.test.ts` ("limits an email nobody holds exactly like a real one", 5 s timeout) at load 22.9 with the frontend suite running; the rerun passed at load 25.
   That test logs in repeatedly as a missing account, which pays the full-cost dummy hash (about 230 ms each, codebase.md section 8), so it is the CPU-bound sibling of the clone timeouts; include it in the same /bugfix.
+- 2026-12-02 bugfix (branch `fix/test-timeouts-under-load`): both causes reproduced and fixed.
+  The CPU-bound timeouts came from commands hashing at 2^17 in every run; tests now hash at 2^10 through `PASSWORD_LOG2_N`. Beside the frontend's suite: 5 of 10 runs failed before, 0 of 10 after.
+  The clone and drop timeouts came from the test databases' writes waiting on a flooded host disk (`fsync=off` does not help, since the kernel pauses writers before any fsync); tests now run on `db-test` in memory, and Mailpit keeps its mail in memory too.
+  Under a synthetic disk flood (`dd` writing 6 GB in a loop), 3 of 6 runs still failed, all on one S3 upload in `test/tenant-isolation.test.ts`, because SeaweedFS writes to disk.
+  Left as is: moving S3 into memory needs a second SeaweedFS (about 800 MB) since dev uploads share the server. Revisit if an S3 test times out in a run without a synthetic flood.

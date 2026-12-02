@@ -494,8 +494,8 @@ Service types and their stages must be defined so that per-tenant stages can be 
 | Employee complaint service type | Needs the legal-HR split settled first. |
 | Requesters opening investigations themselves | Revisit when the legal-HR split is settled. |
 | Tenant-defined roles composed from system permissions, optionally scoped to a section | Positions (GC, section manager, assigned handler) stay system-defined, and no role overrides need-to-know. |
-| Routing requests to sections by service type, and triage by section managers | |
-| Triage delegation to a deputy | Revisit when triage breaches happen during GC absence. |
+| Routing requests to sections by service type, and triage by section managers | When planned, add optimistic concurrency (a request version and `expectedVersion` on edit and reassign, issue #41), since a section manager would be a second writer beside the GC. |
+| Triage delegation to a deputy | Revisit when triage breaches happen during GC absence; it brings optimistic concurrency with it (issue #41), since a deputy would be a second writer beside the GC. |
 | Configurable stages per service type | Paid tier, controlled by each tenant. |
 | Several collaborators on one request | |
 | Automatic reminders to requesters who have not answered | |

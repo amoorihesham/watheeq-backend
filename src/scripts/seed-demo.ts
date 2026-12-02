@@ -13,7 +13,7 @@ if (!config.devShortcutsAllowed) {
   process.exit(1);
 }
 // One hash for all four users: they share the password on purpose, and each hash costs ~230 ms.
-const ACME = acme(await hashPassword(DEMO_PASSWORD));
+const ACME = acme(await hashPassword(DEMO_PASSWORD, config.PASSWORD_LOG2_N));
 const db = createDb(config);
 try {
   const result = await provisionTenant({ db, now: clockFor(config.WATHEEQ_NOW) }, ACME.input);

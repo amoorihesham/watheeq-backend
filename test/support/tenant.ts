@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync } from 'node:crypto';
+import { hashPassword } from '../../src/auth/password.ts';
 import type { Role } from '../../src/core/permissions.ts';
 import type { Deps } from '../../src/deps.ts';
 import { provisionTenant } from '../../src/organization/commands/provision-tenant.ts';
@@ -7,8 +7,11 @@ import { demoTenant } from '../../src/scripts/demo-tenant.ts';
 /** The password of every user `makeTenant()` creates. */
 export const TEST_PASSWORD = 'correct-horse-battery';
 
-/** scrypt cost of the test hash: N = 2^10, about 1 ms per login instead of 230 ms. */
-const TEST_LOG2_N = 10;
+/**
+ * scrypt cost of every hash a test makes: N = 2^10, about 1 ms instead of 230 ms. `testDeps` sets
+ * it as `PASSWORD_LOG2_N`, so the commands hash and check a missing account's dummy at this cost too.
+ */
+export const TEST_LOG2_N = 10;
 
 let testPasswordHash: string | undefined;
 /**
@@ -16,22 +19,9 @@ let testPasswordHash: string | undefined;
  * theirs. It is stored at a cheap scrypt cost: `verifyPassword` reads the cost from the stored
  * hash, so every test login is about a millisecond, while production hashes keep N = 2^17.
  * At the production cost a test that logs in a dozen times took 5 s in CI and timed out.
- * The format is `hashPassword`'s; if that changes, every login in the suite fails at once.
  */
 export async function testPasswordHashOf(): Promise<string> {
-  if (testPasswordHash === undefined) {
-    const [r, p] = [8, 1];
-    const salt = randomBytes(16);
-    const key = scryptSync(TEST_PASSWORD, salt, 32, { N: 2 ** TEST_LOG2_N, r, p });
-    testPasswordHash = [
-      'scrypt',
-      TEST_LOG2_N,
-      r,
-      p,
-      salt.toString('base64url'),
-      key.toString('base64url'),
-    ].join('$');
-  }
+  testPasswordHash ??= await hashPassword(TEST_PASSWORD, TEST_LOG2_N);
   return testPasswordHash;
 }
 

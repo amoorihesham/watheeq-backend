@@ -22,7 +22,7 @@ OUT=".flaky-runs/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 printf 'run\tstarted\tseconds\texit\tverdict\tdetail\n' > "$OUT/runs.tsv"
 
-psql_admin() { docker compose exec -T db psql -U watheeq -d postgres -qAt -c "$1"; }
+psql_admin() { docker compose exec -T db-test psql -U watheeq -d postgres -qAt -c "$1"; }
 
 # Make Postgres say what it waits on: lock waits over deadlock_timeout (1 s) and any statement
 # slower than 1 s. Reset on exit so the local server goes back to its normal logging.
