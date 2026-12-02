@@ -6,7 +6,10 @@ export type RequestTemplate =
   | 'request_rejected'
   | 'request_closed'
   | 'question_asked'
-  | 'request_logged';
+  | 'request_logged'
+  | 'sla_breached'
+  | 'sla_breached_escalated'
+  | 'notice_breached';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
@@ -16,6 +19,9 @@ export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'request_closed',
   'question_asked',
   'request_logged',
+  'sla_breached',
+  'sla_breached_escalated',
+  'notice_breached',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -125,6 +131,38 @@ const REQUEST_TEMPLATE_TEXTS: Record<
     ar: (link, reference) => ({
       subject: `سُجّل الطلب ${reference} نيابةً عنك - وثيق`,
       text: `سجّلت الشؤون القانونية الطلب رقم ${reference} نيابةً عنك. افتحه من هنا:\n${link}`,
+    }),
+  },
+  // The three escalation emails go to the GC (FR-6.2, FR-6.3, FR-6.9). Each says the event and
+  // the reference, never who handles the request or what it is about (NFR-2).
+  sla_breached: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} is overdue - Watheeq`,
+      text: `Request ${reference} passed its deadline. See it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `تأخر الطلب ${reference} - وثيق`,
+      text: `تجاوز الطلب رقم ${reference} موعده النهائي. اطّلع عليه من هنا:\n${link}`,
+    }),
+  },
+  sla_breached_escalated: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} is still overdue - Watheeq`,
+      text: `Request ${reference} is still overdue, one working day after its deadline. See it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `ما زال الطلب ${reference} متأخرًا - وثيق`,
+      text: `ما زال الطلب رقم ${reference} متأخرًا بعد مرور يوم عمل على موعده النهائي. اطّلع عليه من هنا:\n${link}`,
+    }),
+  },
+  notice_breached: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} has waited too long for triage - Watheeq`,
+      text: `Request ${reference} passed its notice time without being triaged. See it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `انتظر الطلب ${reference} طويلًا للفرز - وثيق`,
+      text: `تجاوز الطلب رقم ${reference} مهلة الإشعار دون أن يُفرز. اطّلع عليه من هنا:\n${link}`,
     }),
   },
 };
