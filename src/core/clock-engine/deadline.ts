@@ -54,7 +54,21 @@ export function reachedAt(
   if (!Number.isInteger(minutes) || minutes <= 0) {
     throw new Error(`A clock needs a positive whole number of minutes, got ${minutes}`);
   }
-  let remaining = minutes * MINUTE_MS;
+  return reachedAfterCounted(start, minutes * MINUTE_MS, calendar, pauses);
+}
+
+/**
+ * The instant the clock has counted `countedMs` milliseconds, or null when an open pause stops
+ * it first. `reachedAt` in milliseconds, for a point such as 70% of a duration that need not
+ * fall on a whole minute.
+ */
+export function reachedAfterCounted(
+  start: Date,
+  countedMs: number,
+  calendar: WorkingCalendar,
+  pauses: readonly Pause[],
+): number | null {
+  let remaining = countedMs;
   for (const segment of countedSegments(start, calendar, pauses)) {
     const length = segment.end - segment.start;
     if (remaining <= length) return segment.start + remaining;
