@@ -975,6 +975,76 @@ describe('internal note guard', () => {
     });
   });
 
+  describe('getOversight', () => {
+    it('positive control: the GC reads figures over the requests holding notes', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/oversight',
+        headers: (await agentOf(tenant.gc)).headers,
+      });
+      assertMatchesContract('getOversight', res);
+      expect(res.statusCode).toBe(200);
+      // Open requests with planted notes exist, so a workload row exists to carry a leak, if any.
+      expect(res.json().counts.open).toBeGreaterThan(0);
+      expect(res.json().workload.length).toBeGreaterThan(0);
+      expectNoTraceOf(res.body, everyCase.flatMap(secretsOf));
+    });
+
+    it.each([
+      ['a handler', () => handler],
+      ['a plain requester', () => plainRequester],
+      ['a requester who is a lawyer', () => lawyerRequester],
+    ])('is 403 for %s, and the error holds no trace', async (_name, who) => {
+      const res = await app.inject({ method: 'GET', url: '/oversight', headers: who().headers });
+      assertMatchesContract('getOversight', res);
+      expect(res.statusCode).toBe(403);
+      expectNoTraceOf(res.body, everyCase.flatMap(secretsOf));
+    });
+  });
+
+  describe('reassignRequest', () => {
+    // The previous handler wrote the note, then loses the request. Their reply and their
+    // `unassigned` alert are the two places a note could follow them out.
+    it('the reply and the unassigned alert hold no trace of the note', async () => {
+      const own = await buildCase(plainRequester, 'reassigned');
+      const next = await addUser(t.deps, tenant, `Hadi${randomUUID().slice(0, 8)}`, 'handler');
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${own.requestId}/reassign`,
+        payload: { handlerId: next.id },
+        headers: (await agentOf(tenant.gc)).headers,
+      });
+      assertMatchesContract('reassignRequest', res);
+      expect(res.statusCode, res.body).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(own));
+
+      const alerts = await app.inject({
+        method: 'GET',
+        url: '/notifications',
+        headers: handler.headers,
+      });
+      assertMatchesContract('listNotifications', alerts);
+      expect(alerts.statusCode).toBe(200);
+      // Not vacuous: the alert exists, for this request, and is the one searched.
+      const unassigned = alerts
+        .json()
+        .items.filter(
+          (n: { kind: string; requestId: string }) =>
+            n.kind === 'unassigned' && n.requestId === own.requestId,
+        );
+      expect(unassigned).toHaveLength(1);
+      expectNoTraceOf(JSON.stringify(unassigned), secretsOf(own));
+      expectNoTraceOf(alerts.body, secretsOf(own));
+      const stored = await t.deps.db
+        .selectFrom('notifications')
+        .selectAll()
+        .where('request_id', '=', own.requestId)
+        .execute();
+      expect(stored.map((n) => n.kind).sort()).toContain('unassigned');
+      expectNoTraceOf(JSON.stringify(stored), secretsOf(own));
+    });
+  });
+
   describe('completeness', () => {
     const doors = [
       'listMessages',
@@ -991,6 +1061,11 @@ describe('internal note guard', () => {
       // Handler only; a requester is refused 403, and the reply is the request detail.
       'startCourtWait',
       'endCourtWait',
+      // GC only; counts and handler names, read below as the GC with every note planted, and
+      // refused 403 to a handler and a requester.
+      'getOversight',
+      // GC only; the reply and the `unassigned` alert it writes are read below with a note planted.
+      'reassignRequest',
     ];
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [
@@ -1009,8 +1084,6 @@ describe('internal note guard', () => {
       ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
       ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
       ...['deleteSection', 'listUsers'],
-      // GC only, so a requester is 403; the reply is counts and handler names, never a message.
-      'getOversight',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.
@@ -1019,9 +1092,7 @@ describe('internal note guard', () => {
       // request detail as getRequest.
       ...['acceptRequest', 'rejectRequest', 'editRequestInTriage', 'moveRequestStage'],
       // GC only, so a requester is refused 403 by a policy with its own table test; success replies
-      // with the request detail, which holds no note, and its two notifications carry only the
-      // request's ID and reference (the notification block reads them).
-      'reassignRequest',
+      // with the request detail, which holds no note.
       'closeRequest',
       // GC only, like approve. The note and the alert it creates are not covered by its reply but
       // by the send-back cases above, which read every door as the requester afterwards.

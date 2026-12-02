@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
-import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { addRequester, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 
 const t = useTestDeps();
@@ -80,6 +80,15 @@ describe('GET /oversight', () => {
 
   it('refuses a handler with 403 forbidden', async () => {
     const res = await get(tenant.handlerOne.email);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('forbidden');
+    assertMatchesContract('getOversight', res);
+  });
+
+  it('refuses a requester with 403 forbidden', async () => {
+    const requester = await addRequester(t.deps, tenant, 'Layla');
+    const res = await get(requester.email);
 
     expect(res.statusCode).toBe(403);
     expect(res.json().code).toBe('forbidden');
