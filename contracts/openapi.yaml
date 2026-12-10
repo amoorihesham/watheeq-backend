@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.15.0
+  version: 0.16.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -31,12 +31,14 @@ info:
     Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
     - `/accept-invite?token=<token>`: complete an invited or prepared account (FR-2.2, FR-3.4); the page calls `POST /auth/accept-invite`.
-      The "request logged for you" email carries this link when the account is `prepared`, and so does the invitation email sent by `POST /users/invitations` for an `invited` account.
+      The "request logged for you" email carries this link when the account is `prepared`, and so does the invitation email (`user_invited`) sent by `POST /users/invitations` for an `invited` account; it is in Arabic and names only the event.
     - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
     - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", "question asked", and "request logged for you" emails link here; the last one does so when the requester's account is in any status other than `prepared`.
       The three escalation emails link here too: "request overdue" (`sla_breached`), "request overdue, escalated" (`sla_breached_escalated`), and "request notice time overdue" (`notice_breached`), each sent to the GC; each is in Arabic and English and names only the reference and the event.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
+    - `/team`: the "role granted by another" email (`role_granted_by_other`), sent to the GC in Arabic and English when someone other than the GC gives a person the handler or section manager role (FR-R7); it names only the event.
+    - `/requests`: the "work moved to you" email (`work_reassigned_to_gc`), sent to the GC when a handler's open requests move to them; the list shows what moved, and the email names only the event.
 servers:
   - url: /
     description: Paths are relative to the API's own origin; locally that is http://localhost:3000, and each client reads the base URL from its own config.
@@ -66,11 +68,45 @@ tags:
   - name: oversight
     description: GC and section manager figures (J7).
   - name: organization
-    description: Email domains and working calendar (IT-Admin).
+    description: |
+      Email domains and working calendar (FR-1.1 to FR-1.3, FR-1.6).
+      Every operation here needs `org.manage` (IT-Admin, Tenant-Admin), reads included; anyone else gets 403.
+      Each change is written to the record of changes (`GET /audit-events`) with who made it and when.
+
+      | Operation | Roles allowed |
+      |---|---|
+      | `listEmailDomains`, `addEmailDomain`, `removeEmailDomain` | IT-Admin, Tenant-Admin |
+      | `getCalendar`, `updateCalendar` | IT-Admin, Tenant-Admin |
+      | `listCalendarDays`, `addCalendarDay`, `updateCalendarDay`, `removeCalendarDay` | IT-Admin, Tenant-Admin |
   - name: legal-team
-    description: Sections and SLA policies (GC).
+    description: |
+      Sections and SLA policies (FR-1.4, FR-1.5).
+      SLA policies need `team.manage` (GC, Tenant-Admin) to change; `GET /sla-policies` is also read by `request.triage` (the GC), whose triage screen shows the durations.
+      Each SLA change is written to the record of changes.
+
+      | Operation | Roles allowed |
+      |---|---|
+      | `listSlaPolicies` | GC, Tenant-Admin |
+      | `updateSlaPolicy` | GC, Tenant-Admin |
   - name: users
-    description: Invitations, roles, deactivation, GC handover, and the record of changes (J1, J8).
+    description: |
+      Invitations, roles, deactivation, GC appointment, and the record of changes (J1, J8).
+      The permission each role needs, for `inviteUser`, `grantRole`, and `removeRole` alike (granting and removing a role need the same permission):
+
+      | Role given or removed | Permission | Roles allowed |
+      |---|---|---|
+      | `requester` | `team.manage` or `org.manage` | GC, Tenant-Admin, IT-Admin |
+      | `handler`, `section_manager` | `team.manage` | GC, Tenant-Admin |
+      | `it_admin`, `tenant_admin` | `roles.manage_admin` | Tenant-Admin |
+      | `gc`, through `appointGc` only | `roles.manage_admin` | Tenant-Admin |
+
+      | Operation | Roles allowed |
+      |---|---|
+      | `listUsers` | `team.manage`, `users.status`, or `roles.manage_admin` |
+      | `inviteUser` | by the roles it carries (table above); no roles needs `team.manage`; an address off every registered domain needs `org.manage` |
+      | `grantRole`, `removeRole` | by the role (table above) |
+      | `appointGc` | Tenant-Admin |
+      | `listAuditEvents` | `audit.read` (GC, Tenant-Admin) |
   - name: privacy
     description: Personal-data deletion requests (J8).
 
@@ -442,7 +478,10 @@ paths:
         | `{ account: null, canBeLogged: false }`: a domain the tenant has not registered, or an address another tenant holds (NFR-3) | 422 | `domain_not_registered` |
         | `{ account: { ... }, canBeLogged: false }`: a deactivated account, or one that cannot submit requests (an IT-Admin and nothing else) | 422 | `requester_not_eligible` |
 
-        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 429 (the shared limit above), then 422; there is no resource to 404 or 409 on.
+        A tenant with no GC cannot take requests (FR-1.10): while it has none, submitting and logging on behalf both answer 409 `tenant_not_ready`, and sign-up still works.
+        The 409 does not wait for the lookup limit and does not count against it.
+
+        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 409 `tenant_not_ready` (the tenant has no GC), then 429 (the shared limit above), then 422; there is no resource to 404 on.
         A refused call creates nothing: no request, account, invitation, or email.
 
         `acceptNow` follows the accept rules (`POST /requests/{id}/accept`): the handler must be an active user who may work requests and is not the requester, otherwise 422 `handler_not_eligible` on `acceptNow.handlerId`.
@@ -504,6 +543,11 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 'The tenant has no GC yet, so nobody can triage the request. Code: `tenant_not_ready`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -1341,6 +1385,13 @@ paths:
       operationId: addEmailDomain
       x-status: planned
       summary: Register an email domain (FR-1.1)
+      description: |
+        Needs `org.manage`.
+        The domain is stored lowercase without a trailing dot; it must look like a hostname with at least one dot, else 422 `invalid_value` on `domain`.
+        A fixed list of public email providers (such as gmail.com, outlook.com, hotmail.com, yahoo.com, icloud.com) is refused with 422 and the field code `public_email_domain` on `domain`.
+        There is no proof that the tenant owns the domain; a disputed domain is settled by the operator.
+        A domain already held by this or another tenant is 409 `domain_taken`; the reply never says whose.
+        Writes `email_domain.added` to the record of changes.
       requestBody:
         required: true
         content:
@@ -1377,6 +1428,10 @@ paths:
       operationId: removeEmailDomain
       x-status: planned
       summary: Remove a domain; existing accounts stay
+      description: |
+        Needs `org.manage`.
+        Existing accounts keep working; the tenant may end with no domain, which only stops new sign-ups and invitations to its addresses.
+        Writes `email_domain.removed` to the record of changes.
       responses:
         '204': { description: Removed. }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -1409,6 +1464,12 @@ paths:
       operationId: updateCalendar
       x-status: planned
       summary: Change the working week and hours; applies to every running clock (FR-1.6)
+      description: |
+        Needs `org.manage`.
+        `timezone` is any IANA time zone name; an unknown one is 422 `invalid_value` on `timezone`.
+        `workDays` has no duplicates and is not empty, and `workingHours.end` is after `workingHours.start`; otherwise 422 `invalid_value` on the field.
+        Every running clock is recomputed on the next read and the next escalation check; an alert already sent is never sent again or taken back, and no notification is written for the change.
+        Writes `calendar.updated` to the record of changes.
       requestBody:
         required: true
         content:
@@ -1434,7 +1495,9 @@ paths:
       parameters:
         - name: year
           in: query
-          description: Gregorian year; defaults to the current year.
+          description: |
+            Gregorian year; without it, the current year in the tenant's time zone.
+            Lists every range that touches the year, even one that starts in the year before or ends in the year after, ordered by start date, then ID.
           schema: { type: integer }
       responses:
         '200':
@@ -1472,6 +1535,13 @@ paths:
       operationId: addCalendarDay
       x-status: planned
       summary: Add a holiday or Ramadan range (FR-1.3)
+      description: |
+        Needs `org.manage`.
+        Any date is allowed, including a past one (a forgotten holiday can be added late): every clock recomputes, a request that was overdue only because of the missing day stops being overdue, and an alert already sent stays sent.
+        The record of changes shows who made the change and when, and a change in the past is visible there.
+        `hours` is required for `ramadan` and null for `holiday`; `endDate` is not before `startDate`.
+        Two Ramadan ranges may not overlap: 422 with the field code `overlaps` on `startDate`; a holiday may overlap anything, because a holiday always wins over Ramadan hours.
+        Writes `calendar_day.added` to the record of changes.
       requestBody:
         required: true
         content:
@@ -1500,6 +1570,10 @@ paths:
       operationId: updateCalendarDay
       x-status: planned
       summary: Change a holiday or Ramadan range (FR-1.3)
+      description: |
+        Needs `org.manage`.
+        The same rules as `addCalendarDay`: past dates are allowed, `hours` goes with `ramadan` only, and a Ramadan range that would overlap another one is 422 `overlaps` on `startDate` (the range does not overlap itself).
+        Writes `calendar_day.updated` to the record of changes.
       requestBody:
         required: true
         content:
@@ -1522,6 +1596,10 @@ paths:
       operationId: removeCalendarDay
       x-status: planned
       summary: Remove a holiday or Ramadan range (FR-1.3)
+      description: |
+        Needs `org.manage`.
+        A past range may be removed; every clock recomputes, and an alert already sent stays sent.
+        Writes `calendar_day.removed` to the record of changes.
       responses:
         '204': { description: Removed. }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -1572,6 +1650,10 @@ paths:
       operationId: updateSlaPolicy
       x-status: planned
       summary: GC changes a deadline; applies to requests accepted or submitted afterwards (FR-1.5)
+      description: |
+        Needs `team.manage` (GC, Tenant-Admin).
+        A request already running keeps the deadline it was given.
+        Writes `sla_policy.updated` to the record of changes; its `targetId` is the tenant's ID, and `data` names the row by `serviceType` and `priority`.
       requestBody:
         required: true
         content:
@@ -1741,8 +1823,14 @@ paths:
       x-status: planned
       summary: Invite a person, optionally with roles (FR-2.2, FR-R6)
       description: |
-        The IT-Admin may invite a requester outside the registered domains (FR-2.2).
-        Granting roles needs the matching permission: handler and section manager need the GC or Tenant-Admin; IT-Admin and Tenant-Admin need the Tenant-Admin.
+        The invited account is `invited`, holds one live invitation valid 7 days, and completes through `POST /auth/accept-invite`; the invitation email (`user_invited`, in Arabic) carries the link.
+        `roles` empty means the person is a requester; otherwise the account gets exactly the roles listed (every role but IT-Admin includes `request.submit`).
+        The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is `team.manage`.
+        An address on a domain registered by this tenant is invited with that permission.
+        An address on no registered domain (FR-2.2) needs `org.manage`, and the user is returned with `outsideDomains: true`.
+        An address on a domain another tenant registered is 422 with the field code `domain_not_registered` on `email`, so people of tenant B never land in tenant A; the same rule as logging on behalf.
+        When someone other than the GC invites a person with `handler` or `section_manager`, the GC is told as for `grantRole` (FR-R7).
+        Writes `user.invited` to the record of changes.
       requestBody:
         required: true
         content:
@@ -1834,7 +1922,14 @@ paths:
       operationId: grantRole
       x-status: planned
       summary: Grant a role (FR-R3, FR-R5 to FR-R7)
-      description: The GC role is given only through `POST /gc-appointment`; outgoing GC is never granted directly.
+      description: |
+        The permission needed depends on the role (see the table on the `users` tag).
+        The GC role is given only through `POST /gc-appointment`; outgoing GC is never granted directly.
+        Granting a role the user already holds is 200 with the user unchanged, and writes no event.
+        Granting any role to a `deactivated` or erased user is 409 `invalid_transition`; an `invited`, `prepared`, or `pending_verification` user may be granted roles, and they take effect when the person finishes sign-up.
+        `section_manager` can be granted now; until sections arrive in a later phase it acts as a handler (it may work requests), and approval stays with the GC.
+        When anyone other than the GC grants `handler` or `section_manager` (FR-R7), the GC gets a `role_granted_by_other` notification in-app and by email; a tenant with no GC alerts nobody.
+        Writes `role.granted` to the record of changes.
       requestBody:
         required: true
         content:
@@ -1869,7 +1964,16 @@ paths:
       tags: [users]
       operationId: removeRole
       x-status: planned
-      summary: Remove a role (FR-R12); removing a handler role moves their open work to the GC
+      summary: Remove a role (FR-R12); a user who can no longer work requests has their open work moved to the GC
+      description: |
+        The permission needed is the one for granting the same role (see the table on the `users` tag).
+        Removing a role the user does not hold is 200 with the user unchanged, and writes no event.
+        The handover happens only when the user loses the ability to work requests altogether: a handler who is also a section manager keeps their work.
+        Then every open request of theirs moves to the GC in the same step, with its SLA still running; each move is recorded as `request.reassigned`, and a request at or past 70% of its SLA gives the GC one `sla_at_risk` notification, as `POST /requests/{id}/reassign` does (FR-6.6).
+        The GC gets one `work_reassigned_to_gc` notification, in-app and by email, with `requestId` and `reference` null.
+        A request the GC filed for themselves moves too, so the GC is briefly its handler; this is the one case where someone handles their own request, and the GC reassigns it.
+        Removing the last `tenant_admin` is 409 `is_last_tenant_admin`.
+        Writes `role.removed` to the record of changes.
       responses:
         '200':
           description: Removed.
@@ -1891,7 +1995,13 @@ paths:
       tags: [users]
       operationId: appointGc
       x-status: planned
-      summary: Tenant-Admin appoints a new GC; the previous one becomes outgoing GC for one month (FR-8.9, FR-8.11)
+      summary: Tenant-Admin appoints the first GC of a tenant that has none (FR-1.10)
+      description: |
+        Needs `roles.manage_admin` (Tenant-Admin).
+        This phase appoints only when the tenant has no GC; while a GC exists the answer is 409 `gc_already_appointed`, and a later phase replaces that refusal with the handover to a new GC.
+        The appointee must be an `active` user of the tenant, else 409 `user_not_active`; a user ID of another tenant, or an unknown one, is 404.
+        Two appointments at once give one GC: the later one is 409 `gc_already_appointed`.
+        Writes `gc.appointed` to the record of changes, and no `role.granted`.
       requestBody:
         required: true
         content:
@@ -1912,6 +2022,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'The tenant already has a GC, or the user is not active. Codes: `gc_already_appointed`, `user_not_active`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /outgoing-gc/end:
@@ -1933,7 +2048,10 @@ paths:
       operationId: listAuditEvents
       x-status: planned
       summary: Tenant-level record of changes (roles, settings, deletions), for the GC and Tenant-Admin (FR-R12)
-      description: Request-level events are read through `GET /requests/{id}/history`.
+      description: |
+        Needs `audit.read` (GC, Tenant-Admin).
+        Lists the events whose `targetType` is not `request`, newest first, paged by a cursor on time then ID; request events stay behind `GET /requests/{id}/history`, so a Tenant-Admin reads no request activity here.
+        No tenant role can change or delete an event, through any operation or directly in the database (NFR-4).
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -2283,7 +2401,8 @@ components:
         The closed list of problem codes; the API never sends any other.
         Each response's description names the codes it can carry.
         Codes reserved for a later phase are listed so the frontend can translate them before they first appear:
-        `self_approval`, `domain_taken`, `email_taken`, `handler_in_other_section`, `is_active_gc`, `is_last_tenant_admin`.
+        `self_approval`, `handler_in_other_section`, `is_active_gc`.
+        Live since 0.16.0: `domain_taken` (`addEmailDomain`), `email_taken` (`inviteUser`), `is_last_tenant_admin` (`removeRole`), `gc_already_appointed` and `user_not_active` (`appointGc`), `tenant_not_ready` (`createRequest`).
       enum:
         - bad_request
         - token_invalid
@@ -2303,6 +2422,9 @@ components:
         - handler_in_other_section
         - is_active_gc
         - is_last_tenant_admin
+        - gc_already_appointed
+        - user_not_active
+        - tenant_not_ready
         - file_too_large
         - validation_failed
         - too_many_attempts
@@ -2317,7 +2439,10 @@ components:
         `attachment_required` (contract_review without a file), `attachment_not_usable` (an attachment that is not the caller's own unlinked upload),
         `domain_not_registered` (on sign-up `email`: the domain belongs to no tenant; on `onBehalfOf.email`: not this tenant's domain, or another tenant holds the address), `file_type_not_allowed` (upload type outside the allowed list),
         `handler_not_eligible` (the chosen handler is not an active user who may work requests),
-        `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`).
+        `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`),
+        `public_email_domain` (on `addEmailDomain`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain),
+        `overlaps` (on a calendar day's `startDate`: a Ramadan range that overlaps another Ramadan range).
+        `domain_not_registered` is also used on `inviteUser`'s `email` when another tenant holds the address's domain.
       enum:
         - required
         - too_short
@@ -2336,6 +2461,8 @@ components:
         - file_type_not_allowed
         - handler_not_eligible
         - requester_not_eligible
+        - public_email_domain
+        - overlaps
 
     # -------------------------------------------------------------- people
     PersonRef:
@@ -2813,9 +2940,11 @@ components:
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.
             `notice_at_risk` goes to the GC, in-app only, at 70% of the triage notice time of a request waiting for triage.
             `notice_breached` goes to the GC, in-app and by email, when that notice time runs out (the `clock` of a request in triage reads `overdue`).
+            `role_granted_by_other` goes to the GC, in-app and by email, when someone other than the GC gives a person the handler or section manager role, by `grantRole` or by `inviteUser` with roles (FR-R7); `requestId` and `reference` are null. A tenant with no GC alerts nobody.
+            `work_reassigned_to_gc` goes to the GC, in-app and by email, when removing a role (`removeRole`) leaves a user unable to work requests and their open requests move to the GC; one notification covers the whole move, and `requestId` and `reference` are null. The list of what moved is the GC's own queue.
             In a tenant without sections the GC is the one who hears about a breach, for investigations too; section managers receive breach alerts when sections arrive in a later phase.
             A level whose only recipient is the person whose own work is late is skipped (FR-6.7), so a GC handling a request that breaches gets no `sla_breached` for it, though it still shows in the overdue figure.
-            Every escalation kind carries `requestId` and `reference` only.
+            Every escalation kind carries `requestId` and `reference` only; `role_granted_by_other` and `work_reassigned_to_gc` carry neither (both null).
             Its payload is the same as every kind: `requestId` and `reference`; the reason or the answer is in the request's messages, never in the notification.
           enum:
             - assigned
@@ -2990,13 +3119,29 @@ components:
         - `request.court_wait_updated`: `nextHearingDate` (the new date), written when `court-wait` is called again on a request already waiting on the court.
         - `request.court_wait_ended`: no keys, written by `POST /requests/{id}/court-resume`.
         - `message.posted`: `kind` and `messageId`; `targetType` is `request` and `targetId` is the request's ID. It is written for every message posted through `POST /requests/{id}/messages`, including internal notes, questions (`kind` `question`), and answers (`kind` `answer`), which is why the requester is refused the history; a question or an answer is one event, with no separate pause event. A send-back note is recorded only by `request.sent_back`, whose data holds its `messageId`.
+        Tenant-level events, listed by `GET /audit-events`; every key is always present, and a value is only a date, an `HH:MM` time, a number, a boolean, a code, or a domain name, never a person's name or email (ADR 0005; a company domain is not personal data).
+        A settings event keeps the values before and after, so the record can settle a dispute after the setting has changed again (NFR-4); a key pair `fromX` and `toX` holds the old and the new value of `X`.
+        - `email_domain.added`: `domain`. `targetType` `email_domain`, `targetId` the domain's ID.
+        - `email_domain.removed`: `domain`. `targetType` `email_domain`, `targetId` the removed domain's ID, which no longer points at a row.
+        - `calendar.updated`: `fromTimezone`, `toTimezone`, `fromWorkDays`, `toWorkDays` (arrays of `Weekday`), `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (`HH:MM`). `targetType` `calendar`, `targetId` the tenant's ID, because the calendar has no ID of its own.
+        - `calendar_day.added`: `kind`, `label`, `startDate`, `endDate`, `startTime`, `endTime` (the last two null for a holiday). `targetType` `calendar_day`, `targetId` the day's ID.
+        - `calendar_day.removed`: the same keys as `calendar_day.added`, holding the values removed.
+        - `calendar_day.updated`: `fromKind`, `toKind`, `fromLabel`, `toLabel`, `fromStartDate`, `toStartDate`, `fromEndDate`, `toEndDate`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (the time keys null for a holiday).
+        - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
+        - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID.
+        - `role.granted`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user already held the role.
+        - `role.removed`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user did not hold the role. The `request.reassigned` events of a handover are request events, read through `GET /requests/{id}/history`.
+        - `gc.appointed`: `user` (a `PersonRef`, the new GC). `targetType` `user`, `targetId` the user's ID. Written instead of `role.granted`.
         Later phases add codes; a client shows an unknown code as its raw text.
       required: [id, action, actor, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         action: { type: string, example: request.moved }
         actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: Null for system actions such as the sweep. }
-        targetType: { type: string, example: request }
+        targetType:
+          type: string
+          description: '`request`, `user`, `email_domain`, `calendar`, `calendar_day`, or `sla_policy`; `GET /audit-events` never lists `request`.'
+          example: request
         targetId: { $ref: '#/components/schemas/Id' }
         data:
           type: object
