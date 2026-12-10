@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actorOf } from '../../../test/support/actors.ts';
+import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -13,7 +13,7 @@ const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let other: Awaited<ReturnType<typeof makeTenant>>;
 
-const admin = () => actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+const admin = () => testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 const unique = (label: string) => `${label}-${randomUUID()}.sa`;
 
 const domainRows = (domain: string) =>
@@ -70,7 +70,7 @@ describe('addEmailDomain', () => {
 
   it('lets the IT-Admin register a domain', async () => {
     const domain = unique('by-it');
-    const itAdmin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
+    const itAdmin = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
 
     await addEmailDomain(t.deps, itAdmin, { domain });
 
@@ -108,9 +108,13 @@ describe('addEmailDomain', () => {
     const mine = unique('mine');
     const theirs = unique('theirs');
     await addEmailDomain(t.deps, admin(), { domain: mine });
-    await addEmailDomain(t.deps, actorOf(other.tenantId, other.tenantAdmin.id, ['tenant_admin']), {
-      domain: theirs,
-    });
+    await addEmailDomain(
+      t.deps,
+      testActor(other.tenantId, other.tenantAdmin.id, ['tenant_admin']),
+      {
+        domain: theirs,
+      },
+    );
 
     const eventsBefore = await eventsOf(tenant.tenantId, 'email_domain.added');
     for (const domain of [mine, theirs]) {
@@ -130,7 +134,7 @@ describe('addEmailDomain', () => {
     const domain = unique('forbidden');
 
     const refusal = await refusalOf(
-      addEmailDomain(t.deps, actorOf(tenant.tenantId, userId(), [role]), { domain }),
+      addEmailDomain(t.deps, testActor(tenant.tenantId, userId(), [role]), { domain }),
     );
 
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
@@ -147,7 +151,7 @@ describe('addEmailDomain', () => {
     );
 
     const loser = refusalOf(
-      addEmailDomain(t.deps, actorOf(other.tenantId, other.tenantAdmin.id, ['tenant_admin']), {
+      addEmailDomain(t.deps, testActor(other.tenantId, other.tenantAdmin.id, ['tenant_admin']), {
         domain,
       }),
     );

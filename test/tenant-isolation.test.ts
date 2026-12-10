@@ -733,11 +733,21 @@ const CASES: Record<string, () => Promise<void>> = {
   // A's GC lists and changes a policy with B's table in reach: the list is A's own ten rows, the
   // write touches A's row only, and B's table and record of changes stay as they were.
   async listSlaPolicies() {
+    const theirRows = () =>
+      t.deps.db
+        .selectFrom('sla_policies')
+        .select(['sla_working_days', 'notice_working_hours'])
+        .where('tenant_id', '=', b.tenantId)
+        .where('service_type', '=', 'investigation')
+        .where('priority', '=', 'normal')
+        .executeTakeFirstOrThrow();
+    const original = await theirRows();
     await t.deps.db
       .updateTable('sla_policies')
       .set({ sla_working_days: 99 })
       .where('tenant_id', '=', b.tenantId)
       .where('service_type', '=', 'investigation')
+      .where('priority', '=', 'normal')
       .execute();
 
     const res = await call('GET', '/sla-policies', { cookie: await sessionOf(a.gc) });
@@ -747,19 +757,13 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(
       res.body.items.map((item: { slaWorkingDays: number }) => item.slaWorkingDays),
     ).not.toContain(99);
+    // Put B's row back to what it was before this case changed it.
     await t.deps.db
       .updateTable('sla_policies')
-      .set({ sla_working_days: 20 })
+      .set(original)
       .where('tenant_id', '=', b.tenantId)
       .where('service_type', '=', 'investigation')
       .where('priority', '=', 'normal')
-      .execute();
-    await t.deps.db
-      .updateTable('sla_policies')
-      .set({ sla_working_days: 10 })
-      .where('tenant_id', '=', b.tenantId)
-      .where('service_type', '=', 'investigation')
-      .where('priority', '=', 'urgent')
       .execute();
   },
 
@@ -816,13 +820,17 @@ const CASES: Record<string, () => Promise<void>> = {
   // A's days, and B's day ID is 404 on update and remove and stays exactly as it was.
   async listCalendarDays() {
     await addDayOf(b, 'b_only_day');
+    await addDayOf(a, 'a_own_day');
 
     const res = await call('GET', '/calendar/days?year=2031', {
       cookie: await sessionOf(a.tenantAdmin),
     });
 
     expect(res.status).toBe(200);
-    expect(res.body.items.map((item: { label: string }) => item.label)).not.toContain('b_only_day');
+    const labels = res.body.items.map((item: { label: string }) => item.label);
+    // A's own day is there, so an empty list cannot pass; B's is not.
+    expect(labels).toContain('a_own_day');
+    expect(labels).not.toContain('b_only_day');
   },
 
   async addCalendarDay() {

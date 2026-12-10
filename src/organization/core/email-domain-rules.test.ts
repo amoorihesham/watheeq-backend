@@ -34,15 +34,33 @@ describe('normaliseEmailDomain', () => {
     });
   });
 
-  it.each(['gmail.com', 'Gmail.com', 'outlook.com', 'hotmail.com', 'yahoo.com', 'icloud.com'])(
-    'refuses the public provider %s',
-    (input) => {
-      expect(normaliseEmailDomain(input)).toEqual({
-        domain: null,
-        error: { field: 'domain', code: 'public_email_domain' },
-      });
-    },
-  );
+  it.each([
+    'gmail.com',
+    'Gmail.com',
+    'outlook.com',
+    'hotmail.com',
+    'yahoo.com',
+    'icloud.com',
+    'outlook.sa',
+    'hotmail.co.uk',
+    'yahoo.co.uk',
+    'live.co.uk',
+    'windowslive.com',
+    'rocketmail.com',
+    'pm.me',
+    'tutanota.com',
+    'mail.ru',
+    'yandex.ru',
+    'qq.com',
+    '163.com',
+    'gmx.de',
+    'hotmail.fr',
+  ])('refuses the public provider %s', (input) => {
+    expect(normaliseEmailDomain(input)).toEqual({
+      domain: null,
+      error: { field: 'domain', code: 'public_email_domain' },
+    });
+  });
 
   it('holds only lowercase names, so the lookup cannot miss one', () => {
     expect(PUBLIC_EMAIL_DOMAINS.size).toBeGreaterThan(10);

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actorOf } from '../../test/support/actors.ts';
+import { testActor } from '../../test/support/actors.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
@@ -18,7 +18,7 @@ beforeAll(async () => {
 
 describe('listEmailDomains', () => {
   it("lists the tenant's domains, oldest first, and never another tenant's", async () => {
-    const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+    const admin = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
     const second = `second-${randomUUID()}.sa`;
     const id = await addEmailDomain(t.deps, admin, { domain: second });
 
@@ -30,7 +30,7 @@ describe('listEmailDomains', () => {
   });
 
   it('lists for the IT-Admin and refuses a GC and a handler', async () => {
-    const itAdmin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
+    const itAdmin = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
     expect((await listEmailDomains(t.deps, itAdmin)).items.length).toBeGreaterThan(0);
 
     for (const [role, userId] of [
@@ -38,7 +38,7 @@ describe('listEmailDomains', () => {
       ['handler', tenant.handlerOne.id],
     ] as const) {
       await expect(
-        listEmailDomains(t.deps, actorOf(tenant.tenantId, userId, [role])),
+        listEmailDomains(t.deps, testActor(tenant.tenantId, userId, [role])),
       ).rejects.toMatchObject({ kind: 'forbidden', code: 'forbidden' });
     }
   });
@@ -46,7 +46,7 @@ describe('listEmailDomains', () => {
 
 describe('listSlaPolicies', () => {
   it("shows the tenant's own durations, not another tenant's", async () => {
-    const gc = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
+    const gc = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
     await updateSlaPolicy(t.deps, gc, {
       serviceType: 'litigation_case',
       priority: 'urgent',
@@ -56,7 +56,7 @@ describe('listSlaPolicies', () => {
 
     const own = (await listSlaPolicies(t.deps, gc)).items.at(-1);
     const theirs = (
-      await listSlaPolicies(t.deps, actorOf(other.tenantId, other.gc.id, ['gc']))
+      await listSlaPolicies(t.deps, testActor(other.tenantId, other.gc.id, ['gc']))
     ).items.at(-1);
 
     expect(own).toEqual({
