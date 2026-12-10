@@ -100,12 +100,12 @@ tags:
       | `it_admin`, `tenant_admin` | `roles.manage_admin` | Tenant-Admin |
       | `gc`, through `appointGc` only | `roles.manage_admin` | Tenant-Admin |
 
-      | Operation | Roles allowed |
+      | Operation | Permission needed |
       |---|---|
       | `listUsers` | `team.manage`, `users.status`, or `roles.manage_admin` |
       | `inviteUser` | by the roles it carries (table above); no roles needs `team.manage`; an address off every registered domain needs `org.manage` |
       | `grantRole`, `removeRole` | by the role (table above) |
-      | `appointGc` | Tenant-Admin |
+      | `appointGc` | `roles.manage_admin` (Tenant-Admin) |
       | `listAuditEvents` | `audit.read` (GC, Tenant-Admin) |
   - name: privacy
     description: Personal-data deletion requests (J8).
@@ -463,7 +463,7 @@ paths:
         The logging handler, a section manager, and any other caller get 404 there unless the request is assigned to them.
         The 201 is silent: it never says whether the requester's account existed before.
         A 422 on `onBehalfOf` does say, exactly what `GET /requesters/lookup` would answer for the address (`requester_not_eligible` says an account exists; `required` on `onBehalfOf.name` says there is none), so a call that carries `onBehalfOf` counts one unit against the same limit as the lookup: 60 per user per hour, one budget shared by both operations and kept under one key.
-        A call is counted once it passes 403 and the schema checks, whatever its answer (201 or 422); past the limit it is 429 with `Retry-After` in seconds, and a 429 is not counted.
+        A call is counted once it passes 403, the schema checks, and the 409, whatever its answer (201 or 422); past the limit it is 429 with `Retry-After` in seconds, and a 429 is not counted.
         A call with `onBehalfOf` null does not count.
 
         Logging judges `onBehalfOf.email` with the same rule as `GET /requesters/lookup`, so the check and the submit cannot disagree:
@@ -481,7 +481,7 @@ paths:
         A tenant with no GC cannot take requests (FR-1.10): while it has none, submitting and logging on behalf both answer 409 `tenant_not_ready`, and sign-up still works.
         The 409 does not wait for the lookup limit and does not count against it.
 
-        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 409 `tenant_not_ready` (the tenant has no GC), then 429 (the shared limit above), then 422; there is no resource to 404 on.
+        Refusals come in this order: 403 `forbidden` first (the caller lacks `request.log_on_behalf`, or lacks `request.triage` and logs an investigation or sets `acceptNow`), then 409 `tenant_not_ready` (the tenant has no GC; the operation has no target resource, so the tenant's state is judged right after 403), then 429 (the shared limit above), then 422; there is no resource to 404 on.
         A refused call creates nothing: no request, account, invitation, or email.
 
         `acceptNow` follows the accept rules (`POST /requests/{id}/accept`): the handler must be an active user who may work requests and is not the requester, otherwise 422 `handler_not_eligible` on `acceptNow.handlerId`.
@@ -1430,7 +1430,7 @@ paths:
       summary: Remove a domain; existing accounts stay
       description: |
         Needs `org.manage`.
-        Existing accounts keep working; the tenant may end with no domain, which only stops new sign-ups and invitations to its addresses.
+        Existing accounts keep working; the tenant may end with no domain, which only stops new sign-ups and on-domain invitations.
         Writes `email_domain.removed` to the record of changes.
       responses:
         '204': { description: Removed. }
@@ -1827,7 +1827,7 @@ paths:
         `roles` empty means the person is a requester; otherwise the account gets exactly the roles listed (every role but IT-Admin includes `request.submit`).
         The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is `team.manage`.
         An address on a domain registered by this tenant is invited with that permission.
-        An address on no registered domain (FR-2.2) needs `org.manage`, and the user is returned with `outsideDomains: true`.
+        An address on no registered domain (FR-2.2) needs `org.manage` in addition to the permission of the roles it carries, and the user is returned with `outsideDomains: true`.
         An address on a domain another tenant registered is 422 with the field code `domain_not_registered` on `email`, so people of tenant B never land in tenant A; the same rule as logging on behalf.
         When someone other than the GC invites a person with `handler` or `section_manager`, the GC is told as for `grantRole` (FR-R7).
         Writes `user.invited` to the record of changes.
@@ -1968,6 +1968,7 @@ paths:
       description: |
         The permission needed is the one for granting the same role (see the table on the `users` tag).
         Removing a role the user does not hold is 200 with the user unchanged, and writes no event.
+        A deactivated user may have a role removed: 200 like any removal, since taking access from them is harmless.
         The handover happens only when the user loses the ability to work requests altogether: a handler who is also a section manager keeps their work.
         Then every open request of theirs moves to the GC in the same step, with its SLA still running; each move is recorded as `request.reassigned`, and a request at or past 70% of its SLA gives the GC one `sla_at_risk` notification, as `POST /requests/{id}/reassign` does (FR-6.6).
         The GC gets one `work_reassigned_to_gc` notification, in-app and by email, with `requestId` and `reference` null.
@@ -1999,7 +2000,7 @@ paths:
       description: |
         Needs `roles.manage_admin` (Tenant-Admin).
         This phase appoints only when the tenant has no GC; while a GC exists the answer is 409 `gc_already_appointed`, and a later phase replaces that refusal with the handover to a new GC.
-        The appointee must be an `active` user of the tenant, else 409 `user_not_active`; a user ID of another tenant, or an unknown one, is 404.
+        Refusals come in this order: 403 without `roles.manage_admin`, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
         Two appointments at once give one GC: the later one is 409 `gc_already_appointed`.
         Writes `gc.appointed` to the record of changes, and no `role.granted`.
       requestBody:
@@ -2402,7 +2403,7 @@ components:
         Each response's description names the codes it can carry.
         Codes reserved for a later phase are listed so the frontend can translate them before they first appear:
         `self_approval`, `handler_in_other_section`, `is_active_gc`.
-        Live since 0.16.0: `domain_taken` (`addEmailDomain`), `email_taken` (`inviteUser`), `is_last_tenant_admin` (`removeRole`), `gc_already_appointed` and `user_not_active` (`appointGc`), `tenant_not_ready` (`createRequest`).
+        Defined in 0.16.0; each is sent once its operation is built: `domain_taken` (`addEmailDomain`), `email_taken` (`inviteUser`), `is_last_tenant_admin` (`removeRole`), `gc_already_appointed` and `user_not_active` (`appointGc`), `tenant_not_ready` (`createRequest`).
       enum:
         - bad_request
         - token_invalid
@@ -3052,7 +3053,8 @@ components:
         kind: { type: string, enum: [holiday, ramadan] }
         label:
           type: string
-          description: A code the frontend translates (`eid_al_fitr`, `eid_al_adha`, `founding_day`, `national_day`, `ramadan`) or a custom code.
+          pattern: '^[a-z0-9_]{1,50}$'
+          description: A code the frontend translates (`eid_al_fitr`, `eid_al_adha`, `founding_day`, `national_day`, `ramadan`) or a custom label, which is also a lowercase code (letters, digits, and underscores, 1 to 50), so the record of changes holds codes only (ADR 0005).
         startDate: { type: string, format: date }
         endDate: { type: string, format: date, description: Inclusive. }
         hours:
@@ -3119,14 +3121,14 @@ components:
         - `request.court_wait_updated`: `nextHearingDate` (the new date), written when `court-wait` is called again on a request already waiting on the court.
         - `request.court_wait_ended`: no keys, written by `POST /requests/{id}/court-resume`.
         - `message.posted`: `kind` and `messageId`; `targetType` is `request` and `targetId` is the request's ID. It is written for every message posted through `POST /requests/{id}/messages`, including internal notes, questions (`kind` `question`), and answers (`kind` `answer`), which is why the requester is refused the history; a question or an answer is one event, with no separate pause event. A send-back note is recorded only by `request.sent_back`, whose data holds its `messageId`.
-        Tenant-level events, listed by `GET /audit-events`; every key is always present, and a value is only a date, an `HH:MM` time, a number, a boolean, a code, or a domain name, never a person's name or email (ADR 0005; a company domain is not personal data).
+        Tenant-level events, listed by `GET /audit-events`; every key is always present, and a value is only a date, an `HH:MM` time, a number, a boolean, a code, or a domain name, never a person's name or email (ADR 0005; a company domain is not personal data); a person is stored as an ID and resolved to a `PersonRef` at read time).
         A settings event keeps the values before and after, so the record can settle a dispute after the setting has changed again (NFR-4); a key pair `fromX` and `toX` holds the old and the new value of `X`.
         - `email_domain.added`: `domain`. `targetType` `email_domain`, `targetId` the domain's ID.
         - `email_domain.removed`: `domain`. `targetType` `email_domain`, `targetId` the removed domain's ID, which no longer points at a row.
         - `calendar.updated`: `fromTimezone`, `toTimezone`, `fromWorkDays`, `toWorkDays` (arrays of `Weekday`), `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (`HH:MM`). `targetType` `calendar`, `targetId` the tenant's ID, because the calendar has no ID of its own.
         - `calendar_day.added`: `kind`, `label`, `startDate`, `endDate`, `startTime`, `endTime` (the last two null for a holiday). `targetType` `calendar_day`, `targetId` the day's ID.
         - `calendar_day.removed`: the same keys as `calendar_day.added`, holding the values removed.
-        - `calendar_day.updated`: `fromKind`, `toKind`, `fromLabel`, `toLabel`, `fromStartDate`, `toStartDate`, `fromEndDate`, `toEndDate`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (the time keys null for a holiday).
+        - `calendar_day.updated`: `fromKind`, `toKind`, `fromLabel`, `toLabel`, `fromStartDate`, `toStartDate`, `fromEndDate`, `toEndDate`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from ramadan to holiday has non-null `from` times and null `to` times).
         - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
         - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID.
         - `role.granted`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user already held the role.
@@ -3145,7 +3147,7 @@ components:
         targetId: { $ref: '#/components/schemas/Id' }
         data:
           type: object
-          description: IDs, enums, numbers, and dates, and a `PersonRef` for each key that names a person.
+          description: IDs, codes, numbers, dates, `HH:MM` times, booleans, arrays of these, domain names, and a `PersonRef` for each key that names a person; the stored value is an ID, resolved to a `PersonRef` at read time.
           additionalProperties: true
           example: { fromStageKey: in_review, toStageKey: negotiation }
         at: { type: string, format: date-time }
