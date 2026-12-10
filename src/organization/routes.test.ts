@@ -259,6 +259,17 @@ describe('calendar day routes', () => {
     assertMatchesContract('addCalendarDay', overlap);
   });
 
+  it('answers 422, not 500, for a year outside 1970 to 2200', async () => {
+    for (const year of [0, 1969, 2201]) {
+      const res = await call('GET', `/calendar/days?year=${year}`, tenant.tenantAdmin.email);
+      expect(res.statusCode).toBe(422);
+      expect(res.json().code).toBe('validation_failed');
+      assertMatchesContract('listCalendarDays', res);
+    }
+    const ok = await call('GET', '/calendar/days?year=2200', tenant.tenantAdmin.email);
+    expect(ok.statusCode).toBe(200);
+  });
+
   it('answers 422 for a label that is not a lowercase code', async () => {
     const own = await makeTenant(t.deps);
 
@@ -334,6 +345,41 @@ describe('SLA policy routes', () => {
     });
 
     expect(res.statusCode).toBe(422);
+    assertMatchesContract('updateSlaPolicy', res);
+  });
+
+  it.each([
+    ['261 working days', { slaWorkingDays: 261, noticeWorkingHours: 6 }, 'slaWorkingDays'],
+    ['241 notice hours', { slaWorkingDays: 3, noticeWorkingHours: 241 }, 'noticeWorkingHours'],
+  ])('answers 422 too_large for %s and writes nothing', async (_name, body, field) => {
+    const own = await makeTenant(t.deps);
+
+    const res = await call('PUT', '/sla-policies/contract_review/normal', own.gc.email, body);
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().code).toBe('validation_failed');
+    expect(res.json().errors).toEqual([{ field, code: 'too_large' }]);
+    assertMatchesContract('updateSlaPolicy', res);
+    const list = await call('GET', '/sla-policies', own.gc.email);
+    expect(list.json().items[0]).toMatchObject({ slaWorkingDays: 5, noticeWorkingHours: 8 });
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('action', '=', 'sla_policy.updated')
+      .execute();
+    expect(events).toEqual([]);
+  });
+
+  it('accepts the largest allowed numbers, 260 days and 240 hours', async () => {
+    const own = await makeTenant(t.deps);
+
+    const res = await call('PUT', '/sla-policies/contract_review/normal', own.gc.email, {
+      slaWorkingDays: 260,
+      noticeWorkingHours: 240,
+    });
+
+    expect(res.statusCode).toBe(200);
     assertMatchesContract('updateSlaPolicy', res);
   });
 

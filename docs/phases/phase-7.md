@@ -166,13 +166,16 @@ Each one shapes the system; the owner writes the resolution under each.
 - The four settings reads share one read file, `organization/settings.ts`, beside the existing `working-calendar.ts`.
   Why: they are plain row-to-reply reads with one permission each, and one file keeps slice B under 40 files.
 - Each endpoint task removes its own `x-status: planned`, adds its route test, and adds its case to `test/tenant-isolation.test.ts` in the same commit.
-  Why: `test/contract-coverage.test.ts` and the NFR-3 sweep fail the build the moment a route lands without them; each slice PR bumps the contract's patch version once.
+  Why: `test/contract-coverage.test.ts` and the NFR-3 sweep fail the build the moment a route lands without them; each built operation bumps the contract's patch version.
 - The demo server gains a `seed: false` option, and the bare-tenant demo builds its own tenant without a domain, because `seed:demo` already holds `acme.sa` in the demo's database; the demo adds `acme-demo.sa`, not `acme.sa`.
   Why: the exit criterion's point is a tenant that adds its first domain, not the domain's name.
 - `provisionTenant` takes an optional domain, so a test can build a tenant with only a Tenant-Admin; without a domain it is not idempotent, and only test builders call it that way.
 - The demo roster (`src/scripts/demo-tenant.ts`) gains an IT-Admin, `it@<domain>`, so the test profile seeds `it@acme.sa` and `makeTenant()` returns an `itAdmin`; it ships with a `handoff` under ADR 0012's promise check.
 - The profile's Acme is shared by the frontend's whole e2e run, and phase 7 lets a test change its calendar and SLA table; the handoff says a test that edits them must restore them, since the deadline table on test-profile.md is a promise.
 - `GET /audit-events` has no index of its own this phase (it filters by tenant and orders by time); add `(tenant_id, at, id)` when the list is slow for a real tenant.
+- `PUT /sla-policies/...` accepts at most 260 working days and 240 notice working hours (2026-12-11, for the owner to overrule); `GET /calendar/days` accepts `year` from 1970 to 2200.
+  Why: the stored numbers are multiplied (hours by 60, days by 540) into `integer` columns, so a huge value would make every submit or accept of that type a 500, and a moderate one (100,000 days) would slow every clock read, which walks the calendar day by day; 260 is one working year and 240 is one month of working hours.
+  Migration 0023 repeats both maxima as `CHECK`s on `sla_policies`.
 - No new dependency, no migration beyond enum values, and no ADR: every rule here fits the existing tables, and Q1 to Q9 are reversible within the contract's versioning.
 
 ## Plan corrections after checking the code (2026-12-10)

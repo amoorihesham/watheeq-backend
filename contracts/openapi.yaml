@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.4
+  version: 0.16.5
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1492,7 +1492,7 @@ paths:
           description: |
             Gregorian year; without it, the current year in the tenant's time zone.
             Lists every range that touches the year, even one that starts in the year before or ends in the year after, ordered by start date, then ID.
-          schema: { type: integer }
+          schema: { type: integer, minimum: 1970, maximum: 2200 }
       responses:
         '200':
           description: Special days.
@@ -1651,8 +1651,8 @@ paths:
               type: object
               required: [slaWorkingDays, noticeWorkingHours]
               properties:
-                slaWorkingDays: { type: integer, minimum: 1 }
-                noticeWorkingHours: { type: integer, minimum: 1 }
+                slaWorkingDays: { type: integer, minimum: 1, maximum: 260, description: 'At most 260 working days, one working year; a larger number would slow every clock read.' }
+                noticeWorkingHours: { type: integer, minimum: 1, maximum: 240, description: 'At most 240 working hours, one month of working hours.' }
             example: { slaWorkingDays: 3, noticeWorkingHours: 8 }
       responses:
         '200':
@@ -3064,8 +3064,8 @@ components:
       properties:
         serviceType: { $ref: '#/components/schemas/ServiceTypeKey' }
         priority: { $ref: '#/components/schemas/Priority' }
-        slaWorkingDays: { type: integer }
-        noticeWorkingHours: { type: integer }
+        slaWorkingDays: { type: integer, maximum: 260, description: 'At most 260 working days, one working year.' }
+        noticeWorkingHours: { type: integer, maximum: 240, description: 'At most 240 working hours, one month of working hours.' }
         updatedAt: { type: string, format: date-time }
     Section:
       type: object

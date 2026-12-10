@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actorOf } from '../../../test/support/actors.ts';
+import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
@@ -13,9 +13,9 @@ import { updateSlaPolicy } from './update-sla-policy.ts';
 const t = useTestDeps();
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 
-const gcOf = (tenant: Tenant) => actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
+const gcOf = (tenant: Tenant) => testActor(tenant.tenantId, tenant.gc.id, ['gc']);
 const adminOf = (tenant: Tenant) =>
-  actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+  testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 
 const OPINION_NORMAL = { serviceType: 'legal_opinion', priority: 'normal' } as const;
 
@@ -36,7 +36,7 @@ async function submit(tenant: Tenant, name: string) {
   const requester = await addRequester(t.deps, tenant, name);
   const { id } = await createRequest(
     t.deps,
-    actorOf(tenant.tenantId, requester.id, ['requester']),
+    testActor(tenant.tenantId, requester.id, ['requester']),
     {
       serviceType: 'legal_opinion',
       priority: 'normal',
@@ -126,8 +126,8 @@ describe('updateSlaPolicy', () => {
   });
 
   it('refuses the IT-Admin and a handler with 403 and writes nothing', async () => {
-    const itAdmin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
-    const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, ['handler']);
+    const itAdmin = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
+    const handler = testActor(tenant.tenantId, tenant.handlerOne.id, ['handler']);
 
     for (const actor of [itAdmin, handler]) {
       const refusal = await refusalOf(
@@ -189,6 +189,21 @@ describe('updateSlaPolicy', () => {
 
     expect(await noticeMinutesOf(before)).toBe(480);
     expect(await noticeMinutesOf(after)).toBe(240);
+  });
+
+  // Guard: the CHECK constraints of migration 0023 on sla_policies, behind the contract's maxima.
+  it.each([
+    ['261 working days', { slaWorkingDays: 261, noticeWorkingHours: 4 }],
+    ['241 notice hours', { slaWorkingDays: 3, noticeWorkingHours: 241 }],
+  ])('the database refuses %s, so the command fails and writes nothing', async (_name, input) => {
+    const own = await makeTenant(t.deps);
+
+    await expect(
+      updateSlaPolicy(t.deps, gcOf(own), { ...OPINION_NORMAL, ...input }),
+    ).rejects.toThrow(/sla_policies_(sla_working_days|notice_working_hours)_max/);
+
+    expect(await policyOf(own, 'legal_opinion', 'normal')).toMatchObject({ slaWorkingDays: 10 });
+    expect(await slaEvents(own)).toEqual([]);
   });
 
   // Guard: the FOR UPDATE in findSlaPolicyForUpdate (queries.ts), used by this command only.
@@ -263,7 +278,7 @@ describe('listSlaPolicies', () => {
     const own = await makeTenant(t.deps);
     for (const role of ['handler', 'requester', 'it_admin'] as const) {
       const refusal = await refusalOf(
-        listSlaPolicies(t.deps, actorOf(own.tenantId, own.handlerOne.id, [role])),
+        listSlaPolicies(t.deps, testActor(own.tenantId, own.handlerOne.id, [role])),
       );
       expect(refusal).toMatchObject({ kind: 'forbidden' });
     }
