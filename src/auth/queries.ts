@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import type { Db } from '../platform/db/db.ts';
-import type { Locale } from '../platform/db/schema.ts';
+import type { Locale, Role } from '../platform/db/schema.ts';
 
 /**
  * Sign-up, verification, login, and the session lookup start from an email, a token, or a cookie,
@@ -639,6 +639,55 @@ export async function insertPreparedRequester(
 }
 
 /**
+ * A new account for a person an administrator invited (FR-2.2): `invited`, no password, with the
+ * roles of the invitation granted by the inviter in the same call. Like `insertPreparedRequester`,
+ * it returns null when the email already has an account, whoever made it: the unique index decides
+ * and no grant is written for the loser.
+ */
+export async function insertInvitedUser(
+  db: Db,
+  tenantId: string,
+  user: {
+    email: string;
+    name: string;
+    outsideDomains: boolean;
+    roles: readonly Role[];
+    grantedBy: string;
+  },
+  at: Date,
+): Promise<string | null> {
+  const row = await db
+    .insertInto('users')
+    .values({
+      tenant_id: tenantId,
+      email: user.email,
+      name: user.name,
+      status: 'invited',
+      outside_domains: user.outsideDomains,
+      created_at: at,
+    })
+    .onConflict((conflict) => conflict.column('email').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!row) return null;
+  if (user.roles.length > 0) {
+    await db
+      .insertInto('role_grants')
+      .values(
+        user.roles.map((role) => ({
+          tenant_id: tenantId,
+          user_id: row.id,
+          role,
+          granted_by: user.grantedBy,
+          granted_at: at,
+        })),
+      )
+      .execute();
+  }
+  return row.id;
+}
+
+/**
  * Gives a user their one live invitation, replacing the previous one, so an older emailed link
  * stops working (Q2). One row per user, like `replaceEmailVerification`: the upsert is the whole
  * "invalidate the old one".
@@ -750,13 +799,14 @@ export async function deleteInvitationOf(db: Db, tenantId: string, userId: strin
 }
 
 /**
- * Turns a `prepared` account into one waiting for email verification, with the name and language
- * of this sign-up. False when the account is in any other status, so a sign-up cannot move an
+ * Turns an unfinished (`prepared` or `invited`) account into one waiting for email verification,
+ * with the name and language of this sign-up; its roles stay. False when the account is in any
+ * other status, so a sign-up cannot move an
  * account an accept-invite just completed back to waiting. The status test is in the update's own
  * WHERE, so a sign-up that waited on the row's lock re-reads the winner's status before it writes:
  * of a sign-up and an accept-invite at the same instant, exactly one completes the account.
  */
-export async function turnPreparedIntoPending(
+export async function turnUnfinishedIntoPending(
   db: Db,
   tenantId: string,
   userId: string,
@@ -767,7 +817,7 @@ export async function turnPreparedIntoPending(
     .set({ status: 'pending_verification', name: profile.name, locale: profile.locale })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
-    .where('status', '=', 'prepared')
+    .where('status', 'in', ['prepared', 'invited'])
     .executeTakeFirst();
   return result.numUpdatedRows === 1n;
 }

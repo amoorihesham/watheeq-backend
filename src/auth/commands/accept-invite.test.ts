@@ -9,6 +9,7 @@ import { listRequests } from '../../requests/list-requests.ts';
 import { verifyPassword } from '../password.ts';
 import { INVITATION_LIFETIME_MS } from '../verification-token.ts';
 import { acceptInvite } from './accept-invite.ts';
+import { createInvitedAccount } from './create-invited-account.ts';
 import { login } from './login.ts';
 
 const t = useTestDeps();
@@ -110,6 +111,42 @@ describe('acceptInvite', () => {
     await accept(token, { locale: 'en' });
 
     expect((await stateOf(userId)).user).toMatchObject({ status: 'active', locale: 'en' });
+  });
+
+  it('completes an account made by createInvitedAccount with its roles intact and the right session roles', async () => {
+    const email = `invited-${randomUUID()}@${tenant.domain}`;
+    const made = await t.deps.db.transaction().execute((tx) =>
+      createInvitedAccount(
+        { db: tx, now: t.deps.now },
+        {
+          tenantId: tenant.tenantId,
+          email,
+          name: 'Layla',
+          outsideDomains: false,
+          roles: ['handler', 'requester'],
+          grantedBy: tenant.tenantAdmin.id,
+        },
+      ),
+    );
+    if (!made) throw new Error('not created');
+
+    await accept(made.token, { name: 'Layla Nasser', locale: 'en' });
+
+    const { user, invitations } = await stateOf(made.userId);
+    expect(user).toMatchObject({ status: 'active', name: 'Layla Nasser', locale: 'en' });
+    expect(invitations).toEqual([]);
+    const roles = await t.deps.db
+      .selectFrom('role_grants')
+      .select(['role', 'granted_by'])
+      .where('user_id', '=', made.userId)
+      .orderBy('role')
+      .execute();
+    expect(roles).toEqual([
+      { role: 'requester', granted_by: tenant.tenantAdmin.id },
+      { role: 'handler', granted_by: tenant.tenantAdmin.id },
+    ]);
+    const { userId: who } = await login(t.deps, { email, password: TEST_PASSWORD, ip: '10.0.0.1' });
+    expect(who).toBe(made.userId);
   });
 
   it('refuses an unknown token', async () => {
