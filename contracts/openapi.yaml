@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.11
+  version: 0.16.12
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -774,8 +774,8 @@ paths:
       description: |
         Needs `request.triage` (the GC); only an `open` request can be reassigned, so a request waiting for triage, closed, or rejected is 409 `invalid_transition`.
         Refusals come in the order 404 (the caller cannot see it), 409, 403, then 422:
-        - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester;
-        - 422 with `{ field: handlerId, code: invalid_value }` when `handlerId` is already the request's handler.
+        - 422 with `{ field: handlerId, code: invalid_value }` when `handlerId` is already the request's handler; this is judged first, before the user is read, so it is the answer even for a handler who has just lost the right to work requests;
+        - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester.
         Only the handler changes: `acceptedAt`, the SLA minutes and so `clock.deadlineAt`, the stage, and any open pause or open question stay as they were; a requester's answer to an open question then notifies the new handler.
         The previous handler loses access at once (FR-4.10): the request, its messages, and its history are 404 for them.
         The new handler gets an `assigned` notification and the previous one an `unassigned` notification, both in-app with no email (FR-4.11).
@@ -2590,7 +2590,8 @@ components:
         name: { type: string, minLength: 1, maxLength: 200 }
         roles:
           type: array
-          description: Empty for a requester.
+          description: Empty for a requester. Each role at most once; a repeated role is 422 `invalid_value` on `roles`.
+          uniqueItems: true
           items: { $ref: '#/components/schemas/GrantableRole' }
     PersonByEmailInput:
       type: object

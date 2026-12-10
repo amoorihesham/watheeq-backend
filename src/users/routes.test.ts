@@ -170,6 +170,17 @@ describe('POST /users/invitations', () => {
     assertMatchesContract('inviteUser', res);
   });
 
+  it('answers 422 invalid_value on roles when a role is listed twice (uniqueItems)', async () => {
+    const res = await invite(
+      { email: fresh(), name: 'Omar', roles: ['handler', 'handler'] },
+      tenant.gc.email,
+    );
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'roles', code: 'invalid_value' }]);
+    assertMatchesContract('inviteUser', res);
+  });
+
   it('answers 403 to a handler', async () => {
     const res = await invite({ email: fresh(), name: 'Omar', roles: [] }, tenant.handlerOne.email);
 

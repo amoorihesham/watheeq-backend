@@ -214,6 +214,25 @@ describe('inviteUser', () => {
     expect((await stateOf(email))?.grants.map((g) => g.role)).toEqual(['requester', 'it_admin']);
   });
 
+  it('records the roles once each in user.invited, as granted, when one is listed twice', async () => {
+    const email = onDomain();
+
+    const id = await inviteUser(t.deps, gc(), {
+      email,
+      name: 'Omar',
+      roles: ['handler', 'handler'],
+    });
+
+    const event = await t.deps.db
+      .selectFrom('audit_events')
+      .select('data')
+      .where('target_id', '=', id)
+      .where('action', '=', 'user.invited')
+      .executeTakeFirstOrThrow();
+    expect(event.data).toEqual({ userId: id, roles: ['handler'], outsideDomains: false });
+    expect((await stateOf(email))?.grants.map((g) => g.role)).toEqual(['handler']);
+  });
+
   it('tells the GC once, in-app and by email, when a Tenant-Admin invites a handler (FR-R7)', async () => {
     const before = await gcAlerts();
 

@@ -38,13 +38,16 @@ export async function inviteUser(
   }
   const email = input.email.toLowerCase();
   const domain = email.slice(email.lastIndexOf('@') + 1);
-  const granted: Role[] = input.roles.length === 0 ? ['requester'] : [...new Set(input.roles)];
+  // What is granted, once each: the route's schema refuses a repeat, but the command does not
+  // rely on it, and the event must say what was written.
+  const roles = [...new Set(input.roles)];
+  const granted: Role[] = roles.length === 0 ? ['requester'] : roles;
 
   return db.transaction().execute(async (tx) => {
     const at = now();
     const owner = await findDomainOwner(tx, domain);
     const placement = owner === actor.tenantId ? 'registered' : 'unregistered';
-    if (!canInvite(actor.permissions, input.roles, placement)) {
+    if (!canInvite(actor.permissions, roles, placement)) {
       throw new Refusal('forbidden', 'forbidden');
     }
     if (owner !== null && owner !== actor.tenantId) {
@@ -76,7 +79,7 @@ export async function inviteUser(
         targetId: made.userId,
         data: {
           userId: made.userId,
-          roles: input.roles,
+          roles,
           outsideDomains: placement === 'unregistered',
         },
       },

@@ -26,6 +26,7 @@ export const KEYWORD_CODES: Readonly<Record<string, string>> = {
   format: 'invalid_format',
   pattern: 'invalid_format',
   enum: 'invalid_value',
+  uniqueItems: 'invalid_value',
   const: 'invalid_value',
 };
 
