@@ -128,3 +128,85 @@ describe('GET /users/{id}', () => {
     expect((await one(requester.id, null)).statusCode).toBe(401);
   });
 });
+
+describe('POST /users/invitations', () => {
+  const invite = async (payload: object, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: '/users/invitations',
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+  const fresh = () => `invitee-${randomUUID()}@${tenant.domain}`;
+
+  it('answers 201 with the invited user in the contract shape', async () => {
+    const email = fresh();
+
+    const res = await invite({ email, name: 'Omar Haddad', roles: ['handler'] }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({
+      email,
+      name: 'Omar Haddad',
+      status: 'invited',
+      outsideDomains: false,
+      roles: [{ role: 'handler', grantedBy: { id: tenant.gc.id } }],
+    });
+    assertMatchesContract('inviteUser', res);
+  });
+
+  it('answers 201 with outsideDomains true for a Tenant-Admin inviting off-domain', async () => {
+    const res = await invite(
+      { email: `c-${randomUUID()}@outside-${randomUUID()}.com`, name: 'Layla', roles: [] },
+      tenant.tenantAdmin.email,
+    );
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json().outsideDomains).toBe(true);
+    expect(res.json().roles.map((r: { role: string }) => r.role)).toEqual(['requester']);
+    assertMatchesContract('inviteUser', res);
+  });
+
+  it('answers 403 to a handler', async () => {
+    const res = await invite({ email: fresh(), name: 'Omar', roles: [] }, tenant.handlerOne.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('inviteUser', res);
+  });
+
+  it('answers 409 email_taken for an address that has an account', async () => {
+    const res = await invite({ email: requester.email, name: 'Sara', roles: [] }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('email_taken');
+    assertMatchesContract('inviteUser', res);
+  });
+
+  it("answers 422 domain_not_registered on email for another tenant's domain", async () => {
+    const other = await makeTenant(t.deps);
+
+    const res = await invite(
+      { email: `x@${other.domain}`, name: 'Omar', roles: [] },
+      tenant.tenantAdmin.email,
+    );
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+    assertMatchesContract('inviteUser', res);
+  });
+
+  it('answers 422 for an unknown role and a missing name', async () => {
+    const res = await invite({ email: fresh(), roles: ['gc'] }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().code).toBe('validation_failed');
+    assertMatchesContract('inviteUser', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    expect((await invite({ email: fresh(), name: 'Omar', roles: [] }, null)).statusCode).toBe(401);
+  });
+});

@@ -97,3 +97,28 @@ export function findLiveGrants(db: Db, tenantId: string, userIds: readonly strin
     .orderBy('g.role')
     .execute();
 }
+
+/** The tenant that registered this lowercase email domain, or null when no tenant did. */
+export async function findDomainOwner(db: Db, domain: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('email_domains')
+    .select('tenant_id')
+    .where('domain', '=', domain)
+    .executeTakeFirst();
+  return row?.tenant_id ?? null;
+}
+
+/**
+ * The user holding the tenant's `gc` grant at `now`, or null. There is one per tenant
+ * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
+ */
+export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promise<string | null> {
+  const row = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'gc')
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .executeTakeFirst();
+  return row?.user_id ?? null;
+}

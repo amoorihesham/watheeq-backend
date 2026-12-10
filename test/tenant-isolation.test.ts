@@ -1121,6 +1121,25 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(mine.body.id).toBe(a.handlerOne.id);
   },
 
+  async inviteUser() {
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirDomain = await call('POST', '/users/invitations', {
+      cookie,
+      json: { email: `new-${randomUUID()}@${b.domain}`, name: 'Omar', roles: [] },
+    });
+    const theirUser = await call('POST', '/users/invitations', {
+      cookie,
+      json: { email: b.handlerOne.email, name: 'Omar', roles: [] },
+    });
+
+    // Tenant B's domain is refused, and the same address is no less refused when it is B's user.
+    expect(theirDomain.status).toBe(422);
+    expect(theirDomain.body.errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+    expect(theirUser.status).toBe(422);
+    expect(theirUser.body.errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+  },
+
   async listNotifications() {
     const theirs = await notificationOf(b, b.handlerOne.id);
     const mine = await notificationOf(a, a.handlerOne.id);

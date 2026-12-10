@@ -1084,6 +1084,8 @@ describe('internal note guard', () => {
       ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
       ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
       ...['deleteSection', 'listUsers', 'getUser'],
+      // Makes an account and replies with its `User`; the data is not about a request.
+      'inviteUser',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

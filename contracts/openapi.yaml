@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.6
+  version: 0.16.7
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1809,7 +1809,6 @@ paths:
     post:
       tags: [users]
       operationId: inviteUser
-      x-status: planned
       summary: Invite a person, optionally with roles (FR-2.2, FR-R6)
       description: |
         The invited account is `invited`, holds one live invitation valid 7 days, and completes through `POST /auth/accept-invite`; the invitation email (`user_invited`, in Arabic) carries the link.

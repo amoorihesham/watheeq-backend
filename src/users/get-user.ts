@@ -12,8 +12,20 @@ import { toUser } from './user-view.ts';
  */
 export async function getUser({ db, now }: Pick<Deps, 'db' | 'now'>, actor: Actor, id: string) {
   if (!canListUsers(actor.permissions)) throw new Refusal('not_found', 'not_found');
-  const row = await findUserById(db, actor.tenantId, id);
+  return readUser({ db, now }, actor.tenantId, id);
+}
+
+/**
+ * The `User` of one of the tenant's users, with no policy: the commands that just changed or made
+ * the user answer with it, for a caller already allowed to do so. A 404 for any other ID.
+ */
+export async function readUser(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  tenantId: string,
+  id: string,
+) {
+  const row = await findUserById(db, tenantId, id);
   if (!row) throw new Refusal('not_found', 'not_found');
-  const grants = await findLiveGrants(db, actor.tenantId, [row.id], now());
+  const grants = await findLiveGrants(db, tenantId, [row.id], now());
   return toUser(row, grants);
 }
