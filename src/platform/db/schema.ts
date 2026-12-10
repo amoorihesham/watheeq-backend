@@ -9,7 +9,7 @@ export type CalendarDayKind = "holiday" | "ramadan";
 
 export type ClockPauseKind = "court" | "requester";
 
-export type EmailTemplate = "account_exists" | "notice_breached" | "question_asked" | "request_accepted" | "request_closed" | "request_logged" | "request_rejected" | "reset_password" | "sla_breached" | "sla_breached_escalated" | "verify_email";
+export type EmailTemplate = "account_exists" | "notice_breached" | "question_asked" | "request_accepted" | "request_closed" | "request_logged" | "request_rejected" | "reset_password" | "role_granted_by_other" | "sla_breached" | "sla_breached_escalated" | "user_invited" | "verify_email" | "work_reassigned_to_gc";
 
 export type EscalationLevel = "notice_at_risk" | "notice_breached" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated";
 

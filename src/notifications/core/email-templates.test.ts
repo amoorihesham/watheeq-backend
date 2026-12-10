@@ -10,7 +10,14 @@ import {
   renderEmail,
 } from './email-templates.ts';
 
-const accountTemplates: AccountTemplate[] = ['verify_email', 'account_exists', 'reset_password'];
+const accountTemplates: AccountTemplate[] = [
+  'verify_email',
+  'account_exists',
+  'reset_password',
+  'user_invited',
+  'role_granted_by_other',
+  'work_reassigned_to_gc',
+];
 // Built from the source's own list, so a new request template is tested without anyone remembering to.
 const requestTemplates: readonly RequestTemplate[] = REQUEST_TEMPLATES;
 const templates: EmailTemplate[] = [...accountTemplates, ...requestTemplates];
