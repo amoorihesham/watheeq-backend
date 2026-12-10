@@ -644,6 +644,65 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(still).toHaveLength(1);
   },
 
+  // A's Tenant-Admin reads and changes the calendar with B's calendar in reach: the read is A's
+  // own, the write touches A's row only, and B's calendar and record of changes stay as they were.
+  async getCalendar() {
+    await t.deps.db
+      .updateTable('working_calendars')
+      .set({ time_zone: 'Europe/London' })
+      .where('tenant_id', '=', b.tenantId)
+      .execute();
+
+    const res = await call('GET', '/calendar', { cookie: await sessionOf(a.tenantAdmin) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.timezone).toBe('Asia/Riyadh');
+    await t.deps.db
+      .updateTable('working_calendars')
+      .set({ time_zone: 'Asia/Riyadh' })
+      .where('tenant_id', '=', b.tenantId)
+      .execute();
+  },
+
+  async updateCalendar() {
+    const read = (tenantId: string) =>
+      t.deps.db
+        .selectFrom('working_calendars')
+        .select(['time_zone', 'work_days', 'working_start', 'working_end'])
+        .where('tenant_id', '=', tenantId)
+        .executeTakeFirstOrThrow();
+    const theirs = await read(b.tenantId);
+    const events = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .where('action', '=', 'calendar.updated')
+        .execute();
+    const theirEvents = await events();
+    const mine = await read(a.tenantId);
+
+    const res = await call('PUT', '/calendar', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: {
+        timezone: 'Asia/Riyadh',
+        workDays: ['sunday'],
+        workingHours: { start: '08:00', end: '17:00' },
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await read(b.tenantId)).toEqual(theirs);
+    expect(await events()).toEqual(theirEvents);
+    expect((await read(a.tenantId)).work_days).toEqual(['sunday']);
+    // Put A's week back: the other cases of this file read A's deadlines.
+    await t.deps.db
+      .updateTable('working_calendars')
+      .set({ work_days: mine.work_days })
+      .where('tenant_id', '=', a.tenantId)
+      .execute();
+  },
+
   async withdrawRequest() {
     const before = await t.deps.db
       .selectFrom('requests')

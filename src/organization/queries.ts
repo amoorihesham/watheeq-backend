@@ -2,6 +2,7 @@ import type { Db } from '../platform/db/db.ts';
 import type { Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
+import type { CalendarSettings } from './core/settings-events.ts';
 
 /** The tenant a domain belongs to, if any; domains are unique system-wide. */
 export async function findTenantIdByDomain(db: Db, domain: string): Promise<string | null> {
@@ -203,6 +204,39 @@ export async function findWorkingCalendar(db: Db, tenantId: string) {
     .select(['time_zone', 'work_days', 'working_start', 'working_end'])
     .where('tenant_id', '=', tenantId)
     .executeTakeFirst();
+}
+
+/**
+ * The tenant's week and hours, locked until the transaction ends: `updateCalendar` reads the
+ * "before" values of its event here, so two updates at once cannot both start from the same row.
+ */
+export async function findWorkingCalendarForUpdate(db: Db, tenantId: string) {
+  return db
+    .selectFrom('working_calendars')
+    .select(['time_zone', 'work_days', 'working_start', 'working_end'])
+    .where('tenant_id', '=', tenantId)
+
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export async function updateWorkingCalendar(
+  db: Db,
+  tenantId: string,
+  calendar: CalendarSettings,
+  at: Date,
+) {
+  await db
+    .updateTable('working_calendars')
+    .set({
+      time_zone: calendar.timeZone,
+      work_days: [...calendar.workDays],
+      working_start: calendar.workingHours.start,
+      working_end: calendar.workingHours.end,
+      updated_at: at,
+    })
+    .where('tenant_id', '=', tenantId)
+    .execute();
 }
 
 /** The tenant's holidays and Ramadan ranges, in date order. */

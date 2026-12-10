@@ -4,7 +4,8 @@ import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
 import { removeEmailDomain } from './commands/remove-email-domain.ts';
-import { getEmailDomain, listEmailDomains } from './settings.ts';
+import { updateCalendar } from './commands/update-calendar.ts';
+import { getCalendar, getEmailDomain, listEmailDomains } from './settings.ts';
 
 /** The organization operations: the tenant's own setup. */
 export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
@@ -22,5 +23,13 @@ export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = request.params as { id: string };
     await removeEmailDomain(deps, actorOf(request), { domainId: id });
     return reply.code(204).send();
+  });
+
+  registerOperation(app, 'getCalendar', async (request) => getCalendar(deps, actorOf(request)));
+
+  registerOperation(app, 'updateCalendar', async (request) => {
+    const actor = actorOf(request);
+    await updateCalendar(deps, actor, request.body as Parameters<typeof updateCalendar>[2]);
+    return getCalendar(deps, actor);
   });
 }

@@ -27,7 +27,7 @@ async function cookieFor(email: string) {
 }
 
 async function call(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: string,
   email: string | null,
   payload?: object,
@@ -128,5 +128,59 @@ describe('email domain routes', () => {
       expect(res.json().code).toBe('forbidden');
       assertMatchesContract(operationId, res);
     }
+  });
+});
+
+describe('calendar routes', () => {
+  const week = {
+    timezone: 'Asia/Riyadh',
+    workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+    workingHours: { start: '08:00', end: '17:00' },
+  };
+
+  it('reads and changes the calendar as the Tenant-Admin, each reply valid to the contract', async () => {
+    const own = await makeTenant(t.deps);
+
+    const read = await call('GET', '/calendar', own.tenantAdmin.email);
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toEqual(week);
+    assertMatchesContract('getCalendar', read);
+
+    const changed = {
+      ...week,
+      workDays: ['sunday', 'monday'],
+      workingHours: { start: '09:00', end: '15:00' },
+    };
+    const put = await call('PUT', '/calendar', own.tenantAdmin.email, changed);
+    expect(put.statusCode).toBe(200);
+    expect(put.json()).toEqual(changed);
+    assertMatchesContract('updateCalendar', put);
+    expect((await call('GET', '/calendar', own.tenantAdmin.email)).json()).toEqual(changed);
+  });
+
+  it('answers 422 with the field code', async () => {
+    const own = await makeTenant(t.deps);
+
+    const res = await call('PUT', '/calendar', own.tenantAdmin.email, {
+      ...week,
+      timezone: 'Mars/Olympus',
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field: 'timezone', code: 'invalid_value' }]);
+    assertMatchesContract('updateCalendar', res);
+  });
+
+  it('answers 403 to the GC and 401 without a session', async () => {
+    const gc = await call('GET', '/calendar', tenant.gc.email);
+    expect(gc.statusCode).toBe(403);
+    assertMatchesContract('getCalendar', gc);
+    const put = await call('PUT', '/calendar', tenant.gc.email, week);
+    expect(put.statusCode).toBe(403);
+    assertMatchesContract('updateCalendar', put);
+
+    const anon = await call('GET', '/calendar', null);
+    expect(anon.statusCode).toBe(401);
+    assertMatchesContract('getCalendar', anon);
   });
 });

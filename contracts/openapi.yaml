@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.1
+  version: 0.16.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1440,7 +1440,6 @@ paths:
     get:
       tags: [organization]
       operationId: getCalendar
-      x-status: planned
       summary: Working week and hours (FR-1.2)
       responses:
         '200':
@@ -1459,7 +1458,6 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendar
-      x-status: planned
       summary: Change the working week and hours; applies to every running clock (FR-1.6)
       description: |
         Needs `org.manage`.
