@@ -66,6 +66,17 @@ export function findUsersPage(
     .execute();
 }
 
+/** One user of the tenant by ID, in the columns of `findUsersPage`; none for another tenant's ID. */
+export function findUserById(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('users')
+    .select(['id', 'name', 'email', 'status', 'outside_domains', 'created_at'])
+    .select(['deactivated_at', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
 /**
  * The live role grants of these users, with the name of who granted each; an outgoing GC's grant
  * past its end is gone, as it is for the session (FR-8.10). Ordered by user, then role.

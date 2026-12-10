@@ -86,3 +86,45 @@ describe('GET /users', () => {
     expect(res.statusCode).toBe(401);
   });
 });
+
+describe('GET /users/{id}', () => {
+  const one = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'GET',
+      url: `/users/${id}`,
+      headers: email ? { cookie: await cookieFor(email) } : {},
+    });
+
+  it('gives the GC one user in the contract shape', async () => {
+    const res = await one(requester.id, tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().id).toBe(requester.id);
+    assertMatchesContract('getUser', res);
+  });
+
+  it('answers 404 to a handler, with no hint that the user exists', async () => {
+    const res = await one(requester.id, tenant.handlerOne.email);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('not_found');
+    assertMatchesContract('getUser', res);
+  });
+
+  it('answers 404 for an unknown ID', async () => {
+    const res = await one(randomUUID(), tenant.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('getUser', res);
+  });
+
+  it('answers 404 for an ID that is not a UUID', async () => {
+    const res = await one('nope', tenant.gc.email);
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('answers 401 with no session', async () => {
+    expect((await one(requester.id, null)).statusCode).toBe(401);
+  });
+});

@@ -1109,6 +1109,18 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids(`q=${encodeURIComponent(b.domain)}`)).toEqual([]);
   },
 
+  async getUser() {
+    const cookie = await sessionOf(a.gc);
+
+    const theirs = await call('GET', `/users/${b.handlerOne.id}`, { cookie });
+    const mine = await call('GET', `/users/${a.handlerOne.id}`, { cookie });
+
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    expect(mine.status).toBe(200);
+    expect(mine.body.id).toBe(a.handlerOne.id);
+  },
+
   async listNotifications() {
     const theirs = await notificationOf(b, b.handlerOne.id);
     const mine = await notificationOf(a, a.handlerOne.id);

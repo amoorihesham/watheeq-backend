@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.5
+  version: 0.16.6
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1848,7 +1848,6 @@ paths:
     get:
       tags: [users]
       operationId: getUser
-      x-status: planned
       summary: One user
       responses:
         '200':
