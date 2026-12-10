@@ -120,6 +120,9 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
 - An operation with no target resource (`createRequest`) answers 403 first, then a 409 about the tenant's state (`tenant_not_ready`).
   There is no resource whose state to judge first.
   Why: the caller already reads the stage through `GET /requests/{id}`, so answering 403 first hides nothing, and one order lets the client handle refusals in one place.
+- The exception to "404 first": `grantRole`, `removeRole`, `inviteUser`, and `appointGc` answer 403 first.
+  Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
+  Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
 - A body the server cannot read (malformed JSON, wrong content type) is also 400, with the code `bad_request`; Fastify raises it before our code runs, and the error handler answers it from the same table.
 - Anything else thrown is a defect: the reply is `500 internal_error` with no detail, and the log holds the stack.
 - A database rule that backs a lock is never mapped to a refusal: when a command forgets its row lock and the partial unique index refuses the second open pause, the unique violation (`23505`) answers 500, not 409 `already_paused`.

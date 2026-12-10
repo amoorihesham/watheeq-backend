@@ -41,8 +41,9 @@ export type InviteDomain = 'registered' | 'unregistered';
 
 /**
  * Who may invite this address with these roles (FR-2.2, FR-R6): every role given needs its own
- * permission, no roles at all is a requester invite and needs what `requester` needs (`team.manage` or `org.manage`), and an address on no registered domain needs
- * `org.manage` as well.
+ * permission, no roles at all is a requester invite and needs what `requester` needs
+ * (`team.manage` or `org.manage`), and an address on no registered domain needs `org.manage` as
+ * well.
  */
 export function canInvite(
   permissions: readonly Permission[],
