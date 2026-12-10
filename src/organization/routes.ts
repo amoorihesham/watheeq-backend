@@ -2,10 +2,21 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf } from '../auth/session-hook.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { addCalendarDay } from './commands/add-calendar-day.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
+import { removeCalendarDay } from './commands/remove-calendar-day.ts';
 import { removeEmailDomain } from './commands/remove-email-domain.ts';
 import { updateCalendar } from './commands/update-calendar.ts';
-import { getCalendar, getEmailDomain, listEmailDomains } from './settings.ts';
+import { updateCalendarDay } from './commands/update-calendar-day.ts';
+import {
+  getCalendar,
+  getCalendarDay,
+  getEmailDomain,
+  listCalendarDays,
+  listEmailDomains,
+} from './settings.ts';
+
+type DayBody = Parameters<typeof addCalendarDay>[2];
 
 /** The organization operations: the tenant's own setup. */
 export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
@@ -31,5 +42,28 @@ export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     await updateCalendar(deps, actor, request.body as Parameters<typeof updateCalendar>[2]);
     return getCalendar(deps, actor);
+  });
+
+  registerOperation(app, 'listCalendarDays', async (request) =>
+    listCalendarDays(deps, actorOf(request), request.query as { year?: number }),
+  );
+
+  registerOperation(app, 'addCalendarDay', async (request, reply) => {
+    const actor = actorOf(request);
+    const id = await addCalendarDay(deps, actor, request.body as DayBody);
+    return reply.code(201).send(await getCalendarDay(deps, actor, id));
+  });
+
+  registerOperation(app, 'updateCalendarDay', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await updateCalendarDay(deps, actor, { dayId: id, ...(request.body as DayBody) });
+    return getCalendarDay(deps, actor, id);
+  });
+
+  registerOperation(app, 'removeCalendarDay', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    await removeCalendarDay(deps, actorOf(request), { dayId: id });
+    return reply.code(204).send();
   });
 }

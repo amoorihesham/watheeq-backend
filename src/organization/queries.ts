@@ -243,9 +243,103 @@ export async function updateWorkingCalendar(
 export async function findCalendarDays(db: Db, tenantId: string) {
   return db
     .selectFrom('calendar_days')
-    .select(['kind', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
     .where('tenant_id', '=', tenantId)
     .orderBy('start_date')
     .orderBy('id')
     .execute();
+}
+
+/** The ranges that touch the Gregorian year `year` (first and last day inclusive), in date order. */
+export async function findCalendarDaysTouching(db: Db, tenantId: string, year: number) {
+  const first = `${String(year).padStart(4, '0')}-01-01`;
+  const last = `${String(year).padStart(4, '0')}-12-31`;
+  return db
+    .selectFrom('calendar_days')
+    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .where('tenant_id', '=', tenantId)
+    .where('start_date', '<=', last)
+    .where('end_date', '>=', first)
+    .orderBy('start_date')
+    .orderBy('id')
+    .execute();
+}
+
+/** One of the tenant's days; the caller holds the calendar row lock, so the row cannot move. */
+export async function findCalendarDay(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('calendar_days')
+    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
+export type CalendarDayRow = {
+  kind: 'holiday' | 'ramadan';
+  label: string;
+  startDate: string;
+  endDate: string;
+  hours: { start: string; end: string } | null;
+};
+
+export async function insertCalendarDay(
+  db: Db,
+  tenantId: string,
+  day: CalendarDayRow,
+): Promise<string> {
+  const row = await db
+    .insertInto('calendar_days')
+    .values({
+      tenant_id: tenantId,
+      kind: day.kind,
+      label: day.label,
+      start_date: day.startDate,
+      end_date: day.endDate,
+      hours_start: day.hours?.start ?? null,
+      hours_end: day.hours?.end ?? null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+export async function updateCalendarDayRow(
+  db: Db,
+  tenantId: string,
+  id: string,
+  day: CalendarDayRow,
+) {
+  await db
+    .updateTable('calendar_days')
+    .set({
+      kind: day.kind,
+      label: day.label,
+      start_date: day.startDate,
+      end_date: day.endDate,
+      hours_start: day.hours?.start ?? null,
+      hours_end: day.hours?.end ?? null,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .execute();
+}
+
+export async function deleteCalendarDay(db: Db, tenantId: string, id: string) {
+  await db
+    .deleteFrom('calendar_days')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .execute();
+}
+
+/** The tenant's Ramadan ranges other than `exceptId`, for the overlap rule. */
+export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId: string | null) {
+  let query = db
+    .selectFrom('calendar_days')
+    .select(['start_date', 'end_date'])
+    .where('tenant_id', '=', tenantId)
+    .where('kind', '=', 'ramadan');
+  if (exceptId) query = query.where('id', '<>', exceptId);
+  return query.execute();
 }

@@ -184,3 +184,112 @@ describe('calendar routes', () => {
     assertMatchesContract('getCalendar', anon);
   });
 });
+
+describe('calendar day routes', () => {
+  const holiday = {
+    kind: 'holiday',
+    label: 'company_day',
+    startDate: '2031-05-04',
+    endDate: '2031-05-04',
+    hours: null,
+  };
+
+  it('adds, lists, changes, and removes a day, each reply valid to the contract', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+
+    const added = await call('POST', '/calendar/days', admin, holiday);
+    expect(added.statusCode).toBe(201);
+    expect(added.json()).toEqual({ id: expect.any(String), ...holiday });
+    assertMatchesContract('addCalendarDay', added);
+    const id = added.json().id;
+
+    const listed = await call('GET', '/calendar/days?year=2031', admin);
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json().items).toContainEqual({ id, ...holiday });
+    assertMatchesContract('listCalendarDays', listed);
+    const defaultYear = await call('GET', '/calendar/days', admin);
+    expect(defaultYear.statusCode).toBe(200);
+    assertMatchesContract('listCalendarDays', defaultYear);
+
+    const changed = { ...holiday, label: 'moved_day', endDate: '2031-05-05' };
+    const put = await call('PUT', `/calendar/days/${id}`, admin, changed);
+    expect(put.statusCode).toBe(200);
+    expect(put.json()).toEqual({ id, ...changed });
+    assertMatchesContract('updateCalendarDay', put);
+
+    const removed = await call('DELETE', `/calendar/days/${id}`, admin);
+    expect(removed.statusCode).toBe(204);
+    assertMatchesContract('removeCalendarDay', removed);
+    const again = await call('DELETE', `/calendar/days/${id}`, admin);
+    expect(again.statusCode).toBe(404);
+    assertMatchesContract('removeCalendarDay', again);
+    const missing = await call('PUT', `/calendar/days/${id}`, admin, changed);
+    expect(missing.statusCode).toBe(404);
+    assertMatchesContract('updateCalendarDay', missing);
+  });
+
+  it('answers 422 with the field code for hours and for an overlap', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+
+    const hours = await call('POST', '/calendar/days', admin, {
+      ...holiday,
+      hours: { start: '09:00', end: '12:00' },
+    });
+    expect(hours.statusCode).toBe(422);
+    expect(hours.json().errors).toEqual([{ field: 'hours', code: 'invalid_value' }]);
+    assertMatchesContract('addCalendarDay', hours);
+
+    const ramadan = {
+      kind: 'ramadan',
+      label: 'ramadan',
+      startDate: '2031-01-01',
+      endDate: '2031-01-30',
+      hours: { start: '10:00', end: '16:00' },
+    };
+    expect((await call('POST', '/calendar/days', admin, ramadan)).statusCode).toBe(201);
+    const overlap = await call('POST', '/calendar/days', admin, {
+      ...ramadan,
+      startDate: '2031-01-30',
+      endDate: '2031-02-02',
+    });
+    expect(overlap.statusCode).toBe(422);
+    expect(overlap.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    assertMatchesContract('addCalendarDay', overlap);
+  });
+
+  it('answers 422 for a label that is not a lowercase code', async () => {
+    const own = await makeTenant(t.deps);
+
+    const res = await call('POST', '/calendar/days', own.tenantAdmin.email, {
+      ...holiday,
+      label: 'Eid Day',
+    });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('addCalendarDay', res);
+  });
+
+  it('answers 403 to the GC and a handler, and 401 without a session', async () => {
+    const own = await makeTenant(t.deps);
+    const day = await call('POST', '/calendar/days', own.tenantAdmin.email, holiday);
+    const id = day.json().id;
+
+    for (const email of [own.gc.email, own.handlerOne.email]) {
+      for (const [operationId, res] of [
+        ['listCalendarDays', await call('GET', '/calendar/days', email)],
+        ['addCalendarDay', await call('POST', '/calendar/days', email, holiday)],
+        ['updateCalendarDay', await call('PUT', `/calendar/days/${id}`, email, holiday)],
+        ['removeCalendarDay', await call('DELETE', `/calendar/days/${id}`, email)],
+      ] as const) {
+        expect(res.statusCode).toBe(403);
+        expect(res.json().code).toBe('forbidden');
+        assertMatchesContract(operationId, res);
+      }
+    }
+    const anon = await call('GET', '/calendar/days', null);
+    expect(anon.statusCode).toBe(401);
+    assertMatchesContract('listCalendarDays', anon);
+  });
+});

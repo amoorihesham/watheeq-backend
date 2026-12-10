@@ -3,7 +3,12 @@ import { type HoursRange, toWeekdays, type Weekday } from '../core/calendar/work
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { canManageOrg } from './core/policies.ts';
-import { findEmailDomains, findWorkingCalendar } from './queries.ts';
+import {
+  findCalendarDay,
+  findCalendarDaysTouching,
+  findEmailDomains,
+  findWorkingCalendar,
+} from './queries.ts';
 
 export type EmailDomainView = { id: string; domain: string; createdAt: string };
 
@@ -51,4 +56,68 @@ export async function getCalendar({ db }: Pick<Deps, 'db'>, actor: Actor): Promi
     workDays: toWeekdays(row.work_days),
     workingHours: { start: row.working_start, end: row.working_end },
   };
+}
+
+export type CalendarDayView = {
+  id: string;
+  kind: 'holiday' | 'ramadan';
+  label: string;
+  startDate: string;
+  endDate: string;
+  hours: HoursRange | null;
+};
+
+type CalendarDayRow = NonNullable<Awaited<ReturnType<typeof findCalendarDay>>>;
+
+/** A stored day as the contract's `CalendarDay` and the event builders show it. */
+export function toCalendarDayView(row: CalendarDayRow): CalendarDayView {
+  return {
+    id: row.id,
+    kind: row.kind,
+    label: row.label,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    hours:
+      row.hours_start !== null && row.hours_end !== null
+        ? { start: row.hours_start, end: row.hours_end }
+        : null,
+  };
+}
+
+/**
+ * The tenant's holidays and Ramadan ranges that touch a Gregorian year, for
+ * `GET /calendar/days` (FR-1.3). A range from 30 Dec to 2 Jan is listed under both years.
+ * Without `year`, the year is the current one in the tenant's time zone.
+ */
+export async function listCalendarDays(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  actor: Actor,
+  query: { year?: number },
+): Promise<{ items: CalendarDayView[] }> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const year = query.year ?? (await currentYear({ db, now }, actor.tenantId));
+  const rows = await findCalendarDaysTouching(db, actor.tenantId, year);
+  return { items: rows.map(toCalendarDayView) };
+}
+
+async function currentYear({ db, now }: Pick<Deps, 'db' | 'now'>, tenantId: string) {
+  const calendar = await findWorkingCalendar(db, tenantId);
+  if (!calendar) throw new Error(`Tenant ${tenantId} has no working calendar`);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: calendar.time_zone,
+    year: 'numeric',
+  }).formatToParts(now());
+  return Number(parts.find((part) => part.type === 'year')?.value);
+}
+
+/** One of the tenant's days as the reply of `POST` and `PUT /calendar/days` shows it. */
+export async function getCalendarDay(
+  { db }: Pick<Deps, 'db'>,
+  actor: Actor,
+  id: string,
+): Promise<CalendarDayView> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const row = await findCalendarDay(db, actor.tenantId, id);
+  if (!row) throw new Refusal('not_found', 'not_found');
+  return toCalendarDayView(row);
 }

@@ -1,4 +1,4 @@
-import type { Weekday } from '../../core/calendar/working-calendar.ts';
+import type { HoursRange, Weekday } from '../../core/calendar/working-calendar.ts';
 import type { FieldError } from '../../core/refusal.ts';
 import type { CalendarSettings } from './settings-events.ts';
 
@@ -37,4 +37,45 @@ function isTimeZone(name: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** What `POST /calendar/days` and `PUT /calendar/days/{id}` carry; the shapes are the schema's job. */
+export type CalendarDayInput = {
+  kind: 'holiday' | 'ramadan';
+  startDate: string;
+  endDate: string;
+  hours: HoursRange | null;
+};
+
+/** A Ramadan range already stored, as far as the overlap rule needs it. */
+export type StoredRamadan = { startDate: string; endDate: string };
+
+/**
+ * What a holiday or Ramadan range may be (FR-1.3): hours required for Ramadan and null for a
+ * holiday, an end date not before the start date, and no overlap with another Ramadan range
+ * (a holiday may overlap anything, because a holiday wins over Ramadan hours). `others` are the
+ * tenant's other Ramadan ranges, never the day being changed. Returns every field error, in field
+ * order, or an empty list. Pure. Past dates are allowed (Q5), so no clock is read.
+ * `YYYY-MM-DD` strings of the contract's date format compare in order as text.
+ */
+export function checkCalendarDay(
+  input: CalendarDayInput,
+  others: readonly StoredRamadan[],
+): FieldError[] {
+  const errors: FieldError[] = [];
+  const hoursOk =
+    input.kind === 'holiday'
+      ? input.hours === null
+      : input.hours !== null && input.hours.end > input.hours.start;
+  if (!hoursOk) errors.push({ field: 'hours', code: 'invalid_value' });
+  const rangeOk = input.endDate >= input.startDate;
+  if (!rangeOk) errors.push({ field: 'endDate', code: 'invalid_value' });
+  if (
+    input.kind === 'ramadan' &&
+    rangeOk &&
+    others.some((o) => o.startDate <= input.endDate && input.startDate <= o.endDate)
+  ) {
+    errors.push({ field: 'startDate', code: 'overlaps' });
+  }
+  return errors;
 }

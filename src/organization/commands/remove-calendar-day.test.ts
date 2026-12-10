@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { actorOf } from '../../../test/support/actors.ts';
+import { useTestDeps } from '../../../test/support/deps.ts';
+import { makeTenant } from '../../../test/support/tenant.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { listCalendarDays } from '../settings.ts';
+import { addCalendarDay } from './add-calendar-day.ts';
+import { removeCalendarDay } from './remove-calendar-day.ts';
+
+const t = useTestDeps();
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+
+const adminOf = (tenant: Tenant) =>
+  actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+
+const past = {
+  kind: 'holiday' as const,
+  label: 'old_day',
+  startDate: '2001-03-05',
+  endDate: '2001-03-06',
+  hours: null,
+};
+
+const removedEvents = (tenant: Tenant) =>
+  t.deps.db
+    .selectFrom('audit_events')
+    .select(['actor_id', 'target_type', 'target_id', 'data'])
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('action', '=', 'calendar_day.removed')
+    .execute();
+
+async function refusalOf(work: Promise<unknown>) {
+  const error = await work.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(Refusal);
+  return error as Refusal;
+}
+
+describe('removeCalendarDay', () => {
+  it('removes a past day and writes calendar_day.removed with its values', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), past);
+
+    await removeCalendarDay(t.deps, adminOf(own), { dayId });
+
+    expect((await listCalendarDays(t.deps, adminOf(own), { year: 2001 })).items).toEqual([]);
+    expect(await removedEvents(own)).toEqual([
+      {
+        actor_id: own.tenantAdmin.id,
+        target_type: 'calendar_day',
+        target_id: dayId,
+        data: {
+          kind: 'holiday',
+          label: 'old_day',
+          startDate: '2001-03-05',
+          endDate: '2001-03-06',
+          startTime: null,
+          endTime: null,
+        },
+      },
+    ]);
+  });
+
+  it('answers 404 for another tenant day, which stays, and for a second removal', async () => {
+    const own = await makeTenant(t.deps);
+    const other = await makeTenant(t.deps);
+    const theirs = await addCalendarDay(t.deps, adminOf(other), past);
+
+    const crossed = await refusalOf(removeCalendarDay(t.deps, adminOf(own), { dayId: theirs }));
+
+    expect(crossed).toMatchObject({ kind: 'not_found' });
+    expect((await listCalendarDays(t.deps, adminOf(other), { year: 2001 })).items).toHaveLength(1);
+    await removeCalendarDay(t.deps, adminOf(other), { dayId: theirs });
+    const again = await refusalOf(removeCalendarDay(t.deps, adminOf(other), { dayId: theirs }));
+    expect(again).toMatchObject({ kind: 'not_found' });
+    expect(await removedEvents(own)).toEqual([]);
+  });
+
+  it('refuses the GC with 403 and keeps the day', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), past);
+
+    const refusal = await refusalOf(
+      removeCalendarDay(t.deps, actorOf(own.tenantId, own.gc.id, ['gc']), { dayId }),
+    );
+
+    expect(refusal).toMatchObject({ kind: 'forbidden' });
+    expect((await listCalendarDays(t.deps, adminOf(own), { year: 2001 })).items).toHaveLength(1);
+  });
+});

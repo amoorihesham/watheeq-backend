@@ -120,6 +120,33 @@ const userRow = (id: string) =>
     .where('id', '=', id)
     .executeTakeFirstOrThrow();
 
+const DAY = {
+  kind: 'holiday',
+  label: 'company_day',
+  startDate: '2031-05-04',
+  endDate: '2031-05-04',
+  hours: null,
+};
+
+/** A holiday of `side`, added straight to the table, and its ID. */
+async function addDayOf(side: { tenantId: string }, label: string): Promise<string> {
+  const row = await t.deps.db
+    .insertInto('calendar_days')
+    .values({
+      tenant_id: side.tenantId,
+      kind: 'holiday',
+      label,
+      start_date: '2031-05-04',
+      end_date: '2031-05-04',
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+const dayRow = (id: string) =>
+  t.deps.db.selectFrom('calendar_days').selectAll().where('id', '=', id).executeTakeFirst();
+
 /** The cross-tenant case of each built operation, keyed by operationId. */
 const CASES: Record<string, () => Promise<void>> = {
   async signup() {
@@ -701,6 +728,71 @@ const CASES: Record<string, () => Promise<void>> = {
       .set({ work_days: mine.work_days })
       .where('tenant_id', '=', a.tenantId)
       .execute();
+  },
+
+  // A's Tenant-Admin lists, changes, and removes days with B's day in reach: the list shows only
+  // A's days, and B's day ID is 404 on update and remove and stays exactly as it was.
+  async listCalendarDays() {
+    await addDayOf(b, 'b_only_day');
+
+    const res = await call('GET', '/calendar/days?year=2031', {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((item: { label: string }) => item.label)).not.toContain('b_only_day');
+  },
+
+  async addCalendarDay() {
+    const events = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .where('action', '=', 'calendar_day.added')
+        .execute();
+    const theirEvents = await events();
+
+    const res = await call('POST', '/calendar/days', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { ...DAY, label: 'a_added_day' },
+    });
+
+    expect(res.status).toBe(201);
+    const rows = await t.deps.db
+      .selectFrom('calendar_days')
+      .select('tenant_id')
+      .where('id', '=', res.body.id)
+      .execute();
+    expect(rows).toEqual([{ tenant_id: a.tenantId }]);
+    expect(await events()).toEqual(theirEvents);
+  },
+
+  async updateCalendarDay() {
+    const theirs = await addDayOf(b, 'b_update_day');
+    const before = await dayRow(theirs);
+
+    const res = await call('PUT', `/calendar/days/${theirs}`, {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { ...DAY, label: 'hijacked' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    expect(await dayRow(theirs)).toEqual(before);
+  },
+
+  async removeCalendarDay() {
+    const theirs = await addDayOf(b, 'b_remove_day');
+    const before = await dayRow(theirs);
+
+    const res = await call('DELETE', `/calendar/days/${theirs}`, {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    expect(await dayRow(theirs)).toEqual(before);
   },
 
   async withdrawRequest() {
