@@ -40,7 +40,14 @@ export type Sweep = {
  */
 export function createSweep(
   deps: Pick<Deps, 'db' | 'now' | 'mail' | 'config' | 'storage'>,
-  { log }: { log: SweepLog },
+  {
+    log,
+    elapsedClock = () => performance.now(),
+  }: {
+    log: SweepLog;
+    /** Milliseconds on a monotonic clock; tests pass their own, since `performance.now` is shared by the whole process. */
+    elapsedClock?: () => number;
+  },
 ): Sweep {
   async function pass() {
     await escalate();
@@ -66,7 +73,7 @@ export function createSweep(
    * over 1 second is the trigger to store `next_check_at` instead of recomputing every clock (Q2).
    */
   async function escalate() {
-    const started = performance.now();
+    const started = elapsedClock();
     let candidates: EscalationCandidate[] = [];
     try {
       candidates = await listEscalationCandidates(deps, log);
@@ -84,7 +91,7 @@ export function createSweep(
         );
       }
     }
-    const durationMs = Math.round(performance.now() - started);
+    const durationMs = Math.round(elapsedClock() - started);
     // Over the Q2 trigger the pass is a warning, so it is seen before it is a problem.
     const report = durationMs > ESCALATION_SLOW_MS ? log.warn : log.info;
     report.call(log, { requests: candidates.length, fired, durationMs }, 'sweep: escalations');
