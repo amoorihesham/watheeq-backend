@@ -1,5 +1,11 @@
 /** Emails about the person's account: they carry a link and nothing else. */
-export type AccountTemplate = 'verify_email' | 'account_exists' | 'reset_password';
+export type AccountTemplate =
+  | 'verify_email'
+  | 'account_exists'
+  | 'reset_password'
+  | 'user_invited'
+  | 'role_granted_by_other'
+  | 'work_reassigned_to_gc';
 /** Emails about one request: they carry its reference and a link to it. */
 export type RequestTemplate =
   | 'request_accepted'
@@ -71,6 +77,38 @@ const ACCOUNT_TEMPLATES: Record<AccountTemplate, ByLocale<(link: string) => Emai
     ar: (link) => ({
       subject: 'إعادة تعيين كلمة المرور - وثيق',
       text: `طُلبت إعادة تعيين كلمة مرور حسابك في وثيق. عيّن كلمة مرور جديدة من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد 60 دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة، وستبقى كلمة مرورك كما هي.`,
+    }),
+  },
+  user_invited: {
+    en: (link) => ({
+      subject: 'You are invited to Watheeq',
+      text: `You were invited to join your organization on Watheeq. Accept the invitation and set your password here:\n${link}`,
+    }),
+    ar: (link) => ({
+      subject: 'دعوة للانضمام إلى وثيق',
+      text: `تمت دعوتك للانضمام إلى مؤسستك في وثيق. اقبل الدعوة وعيّن كلمة مرورك من هنا:\n${link}`,
+    }),
+  },
+  // For the GC (FR-R7). Says that a role was given, never to whom or which: the team page shows it.
+  role_granted_by_other: {
+    en: (link) => ({
+      subject: 'A role was granted in your team - Watheeq',
+      text: `Someone other than you granted a role in your team. Review it here:\n${link}`,
+    }),
+    ar: (link) => ({
+      subject: 'مُنح دور في فريقك - وثيق',
+      text: `منح شخص غيرك دورًا في فريقك. راجعه من هنا:\n${link}`,
+    }),
+  },
+  // For the GC (Q3). Says that work moved to them, never whose or how many: the list shows it.
+  work_reassigned_to_gc: {
+    en: (link) => ({
+      subject: 'Requests were handed over to you - Watheeq',
+      text: `Open requests were handed over to you because their handler can no longer work requests. Review them here:\n${link}`,
+    }),
+    ar: (link) => ({
+      subject: 'سُلّمت إليك طلبات - وثيق',
+      text: `سُلّمت إليك طلبات مفتوحة لأن المسؤول عنها لم يعد يستطيع العمل على الطلبات. راجعها من هنا:\n${link}`,
     }),
   },
 };

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.0
+  version: 0.16.5
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1362,7 +1362,6 @@ paths:
     get:
       tags: [organization]
       operationId: listEmailDomains
-      x-status: planned
       summary: Registered email domains (FR-1.1)
       responses:
         '200':
@@ -1383,7 +1382,6 @@ paths:
     post:
       tags: [organization]
       operationId: addEmailDomain
-      x-status: planned
       summary: Register an email domain (FR-1.1)
       description: |
         Needs `org.manage`.
@@ -1426,7 +1424,6 @@ paths:
     delete:
       tags: [organization]
       operationId: removeEmailDomain
-      x-status: planned
       summary: Remove a domain; existing accounts stay
       description: |
         Needs `org.manage`.
@@ -1443,7 +1440,6 @@ paths:
     get:
       tags: [organization]
       operationId: getCalendar
-      x-status: planned
       summary: Working week and hours (FR-1.2)
       responses:
         '200':
@@ -1462,7 +1458,6 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendar
-      x-status: planned
       summary: Change the working week and hours; applies to every running clock (FR-1.6)
       description: |
         Needs `org.manage`.
@@ -1490,7 +1485,6 @@ paths:
     get:
       tags: [organization]
       operationId: listCalendarDays
-      x-status: planned
       summary: Holidays and Ramadan hours (FR-1.2, FR-1.3)
       parameters:
         - name: year
@@ -1498,7 +1492,7 @@ paths:
           description: |
             Gregorian year; without it, the current year in the tenant's time zone.
             Lists every range that touches the year, even one that starts in the year before or ends in the year after, ordered by start date, then ID.
-          schema: { type: integer }
+          schema: { type: integer, minimum: 1970, maximum: 2200 }
       responses:
         '200':
           description: Special days.
@@ -1533,7 +1527,6 @@ paths:
     post:
       tags: [organization]
       operationId: addCalendarDay
-      x-status: planned
       summary: Add a holiday or Ramadan range (FR-1.3)
       description: |
         Needs `org.manage`.
@@ -1568,7 +1561,6 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendarDay
-      x-status: planned
       summary: Change a holiday or Ramadan range (FR-1.3)
       description: |
         Needs `org.manage`.
@@ -1594,7 +1586,6 @@ paths:
     delete:
       tags: [organization]
       operationId: removeCalendarDay
-      x-status: planned
       summary: Remove a holiday or Ramadan range (FR-1.3)
       description: |
         Needs `org.manage`.
@@ -1613,7 +1604,6 @@ paths:
     get:
       tags: [legal-team]
       operationId: listSlaPolicies
-      x-status: planned
       summary: Deadlines per service type and priority (FR-1.4)
       responses:
         '200':
@@ -1648,7 +1638,6 @@ paths:
     put:
       tags: [legal-team]
       operationId: updateSlaPolicy
-      x-status: planned
       summary: GC changes a deadline; applies to requests accepted or submitted afterwards (FR-1.5)
       description: |
         Needs `team.manage` (GC, Tenant-Admin).
@@ -1662,8 +1651,8 @@ paths:
               type: object
               required: [slaWorkingDays, noticeWorkingHours]
               properties:
-                slaWorkingDays: { type: integer, minimum: 1 }
-                noticeWorkingHours: { type: integer, minimum: 1 }
+                slaWorkingDays: { type: integer, minimum: 1, maximum: 260, description: 'At most 260 working days, one working year; a larger number would slow every clock read.' }
+                noticeWorkingHours: { type: integer, minimum: 1, maximum: 240, description: 'At most 240 working hours, one month of working hours.' }
             example: { slaWorkingDays: 3, noticeWorkingHours: 8 }
       responses:
         '200':
@@ -3075,8 +3064,8 @@ components:
       properties:
         serviceType: { $ref: '#/components/schemas/ServiceTypeKey' }
         priority: { $ref: '#/components/schemas/Priority' }
-        slaWorkingDays: { type: integer }
-        noticeWorkingHours: { type: integer }
+        slaWorkingDays: { type: integer, maximum: 260, description: 'At most 260 working days, one working year.' }
+        noticeWorkingHours: { type: integer, maximum: 240, description: 'At most 240 working hours, one month of working hours.' }
         updatedAt: { type: string, format: date-time }
     Section:
       type: object

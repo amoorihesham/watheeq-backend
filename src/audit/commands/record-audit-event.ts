@@ -9,7 +9,7 @@ export type AuditEvent = {
   actorId: string | null;
   /** A fixed code such as `request.submitted`. */
   action: string;
-  targetType: 'request';
+  targetType: 'request' | 'user' | 'email_domain' | 'calendar' | 'calendar_day' | 'sla_policy';
   targetId: string;
   /** IDs, codes, numbers, and dates only; never a name, an email, or free text (ADR 0005). */
   data: { [key: string]: string | number | boolean | null | string[] };

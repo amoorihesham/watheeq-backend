@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest';
+import {
+  type CalendarDayValues,
+  type CalendarSettings,
+  calendarDayAdded,
+  calendarDayRemoved,
+  calendarDayUpdated,
+  calendarUpdated,
+  emailDomainAdded,
+  emailDomainRemoved,
+  type SettingsEvent,
+  type SlaPolicyValues,
+  slaPolicyUpdated,
+} from './settings-events.ts';
+
+const TENANT = '0190a000-0000-7000-8000-000000000001';
+const DOMAIN_ID = '0190a000-0000-7000-8000-0000000000d1';
+const DAY_ID = '0190a000-0000-7000-8000-0000000000d2';
+
+const weekBefore: CalendarSettings = {
+  timeZone: 'Asia/Riyadh',
+  workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+  workingHours: { start: '08:00', end: '17:00' },
+};
+const weekAfter: CalendarSettings = {
+  timeZone: 'Asia/Dubai',
+  workDays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+  workingHours: { start: '09:00', end: '16:30' },
+};
+
+const holiday: CalendarDayValues = {
+  id: DAY_ID,
+  kind: 'holiday',
+  label: 'eid_al_fitr',
+  startDate: '2027-03-10',
+  endDate: '2027-03-13',
+  hours: null,
+};
+const ramadan: CalendarDayValues = {
+  id: DAY_ID,
+  kind: 'ramadan',
+  label: 'ramadan',
+  startDate: '2027-02-08',
+  endDate: '2027-03-09',
+  hours: { start: '10:00', end: '16:00' },
+};
+
+const policyBefore: SlaPolicyValues = {
+  serviceType: 'contract_review',
+  priority: 'normal',
+  slaWorkingDays: 5,
+  noticeWorkingHours: 8,
+};
+const policyAfter: SlaPolicyValues = { ...policyBefore, slaWorkingDays: 3, noticeWorkingHours: 6 };
+
+/** Every builder, in the order of the table below, with the inputs its row is built from. */
+const BUILT: { name: string; event: SettingsEvent }[] = [
+  { name: 'email_domain.added', event: emailDomainAdded({ id: DOMAIN_ID, domain: 'acme.sa' }) },
+  { name: 'email_domain.removed', event: emailDomainRemoved({ id: DOMAIN_ID, domain: 'acme.sa' }) },
+  { name: 'calendar.updated', event: calendarUpdated(TENANT, weekBefore, weekAfter) },
+  { name: 'calendar_day.added', event: calendarDayAdded(holiday) },
+  { name: 'calendar_day.removed', event: calendarDayRemoved(ramadan) },
+  { name: 'calendar_day.updated', event: calendarDayUpdated(ramadan, holiday) },
+  { name: 'sla_policy.updated', event: slaPolicyUpdated(TENANT, policyBefore, policyAfter) },
+];
+
+const TABLE: [string, SettingsEvent][] = [
+  [
+    'email_domain.added',
+    {
+      action: 'email_domain.added',
+      targetType: 'email_domain',
+      targetId: DOMAIN_ID,
+      data: { domain: 'acme.sa' },
+    },
+  ],
+  [
+    'email_domain.removed',
+    {
+      action: 'email_domain.removed',
+      targetType: 'email_domain',
+      targetId: DOMAIN_ID,
+      data: { domain: 'acme.sa' },
+    },
+  ],
+  [
+    'calendar.updated',
+    {
+      action: 'calendar.updated',
+      targetType: 'calendar',
+      targetId: TENANT,
+      data: {
+        fromTimezone: 'Asia/Riyadh',
+        toTimezone: 'Asia/Dubai',
+        fromWorkDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+        toWorkDays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+        fromStartTime: '08:00',
+        toStartTime: '09:00',
+        fromEndTime: '17:00',
+        toEndTime: '16:30',
+      },
+    },
+  ],
+  [
+    'calendar_day.added (a holiday has null times)',
+    {
+      action: 'calendar_day.added',
+      targetType: 'calendar_day',
+      targetId: DAY_ID,
+      data: {
+        kind: 'holiday',
+        label: 'eid_al_fitr',
+        startDate: '2027-03-10',
+        endDate: '2027-03-13',
+        startTime: null,
+        endTime: null,
+      },
+    },
+  ],
+  [
+    'calendar_day.removed (a ramadan range keeps its times)',
+    {
+      action: 'calendar_day.removed',
+      targetType: 'calendar_day',
+      targetId: DAY_ID,
+      data: {
+        kind: 'ramadan',
+        label: 'ramadan',
+        startDate: '2027-02-08',
+        endDate: '2027-03-09',
+        startTime: '10:00',
+        endTime: '16:00',
+      },
+    },
+  ],
+  [
+    'calendar_day.updated (ramadan to holiday: old times kept, new times null)',
+    {
+      action: 'calendar_day.updated',
+      targetType: 'calendar_day',
+      targetId: DAY_ID,
+      data: {
+        fromKind: 'ramadan',
+        toKind: 'holiday',
+        fromLabel: 'ramadan',
+        toLabel: 'eid_al_fitr',
+        fromStartDate: '2027-02-08',
+        toStartDate: '2027-03-10',
+        fromEndDate: '2027-03-09',
+        toEndDate: '2027-03-13',
+        fromStartTime: '10:00',
+        toStartTime: null,
+        fromEndTime: '16:00',
+        toEndTime: null,
+      },
+    },
+  ],
+  [
+    'sla_policy.updated',
+    {
+      action: 'sla_policy.updated',
+      targetType: 'sla_policy',
+      targetId: TENANT,
+      data: {
+        serviceType: 'contract_review',
+        priority: 'normal',
+        fromSlaWorkingDays: 5,
+        toSlaWorkingDays: 3,
+        fromNoticeWorkingHours: 8,
+        toNoticeWorkingHours: 6,
+      },
+    },
+  ],
+];
+
+describe('settings events', () => {
+  it.each(TABLE.map(([name], i) => [name, i] as const))(
+    '%s writes exactly the contract keys',
+    (_name, i) => {
+      expect(BUILT[i]?.event).toEqual(TABLE[i]?.[1]);
+    },
+  );
+
+  it('builds the day events from the same shape on both sides', () => {
+    expect(calendarDayUpdated(holiday, holiday).data).toMatchObject({
+      fromStartTime: null,
+      toStartTime: null,
+    });
+  });
+
+  it('refuses to compare two different SLA policy rows', () => {
+    expect(() =>
+      slaPolicyUpdated(TENANT, policyBefore, { ...policyAfter, priority: 'urgent' }),
+    ).toThrow();
+  });
+
+  describe('every value is a date, a time, a number, a boolean, a known code, or a domain', () => {
+    const DATE = /^\d{4}-\d{2}-\d{2}$/;
+    const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+    const CODE = /^[a-z0-9_]+$/;
+    const ZONE = /^[A-Za-z_]+\/[A-Za-z_]+$/;
+    const KNOWN = new Set([
+      'holiday',
+      'ramadan',
+      'normal',
+      'urgent',
+      'contract_review',
+      'draft_contract',
+      'legal_opinion',
+      'investigation',
+      'litigation_case',
+      'sunday',
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'saturday',
+    ]);
+    const isAllowed = (key: string, value: unknown): boolean => {
+      if (value === null || typeof value === 'number' || typeof value === 'boolean') return true;
+      if (Array.isArray(value)) return value.every((v) => KNOWN.has(v));
+      if (typeof value !== 'string') return false;
+      if (key === 'domain') return DOMAIN.test(value);
+      if (key.endsWith('Timezone')) return ZONE.test(value);
+      if (key.endsWith('Label')) return CODE.test(value);
+      if (key === 'label') return CODE.test(value);
+      return DATE.test(value) || TIME.test(value) || KNOWN.has(value);
+    };
+
+    it('holds for every builder, after seeing all seven', () => {
+      expect(BUILT.map((b) => b.name).sort()).toEqual(TABLE.map(([, e]) => e.action).sort());
+      for (const { name, event } of BUILT) {
+        for (const [key, value] of Object.entries(event.data)) {
+          expect(isAllowed(key, value), `${name}.${key} = ${JSON.stringify(value)}`).toBe(true);
+        }
+      }
+    });
+
+    it('catches a value that is a name or an email', () => {
+      expect(isAllowed('domain', 'sara@acme.sa')).toBe(false);
+      expect(isAllowed('kind', 'Sara Ali')).toBe(false);
+    });
+  });
+});

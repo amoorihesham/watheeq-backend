@@ -120,6 +120,33 @@ const userRow = (id: string) =>
     .where('id', '=', id)
     .executeTakeFirstOrThrow();
 
+const DAY = {
+  kind: 'holiday',
+  label: 'company_day',
+  startDate: '2031-05-04',
+  endDate: '2031-05-04',
+  hours: null,
+};
+
+/** A holiday of `side`, added straight to the table, and its ID. */
+async function addDayOf(side: { tenantId: string }, label: string): Promise<string> {
+  const row = await t.deps.db
+    .insertInto('calendar_days')
+    .values({
+      tenant_id: side.tenantId,
+      kind: 'holiday',
+      label,
+      start_date: '2031-05-04',
+      end_date: '2031-05-04',
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+const dayRow = (id: string) =>
+  t.deps.db.selectFrom('calendar_days').selectAll().where('id', '=', id).executeTakeFirst();
+
 /** The cross-tenant case of each built operation, keyed by operationId. */
 const CASES: Record<string, () => Promise<void>> = {
   async signup() {
@@ -596,6 +623,266 @@ const CASES: Record<string, () => Promise<void>> = {
     ]);
 
     expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
+  },
+
+  // A's Tenant-Admin lists, adds, and removes with B's data in reach: the list shows only A's
+  // domains, a domain of B's is 409 like any taken one, and B's domain ID is 404 and stays.
+  async listEmailDomains() {
+    const res = await call('GET', '/email-domains', { cookie: await sessionOf(a.tenantAdmin) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((item: { domain: string }) => item.domain)).toEqual([a.domain]);
+  },
+
+  async addEmailDomain() {
+    const res = await call('POST', '/email-domains', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { domain: b.domain },
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('domain_taken');
+    const holders = await t.deps.db
+      .selectFrom('email_domains')
+      .select('tenant_id')
+      .where('domain', '=', b.domain)
+      .execute();
+    expect(holders).toEqual([{ tenant_id: b.tenantId }]);
+  },
+
+  async removeEmailDomain() {
+    const theirs = await t.deps.db
+      .selectFrom('email_domains')
+      .select('id')
+      .where('tenant_id', '=', b.tenantId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('DELETE', `/email-domains/${theirs.id}`, {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const still = await t.deps.db
+      .selectFrom('email_domains')
+      .select('id')
+      .where('id', '=', theirs.id)
+      .execute();
+    expect(still).toHaveLength(1);
+  },
+
+  // A's Tenant-Admin reads and changes the calendar with B's calendar in reach: the read is A's
+  // own, the write touches A's row only, and B's calendar and record of changes stay as they were.
+  async getCalendar() {
+    await t.deps.db
+      .updateTable('working_calendars')
+      .set({ time_zone: 'Europe/London' })
+      .where('tenant_id', '=', b.tenantId)
+      .execute();
+
+    const res = await call('GET', '/calendar', { cookie: await sessionOf(a.tenantAdmin) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.timezone).toBe('Asia/Riyadh');
+    await t.deps.db
+      .updateTable('working_calendars')
+      .set({ time_zone: 'Asia/Riyadh' })
+      .where('tenant_id', '=', b.tenantId)
+      .execute();
+  },
+
+  async updateCalendar() {
+    const read = (tenantId: string) =>
+      t.deps.db
+        .selectFrom('working_calendars')
+        .select(['time_zone', 'work_days', 'working_start', 'working_end'])
+        .where('tenant_id', '=', tenantId)
+        .executeTakeFirstOrThrow();
+    const theirs = await read(b.tenantId);
+    const events = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .where('action', '=', 'calendar.updated')
+        .execute();
+    const theirEvents = await events();
+    const mine = await read(a.tenantId);
+
+    const res = await call('PUT', '/calendar', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: {
+        timezone: 'Asia/Riyadh',
+        workDays: ['sunday'],
+        workingHours: { start: '08:00', end: '17:00' },
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await read(b.tenantId)).toEqual(theirs);
+    expect(await events()).toEqual(theirEvents);
+    expect((await read(a.tenantId)).work_days).toEqual(['sunday']);
+    // Put A's week back: the other cases of this file read A's deadlines.
+    await t.deps.db
+      .updateTable('working_calendars')
+      .set({ work_days: mine.work_days })
+      .where('tenant_id', '=', a.tenantId)
+      .execute();
+  },
+
+  // A's GC lists and changes a policy with B's table in reach: the list is A's own ten rows, the
+  // write touches A's row only, and B's table and record of changes stay as they were.
+  async listSlaPolicies() {
+    const theirRows = () =>
+      t.deps.db
+        .selectFrom('sla_policies')
+        .select(['sla_working_days', 'notice_working_hours'])
+        .where('tenant_id', '=', b.tenantId)
+        .where('service_type', '=', 'investigation')
+        .where('priority', '=', 'normal')
+        .executeTakeFirstOrThrow();
+    const original = await theirRows();
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set({ sla_working_days: 99 })
+      .where('tenant_id', '=', b.tenantId)
+      .where('service_type', '=', 'investigation')
+      .where('priority', '=', 'normal')
+      .execute();
+
+    const res = await call('GET', '/sla-policies', { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(10);
+    expect(
+      res.body.items.map((item: { slaWorkingDays: number }) => item.slaWorkingDays),
+    ).not.toContain(99);
+    // Put B's row back to what it was before this case changed it.
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set(original)
+      .where('tenant_id', '=', b.tenantId)
+      .where('service_type', '=', 'investigation')
+      .where('priority', '=', 'normal')
+      .execute();
+  },
+
+  async updateSlaPolicy() {
+    const read = (tenantId: string) =>
+      t.deps.db
+        .selectFrom('sla_policies')
+        .select(['service_type', 'priority', 'sla_working_days', 'notice_working_hours'])
+        .where('tenant_id', '=', tenantId)
+        .orderBy('service_type')
+        .orderBy('priority')
+        .execute();
+    const events = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .where('action', '=', 'sla_policy.updated')
+        .execute();
+    const theirs = await read(b.tenantId);
+    const theirEvents = await events();
+    const mine = await read(a.tenantId);
+
+    const res = await call('PUT', '/sla-policies/litigation_case/normal', {
+      cookie: await sessionOf(a.gc),
+      json: { slaWorkingDays: 4, noticeWorkingHours: 4 },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await read(b.tenantId)).toEqual(theirs);
+    expect(await events()).toEqual(theirEvents);
+    expect(
+      (await read(a.tenantId)).find(
+        (r) => r.service_type === 'litigation_case' && r.priority === 'normal',
+      )?.sla_working_days,
+    ).toBe(4);
+    // Put A's table back: the other cases of this file read A's deadlines.
+    const original = mine.find(
+      (r) => r.service_type === 'litigation_case' && r.priority === 'normal',
+    );
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set({
+        sla_working_days: original?.sla_working_days,
+        notice_working_hours: original?.notice_working_hours,
+      })
+      .where('tenant_id', '=', a.tenantId)
+      .where('service_type', '=', 'litigation_case')
+      .where('priority', '=', 'normal')
+      .execute();
+  },
+
+  // A's Tenant-Admin lists, changes, and removes days with B's day in reach: the list shows only
+  // A's days, and B's day ID is 404 on update and remove and stays exactly as it was.
+  async listCalendarDays() {
+    await addDayOf(b, 'b_only_day');
+    await addDayOf(a, 'a_own_day');
+
+    const res = await call('GET', '/calendar/days?year=2031', {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(200);
+    const labels = res.body.items.map((item: { label: string }) => item.label);
+    // A's own day is there, so an empty list cannot pass; B's is not.
+    expect(labels).toContain('a_own_day');
+    expect(labels).not.toContain('b_only_day');
+  },
+
+  async addCalendarDay() {
+    const events = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .where('action', '=', 'calendar_day.added')
+        .execute();
+    const theirEvents = await events();
+
+    const res = await call('POST', '/calendar/days', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { ...DAY, label: 'a_added_day' },
+    });
+
+    expect(res.status).toBe(201);
+    const rows = await t.deps.db
+      .selectFrom('calendar_days')
+      .select('tenant_id')
+      .where('id', '=', res.body.id)
+      .execute();
+    expect(rows).toEqual([{ tenant_id: a.tenantId }]);
+    expect(await events()).toEqual(theirEvents);
+  },
+
+  async updateCalendarDay() {
+    const theirs = await addDayOf(b, 'b_update_day');
+    const before = await dayRow(theirs);
+
+    const res = await call('PUT', `/calendar/days/${theirs}`, {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { ...DAY, label: 'hijacked' },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    expect(await dayRow(theirs)).toEqual(before);
+  },
+
+  async removeCalendarDay() {
+    const theirs = await addDayOf(b, 'b_remove_day');
+    const before = await dayRow(theirs);
+
+    const res = await call('DELETE', `/calendar/days/${theirs}`, {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    expect(await dayRow(theirs)).toEqual(before);
   },
 
   async withdrawRequest() {

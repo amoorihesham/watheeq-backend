@@ -2,6 +2,7 @@ import type { Db } from '../platform/db/db.ts';
 import type { Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
+import type { CalendarSettings } from './core/settings-events.ts';
 
 /** The tenant a domain belongs to, if any; domains are unique system-wide. */
 export async function findTenantIdByDomain(db: Db, domain: string): Promise<string | null> {
@@ -26,6 +27,65 @@ export async function insertEmailDomain(db: Db, tenantId: string, domain: string
   await db
     .insertInto('email_domains')
     .values({ tenant_id: tenantId, domain, created_at: at })
+    .execute();
+}
+
+/**
+ * Registers a domain unless some tenant already holds it: the unique index on `domain` decides
+ * between two tenants adding it at once, and the loser gets `null` (the row's ID otherwise).
+ */
+export async function insertEmailDomainIfFree(
+  db: Db,
+  tenantId: string,
+  domain: string,
+  at: Date,
+): Promise<string | null> {
+  const row = await db
+    .insertInto('email_domains')
+    .values({ tenant_id: tenantId, domain, created_at: at })
+    .onConflict((conflict) => conflict.column('domain').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  return row?.id ?? null;
+}
+
+/** The tenant's registered domains, oldest first. */
+export async function findEmailDomains(db: Db, tenantId: string) {
+  return db
+    .selectFrom('email_domains')
+    .select(['id', 'domain', 'created_at'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+}
+
+/** One of the tenant's domains, not locked: a caller who may be refused reads it before taking a lock. */
+export async function findEmailDomain(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('email_domains')
+    .select(['id', 'domain', 'created_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
+/** One of the tenant's domains, locked so two removals of it cannot both succeed. */
+export async function findEmailDomainForUpdate(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('email_domains')
+    .select(['id', 'domain', 'created_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export async function deleteEmailDomain(db: Db, tenantId: string, id: string) {
+  await db
+    .deleteFrom('email_domains')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
     .execute();
 }
 
@@ -147,6 +207,58 @@ export async function findSlaWorkingDays(
   return row?.sla_working_days ?? null;
 }
 
+/** The tenant's SLA table, in service type then priority order (the enums' declared order). */
+export async function findSlaPolicies(db: Db, tenantId: string) {
+  return db
+    .selectFrom('sla_policies')
+    .select(['service_type', 'priority', 'sla_working_days', 'notice_working_hours', 'updated_at'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('service_type')
+    .orderBy('priority')
+    .execute();
+}
+
+/**
+ * One policy row, locked until the transaction ends: `updateSlaPolicy` reads the "before" values
+ * of its event here, so two updates of one row at once cannot both start from the same values.
+ */
+export async function findSlaPolicyForUpdate(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+) {
+  return db
+    .selectFrom('sla_policies')
+    .select(['sla_working_days', 'notice_working_hours'])
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export async function updateSlaPolicyRow(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+  values: { slaWorkingDays: number; noticeWorkingHours: number },
+  at: Date,
+) {
+  await db
+    .updateTable('sla_policies')
+    .set({
+      sla_working_days: values.slaWorkingDays,
+      notice_working_hours: values.noticeWorkingHours,
+      updated_at: at,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .execute();
+}
+
 /** The tenant's week and hours; every tenant is provisioned with one. */
 export async function findWorkingCalendar(db: Db, tenantId: string) {
   return db
@@ -156,13 +268,139 @@ export async function findWorkingCalendar(db: Db, tenantId: string) {
     .executeTakeFirst();
 }
 
+/**
+ * The tenant's week and hours, locked until the transaction ends: `updateCalendar` reads the
+ * "before" values of its event here, so two updates at once cannot both start from the same row.
+ */
+export async function findWorkingCalendarForUpdate(db: Db, tenantId: string) {
+  return db
+    .selectFrom('working_calendars')
+    .select(['time_zone', 'work_days', 'working_start', 'working_end'])
+    .where('tenant_id', '=', tenantId)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export async function updateWorkingCalendar(
+  db: Db,
+  tenantId: string,
+  calendar: CalendarSettings,
+  at: Date,
+) {
+  await db
+    .updateTable('working_calendars')
+    .set({
+      time_zone: calendar.timeZone,
+      work_days: [...calendar.workDays],
+      working_start: calendar.workingHours.start,
+      working_end: calendar.workingHours.end,
+      updated_at: at,
+    })
+    .where('tenant_id', '=', tenantId)
+    .execute();
+}
+
 /** The tenant's holidays and Ramadan ranges, in date order. */
 export async function findCalendarDays(db: Db, tenantId: string) {
   return db
     .selectFrom('calendar_days')
-    .select(['kind', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
     .where('tenant_id', '=', tenantId)
     .orderBy('start_date')
     .orderBy('id')
     .execute();
+}
+
+/** The ranges that touch the Gregorian year `year` (first and last day inclusive), in date order. */
+export async function findCalendarDaysTouching(db: Db, tenantId: string, year: number) {
+  const first = `${String(year).padStart(4, '0')}-01-01`;
+  const last = `${String(year).padStart(4, '0')}-12-31`;
+  return db
+    .selectFrom('calendar_days')
+    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .where('tenant_id', '=', tenantId)
+    .where('start_date', '<=', last)
+    .where('end_date', '>=', first)
+    .orderBy('start_date')
+    .orderBy('id')
+    .execute();
+}
+
+/** One of the tenant's days; a caller that goes on to write holds the calendar row lock and reads it again. */
+export async function findCalendarDay(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('calendar_days')
+    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
+export type CalendarDayRow = {
+  kind: 'holiday' | 'ramadan';
+  label: string;
+  startDate: string;
+  endDate: string;
+  hours: { start: string; end: string } | null;
+};
+
+export async function insertCalendarDay(
+  db: Db,
+  tenantId: string,
+  day: CalendarDayRow,
+): Promise<string> {
+  const row = await db
+    .insertInto('calendar_days')
+    .values({
+      tenant_id: tenantId,
+      kind: day.kind,
+      label: day.label,
+      start_date: day.startDate,
+      end_date: day.endDate,
+      hours_start: day.hours?.start ?? null,
+      hours_end: day.hours?.end ?? null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+export async function updateCalendarDayRow(
+  db: Db,
+  tenantId: string,
+  id: string,
+  day: CalendarDayRow,
+) {
+  await db
+    .updateTable('calendar_days')
+    .set({
+      kind: day.kind,
+      label: day.label,
+      start_date: day.startDate,
+      end_date: day.endDate,
+      hours_start: day.hours?.start ?? null,
+      hours_end: day.hours?.end ?? null,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .execute();
+}
+
+export async function deleteCalendarDay(db: Db, tenantId: string, id: string) {
+  await db
+    .deleteFrom('calendar_days')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .execute();
+}
+
+/** The tenant's Ramadan ranges other than `exceptId`, for the overlap rule. */
+export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId: string | null) {
+  let query = db
+    .selectFrom('calendar_days')
+    .select(['start_date', 'end_date'])
+    .where('tenant_id', '=', tenantId)
+    .where('kind', '=', 'ramadan');
+  if (exceptId) query = query.where('id', '<>', exceptId);
+  return query.execute();
 }

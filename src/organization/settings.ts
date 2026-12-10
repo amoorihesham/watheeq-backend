@@ -1,0 +1,165 @@
+import type { Actor } from '../core/actor.ts';
+import { type HoursRange, toWeekdays, type Weekday } from '../core/calendar/working-calendar.ts';
+import { Refusal } from '../core/refusal.ts';
+import type { Deps } from '../deps.ts';
+import type { SlaPolicy } from './core/default-sla-policies.ts';
+import { canManageOrg, canReadSla } from './core/policies.ts';
+import {
+  findCalendarDay,
+  findCalendarDaysTouching,
+  findEmailDomains,
+  findSlaPolicies,
+  findWorkingCalendar,
+} from './queries.ts';
+
+export type EmailDomainView = { id: string; domain: string; createdAt: string };
+
+/** The tenant's registered email domains, oldest first, for `GET /email-domains` (FR-1.1). */
+export async function listEmailDomains(
+  { db }: Pick<Deps, 'db'>,
+  actor: Actor,
+): Promise<{ items: EmailDomainView[] }> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const rows = await findEmailDomains(db, actor.tenantId);
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      domain: row.domain,
+      createdAt: row.created_at.toISOString(),
+    })),
+  };
+}
+
+/** One of the tenant's domains as the reply of `POST /email-domains` shows it. */
+export async function getEmailDomain(
+  deps: Pick<Deps, 'db'>,
+  actor: Actor,
+  id: string,
+): Promise<EmailDomainView> {
+  const found = (await listEmailDomains(deps, actor)).items.find((item) => item.id === id);
+  if (!found) throw new Refusal('not_found', 'not_found');
+  return found;
+}
+
+export type CalendarView = {
+  timezone: string;
+  workDays: Weekday[];
+  workingHours: HoursRange;
+};
+
+/** The tenant's week and hours for `GET /calendar` and the reply of `PUT /calendar` (FR-1.2). */
+export async function getCalendar({ db }: Pick<Deps, 'db'>, actor: Actor): Promise<CalendarView> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const row = await findWorkingCalendar(db, actor.tenantId);
+  // Every tenant is provisioned with a calendar, so a missing one is a defect, not a refusal.
+  if (!row) throw new Error(`Tenant ${actor.tenantId} has no working calendar`);
+  return {
+    timezone: row.time_zone,
+    workDays: toWeekdays(row.work_days),
+    workingHours: { start: row.working_start, end: row.working_end },
+  };
+}
+
+export type CalendarDayView = {
+  id: string;
+  kind: 'holiday' | 'ramadan';
+  label: string;
+  startDate: string;
+  endDate: string;
+  hours: HoursRange | null;
+};
+
+type CalendarDayRow = NonNullable<Awaited<ReturnType<typeof findCalendarDay>>>;
+
+/** A stored day as the contract's `CalendarDay` and the event builders show it. */
+export function toCalendarDayView(row: CalendarDayRow): CalendarDayView {
+  return {
+    id: row.id,
+    kind: row.kind,
+    label: row.label,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    hours:
+      row.hours_start !== null && row.hours_end !== null
+        ? { start: row.hours_start, end: row.hours_end }
+        : null,
+  };
+}
+
+/**
+ * The tenant's holidays and Ramadan ranges that touch a Gregorian year, for
+ * `GET /calendar/days` (FR-1.3). A range from 30 Dec to 2 Jan is listed under both years.
+ * Without `year`, the year is the current one in the tenant's time zone.
+ */
+export async function listCalendarDays(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  actor: Actor,
+  query: { year?: number },
+): Promise<{ items: CalendarDayView[] }> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const year = query.year ?? (await currentYear({ db, now }, actor.tenantId));
+  const rows = await findCalendarDaysTouching(db, actor.tenantId, year);
+  return { items: rows.map(toCalendarDayView) };
+}
+
+async function currentYear({ db, now }: Pick<Deps, 'db' | 'now'>, tenantId: string) {
+  const calendar = await findWorkingCalendar(db, tenantId);
+  if (!calendar) throw new Error(`Tenant ${tenantId} has no working calendar`);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: calendar.time_zone,
+    year: 'numeric',
+  }).formatToParts(now());
+  return Number(parts.find((part) => part.type === 'year')?.value);
+}
+
+/** One of the tenant's days as the reply of `POST` and `PUT /calendar/days` shows it. */
+export async function getCalendarDay(
+  { db }: Pick<Deps, 'db'>,
+  actor: Actor,
+  id: string,
+): Promise<CalendarDayView> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const row = await findCalendarDay(db, actor.tenantId, id);
+  if (!row) throw new Refusal('not_found', 'not_found');
+  return toCalendarDayView(row);
+}
+
+export type SlaPolicyView = Pick<
+  SlaPolicy,
+  'serviceType' | 'priority' | 'slaWorkingDays' | 'noticeWorkingHours'
+> & { updatedAt: string };
+
+/**
+ * The tenant's deadlines for `GET /sla-policies` (FR-1.4), service type then priority. The GC and
+ * the Tenant-Admin read it (`team.manage`), and so does anyone with `request.triage`.
+ */
+export async function listSlaPolicies(
+  { db }: Pick<Deps, 'db'>,
+  actor: Actor,
+): Promise<{ items: SlaPolicyView[] }> {
+  if (!canReadSla(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const rows = await findSlaPolicies(db, actor.tenantId);
+  return {
+    items: rows.map((row) => ({
+      serviceType: row.service_type,
+      priority: row.priority,
+      slaWorkingDays: row.sla_working_days,
+      noticeWorkingHours: row.notice_working_hours,
+      updatedAt: row.updated_at.toISOString(),
+    })),
+  };
+}
+
+/** One policy as the reply of `PUT /sla-policies/{serviceType}/{priority}` shows it. */
+export async function getSlaPolicy(
+  deps: Pick<Deps, 'db'>,
+  actor: Actor,
+  key: Pick<SlaPolicy, 'serviceType' | 'priority'>,
+): Promise<SlaPolicyView> {
+  const found = (await listSlaPolicies(deps, actor)).items.find(
+    (item) => item.serviceType === key.serviceType && item.priority === key.priority,
+  );
+  // Every tenant is provisioned with all ten rows, so a missing one is a defect, not a refusal.
+  if (!found) throw new Error(`Tenant ${actor.tenantId} has no SLA policy ${key.serviceType}`);
+  return found;
+}
