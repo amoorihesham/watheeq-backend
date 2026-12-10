@@ -1,11 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Priority } from '../../platform/db/schema.ts';
+import { removeRole } from '../../users/commands/remove-role.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { acceptRequest } from './accept-request.ts';
 import { createRequest } from './create-request.ts';
@@ -358,5 +364,44 @@ describe('acceptRequest', () => {
     ).toHaveLength(1);
     expect(await notificationsOf(id)).toHaveLength(1);
     expect(await emailsOf(id)).toHaveLength(1);
+  });
+});
+
+describe('acceptRequest racing the removal of the handler role (findAssignableUser FOR SHARE, shared on purpose)', () => {
+  it('moves the request on to the GC, never leaving it with a user who lost the role', async () => {
+    const id = await submit();
+    const sana = await addUser(t.deps, acme, `Sana${randomUUID().slice(0, 6)}`, 'handler');
+
+    // The accept is held at its write, after its eligibility read, by the GC's user row (its
+    // audit actor). Without the FOR SHARE the removal then runs past it, finds no work, and
+    // commits; the accept commits Sana as handler of an open request she may no longer work.
+    const gcRow = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('users')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', acme.gc.id)
+        .forUpdate()
+        .execute(),
+    );
+    const accepting = Promise.allSettled([acceptRequest(t.deps, gc, id, { handlerId: sana.id })]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const removal = Promise.allSettled([
+      removeRole(
+        t.deps,
+        actorOf(acme.tenantId, acme.tenantAdmin.id, ['tenant_admin']),
+        sana.id,
+        'handler',
+      ),
+    ]);
+    await blockedOrSettled(t.deps.db, 2, removal);
+    gcRow.release();
+    await gcRow.done;
+    const [accepted] = await accepting;
+    const [removed] = await removal;
+
+    expect(removed?.status).toBe('fulfilled');
+    expect(accepted?.status).toBe('fulfilled');
+    expect(await requestRow(id)).toMatchObject({ state: 'open', handler_id: acme.gc.id });
   });
 });

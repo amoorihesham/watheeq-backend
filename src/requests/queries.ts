@@ -239,8 +239,13 @@ export async function updateRequestClosed(
  * permission map, never by role names here (FR-R2); `listUsers` with `assignable=true` asks the
  * same question for the picker. `undefined` covers unknown, other tenant, inactive, and roleless.
  *
+ * Shared on purpose by reassign, accept, and log-and-accept (`createRequest` with `acceptNow`):
+ * each ends in a write that gives a user a request, so each must queue behind a removal of that
+ * user's role. Each has its own race test against the real `removeRole`; this guard is what
+ * all three prove.
+ *
  * The user row is read `FOR SHARE` first, in its own statement. A role removal holds that row
- * `FOR UPDATE` while it deletes the grant and hands the user's work over, so an assignment that
+ * `FOR NO KEY UPDATE` while it deletes the grant and hands the user's work over, so an assignment that
  * reads the user either waits for the removal and then sees the grant gone, or commits first and
  * the removal's handover then finds the new request. The grants are read in a second statement
  * on purpose: one statement that waits for the lock keeps the snapshot it started with and would
@@ -840,6 +845,9 @@ export async function insertEscalation(
 /**
  * The user holding the tenant's `gc` grant at `now`. There is one per tenant
  * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
+ *
+ * Twin of `findTenantGcId` in `users/queries.ts`, kept apart because a feature never imports
+ * another's queries. Phase 9's outgoing-GC rule must change both.
  */
 export async function findTenantGcId(db: Db, tenantId: string, now: Date) {
   const row = await db
