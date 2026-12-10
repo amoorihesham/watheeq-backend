@@ -108,7 +108,7 @@ Details and rejected options in ADR 0010.
 
 | Piece | Choice | Why |
 |---|---|---|
-| Runtime | Node 24 LTS, TypeScript, pnpm | What the owner knows; nothing requires otherwise. |
+| Runtime | Node 26 LTS, TypeScript, pnpm | What the owner knows; nothing requires otherwise. |
 | HTTP | Fastify | Native JSON Schema validation fits the contract-as-validator rule (ADR 0009); logging built in. |
 | Database | Postgres 18 | Portable (ADR 0001); built-in `uuidv7()` (ADR 0006). |
 | Data access | Kysely, `pg`, plain SQL migrations | Composite keys, partial unique index, audit trigger, advisory lock, and medians are SQL-shaped. |

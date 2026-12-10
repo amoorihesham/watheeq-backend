@@ -1,4 +1,4 @@
-# 0010 - Stack: Node 24, Fastify, Kysely, Postgres 18
+# 0010 - Stack: Node 26, Fastify, Kysely, Postgres 18
 
 Status: accepted, 2026-11-04
 
@@ -13,7 +13,9 @@ Everything must run on portable building blocks (ADR 0001).
 - Database access: Kysely with plain SQL migrations; Drizzle; Prisma.
 
 ## Decision
-- Node 24 LTS, TypeScript, pnpm.
+- Node 26 LTS, TypeScript, pnpm.
+  Moved from Node 24 on 2026-12-10, once Node 26 became LTS.
+  The version is set once, in `engines` in package.json, as a single-major range; CI reads it from there, and test/toolchain.test.ts holds the Dockerfile to the same major.
 - Fastify, because it validates with JSON Schema natively, the format OpenAPI uses, and ships structured logging.
 - Kysely with `pg` and plain SQL migrations, because every hard constraint is written directly in SQL and queries stay composable for the visibility builder.
 - Postgres 18, for the built-in `uuidv7()`.
