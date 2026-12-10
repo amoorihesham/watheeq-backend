@@ -49,3 +49,34 @@ export function withoutWaiting<T>(db: Db, work: (tx: Db) => Promise<T>) {
     return work(tx);
   });
 }
+
+/**
+ * Waits until `count` sessions are blocked on a lock or `run` has settled, whichever comes first,
+ * and says which. A race test uses it to tell "queued behind the lock under test" from "never
+ * needed to wait", without a sleep; it gives up after 5 seconds like `waitForLockWaiters`.
+ */
+export async function blockedOrSettled(
+  db: Db,
+  count: number,
+  run: Promise<unknown>,
+): Promise<'blocked' | 'settled'> {
+  let settled = false;
+  run.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (settled) return 'settled';
+    const { rows } = await sql<{ waiting: number }>`
+      select count(*)::int as waiting from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'
+    `.execute(db);
+    if ((rows[0]?.waiting ?? 0) >= count) return 'blocked';
+  }
+  throw new Error(`neither ${count} lock waiters nor a settled run`);
+}

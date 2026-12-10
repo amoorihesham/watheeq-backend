@@ -1083,7 +1083,15 @@ describe('internal note guard', () => {
       ],
       ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
       ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
-      ...['deleteSection', 'listUsers'],
+      ...['deleteSection', 'listUsers', 'getUser'],
+      // Makes an account and replies with its `User`; the data is not about a request.
+      'inviteUser',
+      // Changes a user's role and replies with their `User`; the data is not about a request.
+      'grantRole',
+      // Likewise: takes a role away and replies with the user's `User`.
+      'removeRole',
+      // Appoints the first GC and replies with the new GC's `User`; the data is not about a request.
+      'appointGc',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

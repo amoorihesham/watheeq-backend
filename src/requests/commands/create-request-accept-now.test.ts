@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { removeRole } from '../../users/commands/remove-role.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { acceptRequest } from './accept-request.ts';
 import { type CreateRequestInput, createRequest } from './create-request.ts';
@@ -305,5 +311,49 @@ describe('createRequest with acceptNow: refusals leave no rows', () => {
       kind: 'invalid',
       errors: [{ field: 'acceptNow.handlerId', code: 'handler_not_eligible' }],
     });
+  });
+});
+
+describe('log-and-accept racing the removal of the handler role (findAssignableUser FOR SHARE, shared on purpose)', () => {
+  it('moves the new request on to the GC, never leaving it with a user who lost the role', async () => {
+    const khalid = await newRequester();
+    const sara = await addUser(t.deps, acme, `Sara${randomUUID().slice(0, 6)}`, 'handler');
+
+    // A first logging makes the year's reference counter row, which the next one will wait for.
+    await createRequest(t.deps, gc, logAndAccept(khalid.email, null));
+
+    // The logging is held at its reference counter, after its eligibility read, by a lock on the
+    // tenant's counter row. Without the FOR SHARE the removal then runs past it, finds no work,
+    // and commits; the logging commits an open request held by Sara without the role.
+    const counter = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('request_counters')
+        .select('last_number')
+        .where('tenant_id', '=', acme.tenantId)
+        .forUpdate()
+        .execute(),
+    );
+    const logging = Promise.allSettled([
+      createRequest(t.deps, gc, logAndAccept(khalid.email, sara.id)),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const removal = Promise.allSettled([
+      removeRole(
+        t.deps,
+        actorOf(acme.tenantId, acme.tenantAdmin.id, ['tenant_admin']),
+        sara.id,
+        'handler',
+      ),
+    ]);
+    await blockedOrSettled(t.deps.db, 2, removal);
+    counter.release();
+    await counter.done;
+    const [logged] = await logging;
+    const [removed] = await removal;
+
+    expect(removed?.status).toBe('fulfilled');
+    expect(logged?.status).toBe('fulfilled');
+    const id = logged?.status === 'fulfilled' ? logged.value.id : '';
+    expect(await requestRow(id)).toMatchObject({ state: 'open', handler_id: acme.gc.id });
   });
 });

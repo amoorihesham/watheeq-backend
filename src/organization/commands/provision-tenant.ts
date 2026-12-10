@@ -33,8 +33,9 @@ export type ProvisionTenantResult =
  *
  * One transaction, so a tenant is never half set up. A tenant already holding the domain is
  * left untouched and reported with `created: false`, which makes running a seed twice safe.
- * It writes `users` and `role_grants` itself because setup must be atomic, and no feature owns
- * those tables yet (codebase.md section 4).
+ * It writes `users` and `role_grants` itself because setup must be atomic (codebase.md section
+ * 4): `auth` writes a new account and what is made with it, and `users` writes every later role
+ * change; this setup is the one other writer.
  */
 export async function provisionTenant(
   { db, now }: Pick<Deps, 'db' | 'now'>,

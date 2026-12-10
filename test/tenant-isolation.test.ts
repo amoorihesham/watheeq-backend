@@ -1109,6 +1109,113 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await ids(`q=${encodeURIComponent(b.domain)}`)).toEqual([]);
   },
 
+  async getUser() {
+    const cookie = await sessionOf(a.gc);
+
+    const theirs = await call('GET', `/users/${b.handlerOne.id}`, { cookie });
+    const mine = await call('GET', `/users/${a.handlerOne.id}`, { cookie });
+
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    expect(mine.status).toBe(200);
+    expect(mine.body.id).toBe(a.handlerOne.id);
+  },
+
+  async inviteUser() {
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirDomain = await call('POST', '/users/invitations', {
+      cookie,
+      json: { email: `new-${randomUUID()}@${b.domain}`, name: 'Omar', roles: [] },
+    });
+    const theirUser = await call('POST', '/users/invitations', {
+      cookie,
+      json: { email: b.handlerOne.email, name: 'Omar', roles: [] },
+    });
+
+    // Tenant B's domain is refused, and the same address is no less refused when it is B's user.
+    expect(theirDomain.status).toBe(422);
+    expect(theirDomain.body.errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+    expect(theirUser.status).toBe(422);
+    expect(theirUser.body.errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+  },
+
+  async grantRole() {
+    const cookie = await sessionOf(a.gc);
+
+    const theirs = await call('POST', `/users/${b.handlerOne.id}/roles`, {
+      cookie,
+      json: { role: 'requester' },
+    });
+    const mine = await call('POST', `/users/${a.handlerOne.id}/roles`, {
+      cookie,
+      json: { role: 'section_manager' },
+    });
+
+    // Another tenant's user is 404, and nothing was written for them.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'role.granted')
+      .execute();
+    expect(events).toEqual([]);
+    expect(mine.status).toBe(200);
+  },
+
+  async removeRole() {
+    const cookie = await sessionOf(a.gc);
+
+    const theirs = await call('DELETE', `/users/${b.handlerOne.id}/roles/handler`, { cookie });
+    const mine = await call('DELETE', `/users/${a.handlerOne.id}/roles/requester`, { cookie });
+
+    // Another tenant's user is 404, and their role and record are untouched.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const grants = await t.deps.db
+      .selectFrom('role_grants')
+      .select('role')
+      .where('user_id', '=', b.handlerOne.id)
+      .execute();
+    expect(grants.map((g) => g.role)).toEqual(['handler']);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'role.removed')
+      .execute();
+    expect(events).toEqual([]);
+    expect(mine.status).toBe(200);
+  },
+
+  async appointGc() {
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirs = await call('POST', '/gc-appointment', {
+      cookie,
+      json: { userId: b.handlerOne.id },
+    });
+
+    // Another tenant's user is 404 (not 409, though A has a GC), and nothing was written for them.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const grants = await t.deps.db
+      .selectFrom('role_grants')
+      .select('role')
+      .where('user_id', '=', b.handlerOne.id)
+      .execute();
+    expect(grants.map((g) => g.role)).toEqual(['handler']);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'gc.appointed')
+      .execute();
+    expect(events).toEqual([]);
+  },
+
   async listNotifications() {
     const theirs = await notificationOf(b, b.handlerOne.id);
     const mine = await notificationOf(a, a.handlerOne.id);

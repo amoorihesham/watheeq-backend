@@ -261,8 +261,11 @@ describe('accept columns', () => {
 
 describe('findAssignableUser', () => {
   const WORKERS = rolesWith('request.work');
+  // The read takes a row lock, so it needs a transaction, as every command that calls it has.
   const assignable = (tenantId: string, userId: string) =>
-    findAssignableUser(t.deps.db, tenantId, userId, WORKERS, DEMO_INSTANT);
+    t.deps.db
+      .transaction()
+      .execute((tx) => findAssignableUser(tx, tenantId, userId, WORKERS, DEMO_INSTANT));
 
   it('finds a handler and the GC', async () => {
     const acme = await makeTenant(t.deps);

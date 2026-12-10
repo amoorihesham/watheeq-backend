@@ -1,0 +1,112 @@
+import type { Transaction } from 'kysely';
+import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
+import type { Deps } from '../../deps.ts';
+import { notifyUser } from '../../notifications/commands/notify-user.ts';
+import { queueEmail } from '../../notifications/commands/queue-email.ts';
+import { getWorkingCalendar } from '../../organization/working-calendar.ts';
+import type { DB } from '../../platform/db/schema.ts';
+import { fixedNow } from '../../platform/time/now.ts';
+import { hasReached } from '../core/escalation-rule.ts';
+import {
+  findPausesByRequest,
+  findTenantGcId,
+  insertEscalation,
+  lockOpenRequestsOfHandler,
+  updateRequestHandler,
+} from '../queries.ts';
+
+/**
+ * Moves every open request of `userId` to the tenant's GC, because the user can no longer work
+ * requests (Q3). `requests` writes requests, so the role removal calls this instead of updating
+ * them itself, and phase 9's deactivation will call it too. It runs in the caller's transaction
+ * (the type refuses the pool), so the move commits or fails with the removal.
+ *
+ * Precondition, the lock order that keeps this deadlock-free against reassign and accept: the
+ * caller already holds the user row `FOR NO KEY UPDATE` and has already deleted the grant. Only
+ * then are the requests locked, in ID order. A reassign to this user holds its request lock and then waits
+ * on the user row (`findAssignableUser`, `FOR SHARE`), so it either lands before the handover
+ * lists the user's requests (and is moved with them) or sees the grant gone and refuses.
+ *
+ * Only `handler_id` changes, like reassign, so every deadline keeps its value: the clock reads
+ * `accepted_at`, `sla_minutes`, and the pauses. A request the GC filed moves too (Q8): the one
+ * documented exception to "nobody handles their own request", and the GC then reassigns it.
+ * Each move is a `request.reassigned` event by `actorId`, the admin who removed the role.
+ *
+ * Reassign's 70% rule applies per request: past 70% the GC gets one in-app `sla_at_risk` for it,
+ * and the receipt row is written with ON CONFLICT DO NOTHING so the sweep never refires the
+ * level. The GC gets one `work_reassigned_to_gc` in-app and by email for the whole move, and
+ * none when nothing moved. Returns how many requests moved.
+ */
+export async function handOverOpenWork(
+  { db, now }: { db: Transaction<DB>; now: Deps['now'] },
+  input: { tenantId: string; actorId: string; userId: string },
+): Promise<number> {
+  const { tenantId, actorId, userId } = input;
+  const requests = await lockOpenRequestsOfHandler(db, tenantId, userId);
+  // Read after the locks, so a handover that waited is never stamped before what it waited for.
+  const at = now();
+  if (requests.length === 0) return 0;
+
+  const gcId = await findTenantGcId(db, tenantId, at);
+  // A tenant with work but no GC is a defect (migration 0011 and the not-ready refusal of T14).
+  if (gcId === null) throw new Error(`Tenant ${tenantId} has open work and no GC`);
+  if (gcId === userId) throw new Error(`The GC ${userId} cannot hand their own work to the GC`);
+
+  const pauses = await findPausesByRequest(
+    db,
+    tenantId,
+    requests.map((request) => request.id),
+  );
+  const calendar = await getWorkingCalendar(db, tenantId);
+  const stamped = { db, now: fixedNow(at) };
+
+  for (const request of requests) {
+    await updateRequestHandler(db, tenantId, request.id, gcId);
+    await recordAuditEvent(stamped, {
+      tenantId,
+      actorId,
+      action: 'request.reassigned',
+      targetType: 'request',
+      targetId: request.id,
+      data: { fromHandlerId: userId, toHandlerId: gcId },
+    });
+
+    const reachedAtRisk = hasReached(
+      'sla_at_risk',
+      {
+        state: request.state,
+        submittedAt: request.submitted_at,
+        noticeMinutes: request.notice_minutes,
+        acceptedAt: request.accepted_at,
+        slaMinutes: request.sla_minutes,
+        pauses: pauses.get(request.id) ?? [],
+      },
+      calendar,
+      at,
+    );
+    if (reachedAtRisk) {
+      // The result is ignored on purpose: the alert is for the GC, whoever wrote the receipt.
+      await insertEscalation(db, { tenantId, requestId: request.id, level: 'sla_at_risk', at });
+      await notifyUser(stamped, {
+        tenantId,
+        userId: gcId,
+        kind: 'sla_at_risk',
+        requestId: request.id,
+      });
+    }
+  }
+
+  await notifyUser(stamped, {
+    tenantId,
+    userId: gcId,
+    kind: 'work_reassigned_to_gc',
+    requestId: null,
+  });
+  await queueEmail(stamped, {
+    tenantId,
+    userId: gcId,
+    template: 'work_reassigned_to_gc',
+    linkPath: '/requests',
+  });
+  return requests.length;
+}

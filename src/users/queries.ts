@@ -66,6 +66,17 @@ export function findUsersPage(
     .execute();
 }
 
+/** One user of the tenant by ID, in the columns of `findUsersPage`; none for another tenant's ID. */
+export function findUserById(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('users')
+    .select(['id', 'name', 'email', 'status', 'outside_domains', 'created_at'])
+    .select(['deactivated_at', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
 /**
  * The live role grants of these users, with the name of who granted each; an outgoing GC's grant
  * past its end is gone, as it is for the session (FR-8.10). Ordered by user, then role.
@@ -85,4 +96,169 @@ export function findLiveGrants(db: Db, tenantId: string, userIds: readonly strin
     .orderBy('g.user_id')
     .orderBy('g.role')
     .execute();
+}
+
+/** The tenant that registered this lowercase email domain, or null when no tenant did. */
+export async function findDomainOwner(db: Db, domain: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('email_domains')
+    .select('tenant_id')
+    .where('domain', '=', domain)
+    .executeTakeFirst();
+  return row?.tenant_id ?? null;
+}
+
+/**
+ * The user holding the tenant's `gc` grant at `now`, or null. There is one per tenant
+ * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
+ *
+ * Twin of `findTenantGcId` in `requests/queries.ts`, kept apart because a feature never imports
+ * another's queries. Phase 9's outgoing-GC rule must change both.
+ */
+export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promise<string | null> {
+  const row = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'gc')
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .executeTakeFirst();
+  return row?.user_id ?? null;
+}
+
+/**
+ * Locks one of the tenant's user rows `FOR NO KEY UPDATE` and returns what a role change judges:
+ * its status and whether it is erased. None for another tenant's ID. Two role changes of the
+ * same user queue behind the lock, so each judges the status the other left.
+ *
+ * Not `FOR UPDATE`: every insert that points at a user (an audit event's `actor_id`, a
+ * notification, a message, a role grant) takes `FOR KEY SHARE` on that row through its foreign
+ * key, and `FOR UPDATE` blocks it. A role change holding Hana's row would then wait on every
+ * command that writes something about her, while that command waits on a request the role change
+ * needs next: a circle (40P01). `FOR NO KEY UPDATE` still conflicts with itself and with
+ * `findAssignableUser`'s `FOR SHARE`, which are the waits these commands rely on, and lets the
+ * foreign key inserts through.
+ */
+export function lockUserForRoleChange(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('users')
+    .select(['status', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+}
+
+/**
+ * Gives the user the role, granted by `grantedBy` at `at`. True when the grant is new, false when
+ * the user already held it (`ON CONFLICT DO NOTHING` on the primary key), so a double click
+ * changes nothing and the caller writes no event.
+ */
+export async function insertRoleGrant(
+  db: Db,
+  grant: { tenantId: string; userId: string; role: Role; grantedBy: string; at: Date },
+): Promise<boolean> {
+  const row = await db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: grant.tenantId,
+      user_id: grant.userId,
+      role: grant.role,
+      granted_by: grant.grantedBy,
+      granted_at: grant.at,
+    })
+    .onConflict((oc) => oc.columns(['tenant_id', 'user_id', 'role']).doNothing())
+    .returning('user_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Gives the user the tenant's `gc` grant, granted by `grantedBy` at `at`. True when it is the
+ * tenant's only one, false when another `gc` grant already holds `role_grants_one_gc_per_tenant`.
+ *
+ * `ON CONFLICT DO NOTHING` on that index is a refusal, not a hidden missing lock: "this tenant
+ * has no GC" spans rows that no row lock can cover (the appointee's row is locked, but the
+ * other appointee's is another row), so the index is the only thing two racing appointments of
+ * different users meet, and losing the race is the same answer as arriving late: 409
+ * `gc_already_appointed`. The rule of codebase.md section 5 (a database rule that backs a lock
+ * is never mapped to a refusal) is about a lock that was forgotten; here no lock exists to
+ * forget. The target is the index, so any other unique violation still answers 500.
+ */
+export async function insertGcGrant(
+  db: Db,
+  grant: { tenantId: string; userId: string; grantedBy: string; at: Date },
+): Promise<boolean> {
+  const row = await db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: grant.tenantId,
+      user_id: grant.userId,
+      role: 'gc',
+      granted_by: grant.grantedBy,
+      granted_at: grant.at,
+    })
+    .onConflict((oc) => oc.column('tenant_id').where(sql<boolean>`role = 'gc'`).doNothing())
+    .returning('user_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Takes the role away from the user. True when they held it, false when they did not, so a
+ * second click changes nothing and the caller writes no event.
+ */
+export async function deleteRoleGrant(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  role: Role,
+): Promise<boolean> {
+  const row = await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('role', '=', role)
+    .returning('user_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Locks every `tenant_admin` grant of the tenant `FOR UPDATE`, in user order, and returns whose
+ * they are. "At least one Tenant-Admin" spans many rows, so no check of one row can keep it:
+ * two removals of the last two admins would each count two. Taking all the rows makes the second
+ * removal wait, and once the first commits its own read finds the deleted grant gone from the
+ * result (READ COMMITTED re-checks a locked row), so it counts one.
+ */
+export async function lockTenantAdminGrants(db: Db, tenantId: string): Promise<string[]> {
+  const rows = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'tenant_admin')
+    .orderBy('user_id')
+    .forUpdate()
+    .execute();
+  return rows.map((row) => row.user_id);
+}
+
+/** Does the user hold, at `now`, any of these roles? */
+export async function holdsAnyRole(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  roles: readonly Role[],
+  now: Date,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('role', 'in', roles)
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
 }

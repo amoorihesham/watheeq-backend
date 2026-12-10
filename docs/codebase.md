@@ -90,6 +90,8 @@ Why: `platform` holds plumbing and `core` holds rules shared by two or more feat
 - A rule starts in its feature's `core/` and moves to `src/core/` when a second feature needs it.
 - A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`); `queries.ts` and `routes.ts` are private.
 - Only the owning feature writes its tables; any feature may read through the visibility builder.
+- `auth` writes a new account and everything made with it (the user row, its invitation, the roles given in that step, as in `createInvitedAccount`); `users` writes every later role change (grant, remove, appoint).
+  Why: the account must be created whole in one transaction, and the permission rules for changing roles live in one place.
 - Messages, pauses, and escalations belong to `requests`, because they change a request's clock and state.
 - A unit or integration test sits next to the file it tests, as `<name>.test.ts`; tests spanning features live in `test/`.
   Why: a missing test shows in the folder listing, and a moved file takes its test with it.
@@ -118,6 +120,9 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
 - An operation with no target resource (`createRequest`) answers 403 first, then a 409 about the tenant's state (`tenant_not_ready`).
   There is no resource whose state to judge first.
   Why: the caller already reads the stage through `GET /requests/{id}`, so answering 403 first hides nothing, and one order lets the client handle refusals in one place.
+- The exception to "404 first": `grantRole`, `removeRole`, `inviteUser`, and `appointGc` answer 403 first.
+  Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
+  Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
 - A body the server cannot read (malformed JSON, wrong content type) is also 400, with the code `bad_request`; Fastify raises it before our code runs, and the error handler answers it from the same table.
 - Anything else thrown is a defect: the reply is `500 internal_error` with no detail, and the log holds the stack.
 - A database rule that backs a lock is never mapped to a refusal: when a command forgets its row lock and the partial unique index refuses the second open pause, the unique violation (`23505`) answers 500, not 409 `already_paused`.

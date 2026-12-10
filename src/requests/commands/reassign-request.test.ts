@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { removeRole } from '../../users/commands/remove-role.ts';
 import type { ServiceTypeKey } from '../core/service-types.ts';
 import { getRequestHistory } from '../history.ts';
 import { listRequests } from '../list-requests.ts';
@@ -89,6 +94,132 @@ const requestRow = (id: string) =>
     .where('tenant_id', '=', acme.tenantId)
     .where('id', '=', id)
     .executeTakeFirstOrThrow();
+
+const tenantAdminActor = () => actorOf(acme.tenantId, acme.tenantAdmin.id, ['tenant_admin']);
+
+/** Hana's handler grant, held until `finish`, so a removal of it stalls at the grant delete. */
+async function removalStalledAtTheGrant(hanaId: string) {
+  const grantRow = await heldOpen(t.deps.db, (tx) =>
+    tx
+      .selectFrom('role_grants')
+      .select('user_id')
+      .where('tenant_id', '=', acme.tenantId)
+      .where('user_id', '=', hanaId)
+      .where('role', '=', 'handler')
+      .forUpdate()
+      .execute(),
+  );
+  // The real removal: the user row locked, then it waits to delete the held grant.
+  const removal = Promise.allSettled([removeRole(t.deps, tenantAdminActor(), hanaId, 'handler')]);
+  await waitForLockWaiters(t.deps.db, 1);
+  return {
+    removal,
+    finish: async () => {
+      grantRow.release();
+      await grantRow.done;
+      return (await removal)[0];
+    },
+  };
+}
+
+const openWorkOf = (userId: string) =>
+  t.deps.db
+    .selectFrom('requests')
+    .select('id')
+    .where('tenant_id', '=', acme.tenantId)
+    .where('handler_id', '=', userId)
+    .where('state', '=', 'open')
+    .execute();
+
+describe('reassignRequest racing the removal of the new handler role', () => {
+  it('leaves no open request with a handler who lost request.work, when the reassign has already read the user (findAssignableUser FOR SHARE)', async () => {
+    const id = await open();
+    const hana = await addUser(t.deps, acme, 'Hala', 'handler');
+
+    // The reassign is held at its write, after its eligibility read, by the GC's user row (its
+    // audit actor). Then the real removal starts. Without the FOR SHARE the removal does not
+    // wait for the reassign, hands over nothing, and commits; the reassign then commits Hala as
+    // handler of work she may no longer do. With it the removal queues behind the reassign, and
+    // its handover then moves the request on to the GC.
+    const gcRow = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('users')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', acme.gc.id)
+        .forUpdate()
+        .execute(),
+    );
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: hana.id }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const removal = Promise.allSettled([
+      removeRole(t.deps, tenantAdminActor(), hana.id, 'handler'),
+    ]);
+    await blockedOrSettled(t.deps.db, 2, removal);
+    gcRow.release();
+    await gcRow.done;
+    const [reassigned] = await reassigning;
+    const [removed] = await removal;
+
+    expect(reassigned?.status).toBe('fulfilled');
+    expect(removed?.status).toBe('fulfilled');
+    expect(await openWorkOf(hana.id)).toEqual([]);
+    expect((await requestRow(id)).handler_id).toBe(acme.gc.id);
+  });
+
+  it('refuses the reassign when the removal committed first, so Hana never holds the request', async () => {
+    const id = await open();
+    const hana = await addUser(t.deps, acme, 'Hind', 'handler');
+    const { finish } = await removalStalledAtTheGrant(hana.id);
+
+    // The reassign reads Hind's row `FOR SHARE` and queues behind the removal that holds it.
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: hana.id }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 2);
+    const removed = await finish();
+    const [reassigned] = await reassigning;
+
+    expect(removed?.status).toBe('fulfilled');
+    expect(reassigned?.status === 'rejected' && reassigned.reason).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
+    });
+    expect(await openWorkOf(hana.id)).toEqual([]);
+    expect((await requestRow(id)).handler_id).toBe(oldHandler.userId);
+  });
+});
+
+describe('reassignRequest of a request already held by the user losing their role', () => {
+  it('refuses before reading the user row, so the removal never deadlocks (reassign-request.ts order)', async () => {
+    const id = await submit();
+    const hana = await addUser(t.deps, acme, 'Hanan', 'handler');
+    await acceptRequest(t.deps, gc, id, { handlerId: hana.id });
+    const { finish } = await removalStalledAtTheGrant(hana.id);
+
+    // The GC reassigns the request to its own handler. Without the early refusal it locks the
+    // request and then waits on Hanan's user row, which the removal holds while it waits for the
+    // request: a circle. With it, the reassign ends at once.
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: hana.id }),
+    ]);
+    const first = await blockedOrSettled(t.deps.db, 2, reassigning);
+    const removed = await finish();
+    const [reassigned] = await reassigning;
+
+    expect(first).toBe('settled');
+    expect(reassigned?.status === 'rejected' && reassigned.reason).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'handlerId', code: 'invalid_value' }],
+    });
+    expect(removed?.status).toBe('fulfilled');
+    expect((await requestRow(id)).handler_id).toBe(acme.gc.id);
+  });
+});
 
 const eventsOf = (id: string) =>
   t.deps.db

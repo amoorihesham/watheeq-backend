@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.5
+  version: 0.16.12
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -103,7 +103,7 @@ tags:
       | Operation | Permission needed |
       |---|---|
       | `listUsers` | `team.manage`, `users.status`, or `roles.manage_admin` |
-      | `inviteUser` | by the roles it carries (table above); no roles needs `team.manage`; an address off every registered domain needs `org.manage` |
+      | `inviteUser` | by the roles it carries (table above); no roles is a requester invite and needs `team.manage` or `org.manage`; an address off every registered domain needs `org.manage` |
       | `grantRole`, `removeRole` | by the role (table above) |
       | `appointGc` | `roles.manage_admin` (Tenant-Admin) |
       | `listAuditEvents` | `audit.read` (GC, Tenant-Admin) |
@@ -774,8 +774,8 @@ paths:
       description: |
         Needs `request.triage` (the GC); only an `open` request can be reassigned, so a request waiting for triage, closed, or rejected is 409 `invalid_transition`.
         Refusals come in the order 404 (the caller cannot see it), 409, 403, then 422:
-        - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester;
-        - 422 with `{ field: handlerId, code: invalid_value }` when `handlerId` is already the request's handler.
+        - 422 with `{ field: handlerId, code: invalid_value }` when `handlerId` is already the request's handler; this is judged first, before the user is read, so it is the answer even for a handler who has just lost the right to work requests;
+        - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester.
         Only the handler changes: `acceptedAt`, the SLA minutes and so `clock.deadlineAt`, the stage, and any open pause or open question stay as they were; a requester's answer to an open question then notifies the new handler.
         The previous handler loses access at once (FR-4.10): the request, its messages, and its history are 404 for them.
         The new handler gets an `assigned` notification and the previous one an `unassigned` notification, both in-app with no email (FR-4.11).
@@ -1809,12 +1809,11 @@ paths:
     post:
       tags: [users]
       operationId: inviteUser
-      x-status: planned
       summary: Invite a person, optionally with roles (FR-2.2, FR-R6)
       description: |
         The invited account is `invited`, holds one live invitation valid 7 days, and completes through `POST /auth/accept-invite`; the invitation email (`user_invited`, in Arabic) carries the link.
         `roles` empty means the person is a requester; otherwise the account gets exactly the roles listed (every role but IT-Admin includes `request.submit`).
-        The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is `team.manage`.
+        The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is what `requester` needs, `team.manage` or `org.manage`.
         An address on a domain registered by this tenant is invited with that permission.
         An address on no registered domain (FR-2.2) needs `org.manage` in addition to the permission of the roles it carries, and the user is returned with `outsideDomains: true`.
         An address on a domain another tenant registered is 422 with the field code `domain_not_registered` on `email`, so people of tenant B never land in tenant A; the same rule as logging on behalf.
@@ -1848,7 +1847,6 @@ paths:
     get:
       tags: [users]
       operationId: getUser
-      x-status: planned
       summary: One user
       responses:
         '200':
@@ -1909,7 +1907,6 @@ paths:
     post:
       tags: [users]
       operationId: grantRole
-      x-status: planned
       summary: Grant a role (FR-R3, FR-R5 to FR-R7)
       description: |
         The permission needed depends on the role (see the table on the `users` tag).
@@ -1952,7 +1949,6 @@ paths:
     delete:
       tags: [users]
       operationId: removeRole
-      x-status: planned
       summary: Remove a role (FR-R12); a user who can no longer work requests has their open work moved to the GC
       description: |
         The permission needed is the one for granting the same role (see the table on the `users` tag).
@@ -1984,7 +1980,6 @@ paths:
     post:
       tags: [users]
       operationId: appointGc
-      x-status: planned
       summary: Tenant-Admin appoints the first GC of a tenant that has none (FR-1.10)
       description: |
         Needs `roles.manage_admin` (Tenant-Admin).
@@ -2595,7 +2590,8 @@ components:
         name: { type: string, minLength: 1, maxLength: 200 }
         roles:
           type: array
-          description: Empty for a requester.
+          description: Empty for a requester. Each role at most once; a repeated role is 422 `invalid_value` on `roles`.
+          uniqueItems: true
           items: { $ref: '#/components/schemas/GrantableRole' }
     PersonByEmailInput:
       type: object

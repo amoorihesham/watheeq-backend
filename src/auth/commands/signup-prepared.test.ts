@@ -11,6 +11,7 @@ import { listRequests } from '../../requests/list-requests.ts';
 import { completeInvitedUser, takeInvitation } from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 import { acceptInvite } from './accept-invite.ts';
+import { createInvitedAccount } from './create-invited-account.ts';
 import { login } from './login.ts';
 import { signup } from './signup.ts';
 import { verifyEmail } from './verify-email.ts';
@@ -247,5 +248,63 @@ describe('signup on a prepared address', () => {
       });
       expect(await verificationsOf(userId)).toHaveLength(1);
     }
+  });
+});
+
+/** An administrator invites a handler (FR-2.2); returns the invited account and its invite token. */
+async function invited() {
+  const email = `invited-${randomUUID()}@${tenant.domain}`;
+  const made = await t.deps.db.transaction().execute((tx) =>
+    createInvitedAccount(
+      { db: tx, now: t.deps.now },
+      {
+        tenantId: tenant.tenantId,
+        email,
+        name: 'Layla',
+        outsideDomains: false,
+        roles: ['handler'],
+        grantedBy: tenant.tenantAdmin.id,
+      },
+    ),
+  );
+  if (!made) throw new Error('not created');
+  return { userId: made.userId, email, inviteToken: made.token };
+}
+
+describe('signup on an invited address', () => {
+  it('completes the account like a prepared one: one verify email, no invitation, roles kept, the old link dead', async () => {
+    const { userId, email, inviteToken } = await invited();
+
+    await signup(t.deps, { email, ...body });
+
+    expect(await userRow(userId)).toMatchObject({
+      status: 'pending_verification',
+      name: 'Sara Al-Qahtani',
+      locale: 'en',
+      password_hash: null,
+    });
+    expect(await invitesOf(userId)).toEqual([]);
+    const mails = await outboxFor(userId);
+    expect(mails.map((row) => row.template)).toEqual(['verify_email']);
+    const token = tokenOf(mails[0]?.link_path ?? null);
+    expect(await verificationsOf(userId)).toEqual([{ token_hash: hashToken(token) }]);
+
+    const res = await post('/auth/accept-invite', {
+      token: inviteToken,
+      name: 'Layla',
+      password: TEST_PASSWORD,
+      locale: 'en',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ code: 'token_invalid' });
+
+    await verifyEmail(t.deps, { token, password: TEST_PASSWORD });
+    expect((await userRow(userId)).status).toBe('active');
+    const roles = await t.deps.db
+      .selectFrom('role_grants')
+      .select('role')
+      .where('user_id', '=', userId)
+      .execute();
+    expect(roles).toEqual([{ role: 'handler' }]);
   });
 });

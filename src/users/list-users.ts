@@ -6,6 +6,7 @@ import type { UserStatus } from '../platform/db/schema.ts';
 import { decodeNameCursor, encodeNameCursor } from '../platform/http/cursor.ts';
 import { canListUsers } from './core/policies.ts';
 import { findLiveGrants, findUsersPage, type UserFilter } from './queries.ts';
+import { toUser } from './user-view.ts';
 
 export type ListUsersQuery = {
   role?: Role;
@@ -56,37 +57,10 @@ export async function listUsers(
 
   const last = page.at(-1);
   return {
-    items: page.map((row) => ({
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      status: row.status,
-      roles: grants
-        .filter((grant) => grant.user_id === row.id)
-        .map((grant) => ({
-          role: grant.role,
-          grantedAt: grant.granted_at.toISOString(),
-          grantedBy: grant.granted_by
-            ? personRef(grant.granted_by, grant.granter_name, grant.granter_erased_at)
-            : null,
-          endsAt: grant.ends_at?.toISOString() ?? null,
-        })),
-      // Null until sections exist (FR-1.8), as in `Me`.
-      sectionId: null,
-      outsideDomains: row.outside_domains,
-      erased: row.erased_at !== null,
-      createdAt: row.created_at.toISOString(),
-      deactivatedAt: row.deactivated_at?.toISOString() ?? null,
-    })),
+    items: page.map((row) => toUser(row, grants)),
     nextCursor:
       rows.length > limit && last
         ? encodeNameCursor('users', { name: last.name, id: last.id })
         : null,
   };
-}
-
-/** The contract's `PersonRef`: an erased person keeps their ID and loses their name. */
-function personRef(id: string, name: string | null, erasedAt: Date | null) {
-  const erased = erasedAt !== null;
-  return { id, name: erased ? null : name, erased };
 }
