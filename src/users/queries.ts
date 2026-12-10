@@ -122,3 +122,42 @@ export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promi
     .executeTakeFirst();
   return row?.user_id ?? null;
 }
+
+/**
+ * Locks one of the tenant's user rows `FOR UPDATE` and returns what a role change judges: its
+ * status and whether it is erased. None for another tenant's ID. Two role changes of the same
+ * user queue behind the lock, so each judges the status the other left.
+ */
+export function lockUserForRoleChange(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('users')
+    .select(['status', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+/**
+ * Gives the user the role, granted by `grantedBy` at `at`. True when the grant is new, false when
+ * the user already held it (`ON CONFLICT DO NOTHING` on the primary key), so a double click
+ * changes nothing and the caller writes no event.
+ */
+export async function insertRoleGrant(
+  db: Db,
+  grant: { tenantId: string; userId: string; role: Role; grantedBy: string; at: Date },
+): Promise<boolean> {
+  const row = await db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: grant.tenantId,
+      user_id: grant.userId,
+      role: grant.role,
+      granted_by: grant.grantedBy,
+      granted_at: grant.at,
+    })
+    .onConflict((oc) => oc.columns(['tenant_id', 'user_id', 'role']).doNothing())
+    .returning('user_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}

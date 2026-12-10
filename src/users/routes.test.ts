@@ -210,3 +210,122 @@ describe('POST /users/invitations', () => {
     expect((await invite({ email: fresh(), name: 'Omar', roles: [] }, null)).statusCode).toBe(401);
   });
 });
+
+describe('POST /users/{id}/roles', () => {
+  const grant = async (id: string, payload: object, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/users/${id}/roles`,
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+  const grantAs = async (email: string, id: string, role: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/users/${id}/roles`,
+      payload: { role },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(email) },
+    });
+  const newRequester = () => addRequester(t.deps, tenant, `G${randomUUID().slice(0, 8)}`);
+
+  it('answers 200 with the user and the new role, for the GC', async () => {
+    const sara = await newRequester();
+
+    const res = await grant(sara.id, { role: 'handler' }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().id).toBe(sara.id);
+    expect(res.json().roles.map((r: { role: string }) => r.role)).toEqual(['requester', 'handler']);
+    expect(res.json().roles.at(-1).grantedBy.id).toBe(tenant.gc.id);
+    assertMatchesContract('grantRole', res);
+  });
+
+  it('answers 200 with the user unchanged for a role already held', async () => {
+    const sara = await newRequester();
+    await grant(sara.id, { role: 'handler' }, tenant.gc.email);
+
+    const res = await grant(sara.id, { role: 'handler' }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles).toHaveLength(2);
+    assertMatchesContract('grantRole', res);
+  });
+
+  it('puts a granted handler in the assignable picker', async () => {
+    const sara = await newRequester();
+    const picker = async () =>
+      (await list('?assignable=true', tenant.gc.email))
+        .json()
+        .items.map((item: { id: string }) => item.id);
+    expect(await picker()).not.toContain(sara.id);
+
+    await grant(sara.id, { role: 'handler' }, tenant.tenantAdmin.email);
+
+    expect(await picker()).toContain(sara.id);
+  });
+
+  it('lets one user act as GC, Tenant-Admin, and handler at once (FR-R3)', async () => {
+    const own = await makeTenant(t.deps);
+    const asAdmin = (id: string, role: string) => grantAs(own.tenantAdmin.email, id, role);
+
+    expect((await asAdmin(own.gc.id, 'tenant_admin')).statusCode).toBe(200);
+    expect((await asAdmin(own.gc.id, 'handler')).statusCode).toBe(200);
+
+    const me = await app.inject({
+      method: 'GET',
+      url: '/me',
+      headers: { cookie: await cookieFor(own.gc.email) },
+    });
+    expect(me.json().roles).toEqual(expect.arrayContaining(['gc', 'tenant_admin', 'handler']));
+    expect(me.json().permissions).toEqual(
+      expect.arrayContaining(['request.triage', 'roles.manage_admin', 'request.work']),
+    );
+  });
+
+  it('answers 403 when the GC grants it_admin', async () => {
+    const sara = await newRequester();
+
+    const res = await grant(sara.id, { role: 'it_admin' }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('grantRole', res);
+  });
+
+  it('answers 404 for an unknown user', async () => {
+    const res = await grant(randomUUID(), { role: 'handler' }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('grantRole', res);
+  });
+
+  it('answers 409 invalid_transition for a deactivated user', async () => {
+    const sara = await newRequester();
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: new Date(0) })
+      .where('id', '=', sara.id)
+      .execute();
+
+    const res = await grant(sara.id, { role: 'handler' }, tenant.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('invalid_transition');
+    assertMatchesContract('grantRole', res);
+  });
+
+  it('answers 422 for gc, which only appointGc gives', async () => {
+    const sara = await newRequester();
+
+    const res = await grant(sara.id, { role: 'gc' }, tenant.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('grantRole', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    expect((await grant(requester.id, { role: 'handler' }, null)).statusCode).toBe(401);
+  });
+});

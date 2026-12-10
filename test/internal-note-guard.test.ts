@@ -1086,6 +1086,8 @@ describe('internal note guard', () => {
       ...['deleteSection', 'listUsers', 'getUser'],
       // Makes an account and replies with its `User`; the data is not about a request.
       'inviteUser',
+      // Changes a user's role and replies with their `User`; the data is not about a request.
+      'grantRole',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

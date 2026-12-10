@@ -1140,6 +1140,31 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(theirUser.body.errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
   },
 
+  async grantRole() {
+    const cookie = await sessionOf(a.gc);
+
+    const theirs = await call('POST', `/users/${b.handlerOne.id}/roles`, {
+      cookie,
+      json: { role: 'requester' },
+    });
+    const mine = await call('POST', `/users/${a.handlerOne.id}/roles`, {
+      cookie,
+      json: { role: 'section_manager' },
+    });
+
+    // Another tenant's user is 404, and nothing was written for them.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'role.granted')
+      .execute();
+    expect(events).toEqual([]);
+    expect(mine.status).toBe(200);
+  },
+
   async listNotifications() {
     const theirs = await notificationOf(b, b.handlerOne.id);
     const mine = await notificationOf(a, a.handlerOne.id);

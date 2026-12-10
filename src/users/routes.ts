@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { actorOf } from '../auth/session-hook.ts';
+import type { Role } from '../core/permissions.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { grantRole } from './commands/grant-role.ts';
 import { type InviteUserInput, inviteUser } from './commands/invite-user.ts';
 import { getUser, readUser } from './get-user.ts';
 import { type ListUsersQuery, listUsers } from './list-users.ts';
@@ -18,5 +20,11 @@ export function registerUsersRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const id = await inviteUser(deps, actor, request.body as InviteUserInput);
     return reply.code(201).send(await readUser(deps, actor.tenantId, id));
+  });
+  registerOperation(app, 'grantRole', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await grantRole(deps, actor, id, (request.body as { role: Role }).role);
+    return readUser(deps, actor.tenantId, id);
   });
 }
