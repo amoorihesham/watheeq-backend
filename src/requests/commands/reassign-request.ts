@@ -29,8 +29,8 @@ export type ReassignInput = {
  *
  * The checks then run in the order that tells the caller the truth: 404 if they cannot see it,
  * 409 if it is not open, 403 if they may not reassign, and only then the handler: 422
- * `handler_not_eligible` (the shared rule of accept, so never the requester), then 422
- * `invalid_value` when the request is already theirs. The handler comes after the policy so
+ * `invalid_value` when the request is already theirs, else 422 `handler_not_eligible` (the shared
+ * rule of accept, so never the requester). The handler comes after the policy so
  * someone who may not reassign cannot learn which user IDs may work requests.
  *
  * The request, the audit event, and the two in-app notifications (no email, FR-4.11) commit
@@ -65,17 +65,22 @@ export async function reassignRequest(
     };
     if (!canReassign(actor, policyRequest)) throw new Refusal('forbidden', 'forbidden');
 
-    if (!(await isEligibleHandler(tx, actor.tenantId, input.handlerId, request.requester_id, at)))
-      throw new Refusal('invalid', 'validation_failed', {
-        errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
-      });
-
     const fromHandlerId = request.handler_id;
     // An open request always has a handler (migration 0011), so this is a defect, not a refusal.
     if (fromHandlerId === null) throw new Error(`Open request ${request.id} has no handler`);
-    if (input.handlerId === fromHandlerId)
+    // Before the eligibility read, which takes the new handler's user row `FOR SHARE`: the removal
+    // of that handler's role holds the user row and then waits for this request, so reading the
+    // row while holding the request is a lock-order inversion (a deadlock). Nothing here reads the
+    // user. The answer is unchanged: a requester who handles their own request (Q8) still gets
+    // `handler_not_eligible` below, because the eligibility rule refuses them before any read.
+    if (input.handlerId === fromHandlerId && input.handlerId !== request.requester_id)
       throw new Refusal('invalid', 'validation_failed', {
         errors: [{ field: 'handlerId', code: 'invalid_value' }],
+      });
+
+    if (!(await isEligibleHandler(tx, actor.tenantId, input.handlerId, request.requester_id, at)))
+      throw new Refusal('invalid', 'validation_failed', {
+        errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
       });
 
     await updateRequestHandler(tx, actor.tenantId, request.id, input.handlerId);

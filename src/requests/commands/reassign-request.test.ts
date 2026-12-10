@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
@@ -149,6 +150,74 @@ describe('reassignRequest racing the removal of the new handler role', () => {
       kind: 'invalid',
       code: 'validation_failed',
     });
+  });
+});
+
+describe('reassignRequest of a request already held by the user losing their role', () => {
+  it('refuses before reading the user row, so the removal never deadlocks (reassign-request.ts order)', async () => {
+    const id = await submit();
+    const hana = await addUser(t.deps, acme, 'Hanan', 'handler');
+    await acceptRequest(t.deps, gc, id, { handlerId: hana.id });
+
+    // The removal as T12b runs it: the user row locked FOR UPDATE, the grant deleted, then the
+    // handover, which locks the request. It is held open before the handover.
+    let finish!: () => void;
+    let held!: () => void;
+    const mayFinish = new Promise<void>((resolve) => (finish = resolve));
+    const isHeld = new Promise<void>((resolve) => (held = resolve));
+    const removal = t.deps.db.transaction().execute(async (tx) => {
+      await tx
+        .selectFrom('users')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', hana.id)
+        .forUpdate()
+        .execute();
+      await tx
+        .deleteFrom('role_grants')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('user_id', '=', hana.id)
+        .execute();
+      held();
+      await mayFinish;
+      await handOverOpenWork(
+        { db: tx, now: t.deps.now },
+        { tenantId: acme.tenantId, actorId: acme.tenantAdmin.id, userId: hana.id },
+      );
+    });
+    await isHeld;
+
+    // The GC reassigns the request to its own handler. Without the early refusal it locks the
+    // request and then waits on Hana's user row, which the removal holds while it waits for the
+    // request: a circle. With it, the reassign ends at once. Wait for whichever comes first.
+    let settled = false;
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: hana.id }),
+    ]).finally(() => {
+      settled = true;
+    });
+    const deadline = Date.now() + 5_000;
+    while (!settled && Date.now() < deadline) {
+      const { rows } = await sql<{ waiting: number }>`
+        select count(*)::int as waiting from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'
+      `.execute(t.deps.db);
+      if ((rows[0]?.waiting ?? 0) >= 1) break;
+    }
+    const endedWithoutWaiting = settled;
+
+    finish();
+    const [removed] = await Promise.allSettled([removal]);
+    const [[reassigned]] = await Promise.all([reassigning]);
+
+    expect(endedWithoutWaiting).toBe(true);
+    expect(reassigned?.status === 'rejected' && reassigned.reason).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'handlerId', code: 'invalid_value' }],
+    });
+    expect(removed.status).toBe('fulfilled');
+    expect((await requestRow(id)).handler_id).toBe(acme.gc.id);
   });
 });
 
