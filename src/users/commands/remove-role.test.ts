@@ -1,12 +1,18 @@
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { submitRequest } from '../../../test/support/requests.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { acceptRequest } from '../../requests/commands/accept-request.ts';
+import { postMessage } from '../../requests/commands/post-message.ts';
+import { reassignRequest } from '../../requests/commands/reassign-request.ts';
 import { grantRole } from './grant-role.ts';
 import { removeRole } from './remove-role.ts';
 
@@ -114,6 +120,30 @@ describe('removeRole', () => {
 
     expect(await rolesOf(omar.id)).toEqual(['requester']);
     expect(await eventsOf(tn, omar.id)).toEqual([]);
+  });
+
+  it('waits for a deactivation in progress, then removes the role of the deactivated user (lockUserForRoleChange)', async () => {
+    const tn = await makeTenant(t.deps);
+    const omar = await addUser(t.deps, tn, 'Omar', 'requester');
+    await grantRole(t.deps, gcOf(tn), omar.id, 'section_manager');
+    // Another transaction is deactivating Omar: it holds his row until `release`.
+    const deactivation = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .updateTable('users')
+        .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+        .where('id', '=', omar.id)
+        .execute(),
+    );
+
+    const removing = Promise.allSettled([removeRole(t.deps, gcOf(tn), omar.id, 'section_manager')]);
+    // It must be waiting on Omar's row, not finished: an unlocked read would not wait.
+    expect(await blockedOrSettled(t.deps.db, 1, removing)).toBe('blocked');
+    deactivation.release();
+    await deactivation.done;
+    const [removed] = await removing;
+
+    expect(removed?.status).toBe('fulfilled');
+    expect(await rolesOf(omar.id)).toEqual(['requester']);
   });
 
   it('works on a deactivated user', async () => {
@@ -240,6 +270,91 @@ describe('removeRole, the last Tenant-Admin', () => {
       .where('role', '=', 'tenant_admin')
       .execute();
     expect(admins).toHaveLength(1);
+  });
+});
+
+/**
+ * Hana, a handler with one open request X, and a removal of her handler role stalled at the
+ * grant delete: the removal holds her user row and has not yet reached her requests. `run`
+ * starts the command that races it, and `finish` lets the removal go on.
+ */
+async function removalOfHanaStalledAtTheGrant() {
+  const { tn, sara: hana, id } = await saraWithWork();
+  const grantRow = await heldOpen(t.deps.db, (tx) =>
+    tx
+      .selectFrom('role_grants')
+      .select('user_id')
+      .where('user_id', '=', hana.id)
+      .where('role', '=', 'handler')
+      .forUpdate()
+      .execute(),
+  );
+  const removal = Promise.allSettled([removeRole(t.deps, adminOf(tn), hana.id, 'handler')]);
+  await waitForLockWaiters(t.deps.db, 1);
+  return {
+    tn,
+    hana,
+    id,
+    removal,
+    finish: async () => {
+      grantRow.release();
+      await grantRow.done;
+      return (await removal)[0];
+    },
+  };
+}
+
+/** The Postgres code (such as 40P01) or message of a rejected result, null for a fulfilled one. */
+const failureOf = (r: PromiseSettledResult<unknown> | undefined) =>
+  r?.status === 'rejected' ? ((r.reason as { code?: string }).code ?? String(r.reason)) : null;
+
+const openWorkOf = (userId: string) =>
+  t.deps.db
+    .selectFrom('requests')
+    .select('id')
+    .where('handler_id', '=', userId)
+    .where('state', '=', 'open')
+    .execute();
+
+describe('removeRole racing commands that write a row pointing at the user (FOR NO KEY UPDATE, users/queries.ts)', () => {
+  it("ends without a deadlock when the GC reassigns Hana's request to Carol (the unassigned notice to Hana)", async () => {
+    const { tn, hana, id, finish } = await removalOfHanaStalledAtTheGrant();
+    const carol = await addUser(t.deps, tn, 'Carol', 'handler');
+
+    // Reassign locks X, then writes Hana's `unassigned` notice: a share of Hana's user row. A
+    // `FOR UPDATE` removal holds that row and waits for X in its handover: a circle, 40P01.
+    const reassign = Promise.allSettled([
+      reassignRequest(t.deps, gcOf(tn), id, { handlerId: carol.id }),
+    ]);
+    await blockedOrSettled(t.deps.db, 2, reassign);
+    const removed = await finish();
+    const [reassigned] = await reassign;
+
+    expect(failureOf(reassigned)).toBeNull();
+    expect(failureOf(removed)).toBeNull();
+    expect(await openWorkOf(hana.id)).toEqual([]);
+    expect(await handlerOf(id)).toBe(carol.id);
+  });
+
+  it("ends without a deadlock when Hana posts a message on her request (the message's author row)", async () => {
+    const { tn, hana, id, finish } = await removalOfHanaStalledAtTheGrant();
+
+    const posting = Promise.allSettled([
+      postMessage(t.deps, testActor(tn.tenantId, hana.id, ['handler']), id, {
+        kind: 'thread',
+        body: 'Working on it',
+        answersMessageId: null,
+        attachmentIds: [],
+      }),
+    ]);
+    await blockedOrSettled(t.deps.db, 2, posting);
+    const removed = await finish();
+    const [posted] = await posting;
+
+    expect(failureOf(posted)).toBeNull();
+    expect(failureOf(removed)).toBeNull();
+    expect(await openWorkOf(hana.id)).toEqual([]);
+    expect(await handlerOf(id)).toBe(tn.gc.id);
   });
 });
 

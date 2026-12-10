@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { useTestDeps } from '../../../test/support/deps.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -184,5 +184,27 @@ describe('appointGc', () => {
     expect(b?.status === 'rejected' && b.reason).toMatchObject({ code: 'gc_already_appointed' });
     expect((await gcGrants(tn)).map((g) => g.user_id)).toEqual([omar.id]);
     expect((await eventsOf(tn)).map((e) => e.action)).toEqual(['gc.appointed']);
+  });
+
+  it('waits for a deactivation in progress and then refuses 409 user_not_active (lockUserForRoleChange)', async () => {
+    const tn = await tenantWithoutGc();
+    const omar = await addUser(t.deps, tn, 'Omar', 'requester');
+    // Another transaction is deactivating Omar: it holds his row until `release`.
+    const deactivation = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .updateTable('users')
+        .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+        .where('id', '=', omar.id)
+        .execute(),
+    );
+
+    const appointing = refusalOf(appointGc(t.deps, adminOf(tn), omar.id));
+    // It must be waiting on Omar's row, not finished: an unlocked read would answer at once.
+    await waitForLockWaiters(t.deps.db, 1);
+    deactivation.release();
+    await deactivation.done;
+
+    expect((await appointing).code).toBe('user_not_active');
+    expect(await gcGrants(tn)).toEqual([]);
   });
 });

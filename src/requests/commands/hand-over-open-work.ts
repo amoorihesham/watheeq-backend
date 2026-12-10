@@ -22,8 +22,8 @@ import {
  * (the type refuses the pool), so the move commits or fails with the removal.
  *
  * Precondition, the lock order that keeps this deadlock-free against reassign and accept: the
- * caller already holds the user row `FOR UPDATE` and has already deleted the grant. Only then are
- * the requests locked, in ID order. A reassign to this user holds its request lock and then waits
+ * caller already holds the user row `FOR NO KEY UPDATE` and has already deleted the grant. Only
+ * then are the requests locked, in ID order. A reassign to this user holds its request lock and then waits
  * on the user row (`findAssignableUser`, `FOR SHARE`), so it either lands before the handover
  * lists the user's requests (and is moved with them) or sees the grant gone and refuses.
  *

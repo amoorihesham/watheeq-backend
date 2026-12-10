@@ -111,6 +111,9 @@ export async function findDomainOwner(db: Db, domain: string): Promise<string | 
 /**
  * The user holding the tenant's `gc` grant at `now`, or null. There is one per tenant
  * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
+ *
+ * Twin of `findTenantGcId` in `requests/queries.ts`, kept apart because a feature never imports
+ * another's queries. Phase 9's outgoing-GC rule must change both.
  */
 export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promise<string | null> {
   const row = await db
@@ -124,9 +127,17 @@ export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promi
 }
 
 /**
- * Locks one of the tenant's user rows `FOR UPDATE` and returns what a role change judges: its
- * status and whether it is erased. None for another tenant's ID. Two role changes of the same
- * user queue behind the lock, so each judges the status the other left.
+ * Locks one of the tenant's user rows `FOR NO KEY UPDATE` and returns what a role change judges:
+ * its status and whether it is erased. None for another tenant's ID. Two role changes of the
+ * same user queue behind the lock, so each judges the status the other left.
+ *
+ * Not `FOR UPDATE`: every insert that points at a user (an audit event's `actor_id`, a
+ * notification, a message, a role grant) takes `FOR KEY SHARE` on that row through its foreign
+ * key, and `FOR UPDATE` blocks it. A role change holding Hana's row would then wait on every
+ * command that writes something about her, while that command waits on a request the role change
+ * needs next: a circle (40P01). `FOR NO KEY UPDATE` still conflicts with itself and with
+ * `findAssignableUser`'s `FOR SHARE`, which are the waits these commands rely on, and lets the
+ * foreign key inserts through.
  */
 export function lockUserForRoleChange(db: Db, tenantId: string, id: string) {
   return db
@@ -134,7 +145,7 @@ export function lockUserForRoleChange(db: Db, tenantId: string, id: string) {
     .select(['status', 'erased_at'])
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
-    .forUpdate()
+    .forNoKeyUpdate()
     .executeTakeFirst();
 }
 

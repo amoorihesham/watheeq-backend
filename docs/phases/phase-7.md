@@ -297,3 +297,7 @@ Third place: the shared Acme tenant in the e2e profile, now editable; the T17a h
 - Settings events leaking personal data: T3's test fails on a value that is not a date, time, number, code, or domain.
 - Calendar edits making the sweep slower: none expected, since nothing is stored; the phase 6 trigger (a pass over 1 second logs `warn`) is the watch, and T7 checks it.
 - NFR-4 against someone with the database password: deferred per Q9 (a) to the deployment phase.
+
+## Build notes
+
+- Lock a referenced user row with FOR NO KEY UPDATE, because FOR UPDATE blocks every foreign key insert that points at it (the slice C review lesson); promote it at the retro.

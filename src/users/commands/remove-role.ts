@@ -15,10 +15,9 @@ import {
 /**
  * Takes one role from a user (FR-R12). Refuses 403 from the role alone, before any read, with the
  * permission granting the same role needs. Then in one transaction: the user row is locked
- * `FOR UPDATE` (another tenant's user is 404; a deactivated user is allowed) and a role not held
- * is a no-op with no event. Removing `tenant_admin` first locks every admin grant of the tenant,
- * before the user row, so that two removals at once cannot leave none (409
- * `is_last_tenant_admin`).
+ * `FOR NO KEY UPDATE` (another tenant's user is 404; a deactivated user is allowed) and a role
+ * not held is a no-op with no event. Removing `tenant_admin` then locks every admin grant of the
+ * tenant, so that two removals at once cannot leave none (409 `is_last_tenant_admin`).
  *
  * The lock order, shared with reassign and accept so they never wait in a circle: the user row,
  * then the grant is deleted, and only then, when the user no longer holds `request.work`, the
@@ -33,14 +32,13 @@ export async function removeRole(
   if (!canGrantRole(actor.permissions, role)) throw new Refusal('forbidden', 'forbidden');
 
   await db.transaction().execute(async (tx) => {
-    // The admin grants come before the user row, not after. Two admins removing each other each
-    // hold their own user row and then need the other's grant lock, and the audit event's actor
-    // foreign key asks for a share of the actor's user row, which the other holds `FOR UPDATE`:
-    // user row first is a circle. With the grants first the second removal waits before it
-    // holds any user row.
-    const admins = role === 'tenant_admin' ? await lockTenantAdminGrants(tx, actor.tenantId) : [];
+    // The user row first, like every other role change. Two admins removing each other no longer
+    // meet in a circle: the audit event's share of the actor's row does not conflict with the
+    // `FOR NO KEY UPDATE` the other removal holds, and the second removal queues on the admin
+    // grants and then counts the one the first left.
     const user = await lockUserForRoleChange(tx, actor.tenantId, userId);
     if (!user) throw new Refusal('not_found', 'not_found');
+    const admins = role === 'tenant_admin' ? await lockTenantAdminGrants(tx, actor.tenantId) : [];
     if (admins.length === 1 && admins[0] === userId) {
       throw new Refusal('conflict', 'is_last_tenant_admin');
     }

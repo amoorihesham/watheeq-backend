@@ -10,8 +10,8 @@ import { findTenantGcId, insertRoleGrant, lockUserForRoleChange } from '../queri
 
 /**
  * Gives a user one more role (FR-R3, FR-R5 to FR-R7). Refuses 403 from the role alone, before any
- * read, then in one transaction: the user row is locked `FOR UPDATE`, another tenant's user is
- * 404, and a deactivated or erased user is 409 `invalid_transition`. `invited`, `prepared`, and
+ * read, then in one transaction: the user row is locked `FOR NO KEY UPDATE`, another tenant's
+ * user is 404, and a deactivated or erased user is 409 `invalid_transition`. `invited`, `prepared`, and
  * `pending_verification` users may be granted roles. A role already held is a no-op: no event,
  * no alert. A new grant records `role.granted` and, when someone other than the GC gives
  * `handler` or `section_manager`, tells the GC (FR-R7). `users` writes this later change itself

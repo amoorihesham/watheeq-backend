@@ -287,3 +287,30 @@ describe('grantRole', () => {
     expect(await rolesOf(sara.id)).toEqual(['requester']);
   });
 });
+
+/** The Postgres code (such as 40P01) or message of a rejected result, null for a fulfilled one. */
+const failureOf = (r: PromiseSettledResult<unknown> | undefined) =>
+  r?.status === 'rejected' ? ((r.reason as { code?: string }).code ?? String(r.reason)) : null;
+
+describe('grantRole, two Tenant-Admins granting each other at once (FOR NO KEY UPDATE, users/queries.ts)', () => {
+  it('both succeed: the grant row and event of each point at the other, who holds the row', async () => {
+    // Each grant locks its target's user row, then writes `granted_by` and the audit actor, which
+    // ask for a share of the other admin's row. With `FOR UPDATE` that is a circle (40P01); the
+    // window is short, so the pair is raced several times, each on two fresh users.
+    for (let round = 0; round < 12; round++) {
+      const ana = await person();
+      const bader = await person();
+      const asAna = testActor(tenant.tenantId, ana.id, ['tenant_admin']);
+      const asBader = testActor(tenant.tenantId, bader.id, ['tenant_admin']);
+
+      const outcomes = await Promise.allSettled([
+        grantRole(t.deps, asAna, bader.id, 'handler'),
+        grantRole(t.deps, asBader, ana.id, 'handler'),
+      ]);
+
+      expect(outcomes.map(failureOf)).toEqual([null, null]);
+      expect(await rolesOf(ana.id)).toEqual(['handler', 'requester']);
+      expect(await rolesOf(bader.id)).toEqual(['handler', 'requester']);
+    }
+  });
+});
