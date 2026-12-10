@@ -1,10 +1,10 @@
 {
   "name": "watheeq-api",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=26 <27"
   },
   "packageManager": "pnpm@12.0.0",
   "scripts": {
@@ -24,24 +24,24 @@
     "test:loop": "test/support/loop-full-runs.sh"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1161.0",
+    "@aws-sdk/client-s3": "^3.1187.0",
     "@aws-sdk/s3-request-presigner": "3.1161.0",
     "@fastify/cookie": "^11.1.5",
-    "@fastify/cors": "^11.4.1",
-    "@fastify/multipart": "^10.1.8",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/multipart": "^10.1.9",
     "fastify": "^5.12.8",
-    "kysely": "^0.29.8",
-    "nodemailer": "^10.3.1",
+    "kysely": "^0.29.9",
+    "nodemailer": "^10.6.5",
     "pg": "^8.23.1",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.4",
-    "@types/node": "^24.19.2",
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "ajv": "^8.20.0",
     "kysely-codegen": "^0.20.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }
