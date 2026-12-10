@@ -598,6 +598,52 @@ const CASES: Record<string, () => Promise<void>> = {
     expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
   },
 
+  // A's Tenant-Admin lists, adds, and removes with B's data in reach: the list shows only A's
+  // domains, a domain of B's is 409 like any taken one, and B's domain ID is 404 and stays.
+  async listEmailDomains() {
+    const res = await call('GET', '/email-domains', { cookie: await sessionOf(a.tenantAdmin) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((item: { domain: string }) => item.domain)).toEqual([a.domain]);
+  },
+
+  async addEmailDomain() {
+    const res = await call('POST', '/email-domains', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { domain: b.domain },
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('domain_taken');
+    const holders = await t.deps.db
+      .selectFrom('email_domains')
+      .select('tenant_id')
+      .where('domain', '=', b.domain)
+      .execute();
+    expect(holders).toEqual([{ tenant_id: b.tenantId }]);
+  },
+
+  async removeEmailDomain() {
+    const theirs = await t.deps.db
+      .selectFrom('email_domains')
+      .select('id')
+      .where('tenant_id', '=', b.tenantId)
+      .executeTakeFirstOrThrow();
+
+    const res = await call('DELETE', `/email-domains/${theirs.id}`, {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const still = await t.deps.db
+      .selectFrom('email_domains')
+      .select('id')
+      .where('id', '=', theirs.id)
+      .execute();
+    expect(still).toHaveLength(1);
+  },
+
   async withdrawRequest() {
     const before = await t.deps.db
       .selectFrom('requests')

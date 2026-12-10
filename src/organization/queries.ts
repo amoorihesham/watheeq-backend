@@ -29,6 +29,55 @@ export async function insertEmailDomain(db: Db, tenantId: string, domain: string
     .execute();
 }
 
+/**
+ * Registers a domain unless some tenant already holds it: the unique index on `domain` decides
+ * between two tenants adding it at once, and the loser gets `null` (the row's ID otherwise).
+ */
+export async function insertEmailDomainIfFree(
+  db: Db,
+  tenantId: string,
+  domain: string,
+  at: Date,
+): Promise<string | null> {
+  const row = await db
+    .insertInto('email_domains')
+    .values({ tenant_id: tenantId, domain, created_at: at })
+    .onConflict((conflict) => conflict.column('domain').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  return row?.id ?? null;
+}
+
+/** The tenant's registered domains, oldest first. */
+export async function findEmailDomains(db: Db, tenantId: string) {
+  return db
+    .selectFrom('email_domains')
+    .select(['id', 'domain', 'created_at'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+}
+
+/** One of the tenant's domains, locked so two removals of it cannot both succeed. */
+export async function findEmailDomainForUpdate(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('email_domains')
+    .select(['id', 'domain', 'created_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export async function deleteEmailDomain(db: Db, tenantId: string, id: string) {
+  await db
+    .deleteFrom('email_domains')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .execute();
+}
+
 export async function insertCalendar(
   db: Db,
   tenantId: string,

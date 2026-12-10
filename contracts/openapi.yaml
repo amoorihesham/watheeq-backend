@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.0
+  version: 0.16.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1362,7 +1362,6 @@ paths:
     get:
       tags: [organization]
       operationId: listEmailDomains
-      x-status: planned
       summary: Registered email domains (FR-1.1)
       responses:
         '200':
@@ -1383,7 +1382,6 @@ paths:
     post:
       tags: [organization]
       operationId: addEmailDomain
-      x-status: planned
       summary: Register an email domain (FR-1.1)
       description: |
         Needs `org.manage`.
@@ -1426,7 +1424,6 @@ paths:
     delete:
       tags: [organization]
       operationId: removeEmailDomain
-      x-status: planned
       summary: Remove a domain; existing accounts stay
       description: |
         Needs `org.manage`.

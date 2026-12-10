@@ -1,0 +1,44 @@
+import { randomUUID } from 'node:crypto';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { actorOf } from '../../test/support/actors.ts';
+import { useTestDeps } from '../../test/support/deps.ts';
+import { makeTenant } from '../../test/support/tenant.ts';
+import { addEmailDomain } from './commands/add-email-domain.ts';
+import { listEmailDomains } from './settings.ts';
+
+const t = useTestDeps();
+let tenant: Awaited<ReturnType<typeof makeTenant>>;
+let other: Awaited<ReturnType<typeof makeTenant>>;
+
+beforeAll(async () => {
+  tenant = await makeTenant(t.deps, { domain: `list-domains-${randomUUID()}.sa` });
+  other = await makeTenant(t.deps, { domain: `list-domains-other-${randomUUID()}.sa` });
+});
+
+describe('listEmailDomains', () => {
+  it("lists the tenant's domains, oldest first, and never another tenant's", async () => {
+    const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+    const second = `second-${randomUUID()}.sa`;
+    const id = await addEmailDomain(t.deps, admin, { domain: second });
+
+    const { items } = await listEmailDomains(t.deps, admin);
+
+    expect(items.map((item) => item.domain)).toEqual([tenant.domain, second]);
+    expect(items[1]).toEqual({ id, domain: second, createdAt: t.deps.now().toISOString() });
+    expect(items.map((item) => item.domain)).not.toContain(other.domain);
+  });
+
+  it('lists for the IT-Admin and refuses a GC and a handler', async () => {
+    const itAdmin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['it_admin']);
+    expect((await listEmailDomains(t.deps, itAdmin)).items.length).toBeGreaterThan(0);
+
+    for (const [role, userId] of [
+      ['gc', tenant.gc.id],
+      ['handler', tenant.handlerOne.id],
+    ] as const) {
+      await expect(
+        listEmailDomains(t.deps, actorOf(tenant.tenantId, userId, [role])),
+      ).rejects.toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+    }
+  });
+});
