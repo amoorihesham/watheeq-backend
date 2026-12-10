@@ -118,7 +118,7 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: a role given before the person finishes sign-up takes effect when they do, and the session reads roles on every call (`auth/session.ts`).
 - FR-R7: when anyone other than the GC grants `handler` or `section_manager` (by `grantRole` or by an invitation with roles), the GC gets the existing notification kind `role_granted_by_other` in-app and the `role_granted_by_other` email; no GC means no alert.
   Why: the contract and migration 0010 already hold this kind, so no new kind is added.
-- An invitation to an address on a registered domain needs the permission of the roles it carries (`team.manage` for no roles); an address off every domain needs `org.manage` in addition to the permission of the roles it carries, and marks the user `outsideDomains: true` (FR-2.2).
+- An invitation to an address on a registered domain needs the permission of the roles it carries (`team.manage` or `org.manage` for no roles, which is a requester invite); an address off every domain needs `org.manage` in addition to the permission of the roles it carries, and marks the user `outsideDomains: true` (FR-2.2).
   The invited account is `invited`, holds the `Invitation` row phase 5 built, and completes through the existing `POST /auth/accept-invite`, which already completes `invited` accounts (`completeInvitedUser`); a new `user_invited` email carries the link.
 - An invitation with `roles: []` grants `requester`; an invitation with roles grants exactly those.
   Why: the contract says "empty for a requester", and every role but IT-Admin already includes `request.submit`.

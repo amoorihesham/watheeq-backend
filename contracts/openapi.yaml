@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.7
+  version: 0.16.8
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -103,7 +103,7 @@ tags:
       | Operation | Permission needed |
       |---|---|
       | `listUsers` | `team.manage`, `users.status`, or `roles.manage_admin` |
-      | `inviteUser` | by the roles it carries (table above); no roles needs `team.manage`; an address off every registered domain needs `org.manage` |
+      | `inviteUser` | by the roles it carries (table above); no roles is a requester invite and needs `team.manage` or `org.manage`; an address off every registered domain needs `org.manage` |
       | `grantRole`, `removeRole` | by the role (table above) |
       | `appointGc` | `roles.manage_admin` (Tenant-Admin) |
       | `listAuditEvents` | `audit.read` (GC, Tenant-Admin) |
@@ -1813,7 +1813,7 @@ paths:
       description: |
         The invited account is `invited`, holds one live invitation valid 7 days, and completes through `POST /auth/accept-invite`; the invitation email (`user_invited`, in Arabic) carries the link.
         `roles` empty means the person is a requester; otherwise the account gets exactly the roles listed (every role but IT-Admin includes `request.submit`).
-        The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is `team.manage`.
+        The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is what `requester` needs, `team.manage` or `org.manage`.
         An address on a domain registered by this tenant is invited with that permission.
         An address on no registered domain (FR-2.2) needs `org.manage` in addition to the permission of the roles it carries, and the user is returned with `outsideDomains: true`.
         An address on a domain another tenant registered is 422 with the field code `domain_not_registered` on `email`, so people of tenant B never land in tenant A; the same rule as logging on behalf.

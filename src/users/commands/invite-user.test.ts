@@ -160,6 +160,20 @@ describe('inviteUser', () => {
     expect(request.reference).toEqual(expect.any(String));
   });
 
+  it('lets an IT-Admin invite an off-domain contractor with no roles, as a requester (FR-R4)', async () => {
+    const email = offDomain();
+
+    const id = await inviteUser(t.deps, itAdminActor(), {
+      email,
+      name: 'Karim Contractor',
+      roles: [],
+    });
+
+    const state = await stateOf(email);
+    expect(state?.user).toEqual({ id, status: 'invited', outside_domains: true, locale: 'ar' });
+    expect(state?.grants.map((g) => g.role)).toEqual(['requester']);
+  });
+
   it('refuses a GC inviting off-domain with 403 and writes nothing', async () => {
     const email = offDomain();
 
