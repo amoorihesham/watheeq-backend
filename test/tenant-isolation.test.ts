@@ -1190,6 +1190,32 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(mine.status).toBe(200);
   },
 
+  async appointGc() {
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirs = await call('POST', '/gc-appointment', {
+      cookie,
+      json: { userId: b.handlerOne.id },
+    });
+
+    // Another tenant's user is 404 (not 409, though A has a GC), and nothing was written for them.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const grants = await t.deps.db
+      .selectFrom('role_grants')
+      .select('role')
+      .where('user_id', '=', b.handlerOne.id)
+      .execute();
+    expect(grants.map((g) => g.role)).toEqual(['handler']);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'gc.appointed')
+      .execute();
+    expect(events).toEqual([]);
+  },
+
   async listNotifications() {
     const theirs = await notificationOf(b, b.handlerOne.id);
     const mine = await notificationOf(a, a.handlerOne.id);

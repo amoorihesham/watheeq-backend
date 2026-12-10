@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
-import { alertsGc, canInvite, canListUsers } from './policies.ts';
+import { alertsGc, canAppointGc, canInvite, canListUsers } from './policies.ts';
 
 describe('canListUsers', () => {
   const allowed: Record<Role, boolean> = {
@@ -67,5 +67,21 @@ describe('alertsGc', () => {
     [[], false],
   ] as [Role[], boolean][])('roles %j alert the GC: %s', (roles, expected) => {
     expect(alertsGc(roles)).toBe(expected);
+  });
+});
+
+describe('canAppointGc', () => {
+  it('lets only the Tenant-Admin appoint', () => {
+    const roles: Role[] = [
+      'requester',
+      'handler',
+      'section_manager',
+      'gc',
+      'it_admin',
+      'tenant_admin',
+      'outgoing_gc',
+    ];
+    const allowed = roles.filter((role) => canAppointGc(permissionsOf([role])));
+    expect(allowed).toEqual(['tenant_admin']);
   });
 });

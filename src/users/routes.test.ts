@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
-import { addRequester, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 
 const t = useTestDeps();
@@ -399,5 +399,97 @@ describe('DELETE /users/{id}/roles/{role}', () => {
 
   it('answers 401 with no session', async () => {
     expect((await remove(requester.id, 'handler', null)).statusCode).toBe(401);
+  });
+});
+
+describe('POST /gc-appointment', () => {
+  const appoint = async (payload: object, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: '/gc-appointment',
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+  const bareTenant = async () => {
+    const own = await makeTenant(t.deps);
+    await t.deps.db
+      .deleteFrom('role_grants')
+      .where('tenant_id', '=', own.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+    return own;
+  };
+
+  it('answers 200 with the new GC, who then holds request.triage in /me', async () => {
+    const own = await bareTenant();
+    const sara = await addRequester(t.deps, own, 'Sara');
+
+    const res = await appoint({ userId: sara.id }, own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().id).toBe(sara.id);
+    expect(res.json().roles.map((r: { role: string }) => r.role)).toEqual(['requester', 'gc']);
+    assertMatchesContract('appointGc', res);
+    const me = await app.inject({
+      method: 'GET',
+      url: '/me',
+      headers: { cookie: await cookieFor(sara.email) },
+    });
+    expect(JSON.stringify(me.json())).toContain('request.triage');
+  });
+
+  it('answers 409 gc_already_appointed for a second appointment', async () => {
+    const own = await bareTenant();
+    const sara = await addRequester(t.deps, own, 'Sara');
+    await appoint({ userId: sara.id }, own.tenantAdmin.email);
+
+    const res = await appoint({ userId: sara.id }, own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('gc_already_appointed');
+    assertMatchesContract('appointGc', res);
+  });
+
+  it('answers 409 user_not_active for an invited user', async () => {
+    const own = await bareTenant();
+    const sara = await addRequester(t.deps, own, 'Sara');
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'invited' })
+      .where('id', '=', sara.id)
+      .execute();
+
+    const res = await appoint({ userId: sara.id }, own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('user_not_active');
+    assertMatchesContract('appointGc', res);
+  });
+
+  it('answers 403 for the GC and for the IT-Admin', async () => {
+    const itAdmin = await addUser(t.deps, tenant, 'Ita', 'it_admin');
+
+    const asGc = await appoint({ userId: requester.id }, tenant.gc.email);
+    const asIt = await appoint({ userId: requester.id }, itAdmin.email);
+
+    expect([asGc.statusCode, asIt.statusCode]).toEqual([403, 403]);
+    assertMatchesContract('appointGc', asGc);
+  });
+
+  it('answers 404 for an unknown user', async () => {
+    const res = await appoint({ userId: randomUUID() }, tenant.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('appointGc', res);
+  });
+
+  it('answers 422 for a missing userId and 401 with no session', async () => {
+    const bad = await appoint({}, tenant.tenantAdmin.email);
+
+    expect(bad.statusCode).toBe(422);
+    expect((await appoint({ userId: requester.id }, null)).statusCode).toBe(401);
   });
 });

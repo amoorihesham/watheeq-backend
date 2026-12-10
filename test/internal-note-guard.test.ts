@@ -1090,6 +1090,8 @@ describe('internal note guard', () => {
       'grantRole',
       // Likewise: takes a role away and replies with the user's `User`.
       'removeRole',
+      // Appoints the first GC and replies with the new GC's `User`; the data is not about a request.
+      'appointGc',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

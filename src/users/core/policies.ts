@@ -58,3 +58,8 @@ export function canInvite(
 export function alertsGc(roles: readonly Role[]): boolean {
   return roles.includes('handler') || roles.includes('section_manager');
 }
+
+/** May the holder of these permissions appoint the GC (`appointGc`)? Only `roles.manage_admin`. */
+export function canAppointGc(permissions: readonly Permission[]): boolean {
+  return permissions.includes('roles.manage_admin');
+}

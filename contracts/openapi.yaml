@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.10
+  version: 0.16.11
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1980,7 +1980,6 @@ paths:
     post:
       tags: [users]
       operationId: appointGc
-      x-status: planned
       summary: Tenant-Admin appoints the first GC of a tenant that has none (FR-1.10)
       description: |
         Needs `roles.manage_admin` (Tenant-Admin).

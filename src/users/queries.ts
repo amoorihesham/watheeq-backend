@@ -163,6 +163,37 @@ export async function insertRoleGrant(
 }
 
 /**
+ * Gives the user the tenant's `gc` grant, granted by `grantedBy` at `at`. True when it is the
+ * tenant's only one, false when another `gc` grant already holds `role_grants_one_gc_per_tenant`.
+ *
+ * `ON CONFLICT DO NOTHING` on that index is a refusal, not a hidden missing lock: "this tenant
+ * has no GC" spans rows that no row lock can cover (the appointee's row is locked, but the
+ * other appointee's is another row), so the index is the only thing two racing appointments of
+ * different users meet, and losing the race is the same answer as arriving late: 409
+ * `gc_already_appointed`. The rule of codebase.md section 5 (a database rule that backs a lock
+ * is never mapped to a refusal) is about a lock that was forgotten; here no lock exists to
+ * forget. The target is the index, so any other unique violation still answers 500.
+ */
+export async function insertGcGrant(
+  db: Db,
+  grant: { tenantId: string; userId: string; grantedBy: string; at: Date },
+): Promise<boolean> {
+  const row = await db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: grant.tenantId,
+      user_id: grant.userId,
+      role: 'gc',
+      granted_by: grant.grantedBy,
+      granted_at: grant.at,
+    })
+    .onConflict((oc) => oc.column('tenant_id').where(sql<boolean>`role = 'gc'`).doNothing())
+    .returning('user_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
  * Takes the role away from the user. True when they held it, false when they did not, so a
  * second click changes nothing and the caller writes no event.
  */
