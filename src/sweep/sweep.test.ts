@@ -470,28 +470,28 @@ describe('the sweep fires escalations', () => {
   it('logs the pass at warn when it takes over one second, at info otherwise', async () => {
     const warns: { fields: object; message: string }[] = [];
     const infos: { fields: object; message: string }[] = [];
+    // The pass reads the clock twice: when it starts and when it ends. The test owns this clock,
+    // so nothing else reading `performance.now` can take a value and a loaded CI machine cannot
+    // make the first pass slow.
+    const readings: number[] = [];
     const sweep = createSweep(t.deps, {
       log: {
         ...log,
         info: (fields, message) => infos.push({ fields, message }),
         warn: (fields, message) => warns.push({ fields, message }),
       },
+      elapsedClock: () => readings.shift() ?? Number.NaN,
     });
     const escalations = (entries: { message: string }[]) =>
       entries.filter((entry) => entry.message === 'sweep: escalations');
 
+    readings.push(1_000, 1_010);
     await sweep.tick();
     expect(escalations(infos)).toHaveLength(1);
     expect(escalations(warns)).toHaveLength(0);
 
-    // The pass reads the clock twice: when it starts and when it ends.
-    const now = vi.spyOn(performance, 'now');
-    now.mockReturnValueOnce(1_000).mockReturnValueOnce(2_001);
-    try {
-      await sweep.tick();
-    } finally {
-      now.mockRestore();
-    }
+    readings.push(1_000, 2_001);
+    await sweep.tick();
     expect(escalations(infos)).toHaveLength(1);
     expect(escalations(warns)).toEqual([
       { fields: expect.objectContaining({ durationMs: 1_001 }), message: 'sweep: escalations' },
