@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 
 const t = useTestDeps();
@@ -291,5 +291,67 @@ describe('calendar day routes', () => {
     const anon = await call('GET', '/calendar/days', null);
     expect(anon.statusCode).toBe(401);
     assertMatchesContract('listCalendarDays', anon);
+  });
+});
+
+describe('SLA policy routes', () => {
+  it('lists for the GC and changes a row as the GC, each reply valid to the contract', async () => {
+    const own = await makeTenant(t.deps);
+
+    const read = await call('GET', '/sla-policies', own.gc.email);
+    expect(read.statusCode).toBe(200);
+    expect(read.json().items).toHaveLength(10);
+    expect(read.json().items[0]).toMatchObject({
+      serviceType: 'contract_review',
+      priority: 'normal',
+      slaWorkingDays: 5,
+      noticeWorkingHours: 8,
+    });
+    assertMatchesContract('listSlaPolicies', read);
+
+    const put = await call('PUT', '/sla-policies/contract_review/normal', own.gc.email, {
+      slaWorkingDays: 3,
+      noticeWorkingHours: 6,
+    });
+    expect(put.statusCode).toBe(200);
+    expect(put.json()).toMatchObject({
+      serviceType: 'contract_review',
+      priority: 'normal',
+      slaWorkingDays: 3,
+      noticeWorkingHours: 6,
+    });
+    assertMatchesContract('updateSlaPolicy', put);
+    const again = await call('GET', '/sla-policies', own.tenantAdmin.email);
+    expect(again.json().items[0]).toMatchObject({ slaWorkingDays: 3, noticeWorkingHours: 6 });
+  });
+
+  it('answers 422 for a number below one', async () => {
+    const own = await makeTenant(t.deps);
+
+    const res = await call('PUT', '/sla-policies/contract_review/normal', own.gc.email, {
+      slaWorkingDays: 0,
+      noticeWorkingHours: 6,
+    });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('updateSlaPolicy', res);
+  });
+
+  it('answers 403 to the IT-Admin and a handler, and 401 without a session', async () => {
+    const own = await makeTenant(t.deps);
+    const itAdmin = await addUser(t.deps, own, 'Ita', 'it_admin');
+    const change = { slaWorkingDays: 3, noticeWorkingHours: 6 };
+
+    for (const email of [itAdmin.email, own.handlerOne.email]) {
+      const list = await call('GET', '/sla-policies', email);
+      expect(list.statusCode).toBe(403);
+      assertMatchesContract('listSlaPolicies', list);
+      const put = await call('PUT', '/sla-policies/contract_review/normal', email, change);
+      expect(put.statusCode).toBe(403);
+      assertMatchesContract('updateSlaPolicy', put);
+    }
+    const anon = await call('GET', '/sla-policies', null);
+    expect(anon.statusCode).toBe(401);
+    assertMatchesContract('listSlaPolicies', anon);
   });
 });

@@ -8,12 +8,16 @@ import { removeCalendarDay } from './commands/remove-calendar-day.ts';
 import { removeEmailDomain } from './commands/remove-email-domain.ts';
 import { updateCalendar } from './commands/update-calendar.ts';
 import { updateCalendarDay } from './commands/update-calendar-day.ts';
+import { updateSlaPolicy } from './commands/update-sla-policy.ts';
+import type { SlaPolicy } from './core/default-sla-policies.ts';
 import {
   getCalendar,
   getCalendarDay,
   getEmailDomain,
+  getSlaPolicy,
   listCalendarDays,
   listEmailDomains,
+  listSlaPolicies,
 } from './settings.ts';
 
 type DayBody = Parameters<typeof addCalendarDay>[2];
@@ -65,5 +69,21 @@ export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = request.params as { id: string };
     await removeCalendarDay(deps, actorOf(request), { dayId: id });
     return reply.code(204).send();
+  });
+
+  registerOperation(app, 'listSlaPolicies', async (request) =>
+    listSlaPolicies(deps, actorOf(request)),
+  );
+
+  registerOperation(app, 'updateSlaPolicy', async (request) => {
+    const actor = actorOf(request);
+    const key = request.params as Pick<SlaPolicy, 'serviceType' | 'priority'>;
+    const body = request.body as Pick<SlaPolicy, 'slaWorkingDays' | 'noticeWorkingHours'>;
+    await updateSlaPolicy(deps, actor, {
+      ...key,
+      slaWorkingDays: body.slaWorkingDays,
+      noticeWorkingHours: body.noticeWorkingHours,
+    });
+    return getSlaPolicy(deps, actor, key);
   });
 }

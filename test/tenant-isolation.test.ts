@@ -730,6 +730,88 @@ const CASES: Record<string, () => Promise<void>> = {
       .execute();
   },
 
+  // A's GC lists and changes a policy with B's table in reach: the list is A's own ten rows, the
+  // write touches A's row only, and B's table and record of changes stay as they were.
+  async listSlaPolicies() {
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set({ sla_working_days: 99 })
+      .where('tenant_id', '=', b.tenantId)
+      .where('service_type', '=', 'investigation')
+      .execute();
+
+    const res = await call('GET', '/sla-policies', { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(10);
+    expect(
+      res.body.items.map((item: { slaWorkingDays: number }) => item.slaWorkingDays),
+    ).not.toContain(99);
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set({ sla_working_days: 20 })
+      .where('tenant_id', '=', b.tenantId)
+      .where('service_type', '=', 'investigation')
+      .where('priority', '=', 'normal')
+      .execute();
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set({ sla_working_days: 10 })
+      .where('tenant_id', '=', b.tenantId)
+      .where('service_type', '=', 'investigation')
+      .where('priority', '=', 'urgent')
+      .execute();
+  },
+
+  async updateSlaPolicy() {
+    const read = (tenantId: string) =>
+      t.deps.db
+        .selectFrom('sla_policies')
+        .select(['service_type', 'priority', 'sla_working_days', 'notice_working_hours'])
+        .where('tenant_id', '=', tenantId)
+        .orderBy('service_type')
+        .orderBy('priority')
+        .execute();
+    const events = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .where('action', '=', 'sla_policy.updated')
+        .execute();
+    const theirs = await read(b.tenantId);
+    const theirEvents = await events();
+    const mine = await read(a.tenantId);
+
+    const res = await call('PUT', '/sla-policies/litigation_case/normal', {
+      cookie: await sessionOf(a.gc),
+      json: { slaWorkingDays: 4, noticeWorkingHours: 4 },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await read(b.tenantId)).toEqual(theirs);
+    expect(await events()).toEqual(theirEvents);
+    expect(
+      (await read(a.tenantId)).find(
+        (r) => r.service_type === 'litigation_case' && r.priority === 'normal',
+      )?.sla_working_days,
+    ).toBe(4);
+    // Put A's table back: the other cases of this file read A's deadlines.
+    const original = mine.find(
+      (r) => r.service_type === 'litigation_case' && r.priority === 'normal',
+    );
+    await t.deps.db
+      .updateTable('sla_policies')
+      .set({
+        sla_working_days: original?.sla_working_days,
+        notice_working_hours: original?.notice_working_hours,
+      })
+      .where('tenant_id', '=', a.tenantId)
+      .where('service_type', '=', 'litigation_case')
+      .where('priority', '=', 'normal')
+      .execute();
+  },
+
   // A's Tenant-Admin lists, changes, and removes days with B's day in reach: the list shows only
   // A's days, and B's day ID is 404 on update and remove and stays exactly as it was.
   async listCalendarDays() {

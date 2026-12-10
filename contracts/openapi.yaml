@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.3
+  version: 0.16.4
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1604,7 +1604,6 @@ paths:
     get:
       tags: [legal-team]
       operationId: listSlaPolicies
-      x-status: planned
       summary: Deadlines per service type and priority (FR-1.4)
       responses:
         '200':
@@ -1639,7 +1638,6 @@ paths:
     put:
       tags: [legal-team]
       operationId: updateSlaPolicy
-      x-status: planned
       summary: GC changes a deadline; applies to requests accepted or submitted afterwards (FR-1.5)
       description: |
         Needs `team.manage` (GC, Tenant-Admin).

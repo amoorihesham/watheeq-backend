@@ -197,6 +197,58 @@ export async function findSlaWorkingDays(
   return row?.sla_working_days ?? null;
 }
 
+/** The tenant's SLA table, in service type then priority order (the enums' declared order). */
+export async function findSlaPolicies(db: Db, tenantId: string) {
+  return db
+    .selectFrom('sla_policies')
+    .select(['service_type', 'priority', 'sla_working_days', 'notice_working_hours', 'updated_at'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('service_type')
+    .orderBy('priority')
+    .execute();
+}
+
+/**
+ * One policy row, locked until the transaction ends: `updateSlaPolicy` reads the "before" values
+ * of its event here, so two updates of one row at once cannot both start from the same values.
+ */
+export async function findSlaPolicyForUpdate(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+) {
+  return db
+    .selectFrom('sla_policies')
+    .select(['sla_working_days', 'notice_working_hours'])
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export async function updateSlaPolicyRow(
+  db: Db,
+  tenantId: string,
+  serviceType: ServiceType,
+  priority: Priority,
+  values: { slaWorkingDays: number; noticeWorkingHours: number },
+  at: Date,
+) {
+  await db
+    .updateTable('sla_policies')
+    .set({
+      sla_working_days: values.slaWorkingDays,
+      notice_working_hours: values.noticeWorkingHours,
+      updated_at: at,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('service_type', '=', serviceType)
+    .where('priority', '=', priority)
+    .execute();
+}
+
 /** The tenant's week and hours; every tenant is provisioned with one. */
 export async function findWorkingCalendar(db: Db, tenantId: string) {
   return db

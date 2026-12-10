@@ -4,7 +4,8 @@ import { actorOf } from '../../test/support/actors.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
-import { listEmailDomains } from './settings.ts';
+import { updateSlaPolicy } from './commands/update-sla-policy.ts';
+import { listEmailDomains, listSlaPolicies } from './settings.ts';
 
 const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
@@ -40,5 +41,31 @@ describe('listEmailDomains', () => {
         listEmailDomains(t.deps, actorOf(tenant.tenantId, userId, [role])),
       ).rejects.toMatchObject({ kind: 'forbidden', code: 'forbidden' });
     }
+  });
+});
+
+describe('listSlaPolicies', () => {
+  it("shows the tenant's own durations, not another tenant's", async () => {
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
+    await updateSlaPolicy(t.deps, gc, {
+      serviceType: 'litigation_case',
+      priority: 'urgent',
+      slaWorkingDays: 11,
+      noticeWorkingHours: 3,
+    });
+
+    const own = (await listSlaPolicies(t.deps, gc)).items.at(-1);
+    const theirs = (
+      await listSlaPolicies(t.deps, actorOf(other.tenantId, other.gc.id, ['gc']))
+    ).items.at(-1);
+
+    expect(own).toEqual({
+      serviceType: 'litigation_case',
+      priority: 'urgent',
+      slaWorkingDays: 11,
+      noticeWorkingHours: 3,
+      updatedAt: t.deps.now().toISOString(),
+    });
+    expect(theirs).toMatchObject({ slaWorkingDays: 5, noticeWorkingHours: 2 });
   });
 });
