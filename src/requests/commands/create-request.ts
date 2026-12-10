@@ -21,7 +21,7 @@ import { currentDefinition, type ServiceTypeKey } from '../core/service-types.ts
 import { canSubmit, submissionErrors } from '../core/submission.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
 import { onBehalfAddressOf } from '../on-behalf-address.ts';
-import { allocateReference, insertRequest } from '../queries.ts';
+import { allocateReference, findTenantGcId, insertRequest } from '../queries.ts';
 import { takeLookupSlot } from './take-lookup-slot.ts';
 
 /** The `CreateRequestInput` body, already checked against the contract's schema. */
@@ -83,7 +83,8 @@ async function findOrPrepareRequester(
  * for someone else (FR-3.1 to FR-3.6), and gets its ID and reference back.
  *
  * Everything that can be judged without the database is judged first, so a refused submission
- * never opens a transaction. Refusals come in the contract's order: 403, then 429, then 422. A
+ * never opens a transaction. Refusals come in the contract's order: 403, then 409 `tenant_not_ready` (the tenant has no GC),
+ * then 429, then 422. A
  * call that carries `onBehalfOf` counts one unit against the lookup's hourly limit before it is
  * judged further, in its own transaction, so the count stays when the call is then refused.
  * Then one transaction does the rest: it finds or prepares the requester, copies the notice
@@ -114,6 +115,12 @@ export async function createRequest(
       : canLogOnBehalf(actor.permissions) &&
         canLogInvestigation(actor.permissions, input.serviceType);
   if (!allowed) throw new Refusal('forbidden', 'forbidden');
+  // No target resource, so the tenant's state is judged right after 403 (FR-1.10, Q2): with no GC
+  // nobody can triage. Read with the pool: a tenant's GC can only appear, never disappear, until
+  // phase 9's handover, so a GC seen here is still there when the transaction runs.
+  if ((await findTenantGcId(db, actor.tenantId, now())) === null) {
+    throw new Refusal('conflict', 'tenant_not_ready');
+  }
   if (onBehalf !== null) await takeLookupSlot({ db }, actor, now());
 
   const definition = currentDefinition(input.serviceType);

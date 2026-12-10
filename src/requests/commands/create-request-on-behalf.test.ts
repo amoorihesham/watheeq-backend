@@ -2,13 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
-import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
+import {
+  addRequester,
+  addUser,
+  makeTenant,
+  makeTenantWithoutGc,
+} from '../../../test/support/tenant.ts';
 import { hashToken } from '../../auth/verification-token.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { UserStatus } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { appointGc } from '../../users/commands/appoint-gc.ts';
 import { insertLookup } from '../queries.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { type CreateRequestInput, createRequest } from './create-request.ts';
@@ -745,5 +751,31 @@ describe('createRequest on behalf: the shared hourly budget', () => {
       { id: expect.any(String), reference: expect.any(String) },
     );
     expect(await lookupCount(caller.userId)).toBe(LOOKUP_LIMIT);
+  });
+});
+
+describe('createRequest on behalf in a tenant with no GC', () => {
+  it('answers 409 tenant_not_ready before the lookup slot and every 422, and logs once a GC is appointed', async () => {
+    const bare = await makeTenantWithoutGc(t.deps);
+    const handlerRow = await addUser(t.deps, bare, 'Noura', 'handler');
+    const handler = actorOf(bare.tenantId, handlerRow.id, ['handler']);
+    const admin = actorOf(bare.tenantId, bare.tenantAdmin.id, ['tenant_admin']);
+    const email = `khalid@${bare.domain}`;
+    await addRequester(t.deps, bare, 'Khalid');
+
+    const refusal = await expectRefusedWithNoRows(handler, logging(email));
+    expect(refusal.kind).toBe('conflict');
+    expect(refusal.code).toBe('tenant_not_ready');
+    expect(await lookupCount(handler.userId)).toBe(0);
+
+    // An address of an unregistered domain is a handler-level 422; the 409 still comes first.
+    const foreign = await expectRefusedWithNoRows(handler, logging('someone@unregistered.example'));
+    expect(foreign.code).toBe('tenant_not_ready');
+    expect(await lookupCount(handler.userId)).toBe(0);
+
+    await appointGc(t.deps, admin, bare.handlerOne.id);
+    const logged = await createRequest(t.deps, handler, logging(email));
+    expect(logged.id).toBeTruthy();
+    expect(await lookupCount(handler.userId)).toBe(1);
   });
 });

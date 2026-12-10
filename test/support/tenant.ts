@@ -61,6 +61,39 @@ export async function makeTenant(
 }
 
 /**
+ * A tenant not yet ready for requests: `makeTenant()`'s roster without the GC, so it has a
+ * Tenant-Admin and two handlers (FR-1.10). `appointGc` makes it ready.
+ */
+export async function makeTenantWithoutGc(
+  deps: Pick<Deps, 'db' | 'now'>,
+  { name, domain }: { name?: string; domain?: string } = {},
+) {
+  made++;
+  const { roster, input } = demoTenant(
+    name ?? `Tenant ${made}`,
+    domain ?? `tenant-${made}.sa`,
+    await testPasswordHashOf(),
+  );
+  const result = await provisionTenant(deps, {
+    ...input,
+    users: input.users.filter((u) => u.email !== roster.gc.email),
+  });
+  if (!result.created) throw new Error(`${input.domain} already belongs to a tenant`);
+  const userOf = ({ email }: { email: string }) => {
+    const user = result.users.find((u) => u.email === email);
+    if (!user) throw new Error(`No user ${email}`);
+    return user;
+  };
+  return {
+    tenantId: result.tenantId,
+    domain: input.domain,
+    tenantAdmin: userOf(roster.tenantAdmin),
+    handlerOne: userOf(roster.handlerOne),
+    handlerTwo: userOf(roster.handlerTwo),
+  };
+}
+
+/**
  * An active, verified requester on the tenant's domain, as sign-up and verification leave one,
  * able to log in with TEST_PASSWORD. `makeTenant()` makes none, because the seed makes none.
  */
