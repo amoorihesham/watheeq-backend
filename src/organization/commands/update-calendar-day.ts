@@ -16,8 +16,8 @@ import { toCalendarDayView } from '../settings.ts';
 /**
  * Changes a holiday or Ramadan range (FR-1.3) under the rules of `addCalendarDay`; the day does
  * not overlap itself. Another tenant's ID is `not_found`, like an ID that does not exist.
- * Refuses in the order of codebase.md section 5: 404, 403, then the field errors (422), all
- * after the calendar row lock, so the "before" values and the other ranges cannot move.
+ * Refuses in the order of codebase.md section 5: 404, 403 (both before any lock), then the field
+ * errors (422) after the calendar row lock, so the "before" values and the other ranges cannot move.
  */
 export async function updateCalendarDay(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -25,11 +25,14 @@ export async function updateCalendarDay(
   input: { dayId: string } & CalendarDayInput & { label: string },
 ): Promise<void> {
   await db.transaction().execute(async (tx) => {
+    // A refused caller must not take a lock: look up without one, refuse, then lock and re-read.
+    const seen = await findCalendarDay(tx, actor.tenantId, input.dayId);
+    if (!seen) throw new Refusal('not_found', 'not_found');
+    if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
     const calendar = await findWorkingCalendarForUpdate(tx, actor.tenantId);
     if (!calendar) throw new Error(`Tenant ${actor.tenantId} has no working calendar`);
     const row = await findCalendarDay(tx, actor.tenantId, input.dayId);
     if (!row) throw new Refusal('not_found', 'not_found');
-    if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
 
     const others = (await findOtherRamadanRanges(tx, actor.tenantId, row.id)).map((other) => ({
       startDate: other.start_date,

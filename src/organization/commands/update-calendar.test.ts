@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actorOf } from '../../../test/support/actors.ts';
+import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
@@ -13,8 +13,8 @@ import { updateCalendar } from './update-calendar.ts';
 const t = useTestDeps();
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 
-const itAdminOf = (tenant: Tenant) =>
-  actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+const adminOf = (tenant: Tenant) =>
+  testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 
 const DEFAULT = {
   timezone: 'Asia/Riyadh',
@@ -55,7 +55,7 @@ describe('updateCalendar', () => {
 
     await updateCalendar(
       t.deps,
-      itAdminOf(own),
+      adminOf(own),
       input({
         timezone: 'Europe/London',
         workDays: ['monday', 'friday'],
@@ -63,7 +63,7 @@ describe('updateCalendar', () => {
       }),
     );
 
-    expect(await getCalendar(t.deps, itAdminOf(own))).toEqual({
+    expect(await getCalendar(t.deps, adminOf(own))).toEqual({
       timezone: 'Europe/London',
       workDays: ['monday', 'friday'],
       workingHours: { start: '09:30', end: '16:00' },
@@ -99,17 +99,17 @@ describe('updateCalendar', () => {
   ])('refuses %s with 422 and writes nothing', async (_name, change, field) => {
     const own = await makeTenant(t.deps);
 
-    const refusal = await refusalOf(updateCalendar(t.deps, itAdminOf(own), input(change)));
+    const refusal = await refusalOf(updateCalendar(t.deps, adminOf(own), input(change)));
 
     expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
     expect(refusal.errors).toEqual([{ field, code: 'invalid_value' }]);
     expect(await calendarEvents(own)).toEqual([]);
-    expect(await getCalendar(t.deps, itAdminOf(own))).toEqual(DEFAULT);
+    expect(await getCalendar(t.deps, adminOf(own))).toEqual(DEFAULT);
   });
 
   it('refuses the GC with 403 and a handler too', async () => {
-    const gc = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
-    const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, ['handler']);
+    const gc = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
+    const handler = testActor(tenant.tenantId, tenant.handlerOne.id, ['handler']);
 
     for (const actor of [gc, handler]) {
       const refusal = await refusalOf(
@@ -123,8 +123,8 @@ describe('updateCalendar', () => {
   it('moves an open request deadline when Thursday stops being a work day', async () => {
     const own = await makeTenant(t.deps);
     const sara = await addRequester(t.deps, own, 'Sara');
-    const gc = actorOf(own.tenantId, own.gc.id, ['gc']);
-    const { id } = await createRequest(t.deps, actorOf(own.tenantId, sara.id, ['requester']), {
+    const gc = testActor(own.tenantId, own.gc.id, ['gc']);
+    const { id } = await createRequest(t.deps, testActor(own.tenantId, sara.id, ['requester']), {
       serviceType: 'legal_opinion',
       priority: 'normal',
       urgentReason: null,
@@ -145,7 +145,7 @@ describe('updateCalendar', () => {
 
     await updateCalendar(
       t.deps,
-      itAdminOf(own),
+      adminOf(own),
       input({ workDays: ['sunday', 'monday', 'tuesday', 'wednesday'] }),
     );
 
@@ -156,9 +156,11 @@ describe('updateCalendar', () => {
     );
   });
 
+  // Guard: the findWorkingCalendarForUpdate call in update-calendar.ts (a lock the other calendar
+  // commands also take in their own files; this test removes only this command's call).
   it('writes two chained events for two updates at once, each starting from the last', async () => {
     const own = await makeTenant(t.deps);
-    const admin = itAdminOf(own);
+    const admin = adminOf(own);
     // Hold the row so both updates are certainly in flight before either may go on.
     const held = await heldOpen(t.deps.db, (tx) =>
       tx

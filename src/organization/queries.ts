@@ -60,6 +60,16 @@ export async function findEmailDomains(db: Db, tenantId: string) {
     .execute();
 }
 
+/** One of the tenant's domains, not locked: a caller who may be refused reads it before taking a lock. */
+export async function findEmailDomain(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('email_domains')
+    .select(['id', 'domain', 'created_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
 /** One of the tenant's domains, locked so two removals of it cannot both succeed. */
 export async function findEmailDomainForUpdate(db: Db, tenantId: string, id: string) {
   return db
@@ -267,7 +277,6 @@ export async function findWorkingCalendarForUpdate(db: Db, tenantId: string) {
     .selectFrom('working_calendars')
     .select(['time_zone', 'work_days', 'working_start', 'working_end'])
     .where('tenant_id', '=', tenantId)
-
     .forUpdate()
     .executeTakeFirst();
 }
@@ -317,7 +326,7 @@ export async function findCalendarDaysTouching(db: Db, tenantId: string, year: n
     .execute();
 }
 
-/** One of the tenant's days; the caller holds the calendar row lock, so the row cannot move. */
+/** One of the tenant's days; a caller that goes on to write holds the calendar row lock and reads it again. */
 export async function findCalendarDay(db: Db, tenantId: string, id: string) {
   return db
     .selectFrom('calendar_days')

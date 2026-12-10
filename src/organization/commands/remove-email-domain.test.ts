@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actorOf } from '../../../test/support/actors.ts';
+import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen } from '../../../test/support/lock-waiters.ts';
 import { addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { login } from '../../auth/commands/login.ts';
 import { signup } from '../../auth/commands/signup.ts';
@@ -13,7 +14,7 @@ const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let other: Awaited<ReturnType<typeof makeTenant>>;
 
-const admin = () => actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+const admin = () => testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 
 const rowOf = (id: string) =>
   t.deps.db.selectFrom('email_domains').select('domain').where('id', '=', id).executeTakeFirst();
@@ -75,7 +76,7 @@ describe('removeEmailDomain', () => {
   it("answers not_found for another tenant's domain and leaves it", async () => {
     const id = await addEmailDomain(
       t.deps,
-      actorOf(other.tenantId, other.tenantAdmin.id, ['tenant_admin']),
+      testActor(other.tenantId, other.tenantAdmin.id, ['tenant_admin']),
       { domain: `theirs-${randomUUID()}.sa` },
     );
 
@@ -98,8 +99,41 @@ describe('removeEmailDomain', () => {
     const id = await addEmailDomain(t.deps, admin(), { domain: `keep-${randomUUID()}.sa` });
 
     const refusal = await refusalOf(
-      removeEmailDomain(t.deps, actorOf(tenant.tenantId, userId(), [role]), { domainId: id }),
+      removeEmailDomain(t.deps, testActor(tenant.tenantId, userId(), [role]), { domainId: id }),
     );
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+    expect(await rowOf(id)).toBeDefined();
+  });
+
+  // Guard: the unlocked findEmailDomain read before the permission check in remove-email-domain.ts.
+  it('refuses a handler at once while another writer holds the domain row', async () => {
+    const id = await addEmailDomain(t.deps, admin(), { domain: `held-${randomUUID()}.sa` });
+    const held = await heldOpen(t.deps.db, (tx) =>
+      tx.selectFrom('email_domains').select('id').where('id', '=', id).forUpdate().execute(),
+    );
+    const call = removeEmailDomain(
+      t.deps,
+      testActor(tenant.tenantId, tenant.handlerOne.id, ['handler']),
+      { domainId: id },
+    );
+    let refusal: Refusal | undefined;
+
+    // A refused caller must answer while the lock is held: waiting for it would be the defect.
+    let timer: NodeJS.Timeout | undefined;
+    const gaveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('the refused caller waited behind the lock')),
+        2000,
+      );
+    });
+    try {
+      refusal = await Promise.race([refusalOf(call), gaveUp]);
+    } finally {
+      clearTimeout(timer);
+      held.release();
+    }
+    await held.done;
 
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
     expect(await rowOf(id)).toBeDefined();

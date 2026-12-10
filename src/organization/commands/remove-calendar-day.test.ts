@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { actorOf } from '../../../test/support/actors.ts';
+import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { listCalendarDays } from '../settings.ts';
@@ -11,7 +12,7 @@ const t = useTestDeps();
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 
 const adminOf = (tenant: Tenant) =>
-  actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+  testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 
 const past = {
   kind: 'holiday' as const,
@@ -83,10 +84,45 @@ describe('removeCalendarDay', () => {
     const dayId = await addCalendarDay(t.deps, adminOf(own), past);
 
     const refusal = await refusalOf(
-      removeCalendarDay(t.deps, actorOf(own.tenantId, own.gc.id, ['gc']), { dayId }),
+      removeCalendarDay(t.deps, testActor(own.tenantId, own.gc.id, ['gc']), { dayId }),
     );
 
     expect(refusal).toMatchObject({ kind: 'forbidden' });
+    expect((await listCalendarDays(t.deps, adminOf(own), { year: 2001 })).items).toHaveLength(1);
+  });
+
+  // Guard: the unlocked findCalendarDay read before the permission check in remove-calendar-day.ts.
+  it('refuses the GC at once while another writer holds the calendar row', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), past);
+    const held = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('working_calendars')
+        .select('tenant_id')
+        .where('tenant_id', '=', own.tenantId)
+        .forUpdate()
+        .execute(),
+    );
+    const call = removeCalendarDay(t.deps, testActor(own.tenantId, own.gc.id, ['gc']), { dayId });
+    let refusal: Refusal | undefined;
+
+    // A refused caller must answer while the lock is held: waiting for it would be the defect.
+    let timer: NodeJS.Timeout | undefined;
+    const gaveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('the refused caller waited behind the lock')),
+        2000,
+      );
+    });
+    try {
+      refusal = await Promise.race([refusalOf(call), gaveUp]);
+    } finally {
+      clearTimeout(timer);
+      held.release();
+    }
+    await held.done;
+
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
     expect((await listCalendarDays(t.deps, adminOf(own), { year: 2001 })).items).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actorOf } from '../../../test/support/actors.ts';
+import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -11,7 +11,7 @@ const t = useTestDeps();
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 
 const adminOf = (tenant: Tenant) =>
-  actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+  testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 
 const holiday = (change: object = {}) => ({
   kind: 'holiday' as const,
@@ -185,8 +185,8 @@ describe('addCalendarDay', () => {
 
   it('refuses the GC and a handler with 403', async () => {
     const own = await makeTenant(t.deps);
-    const gc = actorOf(own.tenantId, own.gc.id, ['gc']);
-    const handler = actorOf(own.tenantId, own.handlerOne.id, ['handler']);
+    const gc = testActor(own.tenantId, own.gc.id, ['gc']);
+    const handler = testActor(own.tenantId, own.handlerOne.id, ['handler']);
 
     for (const actor of [gc, handler]) {
       const refusal = await refusalOf(addCalendarDay(t.deps, actor, holiday()));
@@ -195,6 +195,8 @@ describe('addCalendarDay', () => {
     expect(await dayEvents(own)).toEqual([]);
   });
 
+  // Guard: the findWorkingCalendarForUpdate call in add-calendar-day.ts (a lock the other calendar
+  // commands also take in their own files; this test removes only this command's call).
   it('ends with one row and one 422 when two overlapping Ramadan ranges are added at once', async () => {
     const own = await makeTenant(t.deps);
     const admin = adminOf(own);
@@ -219,9 +221,8 @@ describe('addCalendarDay', () => {
     );
     const settled = Promise.allSettled([one, two]);
     try {
-      // Without the lock nobody waits; the wait then times out and the asserts below name the
-      // defect (two rows) instead of the wait.
-      await waitForLockWaiters(t.deps.db, 2).catch(() => undefined);
+      // Without the lock nobody waits, and the wait fails with "never waited on a lock".
+      await waitForLockWaiters(t.deps.db, 2);
     } finally {
       // Release even when the check fails, so a broken lock never leaves a transaction open.
       held.release();
