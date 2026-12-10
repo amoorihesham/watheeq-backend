@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.9
+  version: 0.16.10
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1949,7 +1949,6 @@ paths:
     delete:
       tags: [users]
       operationId: removeRole
-      x-status: planned
       summary: Remove a role (FR-R12); a user who can no longer work requests has their open work moved to the GC
       description: |
         The permission needed is the one for granting the same role (see the table on the `users` tag).

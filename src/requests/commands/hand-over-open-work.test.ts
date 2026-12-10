@@ -153,6 +153,17 @@ describe('handOverOpenWork', () => {
     expect((await requestRow(f, other)).handler_id).toBe(f.tenant.handlerTwo.id);
   });
 
+  it('moves nothing and finds no GC to complain about when the user holds no work (no-GC tenant)', async () => {
+    const f = await fresh();
+    await t.deps.db
+      .deleteFrom('role_grants')
+      .where('tenant_id', '=', f.tenant.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+
+    expect(await handOver(f)).toBe(0);
+  });
+
   it('moves a request the GC filed to the GC (Q8)', async () => {
     const f = await fresh();
     const { id } = await createRequest(t.deps, f.gc, {

@@ -161,3 +161,62 @@ export async function insertRoleGrant(
     .executeTakeFirst();
   return row !== undefined;
 }
+
+/**
+ * Takes the role away from the user. True when they held it, false when they did not, so a
+ * second click changes nothing and the caller writes no event.
+ */
+export async function deleteRoleGrant(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  role: Role,
+): Promise<boolean> {
+  const row = await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('role', '=', role)
+    .returning('user_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Locks every `tenant_admin` grant of the tenant `FOR UPDATE`, in user order, and returns whose
+ * they are. "At least one Tenant-Admin" spans many rows, so no check of one row can keep it:
+ * two removals of the last two admins would each count two. Taking all the rows makes the second
+ * removal wait, and once the first commits its own read finds the deleted grant gone from the
+ * result (READ COMMITTED re-checks a locked row), so it counts one.
+ */
+export async function lockTenantAdminGrants(db: Db, tenantId: string): Promise<string[]> {
+  const rows = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'tenant_admin')
+    .orderBy('user_id')
+    .forUpdate()
+    .execute();
+  return rows.map((row) => row.user_id);
+}
+
+/** Does the user hold, at `now`, any of these roles? */
+export async function holdsAnyRole(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  roles: readonly Role[],
+  now: Date,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('role', 'in', roles)
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}

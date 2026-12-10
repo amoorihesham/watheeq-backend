@@ -1088,6 +1088,8 @@ describe('internal note guard', () => {
       'inviteUser',
       // Changes a user's role and replies with their `User`; the data is not about a request.
       'grantRole',
+      // Likewise: takes a role away and replies with the user's `User`.
+      'removeRole',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

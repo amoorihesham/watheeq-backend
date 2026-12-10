@@ -1165,6 +1165,31 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(mine.status).toBe(200);
   },
 
+  async removeRole() {
+    const cookie = await sessionOf(a.gc);
+
+    const theirs = await call('DELETE', `/users/${b.handlerOne.id}/roles/handler`, { cookie });
+    const mine = await call('DELETE', `/users/${a.handlerOne.id}/roles/requester`, { cookie });
+
+    // Another tenant's user is 404, and their role and record are untouched.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const grants = await t.deps.db
+      .selectFrom('role_grants')
+      .select('role')
+      .where('user_id', '=', b.handlerOne.id)
+      .execute();
+    expect(grants.map((g) => g.role)).toEqual(['handler']);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'role.removed')
+      .execute();
+    expect(events).toEqual([]);
+    expect(mine.status).toBe(200);
+  },
+
   async listNotifications() {
     const theirs = await notificationOf(b, b.handlerOne.id);
     const mine = await notificationOf(a, a.handlerOne.id);

@@ -329,3 +329,75 @@ describe('POST /users/{id}/roles', () => {
     expect((await grant(requester.id, { role: 'handler' }, null)).statusCode).toBe(401);
   });
 });
+
+describe('DELETE /users/{id}/roles/{role}', () => {
+  const remove = async (id: string, role: string, email: string | null) =>
+    app.inject({
+      method: 'DELETE',
+      url: `/users/${id}/roles/${role}`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+  const newHandler = async () => {
+    const person = await addRequester(t.deps, tenant, `R${randomUUID().slice(0, 8)}`);
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tenant.tenantId,
+        user_id: person.id,
+        role: 'handler',
+        granted_at: t.deps.now(),
+      })
+      .execute();
+    return person;
+  };
+
+  it('answers 200 with the user without the role, for the GC', async () => {
+    const sara = await newHandler();
+
+    const res = await remove(sara.id, 'handler', tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().id).toBe(sara.id);
+    expect(res.json().roles.map((r: { role: string }) => r.role)).toEqual(['requester']);
+    assertMatchesContract('removeRole', res);
+  });
+
+  it('answers 200 with the user unchanged for a role not held', async () => {
+    const res = await remove(requester.id, 'handler', tenant.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles.map((r: { role: string }) => r.role)).toEqual(['requester']);
+    assertMatchesContract('removeRole', res);
+  });
+
+  it('answers 403 when the GC removes tenant_admin', async () => {
+    const res = await remove(tenant.tenantAdmin.id, 'tenant_admin', tenant.gc.email);
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('removeRole', res);
+  });
+
+  it('answers 404 for an unknown user', async () => {
+    const res = await remove(randomUUID(), 'handler', tenant.gc.email);
+
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('removeRole', res);
+  });
+
+  it('answers 409 is_last_tenant_admin for the only Tenant-Admin', async () => {
+    const own = await makeTenant(t.deps);
+
+    const res = await remove(own.tenantAdmin.id, 'tenant_admin', own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('is_last_tenant_admin');
+    assertMatchesContract('removeRole', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    expect((await remove(requester.id, 'handler', null)).statusCode).toBe(401);
+  });
+});
