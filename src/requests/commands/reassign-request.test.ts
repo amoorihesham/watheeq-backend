@@ -16,6 +16,7 @@ import { acceptRequest } from './accept-request.ts';
 import { closeRequest } from './close-request.ts';
 import { createRequest } from './create-request.ts';
 import { editRequestInTriage } from './edit-request-in-triage.ts';
+import { handOverOpenWork } from './hand-over-open-work.ts';
 import { moveRequestStage } from './move-request-stage.ts';
 import { postMessage } from './post-message.ts';
 import { reassignRequest } from './reassign-request.ts';
@@ -89,6 +90,67 @@ const requestRow = (id: string) =>
     .where('tenant_id', '=', acme.tenantId)
     .where('id', '=', id)
     .executeTakeFirstOrThrow();
+
+describe('reassignRequest racing the removal of the new handler role', () => {
+  it('leaves no open request with a handler who lost request.work (findAssignableUser FOR SHARE)', async () => {
+    const id = await open();
+    const hana = await addUser(t.deps, acme, 'Hana', 'handler');
+    const hanaActor = actorOf(acme.tenantId, hana.id, ['handler']);
+
+    // The removal as T12b will run it: the user row locked FOR UPDATE, the grant deleted, then
+    // the handover, then commit. It is held open until the reassign is stuck behind it.
+    let finish!: () => void;
+    let held!: () => void;
+    const mayFinish = new Promise<void>((resolve) => (finish = resolve));
+    const isHeld = new Promise<void>((resolve) => (held = resolve));
+    const removal = t.deps.db.transaction().execute(async (tx) => {
+      await tx
+        .selectFrom('users')
+        .select('id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('id', '=', hana.id)
+        .forUpdate()
+        .execute();
+      await tx
+        .deleteFrom('role_grants')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('user_id', '=', hana.id)
+        .execute();
+      held();
+      await mayFinish;
+      await handOverOpenWork(
+        { db: tx, now: t.deps.now },
+        { tenantId: acme.tenantId, actorId: acme.tenantAdmin.id, userId: hana.id },
+      );
+    });
+    await isHeld;
+
+    // Without the FOR SHARE, the reassign passes the eligibility read (the grant is still
+    // committed), writes Hana onto the request, and stalls on the user row only at that write; the
+    // handover then finds nothing of hers and commits, and Hana keeps work she may not do.
+    const reassigning = Promise.allSettled([
+      reassignRequest(t.deps, gc, id, { handlerId: hanaActor.userId }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    finish();
+    await removal;
+    const [reassigned] = await reassigning;
+
+    const holdingWithoutRight = await t.deps.db
+      .selectFrom('requests')
+      .select('id')
+      .where('tenant_id', '=', acme.tenantId)
+      .where('handler_id', '=', hana.id)
+      .where('state', '=', 'open')
+      .execute();
+    expect(holdingWithoutRight).toEqual([]);
+    expect(reassigned?.status).toBe('rejected');
+    expect(reassigned?.status === 'rejected' && reassigned.reason).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+    });
+  });
+});
 
 const eventsOf = (id: string) =>
   t.deps.db
