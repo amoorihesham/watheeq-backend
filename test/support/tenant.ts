@@ -29,7 +29,7 @@ let made = 0;
 
 /**
  * A new tenant built exactly as `pnpm seed:demo` builds Acme: default calendar, default SLA
- * table, a Tenant-Admin, a GC, and two handlers, each able to log in with TEST_PASSWORD.
+ * table, a Tenant-Admin, an IT-Admin, a GC, and two handlers, each able to log in with TEST_PASSWORD.
  * Each call gets its own domain, `tenant-N.sa`.
  */
 export async function makeTenant(
@@ -54,10 +54,67 @@ export async function makeTenant(
     tenantId: result.tenantId,
     domain: input.domain,
     tenantAdmin: userOf(roster.tenantAdmin),
+    itAdmin: userOf(roster.itAdmin),
     gc: userOf(roster.gc),
     handlerOne: userOf(roster.handlerOne),
     handlerTwo: userOf(roster.handlerTwo),
   };
+}
+
+/**
+ * A tenant not yet ready for requests: `makeTenant()`'s roster without the GC, so it has a
+ * Tenant-Admin and two handlers (FR-1.10). `appointGc` makes it ready.
+ */
+export async function makeTenantWithoutGc(
+  deps: Pick<Deps, 'db' | 'now'>,
+  { name, domain }: { name?: string; domain?: string } = {},
+) {
+  made++;
+  const { roster, input } = demoTenant(
+    name ?? `Tenant ${made}`,
+    domain ?? `tenant-${made}.sa`,
+    await testPasswordHashOf(),
+  );
+  const result = await provisionTenant(deps, {
+    ...input,
+    users: input.users.filter((u) => u.email !== roster.gc.email),
+  });
+  if (!result.created) throw new Error(`${input.domain} already belongs to a tenant`);
+  const userOf = ({ email }: { email: string }) => {
+    const user = result.users.find((u) => u.email === email);
+    if (!user) throw new Error(`No user ${email}`);
+    return user;
+  };
+  return {
+    tenantId: result.tenantId,
+    domain: input.domain,
+    tenantAdmin: userOf(roster.tenantAdmin),
+    handlerOne: userOf(roster.handlerOne),
+    handlerTwo: userOf(roster.handlerTwo),
+  };
+}
+
+/**
+ * The tenant an operator hands over before anything is set up: the default calendar and SLA
+ * table and one Tenant-Admin, with no email domain, no GC, and no one else. The Tenant-Admin
+ * adds the domain and invites the team (phase 7's first exit demo).
+ */
+export async function makeBareTenant(
+  deps: Pick<Deps, 'db' | 'now'>,
+  { name }: { name?: string } = {},
+) {
+  made++;
+  const tenantName = name ?? `Tenant ${made}`;
+  // The domain only shapes the Tenant-Admin's address; it is not registered for the tenant.
+  const { roster } = demoTenant(tenantName, `bare-${made}.sa`, await testPasswordHashOf());
+  const result = await provisionTenant(deps, {
+    name: tenantName,
+    users: [roster.tenantAdmin],
+  });
+  if (!result.created) throw new Error('A tenant with no domain is always new');
+  const tenantAdmin = result.users.find((u) => u.email === roster.tenantAdmin.email);
+  if (!tenantAdmin) throw new Error(`No user ${roster.tenantAdmin.email}`);
+  return { tenantId: result.tenantId, tenantAdmin };
 }
 
 /**

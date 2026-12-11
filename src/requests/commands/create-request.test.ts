@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
+import { addRequester, makeTenant, makeTenantWithoutGc } from '../../../test/support/tenant.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { appointGc } from '../../users/commands/appoint-gc.ts';
 import { type CreateRequestInput, createRequest } from './create-request.ts';
 
 const t = useTestDeps();
@@ -285,5 +286,31 @@ describe('createRequest', () => {
       input({ acceptNow: { handlerId: acme.handlerOne.id } }),
     );
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+});
+
+describe('createRequest in a tenant with no GC', () => {
+  it('answers 409 tenant_not_ready, even for a body the handler would refuse with 422, and writes nothing; works once a GC is appointed', async () => {
+    const bare = await makeTenantWithoutGc(t.deps);
+    const requester = await addRequester(t.deps, bare, 'Layla');
+    const layla = actorOf(bare.tenantId, requester.id, ['requester']);
+    const admin = actorOf(bare.tenantId, bare.tenantAdmin.id, ['tenant_admin']);
+
+    const refusal = await expectRefusedWithNoRows(layla, input());
+    expect(refusal.kind).toBe('conflict');
+    expect(refusal.code).toBe('tenant_not_ready');
+
+    // A body with field errors (urgent with no reason) still meets the 409 first.
+    const invalid = await expectRefusedWithNoRows(layla, input({ priority: 'urgent' }));
+    expect(invalid.code).toBe('tenant_not_ready');
+
+    // 403 still comes before 409: a user who may not submit is told so.
+    const forbidden = await expectRefusedWithNoRows(admin, input());
+    expect(forbidden.code).toBe('forbidden');
+
+    await appointGc(t.deps, admin, bare.handlerOne.id);
+    const created = await createRequest(t.deps, layla, input());
+    expect(created.reference).toBeTruthy();
+    expect((await rowsOf(bare.tenantId)).requests).toBe(1);
   });
 });

@@ -7,7 +7,7 @@ import type { ProvisionTenantInput } from '../organization/commands/provision-te
 export const DEMO_PASSWORD = '16734950TestUser!';
 
 /**
- * The roster of a seeded tenant (roadmap phase 1): a Tenant-Admin, a GC, and two handlers,
+ * The roster of a seeded tenant (roadmap phase 1): a Tenant-Admin, an IT-Admin, a GC, and two handlers,
  * all on the tenant's domain. `pnpm seed:demo` uses it for Acme, and `makeTenant()` in tests
  * for any other tenant, so both are built the same way.
  * Every user gets `passwordHash`, already hashed by the caller: hashing is auth's job, and a
@@ -21,11 +21,16 @@ export function demoTenant(name: string, domain: string, passwordHash: string | 
   ) => ({ email, name: userName, roles: [role], passwordHash }) as const;
   const roster = {
     tenantAdmin: user(`admin@${domain}`, `${name} Admin`, 'tenant_admin'),
+    itAdmin: user(`it@${domain}`, `${name} IT`, 'it_admin'),
     gc: user(`gc@${domain}`, `${name} GC`, 'gc'),
     handlerOne: user(`handler1@${domain}`, `${name} Handler 1`, 'handler'),
     handlerTwo: user(`handler2@${domain}`, `${name} Handler 2`, 'handler'),
   } satisfies Record<string, ProvisionTenantInput['users'][number]>;
-  const input: ProvisionTenantInput = { name, domain, users: Object.values(roster) };
+  const input: ProvisionTenantInput & { domain: string } = {
+    name,
+    domain,
+    users: Object.values(roster),
+  };
   return { roster, input };
 }
 

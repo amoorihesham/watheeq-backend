@@ -68,6 +68,7 @@ describe('listUsers', () => {
       'Acme GC',
       'Acme Handler 1',
       'Acme Handler 2',
+      'Acme IT',
       'Gone_Handler',
       'Mona',
       'Past',
@@ -102,6 +103,7 @@ describe('listUsers', () => {
   it('with assignable=false lists everyone else, including the deactivated handler', async () => {
     expect(await namesOf({ assignable: false })).toEqual([
       'Acme Admin',
+      'Acme IT',
       'Gone_Handler',
       'Past',
       'Sara',
@@ -135,7 +137,7 @@ describe('listUsers', () => {
     expect(await namesOf({ q: ` sara@${tenant.domain} ` })).toEqual(['Sara']);
     expect(await namesOf({ q: 'e_h' })).toEqual(['Gone_Handler']);
     expect(await namesOf({ q: '%' })).toEqual([]);
-    expect(await namesOf({ q: '   ' })).toHaveLength(9);
+    expect(await namesOf({ q: '   ' })).toHaveLength(10);
   });
 
   it('gives each user their live roles and who granted them', async () => {
@@ -231,7 +233,7 @@ describe('listUsers', () => {
 
     const listed = (await listUsers(t.deps, otherGc, {})).items.map((item) => item.id);
 
-    expect(listed).toHaveLength(4);
+    expect(listed).toHaveLength(5);
     expect(listed).not.toContain(tenant.gc.id);
   });
 });

@@ -18,14 +18,31 @@ const MAIL = process.env.E2E_MAIL_URL ?? 'http://127.0.0.1:58125';
 const ORIGIN = process.env.E2E_APP_BASE_URL ?? 'http://localhost:5173';
 
 const PASSWORD = '16734950TestUser!';
+const IT = { email: 'it@acme.sa', password: PASSWORD };
 const GC = { email: 'gc@acme.sa', password: PASSWORD };
 // Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
 // session left behind is the GC's.
 const SEED = [
   { email: 'admin@acme.sa', name: 'Acme Admin', locale: 'ar' },
+  { email: IT.email, name: 'Acme IT', locale: 'ar' },
   { email: 'handler1@acme.sa', name: 'Acme Handler 1', locale: 'ar' },
   { email: 'handler2@acme.sa', name: 'Acme Handler 2', locale: 'ar' },
   { email: GC.email, name: 'Acme GC', locale: 'ar' },
+];
+// docs/test-profile.md "SLA deadlines": the seeded calendar and policies, as the endpoints show them.
+const CALENDAR = {
+  timezone: 'Asia/Riyadh',
+  workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
+  workingHours: { start: '08:00', end: '17:00' },
+};
+const SEEDED_DAYS_2026 = [
+  {
+    kind: 'holiday',
+    label: 'national_day',
+    startDate: '2026-09-23',
+    endDate: '2026-09-23',
+    hours: null,
+  },
 ];
 const TOKEN = '[A-Za-z0-9_-]{43}';
 const PINNED_NOW = '2026-11-08T07:00:00.000Z'; // 2026-11-08 10:00 Riyadh, a working Sunday
@@ -39,6 +56,15 @@ const SLA_DEADLINES = {
   legal_opinion: { normal: '2026-11-22T07:00:00.000Z', urgent: '2026-11-12T07:00:00.000Z' },
   investigation: { normal: '2026-12-06T07:00:00.000Z', urgent: '2026-11-22T07:00:00.000Z' },
   litigation_case: { normal: '2026-11-29T07:00:00.000Z', urgent: '2026-11-15T07:00:00.000Z' },
+} as const;
+
+// docs/test-profile.md "SLA deadlines": working days as [normal, urgent] per service type.
+const SLA_POLICIES = {
+  contract_review: [5, 2],
+  draft_contract: [7, 3],
+  legal_opinion: [10, 4],
+  investigation: [20, 10],
+  litigation_case: [15, 5],
 } as const;
 
 let cookie = '';
@@ -221,7 +247,74 @@ function checkLink(link: string | null, path: RegExp, what: string) {
   );
 }
 
+/**
+ * The IT-Admin holds `org.manage` and reads the calendar and its days, which match the page (National
+ * Day is the only seeded day of 2026). The SLA policies need `team.manage` or `request.triage`, which the IT-Admin
+ * lacks, so it gets 403 and the GC reads those.
+ */
+async function checkCalendar() {
+  const signedIn = await login(IT.password, IT.email);
+  check(signedIn.status === 200, `${IT.email} signs in`, signedIn.status);
+  const me = await call('GET', '/me');
+  check(
+    me.body?.permissions?.includes('org.manage'),
+    'the IT-Admin has org.manage',
+    me.body?.permissions,
+  );
+  const calendar = await call('GET', '/calendar');
+  check(
+    JSON.stringify(calendar.body) === JSON.stringify(CALENDAR),
+    'GET /calendar is the documented working week',
+    calendar.body,
+  );
+  // The seeded days of 2026 (the pinned year): only National Day (2026-09-23); Ramadan and both
+  // Eids of Hijri 1448 fall in 2027. A leftover holiday from an earlier test would show here.
+  const days = await call('GET', '/calendar/days?year=2026');
+  const shown = (days.body?.items ?? []).map(
+    (d: { kind: string; label: string; startDate: string; endDate: string; hours: unknown }) => ({
+      kind: d.kind,
+      label: d.label,
+      startDate: d.startDate,
+      endDate: d.endDate,
+      hours: d.hours,
+    }),
+  );
+  check(
+    days.status === 200 && JSON.stringify(shown) === JSON.stringify(SEEDED_DAYS_2026),
+    'GET /calendar/days?year=2026 lists only the seeded National Day',
+    days.body,
+  );
+  const policies = await call('GET', '/sla-policies');
+  check(policies.status === 403, 'the IT-Admin gets 403 on GET /sla-policies', policies.status);
+}
+
+/** The GC (signed in) reads the SLA policies, which match the page, as the deadlines follow from. */
+async function checkPolicies() {
+  const policies = await call('GET', '/sla-policies');
+  const items: { serviceType: string; priority: string }[] = policies.body?.items ?? [];
+  check(
+    items.length === 10 &&
+      Object.entries(SLA_POLICIES).every(([type, [normal, urgent]]) =>
+        [
+          ['normal', normal],
+          ['urgent', urgent],
+        ].every(([priority, days]) => {
+          const row = items.find((p) => p.serviceType === type && p.priority === priority) as
+            | { slaWorkingDays: number; noticeWorkingHours: number }
+            | undefined;
+          return (
+            row?.slaWorkingDays === days &&
+            row?.noticeWorkingHours === (priority === 'normal' ? 8 : 2)
+          );
+        }),
+      ),
+    'GET /sla-policies is the documented table',
+    items,
+  );
+}
+
 async function beforeRestart() {
+  await checkCalendar();
   const ids = new Map<string, string>();
   for (const account of SEED) {
     const signedIn = await login(PASSWORD, account.email);
@@ -234,6 +327,7 @@ async function beforeRestart() {
     );
     ids.set(account.email, user?.id);
   }
+  await checkPolicies();
   const me = await call('GET', '/me');
   check(me.body?.roles?.includes('gc'), 'the GC has the gc role', me.body?.roles);
 

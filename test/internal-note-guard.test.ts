@@ -1092,6 +1092,8 @@ describe('internal note guard', () => {
       'removeRole',
       // Appoints the first GC and replies with the new GC's `User`; the data is not about a request.
       'appointGc',
+      // Lists tenant-level events only (never a request's), so no request note can be in it.
+      'listAuditEvents',
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

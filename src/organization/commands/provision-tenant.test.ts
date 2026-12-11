@@ -1,6 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { makeTenant, TEST_PASSWORD, testPasswordHashOf } from '../../../test/support/tenant.ts';
+import {
+  makeBareTenant,
+  makeTenant,
+  TEST_PASSWORD,
+  testPasswordHashOf,
+} from '../../../test/support/tenant.ts';
 import { verifyPassword } from '../../auth/password.ts';
 import type { Db } from '../../platform/db/db.ts';
 import { fixedNow } from '../../platform/time/now.ts';
@@ -17,6 +22,13 @@ beforeAll(async () => {
   if (!result.created) throw new Error('Acme should be new in a fresh database');
   acmeId = result.tenantId;
 });
+
+const domainsOf = (tenantId: string) =>
+  t.deps.db
+    .selectFrom('email_domains')
+    .select('domain')
+    .where('tenant_id', '=', tenantId)
+    .execute();
 
 function calendarOf(db: Db, tenantId: string) {
   return db
@@ -126,7 +138,7 @@ describe('provisionTenant with the Acme seed', () => {
     );
   });
 
-  it('stores acme.sa, a Tenant-Admin, a GC, and two handlers, all active', async () => {
+  it('stores acme.sa, a Tenant-Admin, an IT-Admin, a GC, and two handlers, all active', async () => {
     const domains = await t.deps.db
       .selectFrom('email_domains')
       .select('domain')
@@ -150,6 +162,7 @@ describe('provisionTenant with the Acme seed', () => {
       { email: 'gc@acme.sa', status: 'active', role: 'gc', granted_by: null },
       { email: 'handler1@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'handler2@acme.sa', status: 'active', role: 'handler', granted_by: null },
+      { email: 'it@acme.sa', status: 'active', role: 'it_admin', granted_by: null },
     ]);
   });
 
@@ -208,5 +221,36 @@ describe('makeTenant', () => {
     expect(await slaPoliciesOf(t.deps.db, other.tenantId)).toEqual(
       await slaPoliciesOf(t.deps.db, acmeId),
     );
+  });
+});
+
+describe('provisionTenant without a domain', () => {
+  it('builds a tenant with no email_domains row, and a second call builds a second tenant', async () => {
+    const input = { name: 'No Domain', users: [] };
+    const first = await provisionTenant(t.deps, input);
+    const second = await provisionTenant(t.deps, input);
+    if (!first.created || !second.created) throw new Error('expected two new tenants');
+
+    expect(second.tenantId).not.toBe(first.tenantId);
+    expect(await domainsOf(first.tenantId)).toEqual([]);
+    expect(await domainsOf(second.tenantId)).toEqual([]);
+    expect(await calendarOf(t.deps.db, first.tenantId)).toEqual(
+      await calendarOf(t.deps.db, acmeId),
+    );
+  });
+});
+
+describe('makeBareTenant', () => {
+  it('holds only a Tenant-Admin and no domain', async () => {
+    const bare = await makeBareTenant(t.deps);
+
+    const users = await t.deps.db
+      .selectFrom('users')
+      .innerJoin('role_grants', 'role_grants.user_id', 'users.id')
+      .select(['users.id', 'role_grants.role'])
+      .where('users.tenant_id', '=', bare.tenantId)
+      .execute();
+    expect(users).toEqual([{ id: bare.tenantAdmin.id, role: 'tenant_admin' }]);
+    expect(await domainsOf(bare.tenantId)).toEqual([]);
   });
 });

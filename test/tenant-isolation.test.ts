@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import { recordAuditEvent } from '../src/audit/commands/record-audit-event.ts';
 import { permissionsOf } from '../src/core/permissions.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
@@ -1032,6 +1033,56 @@ const CASES: Record<string, () => Promise<void>> = {
 
     expect(res.status).toBe(404);
     expect(res.body.code).toBe('not_found');
+  },
+
+  // A's Tenant-Admin lists the record while B holds an event of its own, and a request event
+  // of B's: only A's tenant-level events come back.
+  async listAuditEvents() {
+    const mine = await call('POST', '/email-domains', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { domain: `audit-a-${randomUUID()}.sa` },
+    });
+    expect(mine.status).toBe(201);
+    // B's event is a system one (no actor, no person in its data), so a leak shows as B's row in a
+    // 200 and not as a failed person lookup (an event of B's with an actor would answer 500
+    // without the filter, which also fails the test, but for the wrong reason).
+    await t.deps.db.transaction().execute((trx) =>
+      recordAuditEvent(
+        { db: trx, now: t.deps.now },
+        {
+          tenantId: b.tenantId,
+          actorId: null,
+          action: 'calendar.updated',
+          targetType: 'calendar',
+          targetId: b.tenantId,
+          data: {},
+        },
+      ),
+    );
+
+    const res = await call('GET', '/audit-events?limit=100', {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(200);
+    const stored = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', a.tenantId)
+      .where('target_type', '<>', 'request')
+      .execute();
+    expect(stored.length).toBeGreaterThan(0);
+    expect(res.body.items.map((item: { id: string }) => item.id).sort()).toEqual(
+      stored.map((row) => row.id).sort(),
+    );
+    const theirs = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', b.tenantId)
+      .execute();
+    const shown = new Set(res.body.items.map((item: { id: string }) => item.id));
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(theirs.some((row) => shown.has(row.id))).toBe(false);
   },
 
   async getRequestHistory() {

@@ -13,7 +13,8 @@ import {
 
 export type ProvisionTenantInput = {
   name: string;
-  domain: string;
+  /** Optional: a tenant with no domain is the bare one, whose Tenant-Admin adds domains later. */
+  domain?: string;
   users: readonly {
     email: string;
     name: string;
@@ -33,6 +34,7 @@ export type ProvisionTenantResult =
  *
  * One transaction, so a tenant is never half set up. A tenant already holding the domain is
  * left untouched and reported with `created: false`, which makes running a seed twice safe.
+ * A call without a domain always builds a new tenant.
  * It writes `users` and `role_grants` itself because setup must be atomic (codebase.md section
  * 4): `auth` writes a new account and what is made with it, and `users` writes every later role
  * change; this setup is the one other writer.
@@ -41,14 +43,15 @@ export async function provisionTenant(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   input: ProvisionTenantInput,
 ): Promise<ProvisionTenantResult> {
-  const domain = input.domain.toLowerCase();
+  const domain = input.domain?.toLowerCase();
   return db.transaction().execute(async (tx) => {
-    const existing = await findTenantIdByDomain(tx, domain);
+    // Without a domain there is nothing to recognise a tenant by, so every call builds a new one.
+    const existing = domain === undefined ? undefined : await findTenantIdByDomain(tx, domain);
     if (existing) return { created: false, tenantId: existing };
 
     const at = now();
     const tenantId = await insertTenant(tx, input.name, at);
-    await insertEmailDomain(tx, tenantId, domain, at);
+    if (domain !== undefined) await insertEmailDomain(tx, tenantId, domain, at);
     await insertCalendar(tx, tenantId, defaultCalendar(at), at);
     await insertSlaPolicies(tx, tenantId, DEFAULT_SLA_POLICIES, at);
 

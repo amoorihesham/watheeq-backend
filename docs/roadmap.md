@@ -41,6 +41,7 @@ Before the first deployment (collected during the build; each phase retro adds t
 - Check the fixed 5-second S3 timeouts (`S3_TIMEOUT_MS`) against the real store's latency, since a slow in-region store would fail sweep clean-ups that a local one passes (phase 4, T10).
 - Review the `Dockerfile` for production: it was built for the e2e test profile (issue #21), so check how secrets arrive, add a health endpoint, and publish the image to a registry, which also lets the frontend pull the profile instead of building it (ADR 0012).
 - When the web app gets a Content-Security-Policy, list the SHA-256 hash of the inline theme script in `index.html` under `script-src`, or the page flashes light for dark-mode users and logs a CSP violation on every load (frontend phase 2a, T4).
+- Run the app as a database user that can only `SELECT` and `INSERT` on `audit_events` and owns nothing, with migrations run by a separate owner user; today one superuser does both, so the append-only trigger holds against the app's code but not against someone holding the database password (phase 7, Q9, T15).
 
 ## 3. Phase details
 
