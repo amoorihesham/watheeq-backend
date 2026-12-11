@@ -83,10 +83,10 @@ async function findOrPrepareRequester(
  * for someone else (FR-3.1 to FR-3.6), and gets its ID and reference back.
  *
  * Everything that can be judged without the database is judged first, so a refused submission
- * never opens a transaction. Refusals come in the contract's order: 403, then 409 `tenant_not_ready` (the tenant has no GC),
- * then 429, then 422. A
- * call that carries `onBehalfOf` counts one unit against the lookup's hourly limit before it is
- * judged further, in its own transaction, so the count stays when the call is then refused.
+ * never opens a transaction. Refusals come in the contract's order: 403, then 409
+ * `tenant_not_ready` (the tenant has no GC), then 429, then 422. A call that carries
+ * `onBehalfOf` counts one unit against the lookup's hourly limit before it is judged further, in
+ * its own transaction, so the count stays when the call is then refused.
  * Then one transaction does the rest: it finds or prepares the requester, copies the notice
  * duration (FR-1.5), takes the next reference, stores the request, links the uploads, and records
  * the event, plus the invite and the email when someone is logged for. A refusal anywhere inside,
