@@ -11,7 +11,7 @@ import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { testActor } from './support/actors.ts';
 import { useTestDeps } from './support/deps.ts';
 import { builtOperations } from './support/operations.ts';
-import { addRequester, addUser, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
  * FR-R4, FR-R5, FR-R11: an IT-Admin and a Tenant-Admin holding no other role never reach a
@@ -21,6 +21,11 @@ import { addRequester, addUser, makeTenant, TEST_PASSWORD } from './support/tena
  *
  * The walk starts from the contract: a built operation tagged as a request operation is
  * checked automatically, and one this file cannot classify or send a body for fails the run.
+ *
+ * Mutation (guard: the role table in src/core/permissions.ts): adding 'request.read_all' to
+ * `tenant_admin` turns 17 cases red on their assertions (the Tenant-Admin gets 200, 403, or 409
+ * where 404 is required, and sees 6 requests in the queues). The three cases answering 403 for a
+ * reason of their own (createRequest, lookupRequester, getOversight) stay green, as they should.
  */
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -33,7 +38,29 @@ let investigationId: string;
 let attachmentId: string;
 
 const contract = loadContract();
-const REQUEST_TAGS = new Set(['requests', 'triage', 'work', 'messages', 'oversight']);
+/**
+ * Every tag a built operation can carry, classified: true when its operations read or change a
+ * request. A tag missing here throws below, so a request operation under a new tag is never
+ * skipped silently; a person decides which side it is on.
+ */
+const TAG_TOUCHES_REQUESTS: Record<string, boolean> = {
+  requests: true,
+  triage: true,
+  work: true,
+  messages: true,
+  oversight: true,
+  auth: false,
+  me: false,
+  'service-types': false,
+  attachments: false, // except downloadAttachment, below
+  notifications: false,
+  organization: false,
+  'legal-team': false,
+  users: false,
+  privacy: false,
+};
+/** Operations whose tag says "no" but which reach a request: a request's file. */
+const REQUEST_OPERATIONS_UNDER_OTHER_TAGS = new Set(['downloadAttachment']);
 
 /** The tag of every operation, read from the contract file (the loaded contract keeps none). */
 const tagsOf: Map<string, string[]> = (() => {
@@ -48,10 +75,16 @@ const tagsOf: Map<string, string[]> = (() => {
 })();
 
 /** Built operations that read or change a request: by tag, plus the file link of a request. */
-const requestOperations = builtOperations().filter(
-  (id) =>
-    (tagsOf.get(id) ?? []).some((tag) => REQUEST_TAGS.has(tag)) || id === 'downloadAttachment',
-);
+const requestOperations = builtOperations().filter((id) => {
+  const tags = tagsOf.get(id) ?? [];
+  if (tags.length === 0) throw new Error(`${id} has no tag: classify it`);
+  for (const tag of tags)
+    if (!(tag in TAG_TOUCHES_REQUESTS))
+      throw new Error(`${id} has the unclassified tag "${tag}": add it to TAG_TOUCHES_REQUESTS`);
+  return (
+    tags.some((tag) => TAG_TOUCHES_REQUESTS[tag]) || REQUEST_OPERATIONS_UNDER_OTHER_TAGS.has(id)
+  );
+});
 
 /** Operations with no request ID in the path: how each is refused for an admin. */
 const NO_ID_REFUSAL: Record<string, 'queues' | 403> = {
@@ -138,7 +171,7 @@ beforeAll(async () => {
   await app.ready();
 
   const tenant = await makeTenant(t.deps, { domain: `admins-${randomUUID()}.sa` });
-  const itAdmin = await addUser(t.deps, tenant, 'ItAdmin', 'it_admin');
+  const itAdmin = tenant.itAdmin;
   const requester = await addRequester(t.deps, tenant, 'Planted');
   const asRequester = testActor(tenant.tenantId, requester.id, ['requester']);
   const asGc = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
