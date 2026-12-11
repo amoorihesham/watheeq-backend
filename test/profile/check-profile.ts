@@ -35,6 +35,15 @@ const CALENDAR = {
   workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
   workingHours: { start: '08:00', end: '17:00' },
 };
+const SEEDED_DAYS_2026 = [
+  {
+    kind: 'holiday',
+    label: 'national_day',
+    startDate: '2026-09-23',
+    endDate: '2026-09-23',
+    hours: null,
+  },
+];
 const TOKEN = '[A-Za-z0-9_-]{43}';
 const PINNED_NOW = '2026-11-08T07:00:00.000Z'; // 2026-11-08 10:00 Riyadh, a working Sunday
 // A normal legal_opinion submitted at the pinned instant: notice due Monday 09:00 Riyadh.
@@ -239,8 +248,9 @@ function checkLink(link: string | null, path: RegExp, what: string) {
 }
 
 /**
- * The IT-Admin holds `org.manage` and reads the calendar, which matches the page. The SLA policies
- * need `team.manage` or `request.triage`, which the IT-Admin lacks, so the GC reads those.
+ * The IT-Admin holds `org.manage` and reads the calendar and its days, which match the page (National
+ * Day is the only seeded day of 2026). The SLA policies need `team.manage` or `request.triage`, which the IT-Admin
+ * lacks, so it gets 403 and the GC reads those.
  */
 async function checkCalendar() {
   const signedIn = await login(IT.password, IT.email);
@@ -257,6 +267,25 @@ async function checkCalendar() {
     'GET /calendar is the documented working week',
     calendar.body,
   );
+  // The seeded days of 2026 (the pinned year): only National Day (2026-09-23); Ramadan and both
+  // Eids of Hijri 1448 fall in 2027. A leftover holiday from an earlier test would show here.
+  const days = await call('GET', '/calendar/days?year=2026');
+  const shown = (days.body?.items ?? []).map(
+    (d: { kind: string; label: string; startDate: string; endDate: string; hours: unknown }) => ({
+      kind: d.kind,
+      label: d.label,
+      startDate: d.startDate,
+      endDate: d.endDate,
+      hours: d.hours,
+    }),
+  );
+  check(
+    days.status === 200 && JSON.stringify(shown) === JSON.stringify(SEEDED_DAYS_2026),
+    'GET /calendar/days?year=2026 lists only the seeded National Day',
+    days.body,
+  );
+  const policies = await call('GET', '/sla-policies');
+  check(policies.status === 403, 'the IT-Admin gets 403 on GET /sla-policies', policies.status);
 }
 
 /** The GC (signed in) reads the SLA policies, which match the page, as the deadlines follow from. */
