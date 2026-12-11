@@ -32,8 +32,19 @@ import { addRequester, makeBareTenant, makeTenant, TEST_PASSWORD } from '../supp
  *   The escalation comes one working day (540 counted minutes) after the deadline: without the
  *   holiday Sunday 2026-11-15 17:00, with it Monday 2026-11-16 17:00.
  * An alert is strictly after its instant (breach from 17:00:00.001).
+ *
+ * Demo 2b, the exit line itself: a legal_opinion of normal priority has 10 working days = 5400
+ * counted minutes, accepted Sunday 2026-11-08 08:00 Riyadh. The days counted are
+ *   Sun 8, Mon 9, Tue 10, Wed 11, Thu 12 (5), Sun 15, Mon 16, Tue 17, Wed 18, Thu 19 (10),
+ * so the deadline is Thursday 2026-11-19 17:00 = 2026-11-19T14:00:00.000Z. At Sunday 10:00 the
+ * IT-Admin adds Tuesday 2026-11-17 as a holiday: it counts nothing, so the tenth day is the next
+ * working day, Sunday 2026-11-22 (Fri 20 and Sat 21 are the weekend), and the deadline is
+ * 2026-11-22T14:00:00.000Z, exactly one working day later. A new tenant is seeded with the default
+ * calendar (src/organization/core/default-calendar.ts): National Day 2026-09-23, then Ramadan and
+ * both Eids of Hijri 1448 in 2027, and Founding Day 2027-02-22, so none falls from 8 to 22 November.
  */
 const SUN_0800 = '2026-11-08T08:00:00+03:00';
+const SUN_1000 = '2026-11-08T10:00:00+03:00'; // demo 2b: the IT-Admin adds Tuesday 2026-11-17
 const WED_1231 = '2026-11-11T12:31:00+03:00'; // one minute after 70%
 const WED_1300 = '2026-11-11T13:00:00+03:00'; // the IT-Admin adds the holiday
 const THU_1701 = '2026-11-12T17:01:00+03:00'; // one minute after the old deadline
@@ -51,8 +62,6 @@ async function serverAt(pinned: string) {
 }
 
 afterAll(() => server?.stop());
-
-type Person = ReturnType<typeof browserOn>;
 
 /** One pass of the sweep with the clock at `at`; the email send is part of the pass. */
 async function sweepAt(at: string) {
@@ -318,6 +327,54 @@ describe('phase 7 exit demos, against a running server with the clock pinned', {
     expect(await alerts(tenant.gc.email)).toEqual(['sla_breached', 'sla_breached_escalated']);
     expect(await alerts(handler)).toEqual(['assigned', 'sla_at_risk']);
   }, 90_000);
+
+  it('the IT-Admin adds a holiday next week and the deadline of an open request whose SLA crosses it moves by exactly one working day', async () => {
+    await serverAt(SUN_0800);
+    const early = { db: t.deps.db, now: () => new Date('2026-11-01T00:00:00+03:00') };
+    const tenant = await makeTenant(early, { domain: `demo7b-${randomUUID()}.sa` });
+    const requesterUser = await addRequester(early, tenant, 'requester');
+    const requester = await loggedIn(requesterUser.email);
+    const filed = await requester.call(
+      'createRequest',
+      '/requests',
+      requester.json('POST', submission('Demo legal_opinion')),
+    );
+    expect(filed.status).toBe(201);
+    const { id } = filed.json() as { id: string };
+    const gc = await loggedIn(tenant.gc.email);
+    const accepted = await gc.call(
+      'acceptRequest',
+      `/requests/${id}/accept`,
+      gc.json('POST', { handlerId: tenant.handlerOne.id }),
+    );
+    expect(accepted.status).toBe(200);
+    const deadline = async () => {
+      const res = await gc.call('getRequest', `/requests/${id}`);
+      expect(res.status).toBe(200);
+      return res.json().clock.deadlineAt as string;
+    };
+    expect(new Date(await deadline()).toISOString()).toBe('2026-11-19T14:00:00.000Z');
+
+    await serverAt(SUN_1000);
+    const itAdmin = await loggedIn(tenant.itAdmin.email);
+    const added = await itAdmin.call(
+      'addCalendarDay',
+      '/calendar/days',
+      itAdmin.json('POST', {
+        kind: 'holiday',
+        label: 'company_day',
+        startDate: '2026-11-17',
+        endDate: '2026-11-17',
+        hours: null,
+      }),
+    );
+    expect(added.status).toBe(201);
+
+    const after = await loggedIn(tenant.gc.email);
+    const moved = await after.call('getRequest', `/requests/${id}`);
+    expect(moved.status).toBe(200);
+    expect(new Date(moved.json().clock.deadlineAt).toISOString()).toBe('2026-11-22T14:00:00.000Z');
+  }, 60_000);
 
   // contract-coverage (test/contract-coverage.test.ts) already fails when a built operation keeps
   // its mark or a marked one has a route; this names the phase 7 operations as well.
