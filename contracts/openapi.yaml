@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.16.12
+  version: 0.16.13
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2031,7 +2031,6 @@ paths:
     get:
       tags: [users]
       operationId: listAuditEvents
-      x-status: planned
       summary: Tenant-level record of changes (roles, settings, deletions), for the GC and Tenant-Admin (FR-R12)
       description: |
         Needs `audit.read` (GC, Tenant-Admin).

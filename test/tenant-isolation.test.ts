@@ -1034,6 +1034,44 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(res.body.code).toBe('not_found');
   },
 
+  // A's Tenant-Admin lists the record while B holds events of its own, including a request event
+  // of B's: only A's tenant-level events come back.
+  async listAuditEvents() {
+    const mine = await call('POST', '/email-domains', {
+      cookie: await sessionOf(a.tenantAdmin),
+      json: { domain: `audit-a-${randomUUID()}.sa` },
+    });
+    await call('POST', '/email-domains', {
+      cookie: await sessionOf(b.tenantAdmin),
+      json: { domain: `audit-b-${randomUUID()}.sa` },
+    });
+    expect(mine.status).toBe(201);
+
+    const res = await call('GET', '/audit-events?limit=100', {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(200);
+    const stored = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', a.tenantId)
+      .where('target_type', '<>', 'request')
+      .execute();
+    expect(stored.length).toBeGreaterThan(0);
+    expect(res.body.items.map((item: { id: string }) => item.id).sort()).toEqual(
+      stored.map((row) => row.id).sort(),
+    );
+    const theirs = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', b.tenantId)
+      .execute();
+    const shown = new Set(res.body.items.map((item: { id: string }) => item.id));
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(theirs.some((row) => shown.has(row.id))).toBe(false);
+  },
+
   async getRequestHistory() {
     const res = await call('GET', `/requests/${b.requestId}/history`, {
       cookie: await sessionOf(a.gc),

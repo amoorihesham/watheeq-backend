@@ -1,8 +1,21 @@
 import { randomBytes } from 'node:crypto';
 import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { addCalendarDay } from '../src/organization/commands/add-calendar-day.ts';
+import { addEmailDomain } from '../src/organization/commands/add-email-domain.ts';
+import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
+import { removeEmailDomain } from '../src/organization/commands/remove-email-domain.ts';
+import { updateCalendar } from '../src/organization/commands/update-calendar.ts';
+import { updateCalendarDay } from '../src/organization/commands/update-calendar-day.ts';
+import { updateSlaPolicy } from '../src/organization/commands/update-sla-policy.ts';
 import type { Db } from '../src/platform/db/db.ts';
+import { appointGc } from '../src/users/commands/appoint-gc.ts';
+import { grantRole } from '../src/users/commands/grant-role.ts';
+import { inviteUser } from '../src/users/commands/invite-user.ts';
+import { removeRole } from '../src/users/commands/remove-role.ts';
+import { testActor } from './support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
+import { addUser, makeTenantWithoutGc } from './support/tenant.ts';
 
 /**
  * The tenancy rules the database itself enforces (ADR 0003, ADR 0005, FR-R8), proven against a
@@ -212,5 +225,74 @@ describe('audit events are append-only', () => {
       .where('id', '=', eventId)
       .executeTakeFirstOrThrow();
     expect(event).toEqual({ action: 'role.granted', data: { role: 'requester' } });
+  });
+
+  it('no operation of T4 to T13 changes an earlier event', async () => {
+    const tenant = await makeTenantWithoutGc(t.deps);
+    const admin = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+    const person = await addUser(t.deps, tenant, 'Appended', 'requester');
+    const day = {
+      kind: 'holiday' as const,
+      label: 'day',
+      startDate: '2031-05-04',
+      endDate: '2031-05-04',
+      hours: null,
+    };
+    const rows = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .selectAll()
+        .where('tenant_id', '=', tenant.tenantId)
+        .orderBy('id')
+        .execute();
+    // Each step is one operation of T4 to T13; after it, every earlier row is exactly as it was.
+    let domainId = '';
+    let dayId = '';
+    const steps: (() => Promise<unknown>)[] = [
+      async () => {
+        domainId = await addEmailDomain(t.deps, admin, { domain: 'schema-proof.sa' });
+      },
+      () => removeEmailDomain(t.deps, admin, { domainId }),
+      () =>
+        updateCalendar(t.deps, admin, {
+          timezone: 'Asia/Dubai',
+          workDays: ['sunday'],
+          workingHours: { start: '09:00', end: '15:00' },
+        }),
+      async () => {
+        dayId = await addCalendarDay(t.deps, admin, day);
+      },
+      () => updateCalendarDay(t.deps, admin, { dayId, ...day, label: 'moved' }),
+      () => removeCalendarDay(t.deps, admin, { dayId }),
+      () =>
+        updateSlaPolicy(t.deps, admin, {
+          serviceType: 'legal_opinion',
+          priority: 'normal',
+          slaWorkingDays: 4,
+          noticeWorkingHours: 3,
+        }),
+      () =>
+        inviteUser(t.deps, admin, {
+          email: `new@${tenant.domain}`,
+          name: 'New',
+          roles: ['handler'],
+        }),
+      () => grantRole(t.deps, admin, person.id, 'handler'),
+      () => removeRole(t.deps, admin, person.id, 'handler'),
+      () => appointGc(t.deps, admin, tenant.handlerOne.id),
+    ];
+
+    let before = await rows();
+    for (const step of steps) {
+      await step();
+      const after = await rows();
+      expect(after.length).toBeGreaterThan(before.length);
+      for (const earlier of before) {
+        expect(after.find((row) => row.id === earlier.id)).toEqual(earlier);
+      }
+      before = after;
+    }
+    // Not vacuous: eleven operations left eleven events behind.
+    expect(before).toHaveLength(steps.length);
   });
 });
