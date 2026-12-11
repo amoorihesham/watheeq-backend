@@ -301,3 +301,94 @@ Third place: the shared Acme tenant in the e2e profile, now editable; the T17a h
 ## Build notes
 
 - Lock a referenced user row with FOR NO KEY UPDATE, because FOR UPDATE blocks every foreign key insert that points at it (the slice C review lesson); promote it at the retro.
+
+## Retro (2026-12-11)
+
+Written from the merged code on `dev` at `5d49b41`; the proving files were run on that commit outside VS Code: `test/demo/phase-7.test.ts`, `test/admins-see-no-request.test.ts`, and `test/calendar-edits.test.ts`, 3 files, 32 of 32 passed.
+
+### Exit criteria
+
+- Demo, a tenant holding only a Tenant-Admin adds a domain, invites a person who accepts, appoints them GC, and a new requester submits (FR-1.10): met, `test/demo/phase-7.test.ts` (first case), including 409 `tenant_not_ready` before the appointment.
+- Demo, the IT-Admin adds a holiday next week and an open request's deadline moves by exactly one working day: met, same file (third case, a legal_opinion from Thursday 19 to Sunday 22 November), and `test/calendar-edits.test.ts` (first case, through the commands).
+- Rule, the holiday delays the next escalation by one working day and an alert already sent is neither sent again nor taken back: met, the demo's second case over HTTP and `test/calendar-edits.test.ts` (second to fourth cases).
+- Rule, an IT-Admin and a Tenant-Admin with no other role get 404 on every request and see none in any list or count: met, `test/admins-see-no-request.test.ts`, driven from the contract's operation list, mutation-checked by giving `tenant_admin` `request.read_all` (17 cases red).
+- Rule, no tenant role can change or delete an audit event (NFR-4): met, `test/tenancy-schema.test.ts` (update, delete, truncate refused; no T4 to T13 operation changes an earlier event); a runtime database user without owner rights is deferred to before the first deployment (Q9).
+- Rule, every new operation is 403 without its permission, never reaches another tenant (NFR-3), replies within the contract, and has left `x-status: planned`: met, each operation's route tests, `test/tenant-isolation.test.ts`, and `test/contract-coverage.test.ts`; the demo's last case names all 17 phase 7 operations.
+
+### Changes versus plan
+
+- Slices: four instead of three (planner, before gate 1), because the old slice C was about 57 files; A contract (#50), B settings (#51), C people and roles (#52), D readiness and demo (#53).
+- Tasks: T10, T12, and T17 were split in two by the planner; 20 tasks in all, all built.
+- Contract: 0.16.0 for the phase, then one patch per group of operations going live, plus limits found in review, ending at 0.16.13.
+- Added after T10b: an invite with no roles needs what a requester invite needs, so the IT-Admin can invite an outside contractor (FR-2.2); the plan default had said `team.manage`.
+- Added in review of slice B: SLA values capped at 260 working days and 240 notice hours, in the contract and as database checks (migration 0023), because a large value broke every later submit or accept of that type; the calendar `year` query bounded to 1970 to 2200.
+- Added in review of slice C: three deadlocks fixed (same-handler reassign against a role removal; two admins acting on each other; a removal against the person's own work), the last by locking the user row `FOR NO KEY UPDATE`.
+- Fixed outside the phase: a flaky sweep log test (slice A CI) now has its own injectable clock instead of a spy on the shared `performance.now`.
+- T2 wrote the three new email texts though its plan line did not list the templates file, because the new enum values broke the sender's type.
+- T16's plan line named a mutation target (`findEmailDomain`) unrelated to its rule; corrected in the plan during slice D's review.
+- T17b first proved the holiday rule with a holiday the next day, not next week; a separate next-week case was added in review.
+
+### What the build taught us
+
+One lesson: a lock that guards a row also blocks every row that points at it.
+- `FOR UPDATE` on a user row conflicts with the `FOR KEY SHARE` that Postgres takes on that row for each foreign key insert pointing at it (an audit event's actor, a notification, a message), so a role change deadlocked with ordinary work on the same person.
+- The assumption was reasonable: `FOR UPDATE` is the default way to say "nobody else changes this row", and every earlier phase locked requests, which few rows point at.
+- The signal that would have caught it earlier: locking a row of a table that many other tables reference (users, tenants) and then inserting anything in the same transaction.
+- `FOR NO KEY UPDATE` still serialises two changes to the same row and still blocks `FOR SHARE`, so the guards stay, and the deadlocks go.
+
+A second, repeated pattern: a guard shared by several commands was mutation-checked once, through one caller.
+- It happened with the calendar row lock (four commands) in slice B and with `findAssignableUser`'s `FOR SHARE` (three commands) in slice C, though testing.md already says to remove a guard only from code this path alone runs.
+- Being broken twice in one phase, it moves to a mechanism (below).
+
+### Edits to design and codebase docs
+
+- `docs/codebase.md` section 4: `auth` writes a new account and everything made with it; `users` writes every later role change (Q7).
+- `docs/codebase.md` section 5: an operation with no target resource answers 403 before a 409 about the tenant's state; role operations answer 403 first because the permission depends only on the body or path.
+- `docs/design.md`: an invitation belongs to a prepared or invited user, and sign-up on an invited address deletes it.
+- `docs/roadmap.md`: the runtime database user without owner rights joins the pre-deployment list (Q9).
+- `docs/roadmap.md` phase 9: `/gc-appointment` is built for the first GC only, and deactivation reuses `handOverOpenWork`, the `tenant_not_ready` lock, and the two `findTenantGcId` copies (owner 2026-12-11).
+- `docs/test-profile.md`: `it@acme.sa`, the three new email links, and the rule that a frontend test restores any shared Acme setting it changes.
+- No ADR: Q1 to Q9 are reversible within the contract's versioning.
+
+### Decisions
+
+- Q1 to Q9 (a), as written under each question; Q5 and Q6 explained to the owner on 2026-12-10, Q7 on 2026-12-10.
+- During the build, taken by the orchestrator and shown at each gate 2, none overruled: flat `fromX`/`toX` audit keys (D1); one `user.invited` event per invite (D2); the `appointGc` refusal order (D3); off-domain invites need `org.manage` in addition, and removing roles from a deactivated user is allowed (D4); SLA maxima 260 and 240 (D5); calendar years 1970 to 2200 (D6); refused callers never wait on a lock (D7); 33 public email domains (D8); a same-handler reassign is refused first (D9); a repeated role in an invite is 422 (D10); `tenant_not_ready` reads the GC outside the transaction (D11); the profile check compares the seeded calendar days (D12).
+
+### Notes decided
+
+- (a) Runtime database user without owner rights on `audit_events` (Q9): later, trigger the deployment phase; already on the roadmap's pre-deployment list.
+- (b) No `(tenant_id, at, id)` index for `GET /audit-events`: later, trigger the list's query is slow, at tens of thousands of events per tenant.
+- (c) `tenant_not_ready` read outside the transaction: phase 9, when a GC grant can end or vanish; move it under a lock.
+- (d) `findTenantGcId` exists in `users` and `requests`, each naming the other: phase 9, whose outgoing-GC rule must change both, or read it from one place then.
+- (e) `appointGc` answers 409 `gc_already_appointed` while a GC exists: phase 9 replaces it with the handover (Q1).
+- (f) `handOverOpenWork` is built (Q3): phase 9's deactivation calls it instead of building its own.
+- (g) Three test files keep a private copy of the actor helper (slice B review, skipped to stay under 40 files): drop, unless one of them is touched again, then fold it into `test/support/actors.ts`.
+- (h) `section_manager` is grantable and acts as a handler until phase 8 gives it a section: phase 8.
+
+### Promoted lessons (confirmed by the owner and applied 2026-12-11)
+
+- `~/.claude/rules/database.md`, Concurrency, after the first bullet: "Lock a row that other tables reference with `SELECT ... FOR NO KEY UPDATE`, not `FOR UPDATE`, unless the write changes its key. `FOR UPDATE` blocks the `FOR KEY SHARE` lock every foreign key insert takes on the row it points at, so a lock on a user row deadlocks with any audit event, notification, or message about that user. Why: three Watheeq role-change deadlocks in phase 7."
+- `~/.claude/rules/contracts.md`, after the limits bullet: "Every number, string, and array in a request has a bound in the contract (`maximum`, `maxLength`, `maxItems`, `uniqueItems` where a repeat is meaningless), and text that reaches a stored record or an audit event has a `pattern`. Out-of-range input is a 422, never a 500 or a stored value that breaks a later call. Why: Watheeq accepted any SLA length, and a big one made every later request of that type fail."
+- `~/.claude/rules/testing.md`, under "A test must be able to fail": "A race test never catches the timeout of the helper that waits for the lock; a missing lock must fail the test, not be swallowed. Why: a Watheeq race test could pass on a slow run without proving anything."
+- Mechanism for the rule broken twice (a shared guard mutation-checked through one caller): `~/.claude/agents/reviewer.md` gains a required step: "For every lock, permission check, and visibility filter in the diff, list its call sites; a guard with more than one caller needs a race or refusal test per caller, each mutation-checked at that caller. Report a missing one as must-fix." An automated mutation tool would enforce it fully but is a new dependency; not proposed.
+- `~/.claude/agents/implementer.md`: "A task is ticked only after the project's full check command passes, and the report pastes its last lines; targeted tests alone never tick a task." Why: T1 was ticked with `pnpm check` red, as phase 6's T7 was.
+
+### Carry-overs
+
+- Phase 8: the escalation recipient rule for a request the GC handles (phase 6 note a); section scope for `GET /oversight`; `section_manager` gains its section (note h); FR-R7 already alerts the GC for section manager grants.
+- Phase 9: notes (c) to (f); workload rows for handlers no longer assignable (phase 6 note c).
+- Standing triggers: sweep pass over 1 second (phase 6 note f), a second same-instant accept path (phase 6 note d), notes (a) and (b).
+
+### Issues
+
+- From the frontend on this repo: none newer than #41 this phase; `last_issue_seen: frontend=41` stays.
+- Handoffs opened on the frontend this phase: #58 (contract v0.16.0, with comments for 0.16.5, 0.16.12, and 0.16.13 covering the limits, the IT-Admin requester invite, `uniqueItems`, the reassign order, and the live operations) and #59 (test profile); both open, for the frontend to close.
+- Still open from earlier phases: #24 to #27, #49 to #56; no reply on #54 to #56 yet.
+- Contract versions this phase: 0.16.0 to 0.16.13; every version is covered by #58 or its comments, and the patch-only ones that just removed `x-status: planned` need no issue by the contract standard.
+
+### Learning
+
+Left for the owner: not written to `~/notes/learning-log.md`.
+Search term for the lesson: "postgres FOR NO KEY UPDATE vs FOR UPDATE foreign key".
+Next likely integration mistake: the frontend builds the settings screens from role names instead of `GET /me` permissions, and hides SLA editing from the Tenant-Admin (ADR 0008 allows it, PRD FR-1.4 says "only the GC"); the check is a frontend e2e that logs in as `admin@acme.sa` and finds the SLA form.

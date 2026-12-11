@@ -212,10 +212,16 @@ J8 steps 2 to 6.
 **Endpoints finalised.**
 `POST /users/{id}/deactivate`, `/reactivate`.
 `POST /requests/{id}/change-requester`.
-`POST /gc-appointment`, `/outgoing-gc/end`.
+`POST /gc-appointment` for replacing a GC, `/outgoing-gc/end`.
+Phase 7 built `POST /gc-appointment` for a tenant's first GC only; while a GC exists it answers 409 `gc_already_appointed`, which phase 9 replaces with the handover to an outgoing GC.
 `/erasure-requests`.
 `DELETE /requests/{id}`.
 The tenant export and deletion at subscription end are operator actions, outside the contract (design.md section 4).
+
+**Built earlier, reused here (phase 7 retro).**
+- Deactivation moves a handler's open work by calling `handOverOpenWork` (`src/requests/commands/hand-over-open-work.ts`), which `removeRole` already uses.
+- `createRequest` reads the GC outside its transaction for `tenant_not_ready`, safe only while a GC cannot disappear; once a GC grant can end, that check moves under a lock.
+- `findTenantGcId` exists in `users` and `requests`; the outgoing-GC rule changes both, or moves them to one read.
 
 **Exit criteria.**
 - Demo: deactivating a handler logs out their open session and their two open requests appear under the GC with the GC alerted.
