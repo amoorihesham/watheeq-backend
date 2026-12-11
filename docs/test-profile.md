@@ -90,8 +90,16 @@ A request accepted at the pinned instant (Sunday 10:00 Riyadh) gives a legal cal
 
 A request logged with `acceptNow` (`POST /requests` with `onBehalfOf`) at the pinned instant gets the same `clock.deadlineAt` from this table, because logging and accepting happen at one instant.
 
-The calendar and policy endpoints (`GET /calendar`, `GET /sla-policies`) arrive in phase 7 and answer 404 until then.
-Until they do, this page is the source for the values above, and the deadlines are what the check verifies: a change to the calendar or to any policy moves at least one of them.
+The calendar and policy endpoints (`GET /calendar`, `GET /sla-policies`) are live.
+They answer with the values above, and the check compares both responses with this page, as well as the deadlines: a change to the calendar or to any policy moves at least one of them.
+`it@acme.sa` and `admin@acme.sa` read and change the calendar (`org.manage`); `gc@acme.sa` and `admin@acme.sa` read and change the policies (`team.manage`), and `it@acme.sa` cannot read them (403).
+
+### Shared settings: restore them
+
+The Acme tenant is shared by every test of a run, and its settings are editable.
+A test that changes the calendar (working week, hours, time zone), a holiday or Ramadan range, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
+A deadline in another test moves with any of them, and the clock never moves to hide it.
+Prefer a test that does not touch them: build the state in a tenant of its own when the suite can, and restart the profile when it cannot.
 
 ## Seed
 
@@ -102,6 +110,7 @@ Every user has the password `16734950TestUser!`.
 |---|---|---|---|---|
 | `gc@acme.sa` | GC (General Counsel) | `Acme GC` | `ar` | sees triage |
 | `admin@acme.sa` | Tenant Admin | `Acme Admin` | `ar` | |
+| `it@acme.sa` | IT Admin | `Acme IT` | `ar` | holds `org.manage`: calendar and email domains |
 | `handler1@acme.sa` | Handler | `Acme Handler 1` | `ar` | |
 | `handler2@acme.sa` | Handler | `Acme Handler 2` | `ar` | |
 
@@ -129,6 +138,9 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | A request event (accepted, rejected, approved, closed, new message) | `/requests/<request id>` |
 | Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
 | Request logged for you, to an account in any other status | `/requests/<request id>` |
+| Invitation (`POST /users/invitations`): you are invited | `/accept-invite?token=<token>` |
+| A role granted by someone other than the GC, to the GC (`role_granted_by_other`) | `/team` |
+| Open work moved to the GC after a handler lost the role (`work_reassigned_to_gc`) | `/requests` |
 
 - `<token>` is opaque: 43 characters from `A-Z a-z 0-9 - _`.
 - To find a given email, match the link's path, not the email's position in the results.
@@ -159,3 +171,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-11-27: seed names and locales, email link paths, and Mailpit result order (issue #30).
 - 2026-11-30: the seeded calendar and SLA policies, and the deadline of every type and priority accepted at the pinned instant (issue #39).
 - 2026-11-30: the `request_logged` email and its two links, that only the newest invite link for an address works, and that a request logged with `acceptNow` gets the SLA table's deadline (phase 5, T11).
+- 2026-12-11: the account `it@acme.sa`, the `user_invited`, `role_granted_by_other`, and `work_reassigned_to_gc` email links, the live calendar and policy endpoints, and the rule to restore shared settings (phase 7, T17a).
