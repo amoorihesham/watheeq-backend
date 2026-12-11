@@ -34,14 +34,16 @@ async function freePort(): Promise<number> {
 }
 
 /**
- * Seeds Acme into `databaseUrl` and starts the server on it with the clock pinned at `pinned`.
+ * Seeds Acme into `databaseUrl` (unless `seed: false`) and starts the server on it with the clock pinned at `pinned`.
  * `sweep: false` starts it without the sweep, for a demo that runs the sweep's pass itself and
  * must not compete with the server's for the pass lock.
+ * `seed: false` skips the Acme seed, for a demo that builds its own tenant from nothing and
+ * must not find `acme.sa` already taken by the seed's tenant.
  */
 export async function startDemoServer(
   databaseUrl: string,
   pinned: string,
-  { sweep = true }: { sweep?: boolean } = {},
+  { sweep = true, seed = true }: { sweep?: boolean; seed?: boolean } = {},
 ): Promise<DemoServer> {
   const port = await freePort();
   // The env a developer's `.env` would hold, on this file's database, with the clock pinned.
@@ -55,7 +57,7 @@ export async function startDemoServer(
     SWEEP_ENABLED: String(sweep),
   };
 
-  await promisify(execFile)(process.execPath, ['src/scripts/seed-demo.ts'], { env });
+  if (seed) await promisify(execFile)(process.execPath, ['src/scripts/seed-demo.ts'], { env });
 
   let log = '';
   const server: ChildProcess = spawn(process.execPath, ['src/server.ts'], { env });
