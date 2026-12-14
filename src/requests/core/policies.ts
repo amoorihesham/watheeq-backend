@@ -196,6 +196,22 @@ export function isSelfApproval(actor: Actor, request: RequestFacts): boolean {
 }
 
 /**
+ * Who is told that a request moved into Approval (Q4): the manager of the stamped section, or the
+ * GC when there is none, or when the manager's own approval would be `self_approval` (they handle
+ * or filed it). An investigation, a section-less request, and a managerless section all arrive
+ * here with no `sectionManagerId`. Null only when the tenant has no GC either.
+ */
+export function approverOf(
+  request: Pick<RequestFacts, 'handlerId' | 'requesterId' | 'sectionManagerId'>,
+  gcId: string | null,
+): string | null {
+  const manager = request.sectionManagerId;
+  if (manager === null || manager === request.handlerId || manager === request.requesterId)
+    return gcId;
+  return manager;
+}
+
+/**
  * Approve: the request sits in Approval, the caller has the right, and it is not a section
  * manager's own handled or filed request, so a listed `approve` is one the server accepts.
  */

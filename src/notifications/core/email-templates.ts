@@ -15,7 +15,8 @@ export type RequestTemplate =
   | 'request_logged'
   | 'sla_breached'
   | 'sla_breached_escalated'
-  | 'notice_breached';
+  | 'notice_breached'
+  | 'approval_requested';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
@@ -28,6 +29,7 @@ export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'sla_breached',
   'sla_breached_escalated',
   'notice_breached',
+  'approval_requested',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -201,6 +203,18 @@ const REQUEST_TEMPLATE_TEXTS: Record<
     ar: (link, reference) => ({
       subject: `انتظر الطلب ${reference} طويلًا للفرز - وثيق`,
       text: `تجاوز الطلب رقم ${reference} مهلة الإشعار دون أن يُفرز. اطّلع عليه من هنا:\n${link}`,
+    }),
+  },
+  // For the approver (Q4). Says that a request waits for approval, never who moved it or what it
+  // is about (NFR-2).
+  approval_requested: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} awaits your approval - Watheeq`,
+      text: `Request ${reference} moved to Approval and waits for your decision. Review it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `الطلب ${reference} بانتظار اعتمادك - وثيق`,
+      text: `انتقل الطلب رقم ${reference} إلى مرحلة الاعتماد وينتظر قرارك. راجعه من هنا:\n${link}`,
     }),
   },
 };

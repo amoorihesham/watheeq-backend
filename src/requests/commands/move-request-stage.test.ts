@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
-import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
+import {
+  type ApprovalFixture,
+  makeApprovalFixture,
+} from '../../../test/support/section-approval.ts';
+import { seedSection } from '../../../test/support/sections.ts';
+import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -10,6 +15,7 @@ import { acceptRequest } from './accept-request.ts';
 import { createRequest } from './create-request.ts';
 import { editRequestInTriage } from './edit-request-in-triage.ts';
 import { moveRequestStage } from './move-request-stage.ts';
+import { sendBackRequest } from './send-back-request.ts';
 
 const t = useTestDeps();
 
@@ -239,5 +245,137 @@ describe('moveRequestStage', () => {
     });
     expect(await requestRow(id)).toMatchObject({ stage_key: 'negotiation' });
     expect(await movesOf(id)).toHaveLength(1);
+  });
+});
+
+describe('moveRequestStage into Approval: the approval notice (Q4)', () => {
+  let f: ApprovalFixture;
+  beforeAll(async () => {
+    f = await makeApprovalFixture(t.deps);
+  });
+
+  /** What the approver was told about one request: in-app notices and outbox emails, by person. */
+  async function toldAbout(id: string) {
+    const notices = await t.deps.db
+      .selectFrom('notifications')
+      .select(['user_id', 'kind'])
+      .where('tenant_id', '=', f.tenantId)
+      .where('request_id', '=', id)
+      .where('kind', '=', 'approval_requested')
+      .orderBy('id')
+      .execute();
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select(['user_id', 'template', 'link_path', 'status'])
+      .where('tenant_id', '=', f.tenantId)
+      .where('request_id', '=', id)
+      .where('template', '=', 'approval_requested')
+      .orderBy('id')
+      .execute();
+    return { notices, emails };
+  }
+
+  const told = (userId: string, id: string) => ({
+    notices: [{ user_id: userId, kind: 'approval_requested' }],
+    emails: [
+      {
+        user_id: userId,
+        template: 'approval_requested',
+        link_path: `/requests/${id}`,
+        status: 'pending',
+      },
+    ],
+  });
+
+  it('tells the manager of the stamped section, in-app and by email', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.omar);
+
+    await moveRequestStage(t.deps, f.omar, id, { toStageKey: 'approval' });
+
+    expect(await toldAbout(id)).toEqual(told(f.mona.userId, id));
+  });
+
+  it('tells the GC for an investigation, though its handler sits in a section', async () => {
+    const id = await f.openAt('investigation', 'report', f.omar);
+
+    await moveRequestStage(t.deps, f.omar, id, { toStageKey: 'approval' });
+
+    expect(await toldAbout(id)).toEqual(told(f.gc.userId, id));
+  });
+
+  it('tells the GC when the handler has no section (a null stamp)', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.hana);
+
+    await moveRequestStage(t.deps, f.hana, id, { toStageKey: 'approval' });
+
+    expect(await toldAbout(id)).toEqual(told(f.gc.userId, id));
+  });
+
+  it('tells the GC when the stamped section has no manager', async () => {
+    const quiet = await addUser(
+      t.deps,
+      { tenantId: f.tenantId, domain: 'x.sa' },
+      'Quiet',
+      'handler',
+    );
+    const section = await seedSection(t.deps, f.tenantId, 'Managerless', {
+      handlerIds: [quiet.id],
+    });
+    const quietActor = actorOf(f.tenantId, quiet.id, ['handler']);
+    const id = await f.openAt('contract_review', 'negotiation', quietActor);
+    expect((await f.requestRow(id)).section_id).toBe(section);
+
+    await moveRequestStage(t.deps, quietActor, id, { toStageKey: 'approval' });
+
+    expect(await toldAbout(id)).toEqual(told(f.gc.userId, id));
+  });
+
+  it('tells the GC when the manager handles the request', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.mona);
+
+    await moveRequestStage(t.deps, f.mona, id, { toStageKey: 'approval' });
+
+    expect(await toldAbout(id)).toEqual(told(f.gc.userId, id));
+  });
+
+  it('tells the GC when the manager filed the request', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.omar, f.mona);
+
+    await moveRequestStage(t.deps, f.omar, id, { toStageKey: 'approval' });
+
+    expect(await toldAbout(id)).toEqual(told(f.gc.userId, id));
+  });
+
+  it('tells again after a send-back and a second move into Approval', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.omar);
+    await moveRequestStage(t.deps, f.omar, id, { toStageKey: 'approval' });
+    await sendBackRequest(t.deps, f.mona, id, { reason: 'Please fix clause 4.' });
+    await moveRequestStage(t.deps, f.omar, id, { toStageKey: 'approval' });
+
+    const { notices, emails } = await toldAbout(id);
+    expect(notices.map((n) => n.user_id)).toEqual([f.mona.userId, f.mona.userId]);
+    expect(emails.map((e) => e.user_id)).toEqual([f.mona.userId, f.mona.userId]);
+  });
+
+  it('tells nobody for a move that does not enter Approval', async () => {
+    const id = await f.openAt('contract_review', 'in_review', f.omar);
+
+    await moveRequestStage(t.deps, f.omar, id, { toStageKey: 'negotiation' });
+
+    expect(await toldAbout(id)).toEqual({ notices: [], emails: [] });
+  });
+
+  it('moves the request and tells nobody when the tenant has no approver at all', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.hana);
+    await t.deps.db
+      .deleteFrom('role_grants')
+      .where('tenant_id', '=', f.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+
+    await moveRequestStage(t.deps, f.hana, id, { toStageKey: 'approval' });
+
+    expect((await f.requestRow(id)).stage_key).toBe('approval');
+    expect(await toldAbout(id)).toEqual({ notices: [], emails: [] });
   });
 });

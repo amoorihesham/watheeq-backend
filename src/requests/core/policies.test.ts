@@ -4,6 +4,7 @@ import {
   allowedActionsFor,
   allowedCloseOutcomesFor,
   allowedMoveTargetsFor,
+  approverOf,
   canAccept,
   canAnswer,
   canApprove,
@@ -1025,5 +1026,19 @@ describe('allowedMoveTargetsFor and allowedCloseOutcomesFor', () => {
       expect(allowedMoveTargetsFor(actor, theirs, litigation)).toEqual([]);
       expect(allowedCloseOutcomesFor(actor, theirs, litigation)).toEqual([]);
     }
+  });
+});
+
+describe('approverOf', () => {
+  const GC = 'gc-1';
+  const MANAGER = 'mona';
+  it.each<[string, string | null, string | null, string, string | null, string | null]>([
+    ['the stamped section manager', MANAGER, 'omar', 'sara', GC, MANAGER],
+    ['the GC for a null stamp or a managerless section', null, 'omar', 'sara', GC, GC],
+    ['the GC when the manager handles it', MANAGER, MANAGER, 'sara', GC, GC],
+    ['the GC when the manager filed it', MANAGER, 'omar', MANAGER, GC, GC],
+    ['nobody when there is no manager and no GC', null, 'omar', 'sara', null, null],
+  ])('%s', (_name, sectionManagerId, handlerId, requesterId, gcId, expected) => {
+    expect(approverOf({ sectionManagerId, handlerId, requesterId }, gcId)).toBe(expected);
   });
 });
