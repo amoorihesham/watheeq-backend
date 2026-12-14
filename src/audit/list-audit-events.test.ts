@@ -4,6 +4,8 @@ import { useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
 import { addUser, makeTenant, makeTenantWithoutGc } from '../../test/support/tenant.ts';
 import { Refusal } from '../core/refusal.ts';
+import { createSection } from '../legal-team/commands/create-section.ts';
+import { sectionDeleted, sectionUpdated } from '../legal-team/core/section-events.ts';
 import { addCalendarDay } from '../organization/commands/add-calendar-day.ts';
 import { addEmailDomain } from '../organization/commands/add-email-domain.ts';
 import { removeCalendarDay } from '../organization/commands/remove-calendar-day.ts';
@@ -15,6 +17,7 @@ import { appointGc } from '../users/commands/appoint-gc.ts';
 import { grantRole } from '../users/commands/grant-role.ts';
 import { inviteUser } from '../users/commands/invite-user.ts';
 import { removeRole } from '../users/commands/remove-role.ts';
+import { recordAuditEvent } from './commands/record-audit-event.ts';
 import { listAuditEvents } from './list-audit-events.ts';
 
 const t = useTestDeps();
@@ -272,5 +275,69 @@ describe('listAuditEvents', () => {
     ]) {
       expect((await refusalOf(listAuditEvents(t.deps, actor, {}))).code).toBe('forbidden');
     }
+  });
+});
+
+describe('listAuditEvents of section changes', () => {
+  it('shows a section manager and handlers as people, a missing manager as null, and erased people as erased', async () => {
+    const tenant = await makeTenant(t.deps);
+    const mona = await addUser(t.deps, tenant, 'Mona', 'section_manager');
+    const sara = await addUser(t.deps, tenant, 'Sara', 'handler');
+    const omar = await addUser(t.deps, tenant, 'Omar', 'handler');
+    const gc = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
+    const id = await createSection(t.deps, gc, {
+      name: 'Commercial',
+      managerId: mona.id,
+      handlerIds: [sara.id, omar.id],
+    });
+    const lost = { id, name: 'Commercial', managerId: null, handlerIds: [sara.id] };
+    await t.deps.db.transaction().execute(async (tx) => {
+      for (const event of [
+        sectionUpdated(
+          { id, name: 'Commercial', managerId: mona.id, handlerIds: [sara.id, omar.id] },
+          lost,
+        ),
+        sectionDeleted(lost),
+      ]) {
+        await recordAuditEvent(
+          { db: tx, now: t.deps.now },
+          { tenantId: tenant.tenantId, actorId: tenant.gc.id, ...event },
+        );
+      }
+    });
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: t.deps.now() })
+      .where('id', '=', omar.id)
+      .execute();
+
+    const { items } = await listAuditEvents(t.deps, adminOf(tenant), { limit: 100 });
+
+    const person = (user: { id: string; name: string }) => ({
+      id: user.id,
+      name: user.name,
+      erased: false,
+    });
+    const erased = { id: omar.id, name: null, erased: true };
+    const byAction = (action: string) => items.find((i) => i.action === action)?.data;
+    const handlers = [erased, person(sara)].sort((a, b) => (a.id < b.id ? -1 : 1));
+    expect(byAction('section.created')).toEqual({
+      name: 'Commercial',
+      manager: person(mona),
+      handlers,
+    });
+    expect(byAction('section.updated')).toEqual({
+      fromName: 'Commercial',
+      toName: 'Commercial',
+      fromManager: person(mona),
+      toManager: null,
+      fromHandlers: handlers,
+      toHandlers: [person(sara)],
+    });
+    expect(byAction('section.deleted')).toEqual({
+      name: 'Commercial',
+      manager: null,
+      handlers: [person(sara)],
+    });
   });
 });

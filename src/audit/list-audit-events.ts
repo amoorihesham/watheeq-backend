@@ -14,11 +14,24 @@ const LIST = 'audit-events';
  * (ADR 0005), so a person is resolved here at read time and an erased person shows as erased in
  * every event that named them. A code that stores a person adds its keys here and nowhere else.
  */
+const SECTION_PEOPLE = {
+  manager: { shown: 'manager', shape: 'nullable' },
+  handlers: { shown: 'handlers', shape: 'list' },
+} as const;
+
 const PERSON_KEYS: PersonKeys = {
   'user.invited': { userId: 'user' },
   'role.granted': { userId: 'user' },
   'role.removed': { userId: 'user' },
   'gc.appointed': { userId: 'user' },
+  'section.created': SECTION_PEOPLE,
+  'section.deleted': SECTION_PEOPLE,
+  'section.updated': {
+    fromManager: { shown: 'fromManager', shape: 'nullable' },
+    toManager: { shown: 'toManager', shape: 'nullable' },
+    fromHandlers: { shown: 'fromHandlers', shape: 'list' },
+    toHandlers: { shown: 'toHandlers', shape: 'list' },
+  },
 };
 
 type PersonRef = { id: string; name: string | null; erased: boolean };

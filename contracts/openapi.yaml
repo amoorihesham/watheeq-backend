@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.0
+  version: 0.17.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1733,7 +1733,6 @@ paths:
     get:
       tags: [legal-team]
       operationId: listSections
-      x-status: planned
       summary: Sections of the legal team (FR-1.8)
       description: |
         Needs `team.manage` (every section, in name order, then ID), or `oversight.section`, which lists only the section the caller manages or belongs to (an empty list when they have none); anyone else is 403.
@@ -1759,7 +1758,6 @@ paths:
     post:
       tags: [legal-team]
       operationId: createSection
-      x-status: planned
       summary: GC creates a section with a manager and handlers (FR-1.8, FR-1.9)
       description: |
         Needs `team.manage` (the GC, a Tenant-Admin).

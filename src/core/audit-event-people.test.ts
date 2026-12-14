@@ -4,6 +4,10 @@ import { dataFor, type PersonKeys, personIdsIn } from './audit-event-people.ts';
 const KEYS: PersonKeys = {
   'role.granted': { userId: 'user' },
   'request.reassigned': { fromHandlerId: 'fromHandler', toHandlerId: 'toHandler' },
+  'section.created': {
+    manager: { shown: 'manager', shape: 'nullable' },
+    handlers: { shown: 'handlers', shape: 'list' },
+  },
 };
 const ref = (id: string) => ({ id, name: `Name of ${id}`, erased: false });
 
@@ -29,6 +33,30 @@ describe('personIdsIn', () => {
     ).toThrow('Audit event e5 has no userId');
   });
 
+  it.each([
+    ['a manager and handlers', { manager: 'm1', handlers: ['h1', 'h2'] }, ['m1', 'h1', 'h2']],
+    ['no manager', { manager: null, handlers: ['h1'] }, ['h1']],
+    ['no handlers', { manager: 'm1', handlers: [] }, ['m1']],
+  ])('reads a nullable and a list key: %s', (_name, data, expected) => {
+    expect(personIdsIn(KEYS, { id: 'e7', action: 'section.created', data })).toEqual(expected);
+  });
+
+  it('throws when a list key is not a list of strings, or a nullable key is missing', () => {
+    expect(() =>
+      personIdsIn(KEYS, { id: 'e8', action: 'section.created', data: { manager: null } }),
+    ).toThrow('Audit event e8 has no handlers');
+    expect(() =>
+      personIdsIn(KEYS, {
+        id: 'e9',
+        action: 'section.created',
+        data: { manager: null, handlers: ['h1', 2] },
+      }),
+    ).toThrow('Audit event e9 has no handlers');
+    expect(() =>
+      personIdsIn(KEYS, { id: 'e10', action: 'section.created', data: { handlers: [] } }),
+    ).toThrow('Audit event e10 has no manager');
+  });
+
   it('reads through the map it is given, not another feature', () => {
     const row = { id: 'e6', action: 'role.granted', data: { userId: 'u1' } };
     expect(personIdsIn({}, row)).toEqual([]);
@@ -46,6 +74,24 @@ describe('dataFor', () => {
       fromHandler: { id: 'h1', name: 'Name of h1', erased: false },
       toHandler: { id: 'h2', name: 'Name of h2', erased: false },
       reason: 'leave',
+    });
+  });
+
+  it('resolves a nullable key to null and a list key to each person, in order', () => {
+    const some = { name: 'Commercial', manager: 'm1', handlers: ['h2', 'h1'] };
+    expect(dataFor(KEYS, { id: 'e3', action: 'section.created', data: some }, ref)).toEqual({
+      name: 'Commercial',
+      manager: { id: 'm1', name: 'Name of m1', erased: false },
+      handlers: [
+        { id: 'h2', name: 'Name of h2', erased: false },
+        { id: 'h1', name: 'Name of h1', erased: false },
+      ],
+    });
+    const none = { name: 'Commercial', manager: null, handlers: [] };
+    expect(dataFor(KEYS, { id: 'e4', action: 'section.created', data: none }, ref)).toEqual({
+      name: 'Commercial',
+      manager: null,
+      handlers: [],
     });
   });
 

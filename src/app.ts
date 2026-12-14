@@ -6,6 +6,7 @@ import { registerAuditRoutes } from './audit/routes.ts';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
 import type { Deps } from './deps.ts';
+import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
 import { registerOversightRoutes } from './oversight/routes.ts';
@@ -37,6 +38,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerNotificationsRoutes(app, deps);
   registerOrganizationRoutes(app, deps);
   registerAuditRoutes(app, deps);
+  registerLegalTeamRoutes(app, deps);
 
   return app;
 }
