@@ -111,8 +111,9 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-R10.** The system must let a handler see only the requests currently assigned to them.
 *Check:* a handler is refused when opening a request assigned to someone else, including one they logged on someone's behalf.
 
-**FR-R10a.** The system must let a section manager see the non-investigation requests currently assigned to handlers of their section, in addition to their own assigned requests.
-*Check:* a section manager can open a contract_review assigned to a handler in their section, and is refused for one assigned to a handler in another section.
+**FR-R10a.** The system must let a section manager see the requests whose section, set when the request was accepted or last reassigned, is the section the manager leads, other than investigations, in addition to their own assigned requests.
+*Check:* a section manager can open a contract_review stored with their section, and is refused for one stored with another section.
+*Check:* a request stays with the section it was stored with when its handler moves to another section.
 
 **FR-R11.** The system must make each investigation visible only to its requester, its currently assigned handler, the GC, and the outgoing GC during a handover.
 *Check:* a section manager, an unassigned handler, an IT-Admin, and a Tenant-Admin are each refused when opening an investigation, and its existence does not appear in any count or list they can see.
@@ -316,6 +317,7 @@ The email names only the request's reference and the event (NFR-2); the handler'
 
 **FR-6.2.** The system must alert the section manager in-app and by email at breach, and go straight to the GC when there is no section.
 *Check:* a breach in a tenant without sections alerts the GC.
+The recipient is the manager of the section stored on the request when it was accepted or last reassigned, and the GC when it has none (an investigation, a handler with no section, a section with no manager).
 
 **FR-6.3.** The system must alert the GC in-app and by email one working day after breach.
 *Check:* the alert fires one working day after the deadline if the request is still open.
@@ -356,6 +358,7 @@ The email names only the request's reference and the event (NFR-2); the handler'
 
 **FR-7.2.** The system must show each section manager the same view limited to their section, excluding investigations from every list and count.
 *Check:* a section manager's view never includes or counts an investigation.
+The section's figures and lists count the requests stored with the section when they were accepted or last reassigned, so a handler moving to another section moves none of them.
 
 **FR-7.3.** The system must report the share of logged-on-behalf requests coming from requesters who already have an active account.
 *Check:* the figure matches a manual count over the chosen period.

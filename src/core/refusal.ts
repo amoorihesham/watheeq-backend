@@ -19,6 +19,7 @@ export const PROBLEM_CODES = [
   'domain_taken',
   'email_taken',
   'handler_in_other_section',
+  'section_name_taken',
   'is_active_gc',
   'is_last_tenant_admin',
   'gc_already_appointed',

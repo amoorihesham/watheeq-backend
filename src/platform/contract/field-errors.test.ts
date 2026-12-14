@@ -8,16 +8,27 @@ describe('Ajv keyword to contract code table', () => {
     for (const code of Object.values(KEYWORD_CODES)) expect(codes).toContain(code);
   });
 
-  it('throws on an Ajv error with no contract code instead of inventing one', () => {
-    const minItems = { keyword: 'minItems', instancePath: '/ids', schemaPath: '#/x', params: {} };
+  it.each([
+    ['minItems', 'too_few'],
+    ['maxItems', 'too_many'],
+  ])('maps %s to %s, a list size code of its own', (keyword, code) => {
+    const error = { keyword, instancePath: '/ids', schemaPath: '#/x', params: {} };
 
-    expect(() => toFieldErrors([minItems])).toThrow(/No FieldErrorCode for Ajv keyword "minItems"/);
+    expect(toFieldErrors([error])).toEqual([{ field: 'ids', code }]);
+  });
+
+  it('throws on an Ajv error with no contract code instead of inventing one', () => {
+    const multipleOf = { keyword: 'multipleOf', instancePath: '/n', schemaPath: '#/x', params: {} };
+
+    expect(() => toFieldErrors([multipleOf])).toThrow(
+      /No FieldErrorCode for Ajv keyword "multipleOf"/,
+    );
   });
 
   it('refuses an input schema that could fail with an unmapped keyword', () => {
-    const schema = { type: 'object', properties: { ids: { type: 'array', minItems: 1 } } };
+    const schema = { type: 'object', properties: { n: { type: 'integer', multipleOf: 2 } } };
 
-    expect(() => assertMappable(schema, 'op body')).toThrow('op body.ids: keyword "minItems"');
+    expect(() => assertMappable(schema, 'op body')).toThrow('op body.n: keyword "multipleOf"');
   });
 
   it('refuses a oneOf that is not "null or one typed shape"', () => {

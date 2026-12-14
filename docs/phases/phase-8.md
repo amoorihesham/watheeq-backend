@@ -76,6 +76,13 @@ Each one shapes the system; the owner writes the resolution under each.
   Pick: (b); it reuses Q4's notice and closes the gap Q1 (c) and Q3 (b) open, at pilot sizes of a few requests in Approval. I'd switch to (a) if the owner prefers to keep the phase at its current size and accept the gap until an Approval queue exists.
   Touches T12b only; nothing else waits on it.
   Resolution (2026-12-14): (b). When the approver of a request in Approval changes (manager replaced, manager removed, section deleted), the new approver gets one `approval_requested` per waiting request, in-app and by email; T12b is in, in slice D.
+- **Q6. Which validation code a list with too many items gets.**
+  Scenario: the GC builds "Commercial" and sends 101 `handlerIds`; the contract caps the list at 100 (the contracts standard bounds every array), and the validation has no code for a list that is too long.
+  (a) Add two codes to `FieldErrorCode`, `too_many` (more items than `maxItems`) and `too_few` (fewer than `minItems`), and map the two Ajv keywords to them. Cost: two new values the frontend translates; additive, so not breaking; every later array bound reuses them.
+  (b) Reuse `too_long`. Cost: the code now means "text too long" and "list too long", so the frontend cannot word the message without knowing the field's type.
+  (c) Reuse `too_large`. Cost: it means a number out of range, and the same ambiguity.
+  Pick: (a); one code should mean one thing. I'd switch to (b) only if the frontend wants no new strings.
+  Resolution (2026-12-14): (a). `too_many` for maxItems and `too_few` for minItems; one code means one thing.
 
 ## Defaults taken in this plan (override any of them)
 
