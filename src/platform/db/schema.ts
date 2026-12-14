@@ -239,6 +239,20 @@ export interface RoleGrants {
   user_id: string;
 }
 
+export interface SectionMembers {
+  is_manager: Generated<boolean>;
+  section_id: string;
+  tenant_id: string;
+  user_id: string;
+}
+
+export interface Sections {
+  created_at: Timestamp;
+  id: Generated<string>;
+  name: string;
+  tenant_id: string;
+}
+
 export interface Sessions {
   created_at: Timestamp;
   id_hash: Buffer;
@@ -309,6 +323,8 @@ export interface DB {
   requester_lookups: RequesterLookups;
   requests: Requests;
   role_grants: RoleGrants;
+  section_members: SectionMembers;
+  sections: Sections;
   sessions: Sessions;
   sla_policies: SlaPolicies;
   tenants: Tenants;
