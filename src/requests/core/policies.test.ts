@@ -21,6 +21,8 @@ import {
   canSendBack,
   canStartCourtWait,
   canWithdraw,
+  hasApprovalRight,
+  isSelfApproval,
   type PolicyRequest,
   type RequestFacts,
   seesDeadlines,
@@ -550,6 +552,92 @@ describe('work policies', () => {
     expect(canMove(actor, own)).toBe(false);
     expect(canMove(actor, { ...own, stageKey: 'in_review' })).toBe(true);
     expect(canApprove(actor, own)).toBe(false);
+  });
+});
+
+describe('section manager approval (FR-5.9 to FR-5.11)', () => {
+  const manager = (roles: Role[] = ['section_manager']) => ({
+    tenantId: 't',
+    userId: 'me',
+    roles,
+    permissions: permissionsOf(roles),
+  });
+  const facts = (over: Partial<RequestFacts>): RequestFacts => ({
+    requesterId: 'sara',
+    handlerId: 'omar',
+    sectionManagerId: 'me',
+    state: 'open',
+    stageKey: 'approval',
+    ...over,
+  });
+
+  it('lets the manager of the request section approve and send back, and offers both', () => {
+    const request = facts({});
+    expect(hasApprovalRight(manager(), request)).toBe(true);
+    expect(isSelfApproval(manager(), request)).toBe(false);
+    expect(canApprove(manager(), request)).toBe(true);
+    expect(canSendBack(manager(), request)).toBe(true);
+    expect(
+      allowedActionsFor(manager(), {
+        ...request,
+        serviceType: 'contract_review',
+        openPause: null,
+      }),
+    ).toEqual(expect.arrayContaining(['approve', 'send_back']));
+  });
+
+  it.each([
+    ['another section (the manager is someone else)', { sectionManagerId: 'lina' }],
+    ['no stamp or a managerless section', { sectionManagerId: null }],
+  ])('gives the manager no right on %s', (_name, over) => {
+    const request = facts(over);
+    expect(hasApprovalRight(manager(), request)).toBe(false);
+    expect(canApprove(manager(), request)).toBe(false);
+    expect(canSendBack(manager(), request)).toBe(false);
+  });
+
+  it('gives no right outside Approval', () => {
+    expect(canApprove(manager(), facts({ stageKey: 'negotiation' }))).toBe(false);
+    expect(canApprove(manager(), facts({ state: 'closed' }))).toBe(false);
+  });
+
+  it.each([
+    ['handles it', { handlerId: 'me' }],
+    ['filed it', { requesterId: 'me' }],
+  ])(
+    'has the right but is a self approval when the manager %s, and never offers it',
+    (_n, over) => {
+      const request = facts(over);
+      expect(hasApprovalRight(manager(), request)).toBe(true);
+      expect(isSelfApproval(manager(), request)).toBe(true);
+      expect(canApprove(manager(), request)).toBe(false);
+      expect(canSendBack(manager(), request)).toBe(false);
+      expect(
+        allowedActionsFor(manager(), {
+          ...request,
+          serviceType: 'contract_review',
+          openPause: null,
+        }),
+      ).not.toEqual(expect.arrayContaining(['approve']));
+    },
+  );
+
+  it('keeps the GC approving any request, their own included, never a self approval', () => {
+    const gc = manager(['gc']);
+    for (const over of [
+      { sectionManagerId: null },
+      { sectionManagerId: 'lina' },
+      { handlerId: 'me' },
+      { requesterId: 'me' },
+    ]) {
+      const request = facts(over);
+      expect(isSelfApproval(gc, request)).toBe(false);
+      expect(canApprove(gc, request)).toBe(true);
+    }
+  });
+
+  it('gives a handler the manager id of a section they do not hold the permission for nothing', () => {
+    expect(hasApprovalRight(manager(['handler']), facts({}))).toBe(false);
   });
 });
 

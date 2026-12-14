@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.12
+  version: 0.17.13
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -891,7 +891,6 @@ paths:
         A section manager approving a request they handle or filed themselves is 409 `self_approval`, changing nothing; the GC then approves it.
         `allowedActions` lists `approve` only to a caller the server would accept, so a screen follows it and never the role name.
         The right is read when the call arrives: after a manager change has committed, the old manager is refused and the new one allowed.
-        Arrives in a later version; until then only the GC (`request.approve_any`) approves, and `self_approval` is not returned.
         The request closes: `state` `closed`, `stageKey` `closed`, `outcome` `completed`, `closedAt` set, and `clock` null.
         Any open pause ends at that instant, so a closed request has no open pause and `openQuestion` is null.
         The requester gets an email naming only the reference and the event.
@@ -912,7 +911,6 @@ paths:
       summary: Approver returns a request in Approval to the previous stage (FR-5.9)
       description: |
         Needs `request.approve_any`, or `request.approve` as the manager of the section stored on the request, with the stage and refusal rules of `approve`: 404, then 409 `not_in_approval`, then 403, then 409 `self_approval` for a section manager sending back their own or their filed request, then 422 for a reason that is all spaces.
-        Arrives in a later version; until then only the GC (`request.approve_any`) sends back, and `self_approval` is not returned.
         The request returns to the stage listed immediately before Approval in its definition (Negotiation for a contract_review, Requester review for a draft_contract).
         `reason` is required: a missing or all-spaces reason is 422 `validation_failed` with `{ field: reason, code: required }`, an empty string is `too_short`, and over 10000 characters is `too_long`; nothing changes.
         The reason is stored trimmed as an internal note by the approver, created in the same transaction as the stage change, so the thread's rules for internal notes apply.
@@ -2250,7 +2248,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed; arrives in a later version), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -2372,7 +2370,6 @@ components:
         `court_resume` is listed for the assigned handler while the request waits on the court.
         `reassign` is listed for a caller with `request.triage` on an `open` request, whoever its handler is, since the GC may move a request between any two handlers.
         A closed request lists no work action.
-        Arrives in a later version; until then `approve` and `send_back` are listed only for a caller with `request.approve_any`.
       enum:
         - accept
         - reject
@@ -2426,7 +2423,6 @@ components:
       description: |
         `request.approve_any` is the power to approve or send back any request in Approval, including an investigation and the holder's own; only the GC holds it (ADR 0008).
         `request.approve` is the section manager's path, and it applies only to a request stored with the section they manage.
-        Arrives in a later version; until then `request.approve` grants nothing.
       enum:
         - request.submit
         - request.withdraw_own

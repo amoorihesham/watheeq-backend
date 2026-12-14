@@ -5,7 +5,12 @@ import type { Deps } from '../../deps.ts';
 import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canSendBack, inApproval, type RequestFacts } from '../core/policies.ts';
+import {
+  hasApprovalRight,
+  inApproval,
+  isSelfApproval,
+  type RequestFacts,
+} from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { sendBackTarget } from '../core/stage-rules.ts';
 import { insertMessage, updateRequestStage } from '../queries.ts';
@@ -16,7 +21,7 @@ export type SendBackInput = {
 };
 
 /**
- * The GC returns a request in Approval to the stage just before it (FR-5.9), with a required
+ * The GC, or the manager of the request's stored section, returns a request in Approval to the stage just before it (FR-5.9), with a required
  * reason that only legal reads. Returns nothing; the route answers with `getRequestDetail`.
  *
  * The reason is kept as an internal note by the approver, marked with the two stage keys, because
@@ -30,7 +35,8 @@ export type SendBackInput = {
  * sees a request that is no longer in Approval (409 `not_in_approval`).
  *
  * The checks run in the one order of every command: 404 if they cannot see it, 409 if the request
- * is not in Approval, 403 if they may not send back, and only then 422 for a reason of only
+ * is not in Approval, 403 if they lack the right, 409 `self_approval` for a section manager on a request they handle or
+ * filed, and only then 422 for a reason of only
  * spaces (docs/codebase.md section 5). A missing, empty, or too long reason never gets here: the
  * schema refuses it 422 first, before the 404 check.
  */
@@ -54,7 +60,8 @@ export async function sendBackRequest(
       state: request.state,
     };
     if (!inApproval(requestPolicy)) throw new Refusal('conflict', 'not_in_approval');
-    if (!canSendBack(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
+    if (!hasApprovalRight(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
+    if (isSelfApproval(actor, requestPolicy)) throw new Refusal('conflict', 'self_approval');
 
     // The schema refuses a missing or empty reason; this catches one made only of spaces.
     const reason = input.reason.trim();

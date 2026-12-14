@@ -172,14 +172,37 @@ export function inApproval(request: RequestFacts): boolean {
 }
 
 /**
- * Approve (GC only this phase, Q2): `request.approve_any`, and the request sits in Approval.
- * The handler and requester relationships play no part, so the GC may approve what they handle or
- * filed themselves (the audit event records `selfApproval`, FR-5.11).
+ * The right to approve or send back, before the self-approval rule: `request.approve_any` (the GC,
+ * on any request, an investigation included) or `request.approve` as the current manager of the
+ * section stored on this request (FR-5.9, FR-5.10). The command checks it as the 403.
+ */
+export function hasApprovalRight(actor: Actor, request: RequestFacts): boolean {
+  return (
+    actor.permissions.includes('request.approve_any') ||
+    (actor.permissions.includes('request.approve') && request.sectionManagerId === actor.userId)
+  );
+}
+
+/**
+ * A section manager approving or sending back a request they handle or filed (FR-5.11). The GC is
+ * never one: `request.approve_any` may approve its own, and the audit event records `selfApproval`.
+ * The command answers it 409 `self_approval`, after the 403.
+ */
+export function isSelfApproval(actor: Actor, request: RequestFacts): boolean {
+  return (
+    !actor.permissions.includes('request.approve_any') &&
+    (request.handlerId === actor.userId || request.requesterId === actor.userId)
+  );
+}
+
+/**
+ * Approve: the request sits in Approval, the caller has the right, and it is not a section
+ * manager's own handled or filed request, so a listed `approve` is one the server accepts.
  */
 export const canApprove: FactsPolicy = (actor, request) =>
-  actor.permissions.includes('request.approve_any') && inApproval(request);
+  inApproval(request) && hasApprovalRight(actor, request) && !isSelfApproval(actor, request);
 
-/** Same audience and state as approve this phase. */
+/** Same audience and state as approve. */
 export const canSendBack: FactsPolicy = canApprove;
 
 /** Messages are accepted while waiting for triage and while open, never after close or reject. */

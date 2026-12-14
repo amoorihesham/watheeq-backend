@@ -5,12 +5,17 @@ import type { Deps } from '../../deps.ts';
 import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canApprove, inApproval, type RequestFacts } from '../core/policies.ts';
+import {
+  hasApprovalRight,
+  inApproval,
+  isSelfApproval,
+  type RequestFacts,
+} from '../core/policies.ts';
 import { endOpenPause, updateRequestClosed } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 /**
- * The GC approves a request in Approval (FR-5.9): it closes as `completed` and the requester gets
+ * The GC, or the manager of the request's stored section, approves a request in Approval (FR-5.9): it closes as `completed` and the requester gets
  * the `request_closed` email. The GC may approve a request they handle or filed themselves (FR-5.11);
  * the audit event then says `selfApproval: true`, so the record shows it without blocking it.
  * Approving writes `request.approved` only, never a second `request.closed`. Returns nothing;
@@ -21,7 +26,9 @@ import { findVisibleRequestForUpdate } from '../visibility.ts';
  * (409 `not_in_approval`), never two approvals.
  *
  * The checks run in the one order of every command: 404 if they cannot see it, 409 if the request
- * is not in Approval, then 403 if they lack the permission (docs/codebase.md section 5).
+ * is not in Approval, then 403 if they lack the right, then 409 `self_approval` for a section manager on a request they
+ * handle or filed (docs/codebase.md section 5). The right comes from the request row this command
+ * already locks, so no other lock is taken (phase 8 plan).
  */
 export async function approveRequest(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -42,7 +49,8 @@ export async function approveRequest(
       state: request.state,
     };
     if (!inApproval(requestPolicy)) throw new Refusal('conflict', 'not_in_approval');
-    if (!canApprove(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
+    if (!hasApprovalRight(actor, requestPolicy)) throw new Refusal('forbidden', 'forbidden');
+    if (isSelfApproval(actor, requestPolicy)) throw new Refusal('conflict', 'self_approval');
 
     await updateRequestClosed(tx, actor.tenantId, request.id, {
       outcome: 'completed',
