@@ -1,6 +1,7 @@
 import type { Actor } from '../core/actor.ts';
 import { findManagedSectionId, managedSectionIds } from '../legal-team/section-membership.ts';
 import type { Db } from '../platform/db/db.ts';
+import { visibleRequests } from './visibility.ts';
 
 /**
  * The section whose set the actor's oversight covers, or null when their scope is not a section
@@ -29,4 +30,13 @@ export function sectionSetRequests(db: Db, actor: Actor) {
     .selectFrom('requests')
     .where('requests.tenant_id', '=', actor.tenantId)
     .where('requests.section_id', 'in', managedSectionIds(db, actor.tenantId, actor.userId));
+}
+
+/**
+ * The base query of a read that serves both scopes: the section set when the caller's scope is a
+ * section (`inSection`, from `findSectionScope`), the visibility builder otherwise. Every
+ * oversight figure starts here, so it counts the rows its queue lists.
+ */
+export function scopedRequests(db: Db, actor: Actor, inSection: boolean) {
+  return inSection ? sectionSetRequests(db, actor) : visibleRequests(db, actor);
 }

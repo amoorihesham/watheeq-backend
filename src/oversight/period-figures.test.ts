@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
-import { addRequester, makeTenant } from '../../test/support/tenant.ts';
+import { seedSection } from '../../test/support/sections.ts';
+import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { fixedNow } from '../platform/time/now.ts';
@@ -272,5 +273,142 @@ describe('getOversight period figures', () => {
       code: 'validation_failed',
       errors: [{ field: 'from', code: 'invalid_value' }],
     });
+  });
+});
+
+/**
+ * The section case. Section A (manager Mona, handler Hana) and section B (manager Nadia, handler
+ * Hadi); every request below is stamped by the handler's section when it is accepted, and a closed
+ * one keeps its stamp.
+ *
+ * Nov 1 to Nov 21, weekly:
+ *   A accepted: Nov 5 after 20 min, Nov 9 after 100 min    -> Nov 1 bucket 20 (1), Nov 8 bucket 100 (1)
+ *   B accepted: Nov 6 after 40 min                         -> Nov 1 bucket 40 (1)
+ *   A closed: completed Nov 10 (accepted Oct 1); B closed: completed Nov 12 and withdrawn Nov 13
+ *   Logged on behalf, both accepted at once by Hana: a request on Nov 3 and the GC's investigation
+ *   on Nov 4, which is stamped for no one: and one on Nov 8 for Mona herself, unstamped; the GC's total is 3, A's is 1, B's is 0.
+ * Hana then moves to B: no figure of A or B changes.
+ */
+describe('getOversight period figures for a section manager (T15)', () => {
+  it('counts only the stamped set, closed requests included, and keeps them when a handler moves', async () => {
+    const tenant = await makeTenant(t.deps);
+    const mona = await addUser(t.deps, tenant, 'MonaPeriod', 'section_manager');
+    const nadia = await addUser(t.deps, tenant, 'NadiaPeriod', 'section_manager');
+    const hana = await addUser(t.deps, tenant, 'HanaPeriod', 'handler');
+    const hadi = await addUser(t.deps, tenant, 'HadiPeriod', 'handler');
+    await seedSection(t.deps, tenant.tenantId, 'Period A', {
+      managerId: mona.id,
+      handlerIds: [hana.id],
+    });
+    const b = await seedSection(t.deps, tenant.tenantId, 'Period B', {
+      managerId: nadia.id,
+      handlerIds: [hadi.id],
+    });
+    const gc = gcOf(tenant);
+    const accepted = async (acceptedAt: string, waited: number, handlerId: string) => {
+      const when = at(acceptedAt);
+      const { id } = await submitRequest(
+        depsAt(new Date(when.getTime() - waited * MINUTE)),
+        tenant,
+        `Person${people++}`,
+      );
+      await acceptRequest(depsAt(when), gc, id, { handlerId });
+      return id;
+    };
+    const close = (id: string, outcome: 'completed' | 'withdrawn', closedAt: string) =>
+      t.deps.db
+        .updateTable('requests')
+        .set({ state: 'closed', stage_key: 'closed', outcome, closed_at: at(closedAt) })
+        .where('id', '=', id)
+        .execute();
+    await accepted('2026-11-05 10:00', 20, hana.id);
+    await accepted('2026-11-09 10:00', 100, hana.id);
+    await accepted('2026-11-06 10:00', 40, hadi.id);
+    await close(await accepted('2026-10-01 10:00', 30, hana.id), 'completed', '2026-11-10 12:00');
+    await close(await accepted('2026-10-01 10:00', 30, hadi.id), 'completed', '2026-11-12 12:00');
+    await close(await accepted('2026-10-01 10:00', 30, hadi.id), 'withdrawn', '2026-11-13 12:00');
+    const logged = (
+      day: string,
+      serviceType: 'legal_opinion' | 'investigation',
+      handlerId = hana.id,
+    ) =>
+      createRequest(depsAt(at(day)), gc, {
+        serviceType,
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Logged',
+        description: 'The landlord called.',
+        attachmentIds: [],
+        onBehalfOf: {
+          email: `new-${randomUUID()}@${tenant.domain}`,
+          name: 'Khalid Al-Harbi',
+          channel: 'call',
+        },
+        acceptNow: { handlerId },
+      });
+    // Visible to Mona (she handles them) but stamped for no section: in none of the figures.
+    await accepted('2026-11-07 10:00', 50, mona.id);
+    await close(await accepted('2026-10-01 10:00', 30, mona.id), 'completed', '2026-11-14 12:00');
+    await logged('2026-11-08 10:00', 'legal_opinion', mona.id);
+    await t.deps.db
+      .updateTable('requests')
+      .set({ section_id: null })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('handler_id', '=', mona.id)
+      .execute();
+    await logged('2026-11-03 10:00', 'legal_opinion');
+    await logged('2026-11-04 10:00', 'investigation');
+
+    const view = (userId: string) =>
+      getOversight(depsAt(DEMO_INSTANT), actorOf(tenant.tenantId, userId, 'section_manager'), {
+        from: '2026-11-01',
+        to: '2026-11-21',
+        bucket: 'week',
+      });
+    const expectedA = {
+      weeks: [
+        { periodStart: '2026-11-01', medianMinutes: 20, count: 1 },
+        { periodStart: '2026-11-08', medianMinutes: 100, count: 1 },
+        { periodStart: '2026-11-15', medianMinutes: null, count: 0 },
+      ],
+      closed: { closedCompleted: 1, closedWithdrawn: 0 },
+      logged: { total: 1, fromActiveAccounts: 0 },
+    };
+    const expectedB = {
+      weeks: [
+        { periodStart: '2026-11-01', medianMinutes: 40, count: 1 },
+        { periodStart: '2026-11-08', medianMinutes: null, count: 0 },
+        { periodStart: '2026-11-15', medianMinutes: null, count: 0 },
+      ],
+      closed: { closedCompleted: 1, closedWithdrawn: 1 },
+      logged: { total: 0, fromActiveAccounts: 0 },
+    };
+    const check = async () => {
+      for (const [userId, want] of [
+        [mona.id, expectedA],
+        [nadia.id, expectedB],
+      ] as const) {
+        const got = await view(userId);
+        expect(got.timeToAccept).toEqual(want.weeks);
+        expect(got.counts).toMatchObject(want.closed);
+        expect(got.loggedOnBehalf).toEqual(want.logged);
+      }
+    };
+
+    await check();
+    const gcView = await getOversight(depsAt(DEMO_INSTANT), gc, {
+      from: '2026-11-01',
+      to: '2026-11-21',
+    });
+    expect(gcView.loggedOnBehalf.total).toBe(3);
+    expect(gcView.counts).toMatchObject({ closedCompleted: 3, closedWithdrawn: 1 });
+
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ section_id: b })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('user_id', '=', hana.id)
+      .execute();
+    await check();
   });
 });

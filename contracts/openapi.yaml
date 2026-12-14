@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.19
+  version: 0.17.20
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -107,7 +107,6 @@ tags:
       - Deleting a section clears the stored section of every request that carried it, open and closed; those requests go to the GC for approval and breach alerts and leave every section figure.
       - A section whose manager lost the `section_manager` role stays with `manager` null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager with `updateSection`.
       - The approver of a request in Approval is the manager of its stored section; the GC when the request is an investigation, has no stored section, its section has no manager, or the manager is the request's handler or requester (the cases where the manager's own approval would be `self_approval`).
-      Arrives in a later version; until then the figures of `GET /oversight` do not count a request by its stored section (section figures are not live yet; the section queues of `GET /requests` are).
   - name: users
     description: |
       Invitations, roles, deactivation, GC appointment, and the record of changes (J1, J8).
@@ -1302,7 +1301,6 @@ paths:
         Otherwise a caller with `oversight.section` who manages a section gets `scope` `section` and that `sectionId`; anyone else, a section manager who manages no section included, a handler, and a requester, is 403 `forbidden`.
         In the section view the set is the requests stored with the section (see the `legal-team` tag), open and closed, and every figure, live and period, counts exactly that set; an investigation is never in it (FR-R11, FR-7.2).
         `counts.waitingTriage` and `counts.triageOverdue` are always 0 there, since a request waiting for triage has no section, and `workload` has one row per handler of an open request in the set, which can include a handler who has since moved to another section.
-        Arrives in a later version; until then `scope` is always `tenant` and `sectionId` is null, and a caller without `oversight.tenant`, a section manager included, is 403 `forbidden`.
         Withdrawn requests are counted but excluded from SLA performance (FR-5.13).
         The GC sees every request of the tenant, so the figures include investigations and requests the GC logged; a handler has no access to this view at all.
 
