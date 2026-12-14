@@ -222,6 +222,7 @@ export interface Requests {
   requested_urgent_reason: string | null;
   requester_id: string;
   requester_was_active: boolean | null;
+  section_id: string | null;
   service_type: ServiceType;
   sla_minutes: number | null;
   stage_key: string;

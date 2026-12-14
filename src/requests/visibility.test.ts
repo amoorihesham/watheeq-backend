@@ -1,7 +1,8 @@
 import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant, testPasswordHashOf } from '../../test/support/tenant.ts';
+import { seedSection } from '../../test/support/sections.ts';
+import { addUser, makeTenant, testPasswordHashOf } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import type { RequestChannel, ServiceType } from '../platform/db/schema.ts';
@@ -231,6 +232,143 @@ describe('visibleRequests', () => {
   // handler grant matches R2 and R3 in tenant A, and only the fence around it hides them.
   it("finds nothing for Omar's ID under another tenant's ID", async () => {
     expect(await visibleIds(actor(b.tenantId, a.users.omar, ['handler']))).toEqual([]);
+  });
+});
+
+describe('visibleRequests, the section manager grant (FR-R10a, Q3)', () => {
+  /**
+   * Mona manages "Commercial" (Omar a member); "Disputes" has Lina. Each request is stamped by
+   * hand, as accept would, so the grant is judged by the stamp alone:
+   * - c1: contract_review, Omar's, stamped Commercial.
+   * - c2: contract_review, Lina's, stamped Disputes.
+   * - c3: investigation, Omar's (never stamped).
+   * - c4: contract_review, Lina's, stamped Commercial: Lina has since moved to Disputes.
+   * - c5: contract_review, Omar's, stamped nothing: Omar joined Commercial after it was accepted.
+   */
+  async function seedSections() {
+    const tenant = await makeTenant(t.deps);
+    const sara = await addRequester(tenant.tenantId, tenant.domain, 'Sara');
+    const mona = await addUser(t.deps, tenant, 'Mona', 'section_manager');
+    const omar = tenant.handlerOne.id;
+    const lina = tenant.handlerTwo.id;
+    const commercial = await seedSection(t.deps, tenant.tenantId, 'Commercial', {
+      managerId: mona.id,
+      handlerIds: [omar],
+    });
+    const disputes = await seedSection(t.deps, tenant.tenantId, 'Disputes', { handlerIds: [lina] });
+    const make = async (
+      number: number,
+      serviceType: ServiceType,
+      handlerId: string,
+      stamp: string | null,
+    ) => {
+      const id = await addRequest(tenant.tenantId, number, {
+        requesterId: sara.id,
+        serviceType,
+        handlerId,
+      });
+      await t.deps.db
+        .updateTable('requests')
+        .set({ section_id: stamp })
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('id', '=', id)
+        .execute();
+      return id;
+    };
+    const c1 = await make(1, 'contract_review', omar, commercial);
+    const c2 = await make(2, 'contract_review', lina, disputes);
+    const c3 = await make(3, 'investigation', omar, null);
+    const c4 = await make(4, 'contract_review', lina, commercial);
+    const c5 = await make(5, 'contract_review', omar, null);
+    return { tenant, mona: mona.id, omar, lina, commercial, disputes, c1, c2, c3, c4, c5 };
+  }
+
+  const asManager = (
+    f: Awaited<ReturnType<typeof seedSections>>,
+    roles: Role[] = ['section_manager'],
+  ) => actor(f.tenant.tenantId, f.mona, roles);
+
+  it('shows the manager what is stamped with their section, whoever handles it, and nothing else', async () => {
+    const f = await seedSections();
+    // c1 (stamped), c4 (handler moved away, stamp stays). Not c2 (other section), c3 (the
+    // investigation of their own handler), c5 (a handler who joined after it was accepted).
+    expect(await visibleIds(asManager(f))).toEqual([f.c1, f.c4].sort());
+  });
+
+  it('follows the stamp when a handler moves: the old manager keeps the request, the new one does not get it', async () => {
+    const f = await seedSections();
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ section_id: f.disputes })
+      .where('tenant_id', '=', f.tenant.tenantId)
+      .where('user_id', '=', f.omar)
+      .execute();
+    expect(await visibleIds(asManager(f))).toEqual([f.c1, f.c4].sort());
+  });
+
+  it('shows a new manager the whole history of the section, and the old one nothing', async () => {
+    const f = await seedSections();
+    const ali = await addUser(t.deps, f.tenant, 'Ali', 'section_manager');
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ is_manager: false })
+      .where('tenant_id', '=', f.tenant.tenantId)
+      .where('user_id', '=', f.mona)
+      .execute();
+    await t.deps.db
+      .insertInto('section_members')
+      .values({
+        tenant_id: f.tenant.tenantId,
+        section_id: f.commercial,
+        user_id: ali.id,
+        is_manager: true,
+      })
+      .execute();
+    expect(await visibleIds(asManager(f))).toEqual([]);
+    expect(await visibleIds(actor(f.tenant.tenantId, ali.id, ['section_manager']))).toEqual(
+      [f.c1, f.c4].sort(),
+    );
+  });
+
+  it('shows nothing once the actor no longer holds oversight.section', async () => {
+    const f = await seedSections();
+    expect(await visibleIds(asManager(f, ['handler']))).toEqual([]);
+  });
+
+  // Guard: the tenant filter inside `managedSectionIds` (legal-team/section-membership.ts). The
+  // key is (tenant_id, id), so tenant B holds a section with the same ID as Commercial; an actor
+  // carrying B's manager ID under tenant A's ID must not match A's stamped requests through it.
+  it("does not let another tenant's manager row of a section with the same ID match", async () => {
+    const f = await seedSections();
+    const other = await makeTenant(t.deps);
+    const stranger = await addUser(t.deps, other, 'Stranger', 'section_manager');
+    await t.deps.db
+      .insertInto('sections')
+      .values({
+        tenant_id: other.tenantId,
+        id: f.commercial,
+        name: 'Commercial',
+        created_at: DEMO_INSTANT,
+      })
+      .execute();
+    await t.deps.db
+      .insertInto('section_members')
+      .values({
+        tenant_id: other.tenantId,
+        section_id: f.commercial,
+        user_id: stranger.id,
+        is_manager: true,
+      })
+      .execute();
+    expect(await visibleIds(actor(f.tenant.tenantId, stranger.id, ['section_manager']))).toEqual(
+      [],
+    );
+  });
+
+  it("stops at the tenant boundary: another tenant's section ID grants nothing", async () => {
+    const f = await seedSections();
+    const other = await seedSections();
+    expect(await visibleIds(actor(other.tenant.tenantId, f.mona, ['section_manager']))).toEqual([]);
   });
 });
 

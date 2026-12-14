@@ -27,7 +27,8 @@ import {
  * on the user row (`findAssignableUser`, `FOR SHARE`), so it either lands before the handover
  * lists the user's requests (and is moved with them) or sees the grant gone and refuses.
  *
- * Only `handler_id` changes, like reassign, so every deadline keeps its value: the clock reads
+ * Only `handler_id` changes and the section stamp is cleared, since the GC is never in a section
+ * (Q3), so every deadline keeps its value: the clock reads
  * `accepted_at`, `sla_minutes`, and the pauses. A request the GC filed moves too (Q8): the one
  * documented exception to "nobody handles their own request", and the GC then reassigns it.
  * Each move is a `request.reassigned` event by `actorId`, the admin who removed the role.
@@ -61,7 +62,8 @@ export async function handOverOpenWork(
   const stamped = { db, now: fixedNow(at) };
 
   for (const request of requests) {
-    await updateRequestHandler(db, tenantId, request.id, gcId);
+    // The GC is never in a section, so the stamp is cleared (Q3).
+    await updateRequestHandler(db, tenantId, request.id, gcId, null);
     await recordAuditEvent(stamped, {
       tenantId,
       actorId,

@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canReject } from '../core/policies.ts';
@@ -43,6 +44,7 @@ export async function rejectRequest(
     if (request.state !== 'waiting_triage') throw new Refusal('conflict', 'not_in_triage');
     const policyRequest = {
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
       handlerId: request.handler_id,
       state: request.state,
       stageKey: request.stage_key,

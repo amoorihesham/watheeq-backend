@@ -1,6 +1,7 @@
 import type { Actor } from '../core/actor.ts';
 import { dataFor, type PersonKeys, personIdsIn } from '../core/audit-event-people.ts';
 import { Refusal } from '../core/refusal.ts';
+import { findManagerOfStamp } from '../legal-team/section-membership.ts';
 import type { Db } from '../platform/db/db.ts';
 import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
 import { canReadHistory } from './core/policies.ts';
@@ -41,6 +42,7 @@ export async function getRequestHistory(
     .where('requests.id', '=', requestId)
     .select([
       'requests.requester_id',
+      'requests.section_id',
       'requests.handler_id',
       'requests.state',
       'requests.stage_key',
@@ -49,6 +51,7 @@ export async function getRequestHistory(
   if (!request) throw new Refusal('not_found', 'not_found');
   const allowed = canReadHistory(actor, {
     requesterId: request.requester_id,
+    sectionManagerId: await findManagerOfStamp(db, actor.tenantId, request.section_id),
     handlerId: request.handler_id,
     state: request.state,
     stageKey: request.stage_key,

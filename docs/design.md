@@ -69,7 +69,9 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
 - The tenant owns every request; requester and handler are links, which is why the requester on record can change (FR-8.8) and requests survive a person's erasure (FR-8.13).
 - Settings that apply "from now on" are copied onto the request (SLA and notice durations, FR-1.5, and the handler's section, set when the request is accepted or reassigned and cleared by the handover to the GC); settings that apply "everywhere" are read live (the calendar, FR-1.6).
   The stored section alone decides every section rule: who sees a request, who approves it, who is told it waits for approval, who is alerted at breach, and which section's figures count it; a handler moving to another section moves none of their requests.
-  The GC is never in a section: appointing a member as GC removes their membership, and the handover of a leaver's work to the GC clears the stored section.
+  The GC is never in a section: appointing a member as GC removes their membership and clears the stored section of their open requests, and the handover of a leaver's work to the GC clears it too.
+  Deleting a section clears the stored section of every request that carried it, open and closed.
+  Those three are the only places a stored section is removed, and each locks its requests before any membership row.
 - Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
 - One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
 - A prepared account (made when a handler logs a request for a new address) holds at most one live invite: `Invitation` is keyed by user, like the email verification, a newer logging replaces it, and accepting deletes it (phase 5).

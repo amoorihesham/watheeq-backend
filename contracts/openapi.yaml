@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.9
+  version: 0.17.12
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -109,7 +109,7 @@ tags:
       - Deleting a section clears the stored section of every request that carried it, open and closed; those requests go to the GC for approval and breach alerts and leave every section figure.
       - A section whose manager lost the `section_manager` role stays with `manager` null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager with `updateSection`.
       - The approver of a request in Approval is the manager of its stored section; the GC when the request is an investigation, has no stored section, its section has no manager, or the manager is the request's handler or requester (the cases where the manager's own approval would be `self_approval`).
-      Arrives in a later version; until then no request has a stored section, and every rule above that reads it behaves as it does for a request with none.
+      Arrives in a later version; until then the stored section decides only who sees a request: who approves it, who is told it waits for approval, who is alerted at breach, and which section's figures and queues count it still behave as for a request with none.
   - name: users
     description: |
       Invitations, roles, deactivation, GC appointment, and the record of changes (J1, J8).
@@ -446,7 +446,7 @@ paths:
         Their own investigations stay in `assigned_to_me`, and requests they filed in `mine`; an investigation is in none of the figure queues for them, even one their section's handler holds (FR-R11, FR-7.2).
         `handlerId` narrows within that set, so a handler who has since moved to another section still opens the list of the requests of the section that were stored with it.
         A request a section manager handles that has no section, or another section's, is in none of those queues for them: it appears only in `assigned_to_me`, so their `open` list can be shorter than the requests assigned to them.
-        Arrives in a later version; until then a section manager's queues hold what a handler's hold, the requests assigned to them.
+        Arrives in a later version; until then a section manager's queues hold every request they may see: the requests stored with their section, plus the ones they handle or filed that have none, split by the queue's own rule. An investigation held by a handler of their section is in none of them. The exact queue split described above arrives with the section set.
       parameters:
         - name: queue
           in: query
@@ -513,7 +513,6 @@ paths:
 
         `acceptNow` follows the accept rules (`POST /requests/{id}/accept`): the handler must be an active user who may work requests and is not the requester, otherwise 422 `handler_not_eligible` on `acceptNow.handlerId`.
         With `acceptNow` the request takes the handler's section at that moment, and none when the handler has no section or the request is an investigation.
-        Arrives in a later version; until then no request takes a section.
         The request is created `open` at stage `assigned` with the notice clock ended at the same instant, and its SLA is copied from the policy for the type and priority at that moment.
         The history shows `request.logged` and then `request.accepted`; the handler gets an `assigned` notification.
 
@@ -638,7 +637,6 @@ paths:
       description: |
         A section manager (`oversight.section`) also sees every request stored with the section they manage now, open or closed, whoever handles it today; an investigation they neither handle nor filed is 404 for them, even in their section (FR-R10a, FR-R11).
         They lose that access the moment they stop managing the section, and a new manager sees the section's whole history.
-        Arrives in a later version; until then a section manager sees only the requests assigned to them or filed by them.
         On such a request they read what legal reads: the thread, the internal notes, the history, and the attachments.
         They may post internal notes, and approve or send back while it is in Approval; they may not move stages, write thread messages to the requester, ask questions, or pause the clock, which stay with the assigned handler.
         `allowedActions` lists only what the caller may do.
@@ -722,7 +720,6 @@ paths:
         The SLA is copied at this moment from the policy for the request's confirmed type and priority; changing that policy later does not move this request's deadline (FR-1.5).
         After acceptance the request is `open`, at stage `assigned`, with `acceptedAt` set and `clock.kind` `sla` for legal roles.
         The request takes the handler's section at that moment (none for a handler without a section, and none for an investigation); every section rule reads it from then on.
-        Arrives in a later version; until then no request takes a section.
         The requester gets an email naming only the reference and the event, and the handler an `assigned` notification.
       requestBody:
         required: true
@@ -818,7 +815,6 @@ paths:
         - 422 with `{ field: handlerId, code: invalid_value }` when `handlerId` is already the request's handler; this is judged first, before the user is read, so it is the answer even for a handler who has just lost the right to work requests;
         - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester.
         The request takes the new handler's section at that moment, and none when that handler has no section or the request is an investigation; a request stays with the section it had until then, even if its old handler moves to another section.
-        Arrives in a later version; until then no request takes a section.
         When the request is in Approval and the new stored section changes who its approver is (see the `legal-team` tag), the new approver gets one `approval_requested`, in-app and by email, in the same transaction; the old approver gets nothing.
         Arrives in a later version; until then reassigning a request sends no `approval_requested`.
         Only the handler (and with it the stored section) changes: `acceptedAt`, the SLA minutes and so `clock.deadlineAt`, the stage, and any open pause or open question stay as they were; a requester's answer to an open question then notifies the new handler.
@@ -1843,7 +1839,6 @@ paths:
       description: |
         Needs `team.manage`; refusals are 404 (as for `updateSection`), then 403.
         The members leave the section, and every request stored with it, open or closed, loses that section: its approvals and breach alerts go to the GC, and it leaves every section figure.
-        Arrives in a later version; until then no request has a stored section, so none is cleared.
         When requests are waiting in Approval for the section's manager, the GC is told with one `approval_requested` per request, in-app and by email.
         Arrives in a later version; until then deleting a section sends no `approval_requested`.
         Writes `section.deleted` to the record of changes.
@@ -2056,7 +2051,6 @@ paths:
         Arrives in a later version; until then removing a role sends no `approval_requested`.
         The handover happens only when the user loses the ability to work requests altogether: a handler who is also a section manager keeps their work.
         A request handed over to the GC loses its stored section, since the GC is never in a section.
-        Arrives in a later version; until then no request has a stored section.
         Then every open request of theirs moves to the GC in the same step, with its SLA still running; each move is recorded as `request.reassigned`, and a request at or past 70% of its SLA gives the GC one `sla_at_risk` notification, as `POST /requests/{id}/reassign` does (FR-6.6).
         The GC gets one `work_reassigned_to_gc` notification, in-app and by email, with `requestId` and `reference` null.
         A request the GC filed for themselves moves too, so the GC is briefly its handler; this is the one case where someone handles their own request, and the GC reassigns it.
@@ -2089,7 +2083,6 @@ paths:
         Refusals come in this order: 403 without `roles.manage_admin`, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
         Two appointments at once give one GC: the later one is 409 `gc_already_appointed`.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
-        Arrives in a later version; until then no request has a stored section.
         Writes `gc.appointed` to the record of changes, and no `role.granted`.
       requestBody:
         required: true

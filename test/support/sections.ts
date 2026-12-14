@@ -1,4 +1,5 @@
 import type { Deps } from '../../src/deps.ts';
+import { heldOpen } from './lock-waiters.ts';
 
 /**
  * Inserts a section and its members straight into the tables, for tests of code that only reads
@@ -26,4 +27,32 @@ export async function seedSection(
       .execute();
   }
   return id;
+}
+
+/**
+ * Deletes a section in a transaction that stays open until `release()`: the section row is
+ * locked `FOR UPDATE`, then its members and the row are deleted, uncommitted. A request command
+ * that reads the section meanwhile must wait for it (the stamp's `FOR KEY SHARE`) and then find
+ * the section gone, never fail on the foreign key.
+ */
+export function deleteSectionHeldOpen(deps: Pick<Deps, 'db'>, tenantId: string, id: string) {
+  return heldOpen(deps.db, async (tx) => {
+    await tx
+      .selectFrom('sections')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .forUpdate()
+      .execute();
+    await tx
+      .deleteFrom('section_members')
+      .where('tenant_id', '=', tenantId)
+      .where('section_id', '=', id)
+      .execute();
+    await tx
+      .deleteFrom('sections')
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .execute();
+  });
 }

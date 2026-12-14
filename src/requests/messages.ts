@@ -1,5 +1,6 @@
 import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
+import { findManagerOfStamp } from '../legal-team/section-membership.ts';
 import type { Db } from '../platform/db/db.ts';
 import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
 import { canReadInternalNotes } from './core/policies.ts';
@@ -20,6 +21,7 @@ async function findVisibleRequest(db: Db, actor: Actor, requestId: string) {
     .where('requests.id', '=', requestId)
     .select([
       'requests.requester_id',
+      'requests.section_id',
       'requests.handler_id',
       'requests.state',
       'requests.stage_key',
@@ -90,6 +92,7 @@ export async function listMessages(
     requestId,
     includeInternalNotes: canReadInternalNotes(actor, {
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(db, actor.tenantId, request.section_id),
       handlerId: request.handler_id,
       state: request.state,
       stageKey: request.stage_key,

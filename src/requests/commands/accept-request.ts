@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp, findSectionStampFor } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { slaMinutesFor } from '../../organization/sla-duration.ts';
@@ -31,6 +32,10 @@ export type AcceptInput = {
  * policy so that someone who may not accept cannot use this endpoint to learn which user IDs may
  * work requests.
  *
+ * The request takes its handler's section now (Q3): the stamp that decides every section rule
+ * afterwards, null for a section-less handler and for an investigation. Moving the handler to
+ * another section later does not move the request.
+ *
  * `sla_minutes` is copied now from the policy for the confirmed type and priority, which a
  * triage edit may have changed, so a later policy change never moves this deadline (FR-1.5).
  *
@@ -53,6 +58,7 @@ export async function acceptRequest(
 
     const policyRequest = {
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
       handlerId: request.handler_id,
       state: request.state,
       stageKey: request.stage_key,
@@ -72,8 +78,18 @@ export async function acceptRequest(
       request.confirmed_priority,
     );
 
+    // After the eligibility read, which holds the handler's user row `FOR SHARE`: a role removal or
+    // an appointment of the handler that came first is seen here, so the stamp is never stale.
+    const sectionId = await findSectionStampFor(
+      tx,
+      actor.tenantId,
+      input.handlerId,
+      request.service_type,
+    );
+
     await updateAcceptedRequest(tx, actor.tenantId, request.id, {
       handlerId: input.handlerId,
+      sectionId,
       acceptedAt: at,
       slaMinutes: slaMinutes,
       state: 'open',

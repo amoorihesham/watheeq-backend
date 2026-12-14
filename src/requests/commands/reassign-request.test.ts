@@ -6,6 +6,7 @@ import {
   heldOpen,
   waitForLockWaiters,
 } from '../../../test/support/lock-waiters.ts';
+import { deleteSectionHeldOpen, seedSection } from '../../../test/support/sections.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
@@ -747,5 +748,67 @@ describe("reassignRequest's own row lock", () => {
       state: 'closed',
       handler_id: oldHandler.userId,
     });
+  });
+});
+
+describe('reassignRequest, the section stamp (Q3)', () => {
+  const stampOf = async (id: string) => (await requestRow(id)).section_id;
+
+  it('re-stamps with the new handler section across sections, and clears it for a section-less one', async () => {
+    const ali = await addUser(t.deps, acme, 'StampAli', 'handler');
+    const omar = await addUser(t.deps, acme, 'StampOmar2', 'handler');
+    const commercial = await seedSection(t.deps, acme.tenantId, 'Reassign commercial', {
+      handlerIds: [ali.id],
+    });
+    const disputes = await seedSection(t.deps, acme.tenantId, 'Reassign disputes', {
+      handlerIds: [omar.id],
+    });
+    const id = await submit();
+    await acceptRequest(t.deps, gc, id, { handlerId: ali.id });
+    expect(await stampOf(id)).toBe(commercial);
+
+    await reassignRequest(t.deps, gc, id, { handlerId: omar.id });
+    expect(await stampOf(id)).toBe(disputes);
+
+    await reassignRequest(t.deps, gc, id, { handlerId: newHandler.userId });
+    expect(await stampOf(id)).toBeNull();
+  });
+
+  it('leaves an investigation unstamped when it moves to a section handler', async () => {
+    const omar = await addUser(t.deps, acme, 'StampOmar3', 'handler');
+    await seedSection(t.deps, acme.tenantId, 'Reassign investigation', { handlerIds: [omar.id] });
+    const { id } = await createRequest(t.deps, gc, {
+      serviceType: 'investigation',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Expense sign-offs in Finance',
+      description: 'Several sign-offs look alike.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    await acceptRequest(t.deps, gc, id, { handlerId: oldHandler.userId });
+
+    await reassignRequest(t.deps, gc, id, { handlerId: omar.id });
+
+    expect(await requestRow(id)).toMatchObject({ handler_id: omar.id, section_id: null });
+  });
+
+  // Guard: the `FOR KEY SHARE` of `findSectionStampFor`, as reassignRequest calls it.
+  it('ends with a null stamp, never a 500, when the new handler section is deleted at the same instant', async () => {
+    const omar = await addUser(t.deps, acme, 'StampRacer3', 'handler');
+    const doomed = await seedSection(t.deps, acme.tenantId, 'Doomed reassign stamp', {
+      handlerIds: [omar.id],
+    });
+    const id = await open();
+    const deleting = await deleteSectionHeldOpen(t.deps, acme.tenantId, doomed);
+
+    const reassigning = reassignRequest(t.deps, gc, id, { handlerId: omar.id });
+    await waitForLockWaiters(t.deps.db, 1);
+    deleting.release();
+    await deleting.done;
+    await reassigning;
+
+    expect(await requestRow(id)).toMatchObject({ handler_id: omar.id, section_id: null });
   });
 });

@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canWithdraw, type RequestFacts } from '../core/policies.ts';
 import { endOpenPause, updateRequestClosed } from '../queries.ts';
@@ -38,6 +39,7 @@ export async function withdrawRequest(
     const requestPolicy: RequestFacts = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
       stageKey: request.stage_key,
       state: request.state,
     };

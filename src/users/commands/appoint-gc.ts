@@ -3,6 +3,7 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { leaveSection } from '../../legal-team/commands/change-membership.ts';
+import { clearStampsOfOpenWork } from '../../requests/commands/clear-section-stamps.ts';
 import { canAppointGc } from '../core/policies.ts';
 import { findTenantGcId, insertGcGrant, lockUserForRoleChange } from '../queries.ts';
 
@@ -49,8 +50,12 @@ export async function appointGc(
     });
     if (!granted) throw new Refusal('conflict', 'gc_already_appointed');
 
-    // The GC is never in a section; a section they managed is left without a manager. No
-    // `section.updated`: `gc.appointed` is the one event.
+    // The GC is never in a section, and their open requests, handled like any GC's, carry no
+    // stamp (Q3). Requests first, then the membership: `deleteSection` clears the stamps of the
+    // section and then deletes its members, so the other order meets it in a circle. A section
+    // the appointee managed is left without a manager. No `section.updated`: `gc.appointed` is
+    // the one event.
+    await clearStampsOfOpenWork(tx, { tenantId: actor.tenantId, userId });
     await leaveSection(tx, actor.tenantId, userId);
 
     await recordAuditEvent(

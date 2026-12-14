@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp, findSectionStampFor } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import { fixedNow } from '../../platform/time/now.ts';
@@ -33,7 +34,8 @@ export type ReassignInput = {
  * rule of accept, so never the requester). The handler comes after the policy so
  * someone who may not reassign cannot learn which user IDs may work requests.
  *
- * The request, the audit event, and the two in-app notifications (no email, FR-4.11) commit
+ * The request takes the new handler's section at that moment, or none (Q3); the old one does not
+ * follow it. The request, the audit event, and the two in-app notifications (no email, FR-4.11) commit
  * together at one instant, read once after the lock.
  *
  * Past 70% of the SLA the new handler also gets one `sla_at_risk` (FR-6.6), because they now own
@@ -59,6 +61,7 @@ export async function reassignRequest(
 
     const policyRequest = {
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
       handlerId: request.handler_id,
       state: request.state,
       stageKey: request.stage_key,
@@ -83,7 +86,15 @@ export async function reassignRequest(
         errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
       });
 
-    await updateRequestHandler(tx, actor.tenantId, request.id, input.handlerId);
+    // The request takes the new handler's section now, after the eligibility read that holds their
+    // user row (Q3); an investigation takes none.
+    const sectionId = await findSectionStampFor(
+      tx,
+      actor.tenantId,
+      input.handlerId,
+      request.service_type,
+    );
+    await updateRequestHandler(tx, actor.tenantId, request.id, input.handlerId, sectionId);
 
     await recordAuditEvent(
       { db: tx, now: fixedNow(at) },
