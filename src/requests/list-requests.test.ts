@@ -3,7 +3,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
-import { seedSection } from '../../test/support/sections.ts';
+import {
+  plantRequestInSameSectionOfAnotherTenant,
+  seedSection,
+} from '../../test/support/sections.ts';
 import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
@@ -500,5 +503,25 @@ describe('listRequests for a section manager (the section set, T14)', () => {
     expect(await listed(both, { queue: 'open' })).toContain(ids.otherSection);
     const demoted = { ...manager, permissions: permissionsOf(['handler']) };
     expect(await listed(demoted, { queue: 'open' })).toEqual(idsOfKinds('noStamp', 'wrongStamp'));
+  });
+
+  // Guard: the `requests.tenant_id` filter of `sectionSetRequests` (section-set.ts). Sections are
+  // keyed (tenant_id, id), so another tenant holds a section with the same ID and a request
+  // stamped with it; the manager's own section ID alone would match it.
+  it("leaves out another tenant's request stamped with a section of the same ID", async () => {
+    const own = await t.deps.db
+      .selectFrom('sections')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .where('name', '=', 'Set own')
+      .executeTakeFirstOrThrow();
+    const foreign = await plantRequestInSameSectionOfAnotherTenant(t.deps, own.id);
+
+    for (const queue of ['open', 'closed'] as const) {
+      expect(await listed(manager, { queue })).not.toContain(foreign);
+    }
+    expect(await listed(manager, { queue: 'open' })).toEqual(
+      idsOfKinds('running', 'moved', 'court', 'asked'),
+    );
   });
 });
