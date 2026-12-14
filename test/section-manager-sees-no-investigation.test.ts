@@ -16,7 +16,7 @@ import { postMessage } from '../src/requests/commands/post-message.ts';
 import { rejectRequest } from '../src/requests/commands/reject-request.ts';
 import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
-import { builtOperations } from './support/operations.ts';
+import { requestOperationsBy } from './support/operations.ts';
 import { type ApprovalFixture, makeApprovalFixture } from './support/section-approval.ts';
 import { TEST_PASSWORD } from './support/tenant.ts';
 
@@ -55,7 +55,7 @@ const TAG_TOUCHES_REQUESTS: Record<string, boolean> = {
   work: true,
   messages: true,
   oversight: true,
-  notifications: true,
+  notifications: true, // a manager's list holds notices about requests, so it is walked below
   auth: false,
   me: false,
   'service-types': false,
@@ -65,30 +65,8 @@ const TAG_TOUCHES_REQUESTS: Record<string, boolean> = {
   users: false,
   privacy: false,
 };
-/** A request's file is a request operation under another tag. */
-const REQUEST_OPERATIONS_UNDER_OTHER_TAGS = new Set(['downloadAttachment']);
 
-const tagsOf: Map<string, string[]> = (() => {
-  const doc = parse(readFileSync(new URL('../contracts/openapi.yaml', import.meta.url), 'utf8'));
-  const map = new Map<string, string[]>();
-  for (const item of Object.values<Record<string, { operationId?: string; tags?: string[] }>>(
-    doc.paths,
-  ))
-    for (const op of Object.values(item))
-      if (op && typeof op === 'object' && op.operationId) map.set(op.operationId, op.tags ?? []);
-  return map;
-})();
-
-const requestOperations = builtOperations().filter((id) => {
-  const tags = tagsOf.get(id) ?? [];
-  if (tags.length === 0) throw new Error(`${id} has no tag: classify it`);
-  for (const tag of tags)
-    if (!(tag in TAG_TOUCHES_REQUESTS))
-      throw new Error(`${id} has the unclassified tag "${tag}": add it to TAG_TOUCHES_REQUESTS`);
-  return (
-    tags.some((tag) => TAG_TOUCHES_REQUESTS[tag]) || REQUEST_OPERATIONS_UNDER_OTHER_TAGS.has(id)
-  );
-});
+const requestOperations = requestOperationsBy(TAG_TOUCHES_REQUESTS);
 
 /**
  * How each request operation is checked:
