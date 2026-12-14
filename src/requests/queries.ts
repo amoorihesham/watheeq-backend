@@ -796,6 +796,7 @@ export function selectEscalationCandidates(db: Db) {
       'notice_minutes',
       'accepted_at',
       'sla_minutes',
+      'section_id',
     ])
     .where('state', 'in', ['open', 'waiting_triage'])
     .orderBy('tenant_id')
@@ -843,6 +844,7 @@ export function lockRequestForEscalation(db: Db, tenantId: string, requestId: st
       'notice_minutes',
       'accepted_at',
       'sla_minutes',
+      'section_id',
     ])
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)

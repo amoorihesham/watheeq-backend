@@ -3,6 +3,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { submitRequest } from '../../../test/support/requests.ts';
+import {
+  type ApprovalFixture,
+  makeApprovalFixture,
+} from '../../../test/support/section-approval.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
@@ -512,5 +516,122 @@ describe('reassignRequest past 70% (FR-6.6)', () => {
       { user_id: acme.handlerTwo.id, kind: 'sla_at_risk' },
     ]);
     expect(await levelAlerts(id)).toHaveLength(1);
+  });
+});
+
+describe('fireEscalations by stamped section (FR-6.2, FR-6.8)', () => {
+  let f: ApprovalFixture;
+  beforeAll(async () => {
+    f = await makeApprovalFixture(t.deps);
+  });
+
+  /** A pass long after every level is due, so all three levels of the request fire in one go. */
+  async function fireAll(id: string) {
+    const at = shift(DEMO_INSTANT, 90 * 24 * 60);
+    const candidate = (await listEscalationCandidates(depsAt(at), noLog)).find((c) => c.id === id);
+    if (!candidate) throw new Error(`Request ${id} is not listed`);
+    return fireEscalations(depsAt(at), candidate);
+  }
+
+  const alerts = (tenantId: string, id: string) =>
+    Promise.all([
+      t.deps.db
+        .selectFrom('notifications')
+        .select(['user_id', 'kind'])
+        .where('tenant_id', '=', tenantId)
+        .where('request_id', '=', id)
+        .where('kind', 'in', ['sla_breached', 'sla_breached_escalated'])
+        .orderBy('kind')
+        .execute(),
+      t.deps.db
+        .selectFrom('outbox_emails')
+        .select(['user_id', 'template', 'link_path'])
+        .where('tenant_id', '=', tenantId)
+        .where('request_id', '=', id)
+        .where('template', 'in', ['sla_breached', 'sla_breached_escalated'])
+        .orderBy('template')
+        .execute(),
+    ]);
+
+  it('alerts the section manager at breach in-app and by email, and the GC one day later', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.omar);
+
+    expect(await fireAll(id)).toEqual(['sla_at_risk', 'sla_breached', 'sla_breached_escalated']);
+
+    expect(await alerts(f.tenantId, id)).toEqual([
+      [
+        { user_id: f.mona.userId, kind: 'sla_breached' },
+        { user_id: f.gc.userId, kind: 'sla_breached_escalated' },
+      ],
+      [
+        { user_id: f.mona.userId, template: 'sla_breached', link_path: `/requests/${id}` },
+        { user_id: f.gc.userId, template: 'sla_breached_escalated', link_path: `/requests/${id}` },
+      ],
+    ]);
+  });
+
+  it('alerts the GC at breach on an investigation, though its handler sits in a section', async () => {
+    const id = await f.openAt('investigation', 'report', f.omar);
+
+    await fireAll(id);
+
+    const [notifications] = await alerts(f.tenantId, id);
+    expect(notifications).toEqual([
+      { user_id: f.gc.userId, kind: 'sla_breached' },
+      { user_id: f.gc.userId, kind: 'sla_breached_escalated' },
+    ]);
+  });
+
+  it('alerts the GC when the manager handles the request, and when the section has no manager', async () => {
+    const own = await f.openAt('contract_review', 'negotiation', f.mona);
+    await fireAll(own);
+    expect((await alerts(f.tenantId, own))[0][0]).toEqual({
+      user_id: f.gc.userId,
+      kind: 'sla_breached',
+    });
+
+    const request = await f.openAt('contract_review', 'negotiation', f.omar);
+    await t.deps.db
+      .deleteFrom('section_members')
+      .where('tenant_id', '=', f.tenantId)
+      .where('user_id', '=', f.mona.userId)
+      .execute();
+    await fireAll(request);
+    expect((await alerts(f.tenantId, request))[0][0]).toEqual({
+      user_id: f.gc.userId,
+      kind: 'sla_breached',
+    });
+  });
+
+  it('reads the manager as it is when the level fires, not as listed', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.ivan);
+    const at = shift(DEMO_INSTANT, 90 * 24 * 60);
+    const listed = (await listEscalationCandidates(depsAt(at), noLog)).find((c) => c.id === id);
+    if (!listed) throw new Error('not listed');
+    expect(listed.sectionManagerId).toBe(f.lina.userId);
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ user_id: f.nadia.userId })
+      .where('tenant_id', '=', f.tenantId)
+      .where('user_id', '=', f.lina.userId)
+      .execute();
+
+    await fireEscalations(depsAt(at), listed);
+
+    expect((await alerts(f.tenantId, id))[0][0]).toEqual({
+      user_id: f.nadia.userId,
+      kind: 'sla_breached',
+    });
+  });
+
+  it('still alerts the GC in a tenant with no sections', async () => {
+    const id = (await open()).id;
+
+    await fireAll(id);
+
+    expect((await alerts(acme.tenantId, id))[0]).toEqual([
+      { user_id: acme.gc.id, kind: 'sla_breached' },
+      { user_id: acme.gc.id, kind: 'sla_breached_escalated' },
+    ]);
   });
 });

@@ -11,6 +11,7 @@ import type { ClockFacts } from './request-clock.ts';
 
 const HANDLER = 'handler-1';
 const GC = 'gc-1';
+const MANAGER = 'manager-1';
 const MINUTE = 60_000;
 const at = (iso: string) => new Date(`${iso}+03:00`);
 
@@ -45,6 +46,7 @@ function run(
   options: {
     fired?: EscalationLevel[];
     handlerId?: string | null;
+    managerId?: string | null;
     cal?: typeof calendar;
   } = {},
 ) {
@@ -54,6 +56,7 @@ function run(
     firedLevels: options.fired ?? [],
     calendar: options.cal ?? calendar,
     gcId: GC,
+    sectionManagerId: options.managerId ?? null,
     now,
   });
 }
@@ -241,6 +244,105 @@ describe('dueEscalations when the GC is the handler (FR-6.7)', () => {
       { level: 'sla_breached_escalated', notify: null },
     ]);
     expect(result.nextDueAt).toBeNull();
+  });
+});
+
+describe('who is alerted at each level, by handler, stamp, and manager (FR-6.2, FR-6.7, FR-6.8)', () => {
+  // `manager` is the current manager of the stamped section: null for no stamp (a section-less
+  // handler, an investigation, a deleted section) or for a section with no manager.
+  // `expected` is the recipient of each level in order: at risk, breached, escalated; null is
+  // "recorded but nobody alerted".
+  const table: {
+    name: string;
+    handler: string;
+    manager: string | null;
+    expected: [string | null, string | null, string | null];
+  }[] = [
+    {
+      name: 'a stamped section with a manager: the manager at breach, the GC after',
+      handler: HANDLER,
+      manager: MANAGER,
+      expected: [HANDLER, MANAGER, GC],
+    },
+    {
+      name: 'no stamp (section-less handler, deleted section): the GC',
+      handler: HANDLER,
+      manager: null,
+      expected: [HANDLER, GC, GC],
+    },
+    {
+      name: 'an investigation, which is never stamped: the GC even though its handler sits in a section',
+      handler: 'handler-in-section',
+      manager: null,
+      expected: ['handler-in-section', GC, GC],
+    },
+    {
+      name: 'a managerless section: the GC',
+      handler: HANDLER,
+      manager: null,
+      expected: [HANDLER, GC, GC],
+    },
+    {
+      name: 'the manager handles their own work: the GC',
+      handler: MANAGER,
+      manager: MANAGER,
+      expected: [MANAGER, GC, GC],
+    },
+    {
+      name: 'a handler who moved away: the stamp still names the old section, so its manager',
+      handler: 'moved-handler',
+      manager: MANAGER,
+      expected: ['moved-handler', MANAGER, GC],
+    },
+    {
+      name: 'the GC handles it, unstamped: nobody at breach or after',
+      handler: GC,
+      manager: null,
+      expected: [GC, null, null],
+    },
+    {
+      name: 'the GC handles it under a stamp: the manager is still alerted at breach, nobody after',
+      handler: GC,
+      manager: MANAGER,
+      expected: [GC, MANAGER, null],
+    },
+  ];
+
+  it.each(table)('$name', ({ handler, manager, expected }) => {
+    const result = run(open, at('2026-11-11T10:00'), { handlerId: handler, managerId: manager });
+
+    expect(result.due.map((d) => [d.level, d.notify?.recipientId ?? null])).toEqual([
+      ['sla_at_risk', expected[0]],
+      ['sla_breached', expected[1]],
+      ['sla_breached_escalated', expected[2]],
+    ]);
+  });
+
+  it('emails the manager at breach as it does the GC', () => {
+    const result = run(open, at('2026-11-10T10:01'), {
+      managerId: MANAGER,
+      fired: ['sla_at_risk'],
+    });
+
+    expect(result.due).toEqual([
+      { level: 'sla_breached', notify: { recipientId: MANAGER, channels: ['in_app', 'email'] } },
+    ]);
+  });
+
+  it('never sends the notice levels to a manager', () => {
+    const result = run(waiting, at('2026-11-08T12:01'), { handlerId: null, managerId: MANAGER });
+
+    expect(result.due.map((d) => d.notify?.recipientId)).toEqual([GC, GC]);
+  });
+
+  it('the GC handling it then reassigned before the last level alerts the GC (phase 6 note a)', () => {
+    const fired: EscalationLevel[] = ['sla_at_risk', 'sla_breached'];
+
+    const whileGcHandled = run(open, at('2026-11-10T10:30'), { handlerId: GC, fired });
+    const afterReassign = run(open, at('2026-11-11T10:00'), { handlerId: HANDLER, fired });
+
+    expect(whileGcHandled.due).toEqual([]);
+    expect(afterReassign.due).toEqual([escalated]);
   });
 });
 

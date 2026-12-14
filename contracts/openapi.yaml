@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.17
+  version: 0.17.18
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -37,7 +37,6 @@ info:
     - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", "question asked", and "request logged for you" emails link here; the last one does so when the requester's account is in any status other than `prepared`.
       The three escalation emails link here too: "request overdue" (`sla_breached`), "request overdue, escalated" (`sla_breached_escalated`), and "request notice time overdue" (`notice_breached`); each is in Arabic and English and names only the reference and the event.
       `sla_breached` goes to the section manager of the request's stored section, or to the GC when there is none (see `Notification`); the other two go to the GC.
-      Arrives in a later version; until then `sla_breached` is always sent to the GC.
       The "approval requested" email (`approval_requested`) links here too: it goes to the approver when a request moves into Approval, in Arabic and English, and names only the reference and the event.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
     - `/team`: the "role granted by another" email (`role_granted_by_other`), sent to the GC in Arabic and English when someone other than the GC gives a person the handler or section manager role (FR-R7); it names only the event.
@@ -3011,7 +3010,6 @@ components:
             Their thresholds are points on the request's counted working time, the same time `clock` measures, so a pause moves no threshold closer: nothing new fires while a request is paused, and a request paused at 69% alerts only after it resumes and crosses 70%.
             `sla_at_risk` goes to the request's assigned handler, in-app only, at 70% of the SLA (`clock.status` becomes `at_risk`); it also goes to a new handler on reassignment past 70% (see `reassignRequest`).
             `sla_breached` goes, in-app and by email, to the manager of the section stored on the request once its `clock.status` is `overdue`; to the GC when the request is an investigation, has no section, its section has no manager, or that manager is the request's handler. The recipient is judged when the level fires, from the handler and the stored section at that moment.
-            Arrives in a later version; until then `sla_breached` always goes to the GC.
             `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`. It is not sent to the person who made the move.
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.

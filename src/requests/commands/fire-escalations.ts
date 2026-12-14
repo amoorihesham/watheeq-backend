@@ -1,5 +1,6 @@
 import type { WorkingCalendar } from '../../core/calendar/working-calendar.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp, findSectionManagers } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import type { RequestTemplate } from '../../notifications/core/email-templates.ts';
@@ -55,23 +56,30 @@ export type EscalationCandidate = {
   calendar: WorkingCalendar;
   /** The tenant's GC; a tenant with none is logged once and its requests are not listed. */
   gcId: string;
+  /**
+   * The current manager of the section stamped on the request, read with the tenant's managers at
+   * listing time; null for no stamp or a managerless section. Like `firedLevels` it may be stale,
+   * so `fireEscalations` reads it again under the lock before anyone is alerted.
+   */
+  sectionManagerId: string | null;
 };
 
 /** What the listing reads for one tenant besides its requests. */
 async function readTenant(db: Deps['db'], tenantId: string, ids: string[], at: Date) {
-  const [pauses, fired, calendar, gcId] = await Promise.all([
+  const [pauses, fired, calendar, gcId, managers] = await Promise.all([
     findPausesByRequest(db, tenantId, ids),
     findFiredLevelsByRequest(db, tenantId, ids),
     getWorkingCalendar(db, tenantId),
     findTenantGcId(db, tenantId, at),
+    findSectionManagers(db, tenantId),
   ]);
-  return { pauses, fired, calendar, gcId };
+  return { pauses, fired, calendar, gcId, managers };
 }
 
 /**
  * Every waiting-triage and open request, with its clock facts, fired levels, and its tenant's
  * calendar and GC. A list only: each is locked and its state read again before anything fires.
- * Everything but the requests is read once per tenant, so a pass costs a few queries per tenant,
+ * Everything but the requests (the GC and the section managers too) is read once per tenant, so a pass costs a few queries per tenant,
  * not per request. A tenant with no GC is a defect: it is logged once per pass and its requests
  * are skipped, instead of throwing once per request.
  */
@@ -100,7 +108,7 @@ export async function listEscalationCandidates(
       log.error({ tenantId, error }, 'sweep: tenant could not be read, its requests are skipped');
       continue;
     }
-    const { pauses, fired, calendar, gcId } = tenantReads;
+    const { pauses, fired, calendar, gcId, managers } = tenantReads;
     if (gcId === null) {
       log.error(
         { tenantId, requests: tenantRows.length },
@@ -124,6 +132,7 @@ export async function listEscalationCandidates(
         firedLevels: fired.get(row.id) ?? [],
         calendar,
         gcId,
+        sectionManagerId: row.section_id === null ? null : (managers.get(row.section_id) ?? null),
       });
     }
   }
@@ -157,6 +166,7 @@ export async function fireEscalations(
     firedLevels,
     calendar,
     gcId,
+    sectionManagerId: candidate.sectionManagerId,
     now: now(),
   });
   if (listed.due.length === 0) return [];
@@ -167,6 +177,8 @@ export async function fireEscalations(
     const at = now();
     if (!request) return [];
     const pauses = await findPausesByRequest(tx, tenantId, [id]);
+    // The stamp and the manager as committed now: who is alerted is judged when the level fires.
+    const sectionManagerId = await findManagerOfStamp(tx, tenantId, request.section_id);
 
     const { due } = dueEscalations({
       facts: {
@@ -181,6 +193,7 @@ export async function fireEscalations(
       firedLevels,
       calendar,
       gcId,
+      sectionManagerId,
       now: at,
     });
 

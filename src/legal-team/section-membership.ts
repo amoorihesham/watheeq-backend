@@ -43,6 +43,20 @@ export async function findSectionIdsOf(
 }
 
 /**
+ * The manager of every section that has one, in one read, by section ID. A section with no
+ * manager is absent. For a pass that judges many requests of one tenant (the escalation sweep).
+ */
+export async function findSectionManagers(db: Db, tenantId: string): Promise<Map<string, string>> {
+  const rows = await db
+    .selectFrom('section_members')
+    .select(['section_id', 'user_id'])
+    .where('tenant_id', '=', tenantId)
+    .where('is_manager', '=', true)
+    .execute();
+  return new Map(rows.map((row) => [row.section_id, row.user_id]));
+}
+
+/**
  * The current manager of the section, or null when it has none (its manager lost the role) or
  * the ID is not one of the tenant's sections.
  */
