@@ -335,6 +335,36 @@ describe('visibleRequests, the section manager grant (FR-R10a, Q3)', () => {
     expect(await visibleIds(asManager(f, ['handler']))).toEqual([]);
   });
 
+  // Guard: the tenant filter inside `managedSectionIds` (legal-team/section-membership.ts). The
+  // key is (tenant_id, id), so tenant B holds a section with the same ID as Commercial; an actor
+  // carrying B's manager ID under tenant A's ID must not match A's stamped requests through it.
+  it("does not let another tenant's manager row of a section with the same ID match", async () => {
+    const f = await seedSections();
+    const other = await makeTenant(t.deps);
+    const stranger = await addUser(t.deps, other, 'Stranger', 'section_manager');
+    await t.deps.db
+      .insertInto('sections')
+      .values({
+        tenant_id: other.tenantId,
+        id: f.commercial,
+        name: 'Commercial',
+        created_at: DEMO_INSTANT,
+      })
+      .execute();
+    await t.deps.db
+      .insertInto('section_members')
+      .values({
+        tenant_id: other.tenantId,
+        section_id: f.commercial,
+        user_id: stranger.id,
+        is_manager: true,
+      })
+      .execute();
+    expect(await visibleIds(actor(f.tenant.tenantId, stranger.id, ['section_manager']))).toEqual(
+      [],
+    );
+  });
+
   it("stops at the tenant boundary: another tenant's section ID grants nothing", async () => {
     const f = await seedSections();
     const other = await seedSections();
