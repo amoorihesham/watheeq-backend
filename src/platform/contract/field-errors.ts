@@ -19,6 +19,8 @@ export const KEYWORD_CODES: Readonly<Record<string, string>> = {
   type: 'invalid_type',
   minLength: 'too_short',
   maxLength: 'too_long',
+  minItems: 'too_few',
+  maxItems: 'too_many',
   minimum: 'too_small',
   exclusiveMinimum: 'too_small',
   maximum: 'too_large',
