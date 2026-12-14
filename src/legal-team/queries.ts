@@ -236,6 +236,16 @@ export async function deleteMembershipOf(db: Db, tenantId: string, userId: strin
     .execute();
 }
 
+/** Removes the user from their section only when they are a handler member there, not its manager. */
+export async function deleteHandlerMembershipOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('section_members')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('is_manager', '=', false)
+    .execute();
+}
+
 /** Keeps the user in their section as a handler; a user who is not its manager changes nothing. */
 export async function clearManagerFlag(db: Db, tenantId: string, userId: string) {
   await db

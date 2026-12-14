@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.7
+  version: 0.17.8
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2046,8 +2046,12 @@ paths:
         The permission needed is the one for granting the same role (see the table on the `users` tag).
         Removing a role the user does not hold is 200 with the user unchanged, and writes no event.
         A deactivated user may have a role removed: 200 like any removal, since taking access from them is harmless.
-        Section membership goes only when the person loses `request.work` (no `handler`, `section_manager`, or `gc` role is left): they leave their section in the same step, and a manager's section is then left without one (`manager` null).
+        A member must stay eligible for their position, so section membership goes in the same step as the role change in three cases.
+        The person loses `request.work` (no `handler`, `section_manager`, or `gc` role is left): they leave their section, and a manager's section is then left without one (`manager` null).
+        A handler member, who is not the section's manager, loses `handler`: they leave their section even if `section_manager` still lets them work, and their open requests stay with them.
+        A manager loses `section_manager` and holds no `handler` role: they leave, and the section's `manager` becomes null.
         A manager who loses `section_manager` but keeps `handler` stays in the section as a handler member (their `sectionId` is unchanged), and the section's `manager` becomes null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager.
+        A manager who loses `handler` but keeps `section_manager` stays the manager.
         The GC is told with one `approval_requested` per request, in-app and by email, only for the requests waiting in Approval for that manager's approval, never for the section's other requests.
         Arrives in a later version; until then removing a role sends no `approval_requested`.
         The handover happens only when the user loses the ability to work requests altogether: a handler who is also a section manager keeps their work.

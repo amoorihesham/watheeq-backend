@@ -435,6 +435,63 @@ describe('removeRole and section membership (Q1 (c))', () => {
     expect(await handlerOf(id)).toBe(tn.gc.id);
   });
 
+  // Tech lead, 2026-12-14: a member stays eligible for their position.
+  // Guard: the `leaveSectionAsHandler` call for `handler` in remove-role.ts.
+  it('takes a handler member out of the section when she loses handler, though section_manager keeps her working', async () => {
+    const tn = await makeTenant(t.deps);
+    const sara = await addUser(t.deps, tn, 'Sara', 'handler');
+    await grantRole(t.deps, gcOf(tn), sara.id, 'section_manager');
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    const section = await seedSection(t.deps, tn.tenantId, 'Commercial', {
+      managerId: mona.id,
+      handlerIds: [sara.id],
+    });
+    const { id } = await submitRequest(t.deps, tn, 'Rana');
+    await acceptRequest(t.deps, gcOf(tn), id, { handlerId: sara.id });
+
+    await removeRole(t.deps, gcOf(tn), sara.id, 'handler');
+
+    expect(await membersOf(section)).toEqual([{ user_id: mona.id, is_manager: true }]);
+    expect(await sectionIdOf(sara.id)).toBeNull();
+    expect(await rolesOf(sara.id)).toEqual(['section_manager']);
+    expect(await handlerOf(id)).toBe(sara.id);
+  });
+
+  // Guard: the `is_manager = false` filter of `deleteHandlerMembershipOf` (legal-team/queries.ts).
+  it('keeps a manager in her section when she loses handler but keeps section_manager', async () => {
+    const tn = await makeTenant(t.deps);
+    const mona = await addUser(t.deps, tn, 'Mona', 'handler');
+    await grantRole(t.deps, gcOf(tn), mona.id, 'section_manager');
+    const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { managerId: mona.id });
+
+    await removeRole(t.deps, gcOf(tn), mona.id, 'handler');
+
+    expect(await membersOf(section)).toEqual([{ user_id: mona.id, is_manager: true }]);
+  });
+
+  // Guard: the `handler` check before `stepDownAsSectionManager` in remove-role.ts. A manager with
+  // another work role but no handler role cannot sit in the section as a handler member.
+  it('takes a manager out of the section when she loses section_manager and holds no handler role', async () => {
+    const tn = await makeTenant(t.deps);
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    // One GC per tenant: the seeded one steps aside so Mona can hold the role.
+    await t.deps.db
+      .deleteFrom('role_grants')
+      .where('tenant_id', '=', tn.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({ tenant_id: tn.tenantId, user_id: mona.id, role: 'gc', granted_at: t.deps.now() })
+      .execute();
+    const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { managerId: mona.id });
+
+    await removeRole(t.deps, gcOf(tn), mona.id, 'section_manager');
+
+    expect(await membersOf(section)).toEqual([]);
+    expect(await rolesOf(mona.id)).toEqual(['gc']);
+  });
+
   it('leaves a section alone when a role other than section_manager goes and work remains', async () => {
     const tn = await makeTenant(t.deps);
     const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');

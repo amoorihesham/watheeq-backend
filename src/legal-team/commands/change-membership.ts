@@ -1,8 +1,8 @@
 import type { Db } from '../../platform/db/db.ts';
-import { clearManagerFlag, deleteMembershipOf } from '../queries.ts';
+import { clearManagerFlag, deleteHandlerMembershipOf, deleteMembershipOf } from '../queries.ts';
 
 /**
- * The two membership changes a role change causes, called by `users` inside its own transaction
+ * The membership changes a role change causes, called by `users` inside its own transaction
  * after it has locked the user's row (users are locked before member rows, so no circle forms).
  * `legal-team` owns the table; neither writes an event, since the role change's own event is the
  * one record of the change (one change, one event).
@@ -30,4 +30,18 @@ export async function stepDownAsSectionManager(
 ): Promise<void> {
   if (!tx.isTransaction) throw new Error('stepDownAsSectionManager needs a transaction');
   await clearManagerFlag(tx, tenantId, userId);
+}
+
+/**
+ * A handler member (not the manager) loses `handler`: they leave their section even when another
+ * work role remains, since a member stays eligible for their position (tech lead, 2026-12-14). A
+ * manager changes nothing: they sit there by `section_manager`, which they still hold.
+ */
+export async function leaveSectionAsHandler(
+  tx: Db,
+  tenantId: string,
+  userId: string,
+): Promise<void> {
+  if (!tx.isTransaction) throw new Error('leaveSectionAsHandler needs a transaction');
+  await deleteHandlerMembershipOf(tx, tenantId, userId);
 }
