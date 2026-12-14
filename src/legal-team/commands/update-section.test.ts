@@ -131,6 +131,47 @@ describe('updateSection', () => {
     expect(await membersOf(id)).not.toContainEqual({ user_id: sara.id, is_manager: false });
   });
 
+  // Guard: the no-change return in update-section.ts; always writing the event turns this red.
+  it('writes no event for an update that changes nothing, in any handler order', async () => {
+    const mona = await manager();
+    const sara = await handler();
+    const omar = await handler();
+    const id = await seedSection(t.deps, tenant.tenantId, 'No change', {
+      managerId: mona.id,
+      handlerIds: [sara.id, omar.id],
+    });
+    const before = await stateOf(tenant);
+    const body = { name: ' No change ', managerId: mona.id, handlerIds: [omar.id, sara.id] };
+
+    await updateSection(t.deps, gcOf(tenant), id, body);
+    await updateSection(t.deps, gcOf(tenant), id, body);
+
+    expect(await stateOf(tenant)).toEqual(before);
+    expect(await eventsOf(id)).toEqual([]);
+  });
+
+  it('writes one event for an update, and none for the identical second one', async () => {
+    const mona = await manager();
+    const id = await seedSection(t.deps, tenant.tenantId, 'Twice start', { managerId: mona.id });
+    const body = { name: 'Twice done', managerId: mona.id, handlerIds: [] };
+
+    await updateSection(t.deps, gcOf(tenant), id, body);
+    await updateSection(t.deps, gcOf(tenant), id, body);
+
+    expect(await eventsOf(id)).toHaveLength(1);
+  });
+
+  it('still refuses an invalid body that names the current state', async () => {
+    const mona = await manager();
+    const id = await seedSection(t.deps, tenant.tenantId, 'No change refused', {
+      managerId: mona.id,
+    });
+    const refusal = await refusalOf(
+      updateSection(t.deps, gcOf(tenant), id, { name: '  ', managerId: mona.id, handlerIds: [] }),
+    );
+    expect(refusal.errors).toEqual([{ field: 'name', code: 'required' }]);
+  });
+
   it('lets the Tenant-Admin rename a section and keeps its own name as no repeat', async () => {
     const mona = await manager();
     const id = await seedSection(t.deps, tenant.tenantId, 'Own Name', { managerId: mona.id });

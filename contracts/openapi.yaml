@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.5
+  version: 0.17.6
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1808,6 +1808,7 @@ paths:
         Needs `team.manage`; the body replaces the name, the manager, and the handler set as given, so anyone left out leaves the section.
         Their requests keep the section they were stored with (see the `legal-team` tag).
         Naming a manager for a section that has none gives it one again.
+        A body that changes nothing (the same trimmed name, manager, and handler set) is 200 with the section unchanged and writes no event; it is still refused when invalid.
         Refusals come in the order 404 (an unknown ID, another tenant's, or one that is not a UUID), 403, 409, then 422, with the rules and the 409 precedence of `createSection`; a name that is another section's is `section_name_taken`, while the section's own name is not a repeat, and a person who already belongs to this same section is not in another one.
         When requests are waiting in Approval and the approver changes (a manager replaced, or a manager named for a section that had none, which moves the approver from the GC to that manager), the new approver gets one `approval_requested` per request, in-app and by email, in the same transaction; the old approver gets nothing.
         Arrives in a later version; until then updating a section sends no `approval_requested`.

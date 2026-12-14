@@ -21,7 +21,7 @@ import { findSectionIdsOf } from '../section-membership.ts';
 /**
  * Replaces a section's name, manager, and handlers with the body (PUT); anyone left out leaves.
  * Refuses in the order 404, 403, 409 (`section_name_taken`, then `handler_in_other_section`), 422,
- * as `createSection` does; a person already in this same section is not in another one, and the
+ * as `createSection` does; a body that changes nothing answers like any update but writes no event; a person already in this same section is not in another one, and the
  * section's own name is not a repeat. A refusal rolls everything back: no row, no event.
  *
  * Guards: the section row `FOR NO KEY UPDATE`, so a second update waits and reads the first's
@@ -63,6 +63,13 @@ export async function updateSection(
     if (input === null || errors.length > 0) {
       throw new Refusal('invalid', 'validation_failed', { errors });
     }
+
+    // A body that names what the section already holds changes nothing: no write, no event.
+    const same =
+      input.name === section.name &&
+      body.managerId === before.managerId &&
+      [...body.handlerIds].sort().join() === [...before.handlerIds].sort().join();
+    if (same) return;
 
     if (!(await renameSection(tx, actor.tenantId, id, input.name))) {
       throw new Refusal('conflict', 'section_name_taken');
