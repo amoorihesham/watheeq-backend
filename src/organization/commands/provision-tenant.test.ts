@@ -284,10 +284,7 @@ describe('provisionTenant with an ineligible section member', () => {
       provisionTenant(t.deps, {
         name: 'Ineligible',
         domain,
-        users: [
-          person(`m@${domain}`, [...managerRoles]),
-          person(`h@${domain}`, [...memberRoles]),
-        ],
+        users: [person(`m@${domain}`, [...managerRoles]), person(`h@${domain}`, [...memberRoles])],
         sections: [{ name: 'Bad', managerEmail: `m@${domain}`, handlerEmails: [`h@${domain}`] }],
       }),
     ).rejects.toThrow(/may not be in it/);

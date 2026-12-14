@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEMO_PASSWORD } from '../../src/scripts/demo-tenant.ts';
 import { createSweep } from '../../src/sweep/sweep.ts';
 import {
   browser as browserOn,
@@ -10,10 +9,11 @@ import {
 } from '../support/demo-server.ts';
 import { DEMO_INSTANT, localEnv, useTestDeps } from '../support/deps.ts';
 import { clearMailTo, mailTo } from '../support/mailpit.ts';
+import { makeTenantWithoutSection, TEST_PASSWORD } from '../support/tenant.ts';
 
 /**
- * The phase 3 exit demos (phase-3.md), against a seeded server with the clock pinned
- * (`test/support/demo-server.ts`). Everyone acts over HTTP after logging in; only the email send
+ * The phase 3 exit demos (phase-3.md), against a server holding Acme as phase 3 had it (five
+ * people, no section: the FR-1.8 check) with the clock pinned (`test/support/demo-server.ts`). Everyone acts over HTTP after logging in; only the email send
  * is driven from here, as in phase 2, by running the sweep's pass once.
  */
 const PINNED = '2026-11-08T10:00:00+03:00'; // Sunday, 10:00 Riyadh
@@ -21,7 +21,10 @@ const t = useTestDeps();
 let server: DemoServer;
 
 beforeAll(async () => {
-  server = await startDemoServer(t.url, PINNED);
+  // FR-1.8: Acme as it was before phase 8, with no section, so every step below is the phase 3
+  // behavior of a tenant without sections. The same five people at the same addresses.
+  await makeTenantWithoutSection(t.deps, { name: 'Acme', domain: 'acme.sa' });
+  server = await startDemoServer(t.url, PINNED, { seed: false });
 }, 30_000);
 
 afterAll(() => server?.stop());
@@ -31,7 +34,7 @@ const browser = () => browserOn(server.base);
 const sendEmails = () =>
   createSweep(t.deps, { log: { info: () => {}, warn: () => {}, error: () => {} } }).tick();
 
-async function loggedIn(email: string, password = DEMO_PASSWORD) {
+async function loggedIn(email: string, password = TEST_PASSWORD) {
   const person = browser();
   const res = await person.call('login', '/auth/login', person.json('POST', { email, password }));
   expect(res.status).toBe(200);

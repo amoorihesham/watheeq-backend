@@ -6,7 +6,7 @@ import {
   makeApprovalFixture,
 } from '../../../test/support/section-approval.ts';
 import { seedSection } from '../../../test/support/sections.ts';
-import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
+import { addRequester, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -19,7 +19,7 @@ import { editRequestInTriage } from './edit-request-in-triage.ts';
 
 const t = useTestDeps();
 
-type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Tenant = Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let acme: Tenant;
 let gc: Actor;
 let handler: Actor;
@@ -33,7 +33,7 @@ const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
 });
 
 beforeAll(async () => {
-  acme = await makeTenant(t.deps);
+  acme = await makeTenantWithoutSection(t.deps);
   gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
   handler = actorOf(acme.tenantId, acme.handlerOne.id, ['handler']);
   const saraRow = await addRequester(t.deps, acme, 'Sara');
@@ -278,7 +278,7 @@ describe('approveRequest', () => {
 
   it("refuses another tenant's GC with 404, leaving no change", async () => {
     const id = await openAt('contract_review', 'approval');
-    const other = await makeTenant(t.deps);
+    const other = await makeTenantWithoutSection(t.deps);
     const stranger = actorOf(other.tenantId, other.gc.id, ['gc']);
 
     const refusal = await expectRefusedWithNoChange(stranger, id);

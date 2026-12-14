@@ -1,6 +1,6 @@
 import type { Deps } from '../../deps.ts';
-import type { Role } from '../../platform/db/schema.ts';
 import { buildSectionAtSetup } from '../../legal-team/commands/build-section-at-setup.ts';
+import type { Role } from '../../platform/db/schema.ts';
 import { defaultCalendar } from '../core/default-calendar.ts';
 import { DEFAULT_SLA_POLICIES } from '../core/default-sla-policies.ts';
 import {
