@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { notifyNewApprovers, snapshotApprovers } from '../../requests/commands/notify-approver.ts';
 import { canManageSections } from '../core/policies.ts';
 import { ineligiblePeople } from '../core/section-eligibility.ts';
 import { sectionUpdated } from '../core/section-events.ts';
@@ -26,6 +27,8 @@ import { findSectionIdsOf } from '../section-membership.ts';
  * A person already in this same section is not in another one, and the section's own name is not a
  * repeat.
  * A refusal rolls everything back: no row, no event.
+ * Requests waiting in Approval whose approver changes (a manager replaced, or named for a section
+ * that had none) tell the new approver once each, in the same transaction (Q5 (b)).
  *
  * Guards: the section row `FOR NO KEY UPDATE`, so a second update waits and reads the first's
  * result as its `from`; the named users `FOR SHARE` (taken after the section, before the member
@@ -49,6 +52,14 @@ export async function updateSection(
     const people = [...new Set([body.managerId, ...body.handlerIds])].sort();
     const candidates = await lockSectionCandidates(tx, actor.tenantId, people, at);
     const before = await findMemberIds(tx, actor.tenantId, id);
+    // After the section and the users are held, so the manager read here is the one the update
+    // replaces. The snapshot never waits for a request while this
+    // transaction holds a user (see `snapshotApprovers`).
+    const approversBefore = await snapshotApprovers(tx, {
+      tenantId: actor.tenantId,
+      at,
+      sectionId: id,
+    });
 
     if (checked.input && (await nameTakenElsewhere(tx, actor.tenantId, checked.input.name, id))) {
       throw new Refusal('conflict', 'section_name_taken');
@@ -83,6 +94,13 @@ export async function updateSection(
       ...body.handlerIds.map((userId) => ({ userId, isManager: false })),
     ]);
     if (added.length < people.length) throw new Refusal('conflict', 'handler_in_other_section');
+
+    await notifyNewApprovers(tx, {
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      at,
+      before: approversBefore,
+    });
 
     await recordAuditEvent(
       { db: tx, now },

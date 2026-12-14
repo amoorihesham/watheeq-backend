@@ -34,6 +34,11 @@ export type EscalationInput = {
   calendar: WorkingCalendar;
   /** The user holding the tenant's `gc` grant. */
   gcId: string;
+  /**
+   * The current manager of the section stamped on the request; null when it has no stamp (a
+   * section-less handler, an investigation, a deleted section) or its section has no manager.
+   */
+  sectionManagerId: string | null;
   now: Date;
 };
 
@@ -56,7 +61,7 @@ type Threshold = {
   countedMs: number;
   /** The level is due strictly after its instant (a deadline is the last on-time instant). */
   strictlyAfter: boolean;
-  recipient: 'handler' | 'gc';
+  recipient: 'handler' | 'gc' | 'manager';
   channels: readonly EscalationChannel[];
 };
 
@@ -73,7 +78,7 @@ type Threshold = {
  * The level at one working day after the deadline is due from its instant.
  */
 export function dueEscalations(input: EscalationInput): EscalationDecision {
-  const { facts, handlerId, firedLevels, calendar, gcId, now } = input;
+  const { facts, handlerId, firedLevels, calendar, gcId, sectionManagerId, now } = input;
   const plan = thresholdsOf(facts, calendar);
   if (plan === null) return { due: [], nextDueAt: null };
 
@@ -85,7 +90,10 @@ export function dueEscalations(input: EscalationInput): EscalationDecision {
     // An open pause stops the clock before this point: nothing to fire, no instant.
     if (dueMs === null) continue;
     if (dueMs <= now.getTime()) {
-      due.push({ level: threshold.level, notify: notifyOf(threshold, handlerId, gcId) });
+      due.push({
+        level: threshold.level,
+        notify: notifyOf(threshold, handlerId, { gcId, sectionManagerId }),
+      });
     } else if (nextMs === null || dueMs < nextMs) {
       nextMs = dueMs;
     }
@@ -152,7 +160,7 @@ function thresholdsOf(
         start: facts.acceptedAt,
         thresholds: [
           point('sla_at_risk', atRiskMs(duration), false, 'handler', IN_APP),
-          point('sla_breached', duration, true, 'gc', IN_APP_AND_EMAIL),
+          point('sla_breached', duration, true, 'manager', IN_APP_AND_EMAIL),
           point('sla_breached_escalated', duration + oneDay, false, 'gc', IN_APP_AND_EMAIL),
         ],
       };
@@ -167,7 +175,7 @@ function point(
   level: EscalationLevel,
   countedMs: number,
   strictlyAfter: boolean,
-  recipient: 'handler' | 'gc',
+  recipient: 'handler' | 'gc' | 'manager',
   channels: readonly EscalationChannel[],
 ): Threshold {
   return { level, countedMs, strictlyAfter, recipient, channels };
@@ -181,12 +189,22 @@ function atRiskMs(durationMs: number): number {
 function notifyOf(
   threshold: Threshold,
   handlerId: string | null,
-  gcId: string,
+  { gcId, sectionManagerId }: { gcId: string; sectionManagerId: string | null },
 ): DueEscalation['notify'] {
-  if (threshold.recipient === 'gc') {
-    // FR-6.7: the GC is not alerted to their own late work, and nobody sits above the GC yet.
-    return handlerId === gcId ? null : { recipientId: gcId, channels: threshold.channels };
+  if (threshold.recipient === 'handler') {
+    if (handlerId === null) throw new Error('An open request needs a handler');
+    return { recipientId: handlerId, channels: threshold.channels };
   }
-  if (handlerId === null) throw new Error('An open request needs a handler');
-  return { recipientId: handlerId, channels: threshold.channels };
+  // FR-6.2, FR-6.8: the stamped section's manager, unless there is none or they handle the
+  // request themselves, then the GC. An investigation has no stamp, so it always reaches the GC.
+  let recipientId = gcId;
+  if (
+    threshold.recipient === 'manager' &&
+    sectionManagerId !== null &&
+    sectionManagerId !== handlerId
+  ) {
+    recipientId = sectionManagerId;
+  }
+  // FR-6.7: nobody is alerted to their own late work, and nobody sits above the GC yet.
+  return recipientId === handlerId ? null : { recipientId, channels: threshold.channels };
 }

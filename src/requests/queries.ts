@@ -348,13 +348,61 @@ export function lockOpenRequestsOfHandler(db: Db, tenantId: string, userId: stri
   if (!db.isTransaction) throw new Error('lockOpenRequestsOfHandler needs a transaction');
   return db
     .selectFrom('requests')
-    .select(['id', 'state', 'submitted_at', 'notice_minutes', 'accepted_at', 'sla_minutes'])
+    .select([
+      'id',
+      'state',
+      'stage_key',
+      'requester_id',
+      'section_id',
+      'submitted_at',
+      'notice_minutes',
+      'accepted_at',
+      'sla_minutes',
+    ])
     .where('tenant_id', '=', tenantId)
     .where('handler_id', '=', userId)
     .where('state', '=', 'open')
     .orderBy('id')
     .forUpdate()
     .execute();
+}
+
+type ApprovalScope = { sectionId: string } | { requestIds: readonly string[] };
+
+function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
+  const query = db
+    .selectFrom('requests')
+    .select(['id', 'handler_id', 'requester_id', 'section_id'])
+    .where('tenant_id', '=', tenantId)
+    .where('state', '=', 'open')
+    .where('stage_key', '=', 'approval');
+  const scoped =
+    'sectionId' in scope
+      ? query.where('section_id', '=', scope.sectionId)
+      : query.where('id', 'in', scope.requestIds.length > 0 ? scope.requestIds : [null as never]);
+  return scoped.orderBy('id');
+}
+
+/**
+ * The open requests sitting in Approval for one section's stamp or a list of request IDs, in ID
+ * order, with the handler, requester, and stamp that decide each one's approver. A plain read.
+ */
+export function findApprovalRequests(db: Db, tenantId: string, scope: ApprovalScope) {
+  return approvalRequestsOf(db, tenantId, scope).execute();
+}
+
+/**
+ * Like `findApprovalRequests`, but claims each row `FOR NO KEY UPDATE SKIP LOCKED`, never waiting.
+ * A row another command holds right now is left out. Why it must not wait: the callers hold a user
+ * or section row, and a reassign holds a request and waits for a user row, so a wait here is a
+ * circle (40P01); and the notice that follows inserts a row pointing at the request, which also
+ * waits for its holder, so the notice is sent only for rows this transaction holds. The cost is a
+ * lost notice for a request being changed at that instant (phase-8.md, deferred list).
+ * `FOR NO KEY UPDATE`, not `FOR UPDATE`, so the notice's own `FOR KEY SHARE` is not blocked.
+ */
+export function claimApprovalRequests(db: Db, tenantId: string, scope: ApprovalScope) {
+  if (!db.isTransaction) throw new Error('claimApprovalRequests needs a transaction');
+  return approvalRequestsOf(db, tenantId, scope).forNoKeyUpdate().skipLocked().execute();
 }
 
 /**
@@ -771,6 +819,7 @@ export function selectEscalationCandidates(db: Db) {
       'notice_minutes',
       'accepted_at',
       'sla_minutes',
+      'section_id',
     ])
     .where('state', 'in', ['open', 'waiting_triage'])
     .orderBy('tenant_id')
@@ -818,6 +867,7 @@ export function lockRequestForEscalation(db: Db, tenantId: string, requestId: st
       'notice_minutes',
       'accepted_at',
       'sla_minutes',
+      'section_id',
     ])
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)

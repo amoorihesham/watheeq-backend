@@ -24,6 +24,7 @@ export async function makeApprovalFixture(deps: Deps) {
   const tenant = await makeTenant(deps);
   const { tenantId } = tenant;
   const gc = actorOf(tenantId, tenant.gc.id, ['gc']);
+  const admin = actorOf(tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
   const sara = actorOf(tenantId, (await addRequester(deps, tenant, 'Sara')).id, ['requester']);
   const mona = actorOf(tenantId, (await addUser(deps, tenant, 'Mona', 'section_manager')).id, [
     'section_manager',
@@ -111,7 +112,9 @@ export async function makeApprovalFixture(deps: Deps) {
 
   return {
     tenantId,
+    domain: tenant.domain,
     gc,
+    admin,
     sara,
     mona,
     lina,

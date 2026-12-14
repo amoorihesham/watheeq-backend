@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
-import { makeTenant } from '../../test/support/tenant.ts';
+import { seedSection } from '../../test/support/sections.ts';
+import { addUser, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { fixedNow } from '../platform/time/now.ts';
@@ -206,5 +207,60 @@ describe('the at_risk and overdue queues', () => {
     expect(flat).toEqual(full.items.map((i) => i.id));
     const times = full.items.map((i) => i.submittedAt);
     expect(times).toEqual([...times].sort().reverse());
+  });
+});
+
+describe('the at_risk and overdue queues for a section manager (T14)', () => {
+  it('hold the stamped set only: a moved handler stays in, a later joiner and their own unstamped work stay out', async () => {
+    const tenant = await makeTenant(t.deps);
+    const mona = await addUser(t.deps, tenant, 'MonaDerived', 'section_manager');
+    const own = await seedSection(t.deps, tenant.tenantId, 'Derived own', {
+      managerId: mona.id,
+      handlerIds: [tenant.handlerOne.id],
+    });
+    const other = await seedSection(t.deps, tenant.tenantId, 'Derived other', {});
+    const manager = actorOf(tenant.tenantId, mona.id, 'section_manager');
+    const now = at(70);
+
+    const lateStamped = await openWith(tenant, 10, tenant.handlerOne.id);
+    const riskyStamped = await openWith(tenant, 100, tenant.handlerOne.id);
+    // Accepted while section-less, so it is not stamped; its handler joins the section afterwards.
+    const lateUnstamped = await openWith(tenant, 10, tenant.handlerTwo.id);
+    // Handled by the manager with the stamp of another section, and with none.
+    const lateWrongStamp = await openWith(tenant, 10, mona.id);
+    const lateNoStamp = await openWith(tenant, 10, mona.id);
+    await t.deps.db
+      .updateTable('requests')
+      .set({ section_id: other })
+      .where('id', '=', lateWrongStamp)
+      .execute();
+    await t.deps.db
+      .updateTable('requests')
+      .set({ section_id: null })
+      .where('id', '=', lateNoStamp)
+      .execute();
+    // The stamped handler leaves for another section; the unstamped one joins the manager's.
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ section_id: other })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('user_id', '=', tenant.handlerOne.id)
+      .execute();
+    await t.deps.db
+      .insertInto('section_members')
+      .values({
+        tenant_id: tenant.tenantId,
+        user_id: tenant.handlerTwo.id,
+        section_id: own,
+        is_manager: false,
+      })
+      .execute();
+
+    expect(await idsOf(manager, 'overdue', now)).toEqual([lateStamped]);
+    expect(await idsOf(manager, 'at_risk', now)).toEqual([riskyStamped]);
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    expect(await idsOf(gc, 'overdue', now)).toEqual(
+      [lateStamped, lateUnstamped, lateWrongStamp, lateNoStamp].sort().reverse(),
+    );
   });
 });

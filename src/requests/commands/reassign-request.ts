@@ -11,6 +11,7 @@ import { canReassign } from '../core/policies.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
 import { findPausesByRequest, insertEscalation, updateRequestHandler } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
+import { notifyNewApprovers, snapshotApprovers } from './notify-approver.ts';
 
 export type ReassignInput = {
   handlerId: string;
@@ -36,7 +37,8 @@ export type ReassignInput = {
  *
  * The request takes the new handler's section at that moment, or none (Q3); the old one does not
  * follow it. The request, the audit event, and the two in-app notifications (no email, FR-4.11) commit
- * together at one instant, read once after the lock.
+ * together at one instant, read once after the lock. A request in Approval whose approver changes
+ * with its new stamp tells the new approver once, in the same transaction (Q5 (b)).
  *
  * Past 70% of the SLA the new handler also gets one `sla_at_risk` (FR-6.6), because they now own
  * work that is nearly late and the previous handler's alert went to the previous handler. Two
@@ -94,7 +96,20 @@ export async function reassignRequest(
       input.handlerId,
       request.service_type,
     );
+    // A request in Approval may change approver with its handler and stamp (Q5 (b)).
+    const approversBefore =
+      request.stage_key === 'approval'
+        ? await snapshotApprovers(tx, { tenantId: actor.tenantId, at, requestIds: [request.id] })
+        : null;
     await updateRequestHandler(tx, actor.tenantId, request.id, input.handlerId, sectionId);
+    if (approversBefore) {
+      await notifyNewApprovers(tx, {
+        tenantId: actor.tenantId,
+        actorId: actor.userId,
+        at,
+        before: approversBefore,
+      });
+    }
 
     await recordAuditEvent(
       { db: tx, now: fixedNow(at) },

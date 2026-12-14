@@ -2,7 +2,8 @@ import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { type LiveOpenRequest, readLiveRequests } from '../requests/live-requests.ts';
-import { canViewTenantOversight } from './core/policies.ts';
+import { findSectionScope } from '../requests/section-set.ts';
+import { canViewOversight } from './core/policies.ts';
 import {
   type Bucket,
   countClosedInPeriod,
@@ -25,13 +26,14 @@ function daysInclusive({ from, to }: { from: string; to: string }) {
 }
 
 /**
- * The GC's view of the tenant, for `GET /oversight`, GC scope only for now (phase 6).
+ * The oversight view for `GET /oversight`: the GC's view of the tenant, or a section manager's view
+ * of the section they manage now (phase 8), counting the stamped set (`section-set.ts`).
  *
  * The live figures (everything but the period ones) are counted from the visible open and triage
  * sets, whose clock statuses come from the same classifier the `GET /requests` queues use, so each
  * count equals the length of the list that opens it. The period figures (closed, time to accept,
  * logged on behalf) are plain SQL over stored facts, in `queries.ts`, built on the visibility
- * builder like every request read, so with sections (phase 8) a narrower scope narrows them too.
+ * builder like every request read, or on the section set for a section manager.
  * A caller who may not see the view is refused before the period is judged.
  */
 export async function getOversight(
@@ -39,7 +41,9 @@ export async function getOversight(
   actor: Actor,
   { from, to, bucket = 'week' }: OversightPeriod = {},
 ) {
-  if (!canViewTenantOversight(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const sectionId = await findSectionScope(deps.db, actor);
+  if (!canViewOversight(actor.permissions, sectionId)) throw new Refusal('forbidden', 'forbidden');
+  const inSection = sectionId !== null;
 
   const period =
     from !== undefined && to !== undefined
@@ -58,16 +62,16 @@ export async function getOversight(
   }
 
   const [{ open, triage }, closed, buckets, logged] = await Promise.all([
-    readLiveRequests(deps, actor),
-    countClosedInPeriod(deps.db, actor, range),
-    findTimeToAcceptBuckets(deps.db, actor, range, bucket),
-    countLoggedOnBehalfInPeriod(deps.db, actor, range),
+    readLiveRequests(deps, actor, inSection),
+    countClosedInPeriod(deps.db, actor, range, inSection),
+    findTimeToAcceptBuckets(deps.db, actor, range, bucket, inSection),
+    countLoggedOnBehalfInPeriod(deps.db, actor, range, inSection),
   ]);
   const countOpen = (keep: (request: LiveOpenRequest) => boolean) => open.filter(keep).length;
 
   return {
-    scope: 'tenant' as const,
-    sectionId: null,
+    scope: inSection ? ('section' as const) : ('tenant' as const),
+    sectionId,
     counts: {
       waitingTriage: triage.length,
       triageOverdue: triage.filter((request) => request.status === 'overdue').length,

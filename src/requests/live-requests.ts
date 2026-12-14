@@ -6,7 +6,7 @@ import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import type { Priority } from '../platform/db/schema.ts';
 import { clockStatusOf } from './core/request-clock.ts';
 import { findPausesByRequest } from './queries.ts';
-import { visibleRequests } from './visibility.ts';
+import { scopedRequests } from './section-set.ts';
 
 /** One visible open request, reduced to what the oversight figures count. */
 export type LiveOpenRequest = {
@@ -24,10 +24,14 @@ export type LiveOpenRequest = {
 export type LiveTriageRequest = { id: string; status: ClockStatus | null };
 
 /**
- * The requests the caller may see that are still live, each with its clock status derived by
- * `clockStatusOf`, the same function `GET /requests` filters the `at_risk`, `overdue`, and
- * `triage` lists with. The figures of `GET /oversight` count this set, so a figure and the list
- * behind it read the same rows through the same visibility builder and cannot drift.
+ * The requests of the caller's oversight scope that are still live (the visibility builder, or the
+ * section set for a section manager), each with its clock status derived by `clockStatusOf`, the
+ * same function `GET /requests` filters the `at_risk`, `overdue`, and `triage` lists with. The
+ * figures of `GET /oversight` count this set, so a figure and the list behind it read the same
+ * rows through the same base query and cannot drift.
+ *
+ * `inSection` reads the section set instead (the caller manages a section, `findSectionScope`);
+ * a request waiting for triage is never stamped, so `triage` is then empty.
  *
  * The caller must hold the permissions to see deadlines; oversight checks `oversight.tenant`
  * first, and the GC holds it. A status is null only when the request itself has no clock.
@@ -35,11 +39,12 @@ export type LiveTriageRequest = { id: string; status: ClockStatus | null };
 export async function readLiveRequests(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   actor: Actor,
+  inSection = false,
 ): Promise<{ open: LiveOpenRequest[]; triage: LiveTriageRequest[] }> {
   const calendar = await getWorkingCalendar(db, actor.tenantId);
   const at = now();
 
-  const rows = await visibleRequests(db, actor)
+  const rows = await scopedRequests(db, actor, inSection)
     .leftJoin('users as handler', (join) =>
       join
         .onRef('handler.tenant_id', '=', 'requests.tenant_id')

@@ -1,7 +1,7 @@
 import { type RawBuilder, sql } from 'kysely';
 import type { Actor } from '../core/actor.ts';
 import type { Db } from '../platform/db/db.ts';
-import { visibleRequests } from '../requests/visibility.ts';
+import { scopedRequests } from '../requests/section-set.ts';
 
 export type Bucket = 'week' | 'month';
 
@@ -14,12 +14,13 @@ export type Bucket = 'week' | 'month';
 export type PeriodQuery = { tenantId: string; from: string; to: string };
 
 /**
- * The requests the actor may see, with the columns the period figures read, as a subquery named
- * `requests`: every period query starts here (design.md, codebase.md section 4), so a narrower
- * scope such as a section inherits the visibility rules without touching these queries.
+ * The requests of the actor's oversight scope, with the columns the period figures read, as a
+ * subquery named `requests`: every period query starts here (design.md, codebase.md section 4).
+ * The scope is the visibility builder, or, with `inSection`, the section set, the same rows the
+ * section queues list (`scopedRequests`).
  */
-const visibleSet = (db: Db, actor: Actor) =>
-  sql`(${visibleRequests(db, actor).select([
+const visibleSet = (db: Db, actor: Actor, inSection: boolean) =>
+  sql`(${scopedRequests(db, actor, inSection).select([
     'requests.state',
     'requests.outcome',
     'requests.logged_by',
@@ -61,6 +62,7 @@ export async function findTimeToAcceptBuckets(
   actor: Actor,
   { tenantId, from, to }: PeriodQuery,
   bucket: Bucket,
+  inSection: boolean,
 ): Promise<{ period_start: string; median_minutes: number | null; count: number }[]> {
   const step = sql.raw(bucket === 'week' ? `interval '1 week'` : `interval '1 month'`);
   const result = await sql<{
@@ -74,7 +76,7 @@ export async function findTimeToAcceptBuckets(
     accepted AS (
       SELECT ${bucketStart(dayIn(sql`requests.accepted_at`), bucket)} AS bucket_start,
              EXTRACT(EPOCH FROM requests.accepted_at - requests.submitted_at) / 60 AS minutes
-      FROM ${visibleSet(db, actor)} CROSS JOIN calendar
+      FROM ${visibleSet(db, actor, inSection)} CROSS JOIN calendar
       WHERE requests.accepted_at IS NOT NULL
         AND NOT (requests.logged_by IS NOT NULL AND requests.accepted_at = requests.submitted_at)
         AND ${dayIn(sql`requests.accepted_at`)} BETWEEN ${from}::date AND ${to}::date
@@ -100,11 +102,12 @@ export async function countClosedInPeriod(
   db: Db,
   actor: Actor,
   { tenantId, from, to }: PeriodQuery,
+  inSection: boolean,
 ): Promise<{ completed: number; withdrawn: number }> {
   const result = await sql<{ completed: number; withdrawn: number }>`
     SELECT count(*) FILTER (WHERE requests.outcome = 'completed')::int AS completed,
            count(*) FILTER (WHERE requests.outcome = 'withdrawn')::int AS withdrawn
-    FROM ${visibleSet(db, actor)}
+    FROM ${visibleSet(db, actor, inSection)}
     CROSS JOIN working_calendars AS calendar
     WHERE calendar.tenant_id = ${tenantId}
       AND requests.state = 'closed'
@@ -121,11 +124,12 @@ export async function countLoggedOnBehalfInPeriod(
   db: Db,
   actor: Actor,
   { tenantId, from, to }: PeriodQuery,
+  inSection: boolean,
 ): Promise<{ total: number; from_active_accounts: number }> {
   const result = await sql<{ total: number; from_active_accounts: number }>`
     SELECT count(*)::int AS total,
            count(*) FILTER (WHERE requests.requester_was_active)::int AS from_active_accounts
-    FROM ${visibleSet(db, actor)}
+    FROM ${visibleSet(db, actor, inSection)}
     CROSS JOIN working_calendars AS calendar
     WHERE calendar.tenant_id = ${tenantId}
       AND requests.logged_by IS NOT NULL

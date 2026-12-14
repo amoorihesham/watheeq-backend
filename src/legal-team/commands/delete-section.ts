@@ -3,6 +3,7 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { clearStampsOfSection } from '../../requests/commands/clear-section-stamps.ts';
+import { notifyNewApprovers, snapshotApprovers } from '../../requests/commands/notify-approver.ts';
 import { canManageSections } from '../core/policies.ts';
 import { sectionDeleted } from '../core/section-events.ts';
 import {
@@ -18,7 +19,7 @@ import {
  * then 403. The section row is locked `FOR UPDATE`, since it is removed: a concurrent update waits
  * and is answered 404, and the event records what the section held when it went. Every request
  * that carries the section, open or closed, loses it first (Q3), so those requests go to the GC
- * for approval and breaches.
+ * for approval and breaches, and those waiting in Approval tell the GC once each (Q5 (b)).
  */
 export async function deleteSection(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -32,12 +33,25 @@ export async function deleteSection(
     // Requests first, then the section: every request command locks its request and then reads
     // the section, so this order cannot meet them in a circle. A stamp written by a command that
     // commits after this read is cleared by the foreign key when the section goes.
+    const at = now();
+    const approversBefore = await snapshotApprovers(tx, {
+      tenantId: actor.tenantId,
+      at,
+      sectionId: id,
+    });
     await clearStampsOfSection(tx, { tenantId: actor.tenantId, sectionId: id });
     const section = await lockSectionForDelete(tx, actor.tenantId, id);
     if (!section) throw new Refusal('not_found', 'not_found');
     const members = await findMemberIds(tx, actor.tenantId, id);
     await deleteSectionMembers(tx, actor.tenantId, id);
     await deleteSectionRow(tx, actor.tenantId, id);
+    // The stamps are gone, so a request that waited for the manager now waits for the GC.
+    await notifyNewApprovers(tx, {
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      at,
+      before: approversBefore,
+    });
     await recordAuditEvent(
       { db: tx, now },
       {

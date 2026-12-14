@@ -1,5 +1,6 @@
 import type { WorkingCalendar } from '../../core/calendar/working-calendar.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import type { RequestTemplate } from '../../notifications/core/email-templates.ts';
@@ -71,8 +72,9 @@ async function readTenant(db: Deps['db'], tenantId: string, ids: string[], at: D
 /**
  * Every waiting-triage and open request, with its clock facts, fired levels, and its tenant's
  * calendar and GC. A list only: each is locked and its state read again before anything fires.
- * Everything but the requests is read once per tenant, so a pass costs a few queries per tenant,
- * not per request. A tenant with no GC is a defect: it is logged once per pass and its requests
+ * Everything but the requests (the GC too) is read once per tenant, so a pass costs a few queries
+ * per tenant, not per request. The stamped section's manager is not read here: it decides who is
+ * told, not whether a level is due, so `fireEscalations` reads it under the lock. A tenant with no GC is a defect: it is logged once per pass and its requests
  * are skipped, instead of throwing once per request.
  */
 export async function listEscalationCandidates(
@@ -157,6 +159,9 @@ export async function fireEscalations(
     firedLevels,
     calendar,
     gcId,
+    // Who is told never changes whether a level is due, so the pre-check needs no manager; the
+    // manager is read under the lock below, where the recipient is judged.
+    sectionManagerId: null,
     now: now(),
   });
   if (listed.due.length === 0) return [];
@@ -167,6 +172,8 @@ export async function fireEscalations(
     const at = now();
     if (!request) return [];
     const pauses = await findPausesByRequest(tx, tenantId, [id]);
+    // The stamp and the manager as committed now: who is alerted is judged when the level fires.
+    const sectionManagerId = await findManagerOfStamp(tx, tenantId, request.section_id);
 
     const { due } = dueEscalations({
       facts: {
@@ -181,6 +188,7 @@ export async function fireEscalations(
       firedLevels,
       calendar,
       gcId,
+      sectionManagerId,
       now: at,
     });
 
