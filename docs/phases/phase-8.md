@@ -385,3 +385,58 @@ Fourth place: the new profile accounts change the roster count a frontend team-l
 - D-b. A new GC is not told of approvals they inherit: a request in Approval whose approver is the GC (for example, the section manager handles it) gets a new approver when `appointGc` names a new GC, and nobody is told.
   (a) Send the new GC one `approval_requested` per waiting request (about 4 files). (b) Say in the contract that appointing a GC sends no approval notice; the new GC sees the requests in their queues.
   Resolution (2026-12-14): (b), owner approved at gate 2 ("go"). The contract says so in slice D2. Trigger to revisit: a pilot asks for the notice.
+
+## Retro (2026-12-14)
+
+### Exit criteria
+- Demo 1, section approval and 404s: met, by `test/demo/phase-8.test.ts`, case 1, green in CI on #60.
+- Demo 2, breach to the manager and investigation to the GC: met, by `test/demo/phase-8.test.ts`, case 2.
+- No investigation reaches a section manager: met, by `test/section-manager-sees-no-investigation.test.ts`, which reads the operations from the contract.
+- 409 `handler_in_other_section`: met, by `create-section.test.ts` (with the concurrent case) and `update-section.test.ts`.
+- Moving a handler keeps the old stamp, and reassigning re-stamps: met, by `accept-request.test.ts` and `reassign-request.test.ts`.
+- FR-1.8, a tenant with no sections: met after the D2 review moved its proofs to `makeTenantWithoutSection()`; before that, it was hollow.
+- 403, NFR-3, contract-valid, nothing left planned: met, by `test/contract-coverage.test.ts`, `test/tenant-isolation.test.ts`, and the `NOT_BUILT` case of the phase 8 demo.
+
+### Changes versus plan
+- Slice C was cut into C1 (#57) and C2 (#58) to stay under 40 files.
+- Slice D was cut into D1 (#59) and D2 (#60): it reached 47 files, because T17's seeded section clashed with about 20 tests that built their own.
+- T12b was built, because Q5 was resolved (b).
+- Added in review: the handover to the GC sends `approval_requested` for the requests in Approval it moves (D1 finding 2).
+- Added in review: the approver snapshot claims rows with `FOR NO KEY UPDATE SKIP LOCKED` instead of waiting (D1 findings 1 and 5).
+- Added in review: seeded sections are built through `legal-team` (`buildSectionAtSetup`), not written by `organization` (D2 finding 1).
+- Added in review: the profile check proves every new promise of `docs/test-profile.md` (D2 finding 3).
+- T13 dropped the manager read at listing: the manager is read once, under the lock, when the level fires.
+
+### Decisions taken during the build
+- T12: the mover gets no `approval_requested` for their own move (contract 0.17.15).
+- T12: a tenant with no GC and no manager has no approver, and the move still stands.
+- D-a and D-b: resolved (b) at gate 2; see "Decisions at slice D gate 2".
+
+### What the build taught us about the design
+- The lock order lived in one comment, in `hand-over-open-work.ts`: a request command locks its request, then reads users and sections.
+  T12b broke it twice, in `removeRole` and `updateSection`, because a writer starting from a user or a section had nowhere to read the rule.
+  The assumption that each command's lock is local was reasonable while every request command started from a request.
+  The signal that would have caught it earlier: a command that starts from a parent row and touches child rows; codebase.md now states the order.
+- A lock taken through a `WHERE` on a column that changes (`stage_key = 'approval'`) does not wait for a row about to enter the set: Postgres checks the row's visible version and skips it.
+  `lockApprovalRequests` looked like a guard and guarded nothing against a concurrent move into Approval.
+- Changing the shared test fixture (`makeTenant()`) silently weakened every "behaves as before" test that ran on it: FR-1.8 passed while it no longer proved anything.
+- The plan's file estimates miss fallout from a change to a shared fixture: T17 was planned as a profile change and touched 23 files.
+
+### Lessons promoted
+- Repo (docs/codebase.md): the lock order of commands that touch requests, users, and sections.
+- Proposed for the global rules (applied only on the owner's confirmation): see the list below the retro.
+
+### Carry-overs
+- Deferred hardening: the lost approval notice (trigger: a user reports a missing notice after a section or role change).
+- Deferred hardening: three-command cycles not proven absent (trigger: a `40P01` in the logs from `updateSection`, `removeRole`, or `reassignRequest`).
+- D-b: revisit in phase 9, where the handover to a new GC replaces `appointGc`'s refusal; that handover is where inherited approvals arise.
+- Phase 9: the new GC leaves their section in the same step (unchanged from this plan's carry-overs).
+
+### Issues
+- From the frontend: none newer than #41; `last_issue_seen` stays 41.
+- Handoffs opened on the frontend this phase: #60 (v0.17.0), #61 (v0.17.9), #62 (the test profile), #63 (v0.17.10 to v0.17.22); all open, for the frontend to close.
+- Closed: none; no issue from the other side was acted on this phase.
+
+### Integration mistake most likely to repeat
+- A test profile change lands after the frontend's e2e suite was written against the old roster, and their counts break with no warning before the merge.
+- Check: every profile change ships its handoff in the same PR, before the merge, with the breaking counts at the top, as #62 did; phase 9 changes the roster again (deactivation), so the phase 9 plan lists the profile handoff as a task.

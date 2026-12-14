@@ -163,6 +163,11 @@ Why this shape: the transaction boundary is the action, and it is written where 
   Example: login checks the password for a quarter second, then creates the session only `WHERE password_hash = <the hash it checked>`, reading the user row `FOR SHARE`, so a reset in progress makes it wait (phase 2).
 - A call to an outside service made while holding a lock or a transaction has a timeout that throws: S3 calls fail after 5 seconds (`S3_TIMEOUT_MS`, with `throwOnRequestTimeout`, since the SDK's request timeout only warns without it), SMTP after 10.
   Why: the sweep deletes a stored file under a row lock, a transaction, and the sweep lock, and a hung store would hold all three forever (phase 4 T10).
+- Lock order: a command that starts from a request locks the request first, then reads or locks users and sections.
+  A command that starts from a user or a section (`removeRole`, `updateSection`, `deleteSection`) never waits for a request: it claims requests with `FOR NO KEY UPDATE SKIP LOCKED` and accepts missing the ones another command holds.
+  The one exception is the handover (`handOverOpenWork`), which waits only for the user's own open requests, in ID order.
+  Why: phase 8's approver snapshot locked requests after a user row and deadlocked with a reassignment holding the request (slice D1 review).
+- A row lock taken through a `WHERE` on a column that changes (`stage_key = 'approval'`) does not wait for a row about to match: Postgres checks the row's visible version and skips it, so such a lock cannot guard against a concurrent move into the set.
 - A clean-up of rows shared by unrelated callers (old rate-limit counts) deletes with `FOR UPDATE SKIP LOCKED`, so a caller never waits on rows another caller is already removing, and its own count filters by time instead of trusting the clean-up.
 - Every query function takes `tenantId` as a required parameter; request reads go through `requests/visibility.ts`; composite foreign keys refuse cross-tenant links.
   The exception is the sweep's listings (due emails, stale uploads, escalation candidates): they read every tenant with no actor, and each later read and write is scoped to the row's tenant.
