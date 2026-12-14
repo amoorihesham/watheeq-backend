@@ -138,7 +138,7 @@ describe('provisionTenant with the Acme seed', () => {
     );
   });
 
-  it('stores acme.sa, a Tenant-Admin, an IT-Admin, a GC, and two handlers, all active', async () => {
+  it('stores acme.sa, a Tenant-Admin, an IT-Admin, a GC, two handlers, a section manager, and a Commercial handler, all active', async () => {
     const domains = await t.deps.db
       .selectFrom('email_domains')
       .select('domain')
@@ -159,10 +159,34 @@ describe('provisionTenant with the Acme seed', () => {
       .execute();
     expect(users).toEqual([
       { email: 'admin@acme.sa', status: 'active', role: 'tenant_admin', granted_by: null },
+      { email: 'commercial@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'gc@acme.sa', status: 'active', role: 'gc', granted_by: null },
       { email: 'handler1@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'handler2@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'it@acme.sa', status: 'active', role: 'it_admin', granted_by: null },
+      { email: 'manager@acme.sa', status: 'active', role: 'section_manager', granted_by: null },
+    ]);
+  });
+
+  it('seeds the section Commercial with manager@acme.sa and commercial@acme.sa, and no one else', async () => {
+    const sections = await t.deps.db
+      .selectFrom('sections')
+      .select(['id', 'name'])
+      .where('tenant_id', '=', acmeId)
+      .execute();
+    expect(sections.map((s) => s.name)).toEqual(['Commercial']);
+
+    const members = await t.deps.db
+      .selectFrom('section_members')
+      .innerJoin('users', 'users.id', 'section_members.user_id')
+      .select(['users.email', 'section_members.is_manager'])
+      .where('section_members.tenant_id', '=', acmeId)
+      .where('section_members.section_id', '=', sections[0]?.id ?? '')
+      .orderBy('users.email')
+      .execute();
+    expect(members).toEqual([
+      { email: 'commercial@acme.sa', is_manager: false },
+      { email: 'manager@acme.sa', is_manager: true },
     ]);
   });
 

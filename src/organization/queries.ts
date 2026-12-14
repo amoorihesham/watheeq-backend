@@ -174,6 +174,32 @@ export async function insertActiveUser(
   return row.id;
 }
 
+/** A section and its members, for tenant setup: the tenant is new, so nothing can conflict. */
+export async function insertSection(
+  db: Db,
+  tenantId: string,
+  name: string,
+  at: Date,
+  members: readonly { userId: string; isManager: boolean }[],
+): Promise<void> {
+  const { id } = await db
+    .insertInto('sections')
+    .values({ tenant_id: tenantId, name, created_at: at })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await db
+    .insertInto('section_members')
+    .values(
+      members.map((m) => ({
+        tenant_id: tenantId,
+        section_id: id,
+        user_id: m.userId,
+        is_manager: m.isManager,
+      })),
+    )
+    .execute();
+}
+
 export async function findNoticeWorkingHours(
   db: Db,
   tenantId: string,

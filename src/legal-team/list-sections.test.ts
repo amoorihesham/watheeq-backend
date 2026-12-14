@@ -3,13 +3,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addUser, makeTenant } from '../../test/support/tenant.ts';
+import { addUser, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import { Refusal } from '../core/refusal.ts';
 import { listSections } from './list-sections.ts';
 
 const t = useTestDeps();
-let tenant: Awaited<ReturnType<typeof makeTenant>>;
-let other: Awaited<ReturnType<typeof makeTenant>>;
+let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
+let other: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let mona: { id: string };
 let ali: { id: string };
 let sara: { id: string };
@@ -21,8 +21,10 @@ let disputes: string;
 const ref = (id: string, name: string) => ({ id, name, erased: false });
 
 beforeAll(async () => {
-  tenant = await makeTenant(t.deps, { domain: `list-sections-${randomUUID()}.sa` });
-  other = await makeTenant(t.deps, { domain: `list-sections-other-${randomUUID()}.sa` });
+  tenant = await makeTenantWithoutSection(t.deps, { domain: `list-sections-${randomUUID()}.sa` });
+  other = await makeTenantWithoutSection(t.deps, {
+    domain: `list-sections-other-${randomUUID()}.sa`,
+  });
   mona = await addUser(t.deps, tenant, 'Mona', 'section_manager');
   ali = await addUser(t.deps, tenant, 'Ali', 'section_manager');
   sara = await addUser(t.deps, tenant, 'Sara', 'handler');

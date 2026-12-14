@@ -20,6 +20,9 @@ const ORIGIN = process.env.E2E_APP_BASE_URL ?? 'http://localhost:5173';
 const PASSWORD = '16734950TestUser!';
 const IT = { email: 'it@acme.sa', password: PASSWORD };
 const GC = { email: 'gc@acme.sa', password: PASSWORD };
+// docs/test-profile.md "Seed": the section "Commercial" has this manager and this handler.
+const MANAGER = { email: 'manager@acme.sa', password: PASSWORD };
+const COMMERCIAL = { email: 'commercial@acme.sa', password: PASSWORD };
 // Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
 // session left behind is the GC's.
 const SEED = [
@@ -27,6 +30,8 @@ const SEED = [
   { email: IT.email, name: 'Acme IT', locale: 'ar' },
   { email: 'handler1@acme.sa', name: 'Acme Handler 1', locale: 'ar' },
   { email: 'handler2@acme.sa', name: 'Acme Handler 2', locale: 'ar' },
+  { email: MANAGER.email, name: 'Acme Manager', locale: 'ar' },
+  { email: COMMERCIAL.email, name: 'Acme Commercial', locale: 'ar' },
   { email: GC.email, name: 'Acme GC', locale: 'ar' },
 ];
 // docs/test-profile.md "SLA deadlines": the seeded calendar and policies, as the endpoints show them.
@@ -313,9 +318,59 @@ async function checkPolicies() {
   );
 }
 
+/**
+ * The section "Commercial": its manager and its handler both carry its `sectionId`, the two
+ * original handlers carry none, the manager has `oversight.section` and sees the section view,
+ * and the section list shows the one section to the manager.
+ */
+async function checkSection(sectionIds: Map<string, string | null>) {
+  const sectionId = sectionIds.get(MANAGER.email);
+  check(typeof sectionId === 'string', 'the section manager is in a section', sectionId);
+  check(
+    sectionIds.get(COMMERCIAL.email) === sectionId,
+    'commercial@acme.sa is in the same section',
+    sectionIds.get(COMMERCIAL.email),
+  );
+  for (const email of ['handler1@acme.sa', 'handler2@acme.sa', GC.email]) {
+    check(sectionIds.get(email) === null, `${email} is in no section`, sectionIds.get(email));
+  }
+
+  const signedIn = await login(MANAGER.password, MANAGER.email);
+  check(signedIn.status === 200, `${MANAGER.email} signs in`, signedIn.status);
+  const me = await call('GET', '/me');
+  check(
+    me.body?.roles?.includes('section_manager') &&
+      me.body?.permissions?.includes('oversight.section'),
+    'the section manager has oversight.section',
+    { roles: me.body?.roles, permissions: me.body?.permissions },
+  );
+  const oversight = await call('GET', '/oversight');
+  check(
+    oversight.status === 200 &&
+      oversight.body?.scope === 'section' &&
+      oversight.body?.sectionId === sectionId,
+    'GET /oversight is the section view of Commercial',
+    {
+      status: oversight.status,
+      scope: oversight.body?.scope,
+      sectionId: oversight.body?.sectionId,
+    },
+  );
+  const sections = await call('GET', '/sections');
+  check(
+    sections.status === 200 &&
+      sections.body?.items?.length === 1 &&
+      sections.body.items[0].id === sectionId &&
+      sections.body.items[0].name === 'Commercial',
+    'GET /sections shows the manager only Commercial',
+    sections.body,
+  );
+}
+
 async function beforeRestart() {
   await checkCalendar();
   const ids = new Map<string, string>();
+  const sectionIds = new Map<string, string | null>();
   for (const account of SEED) {
     const signedIn = await login(PASSWORD, account.email);
     check(signedIn.status === 200, `${account.email} signs in`, signedIn.status);
@@ -326,7 +381,12 @@ async function beforeRestart() {
       { name: user?.name, locale: user?.locale },
     );
     ids.set(account.email, user?.id);
+    sectionIds.set(account.email, (await call('GET', '/me')).body?.sectionId);
   }
+  await checkSection(sectionIds);
+  // checkSection left the manager signed in; the GC does the rest.
+  const gcAgain = await login(GC.password);
+  check(gcAgain.status === 200, `${GC.email} signs in again`, gcAgain.status);
   await checkPolicies();
   const me = await call('GET', '/me');
   check(me.body?.roles?.includes('gc'), 'the GC has the gc role', me.body?.roles);

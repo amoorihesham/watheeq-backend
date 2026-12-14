@@ -113,9 +113,18 @@ Every user has the password `16734950TestUser!`.
 | `it@acme.sa` | IT Admin | `Acme IT` | `ar` | holds `org.manage`: calendar and email domains |
 | `handler1@acme.sa` | Handler | `Acme Handler 1` | `ar` | |
 | `handler2@acme.sa` | Handler | `Acme Handler 2` | `ar` | |
+| `manager@acme.sa` | Section manager | `Acme Manager` | `ar` | manages the section "Commercial"; holds `oversight.section` |
+| `commercial@acme.sa` | Handler | `Acme Commercial` | `ar` | a member of "Commercial" |
 
 Name and locale are `user.name` and `user.locale` as `GET /me` returns them at the start of a run.
 
+- One section, "Commercial" (`GET /sections`), has `manager@acme.sa` as its manager and `commercial@acme.sa` as its only handler.
+  `handler1@acme.sa` and `handler2@acme.sa` stay in no section, so every deadline, alert, and email on this page for them is unchanged.
+  `GET /me` and `GET /users` show `sectionId` as the section's ID for the two Commercial accounts and `null` for everyone else.
+  The ID is generated per run: read it, never hard-code it.
+- A request accepted for `commercial@acme.sa` is stamped with Commercial: `manager@acme.sa` sees it, may approve and send it back, gets its `approval_requested` and `sla_breached` notices, and `GET /oversight` answers `manager@acme.sa` with `scope` `section`.
+  A request accepted for `handler1@acme.sa` or `handler2@acme.sa` has no section, so its approval goes to the GC.
+- The roster is seven accounts, so `GET /users` lists seven, and the handler picker (`GET /users?assignable=true`) lists five: the two original handlers, `commercial@acme.sa`, `manager@acme.sa`, and the GC.
 - Sign-up is open on `acme.sa`: use a fresh address per run such as `e2e-<uuid>@acme.sa`.
   Any other domain is refused with 422, field code `domain_not_registered`.
 - Service types (`GET /service-types`): `contract_review` requires an attachment (`attachmentRequired: true`); `draft_contract`, `legal_opinion`, `investigation`, and `litigation_case` do not.
@@ -136,6 +145,7 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | Reset your password | `/reset-password?token=<token>` |
 | Sign-up for an address that already has an account | `/login` |
 | A request event (accepted, rejected, approved, closed, new message) | `/requests/<request id>` |
+| Approval waits for you (`approval_requested`, to the stamped section's manager, or to the GC when the request has no section) | `/requests/<request id>` |
 | Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
 | Request logged for you, to an account in any other status | `/requests/<request id>` |
 | Invitation (`POST /users/invitations`): you are invited | `/accept-invite?token=<token>` |
@@ -172,3 +182,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-11-30: the seeded calendar and SLA policies, and the deadline of every type and priority accepted at the pinned instant (issue #39).
 - 2026-11-30: the `request_logged` email and its two links, that only the newest invite link for an address works, and that a request logged with `acceptNow` gets the SLA table's deadline (phase 5, T11).
 - 2026-12-11: the account `it@acme.sa`, the `user_invited`, `role_granted_by_other`, and `work_reassigned_to_gc` email links, the live calendar and policy endpoints, and the rule to restore shared settings (phase 7, T17a).
+- 2026-12-14: the accounts `manager@acme.sa` and `commercial@acme.sa`, the section "Commercial" with `sectionId` in `GET /me` and `GET /users`, the `approval_requested` email link, and a roster of seven (phase 8, T17).

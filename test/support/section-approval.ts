@@ -6,7 +6,7 @@ import { createRequest } from '../../src/requests/commands/create-request.ts';
 import { editRequestInTriage } from '../../src/requests/commands/edit-request-in-triage.ts';
 import type { ServiceTypeKey } from '../../src/requests/core/service-types.ts';
 import { seedSection } from './sections.ts';
-import { addRequester, addUser, makeTenant } from './tenant.ts';
+import { addRequester, addUser, makeTenantWithoutSection } from './tenant.ts';
 
 export const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
   tenantId,
@@ -21,7 +21,7 @@ export const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor 
  * none. Requests are accepted through the real command, so the stamp is the one accept writes.
  */
 export async function makeApprovalFixture(deps: Deps) {
-  const tenant = await makeTenant(deps);
+  const tenant = await makeTenantWithoutSection(deps);
   const { tenantId } = tenant;
   const gc = actorOf(tenantId, tenant.gc.id, ['gc']);
   const admin = actorOf(tenantId, tenant.tenantAdmin.id, ['tenant_admin']);

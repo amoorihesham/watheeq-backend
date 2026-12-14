@@ -7,6 +7,7 @@ import {
   insertActiveUser,
   insertCalendar,
   insertEmailDomain,
+  insertSection,
   insertSlaPolicies,
   insertTenant,
 } from '../queries.ts';
@@ -21,6 +22,8 @@ export type ProvisionTenantInput = {
     roles: readonly Role[];
     passwordHash: string | null;
   }[];
+  /** Sections built after the users exist; the manager and handlers are named by email, and must be in `users`. */
+  sections?: readonly { name: string; managerEmail: string; handlerEmails: readonly string[] }[];
 };
 
 export type ProvisionTenantResult =
@@ -35,7 +38,8 @@ export type ProvisionTenantResult =
  * One transaction, so a tenant is never half set up. A tenant already holding the domain is
  * left untouched and reported with `created: false`, which makes running a seed twice safe.
  * A call without a domain always builds a new tenant.
- * It writes `users` and `role_grants` itself because setup must be atomic (codebase.md section
+ * Optional `sections` are built last, from the users just made.
+ * It writes `users`, `role_grants`, `sections`, and `section_members` itself because setup must be atomic (codebase.md section
  * 4): `auth` writes a new account and what is made with it, and `users` writes every later role
  * change; this setup is the one other writer.
  */
@@ -59,6 +63,18 @@ export async function provisionTenant(
     for (const user of input.users) {
       const email = user.email.toLowerCase();
       users.push({ id: await insertActiveUser(tx, tenantId, { ...user, email }, at), email });
+    }
+
+    const idOf = (email: string) => {
+      const user = users.find((u) => u.email === email.toLowerCase());
+      if (!user) throw new Error(`Section member ${email} is not in the users`);
+      return user.id;
+    };
+    for (const section of input.sections ?? []) {
+      await insertSection(tx, tenantId, section.name, at, [
+        { userId: idOf(section.managerEmail), isManager: true },
+        ...section.handlerEmails.map((email) => ({ userId: idOf(email), isManager: false })),
+      ]);
     }
     return { created: true, tenantId, users };
   });

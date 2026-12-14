@@ -7,7 +7,7 @@ import {
   type ApprovalFixture,
   makeApprovalFixture,
 } from '../../../test/support/section-approval.ts';
-import { makeTenant } from '../../../test/support/tenant.ts';
+import { makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { fixedNow } from '../../platform/time/now.ts';
@@ -19,7 +19,7 @@ import { withdrawRequest } from './withdraw-request.ts';
 
 const t = useTestDeps();
 
-let acme: Awaited<ReturnType<typeof makeTenant>>;
+let acme: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let gc: Actor;
 
 const MINUTE = 60_000;
@@ -33,7 +33,7 @@ const depsAt = (at: Date) => ({ ...t.deps, now: fixedNow(at) });
 const shift = (at: Date, minutes: number) => new Date(at.getTime() + minutes * MINUTE);
 
 beforeAll(async () => {
-  acme = await makeTenant(t.deps);
+  acme = await makeTenantWithoutSection(t.deps);
   gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
 });
 
@@ -187,7 +187,7 @@ describe('fireEscalations', () => {
   });
 
   it('skips a tenant with no GC, logging it once, and still lists the other tenants', async () => {
-    const orphan = await makeTenant(t.deps);
+    const orphan = await makeTenantWithoutSection(t.deps);
     await submitRequest(t.deps, orphan, 'Huda');
     await submitRequest(t.deps, orphan, 'Dalal');
     const { id } = await submit();
@@ -213,7 +213,7 @@ describe('fireEscalations', () => {
   });
 
   it('skips a tenant whose calendar cannot be read, logging it, and still lists the other tenants (NFR-8)', async () => {
-    const broken = await makeTenant(t.deps);
+    const broken = await makeTenantWithoutSection(t.deps);
     await submitRequest(t.deps, broken, 'Mona');
     const { id } = await submit();
     // A real defect: the tenant's calendar row is gone, so reading it throws.

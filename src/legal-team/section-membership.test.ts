@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addUser, makeTenant } from '../../test/support/tenant.ts';
+import { addUser, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import {
   findManagerOfStamp,
   findSectionIdOf,
@@ -12,8 +12,8 @@ import {
 
 const t = useTestDeps();
 
-let tenant: Awaited<ReturnType<typeof makeTenant>>;
-let other: Awaited<ReturnType<typeof makeTenant>>;
+let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
+let other: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let mona: { id: string };
 let sara: { id: string };
 let lina: { id: string };
@@ -21,8 +21,8 @@ let commercial: string;
 let disputes: string;
 
 beforeAll(async () => {
-  tenant = await makeTenant(t.deps, { domain: `membership-${randomUUID()}.sa` });
-  other = await makeTenant(t.deps, { domain: `membership-other-${randomUUID()}.sa` });
+  tenant = await makeTenantWithoutSection(t.deps, { domain: `membership-${randomUUID()}.sa` });
+  other = await makeTenantWithoutSection(t.deps, { domain: `membership-other-${randomUUID()}.sa` });
   mona = await addUser(t.deps, tenant, 'Mona', 'section_manager');
   sara = await addUser(t.deps, tenant, 'Sara', 'handler');
   lina = await addUser(t.deps, tenant, 'Lina', 'handler');

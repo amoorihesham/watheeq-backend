@@ -25,11 +25,20 @@ export function demoTenant(name: string, domain: string, passwordHash: string | 
     gc: user(`gc@${domain}`, `${name} GC`, 'gc'),
     handlerOne: user(`handler1@${domain}`, `${name} Handler 1`, 'handler'),
     handlerTwo: user(`handler2@${domain}`, `${name} Handler 2`, 'handler'),
+    sectionManager: user(`manager@${domain}`, `${name} Manager`, 'section_manager'),
+    commercialHandler: user(`commercial@${domain}`, `${name} Commercial`, 'handler'),
   } satisfies Record<string, ProvisionTenantInput['users'][number]>;
   const input: ProvisionTenantInput & { domain: string } = {
     name,
     domain,
     users: Object.values(roster),
+    sections: [
+      {
+        name: 'Commercial',
+        managerEmail: roster.sectionManager.email,
+        handlerEmails: [roster.commercialHandler.email],
+      },
+    ],
   };
   return { roster, input };
 }
