@@ -11,6 +11,7 @@ import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { useTestDeps } from './support/deps.ts';
 import { NOT_BUILT } from './support/operations.ts';
 import { submitRequest } from './support/requests.ts';
+import { seedSection } from './support/sections.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
@@ -1261,6 +1262,68 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(res.status).toBe(200);
     expect(res.body.items.map((s: { id: string }) => s.id)).not.toContain(theirs.id);
     expect(res.body.items.map((s: { name: string }) => s.name)).not.toContain('Only in B');
+  },
+
+  // A's GC updates and deletes B's section by ID: 404, B's section, members, and record unchanged.
+  async updateSection() {
+    const theirs = await seedSection(t.deps, b.tenantId, 'B update target', {
+      managerId: b.handlerOne.id,
+    });
+    const stateOfB = () =>
+      Promise.all([
+        t.deps.db.selectFrom('sections').select(['id', 'name']).where('id', '=', theirs).execute(),
+        t.deps.db
+          .selectFrom('section_members')
+          .select(['user_id', 'is_manager'])
+          .where('section_id', '=', theirs)
+          .execute(),
+        t.deps.db.selectFrom('audit_events').select('id').where('target_id', '=', theirs).execute(),
+      ]);
+    const before = await stateOfB();
+
+    const res = await call('PUT', `/sections/${theirs}`, {
+      cookie: await sessionOf(a.gc),
+      json: { name: 'Hijacked', managerId: a.handlerOne.id, handlerIds: [] },
+    });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    expect(await stateOfB()).toEqual(before);
+    const mine = await t.deps.db
+      .selectFrom('section_members')
+      .select('user_id')
+      .where('user_id', '=', a.handlerOne.id)
+      .execute();
+    expect(mine).toEqual([]);
+  },
+
+  async deleteSection() {
+    const theirs = await seedSection(t.deps, b.tenantId, 'B delete target', {
+      managerId: b.handlerTwo.id,
+    });
+
+    const res = await call('DELETE', `/sections/${theirs}`, { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const left = await t.deps.db
+      .selectFrom('sections')
+      .select('name')
+      .where('id', '=', theirs)
+      .execute();
+    expect(left).toEqual([{ name: 'B delete target' }]);
+    const members = await t.deps.db
+      .selectFrom('section_members')
+      .select('user_id')
+      .where('section_id', '=', theirs)
+      .execute();
+    expect(members).toEqual([{ user_id: b.handlerTwo.id }]);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', theirs)
+      .execute();
+    expect(events).toEqual([]);
   },
 
   async removeRole() {

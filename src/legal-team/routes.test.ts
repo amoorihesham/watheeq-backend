@@ -215,3 +215,166 @@ describe('GET /sections', () => {
     expect((await list(null)).statusCode).toBe(401);
   });
 });
+
+describe('PUT /sections/{id}', () => {
+  const put = async (id: string, payload: object, email: string | null) =>
+    app.inject({
+      method: 'PUT',
+      url: `/sections/${id}`,
+      payload,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the section in the contract shape', async () => {
+    const nia = await addUser(t.deps, tenant, 'Nia', 'section_manager');
+    const omar = await addUser(t.deps, tenant, 'Omar', 'handler');
+    const id = await seedSection(t.deps, tenant.tenantId, 'Put start', {
+      managerId: nia.id,
+      handlerIds: [omar.id],
+    });
+
+    const res = await put(
+      id,
+      { name: ' Put done ', managerId: nia.id, handlerIds: [] },
+      tenant.gc.email,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      id,
+      name: 'Put done',
+      manager: { id: nia.id, name: 'Nia', erased: false },
+      handlers: [],
+    });
+    assertMatchesContract('updateSection', res);
+  });
+
+  it('answers 404 for an unknown ID, a non-UUID, and (before 403) to a handler', async () => {
+    const body = { name: 'Nope', managerId: ali.id, handlerIds: [] };
+    const events = await eventRows();
+
+    const unknown = await put(randomUUID(), body, tenant.gc.email);
+    const notUuid = await put('not-a-uuid', body, tenant.gc.email);
+    const asHandler = await put(randomUUID(), body, tenant.handlerOne.email);
+
+    for (const res of [unknown, notUuid, asHandler]) {
+      expect(res.statusCode).toBe(404);
+      assertMatchesContract('updateSection', res);
+    }
+    expect(await eventRows()).toEqual(events);
+  });
+
+  it('answers 403 to a handler and a requester on a real section, and writes nothing', async () => {
+    const id = await seedSection(t.deps, tenant.tenantId, 'Put forbidden', {});
+    const events = await eventRows();
+
+    for (const email of [tenant.handlerOne.email, requester.email]) {
+      const res = await put(id, { name: 'Nope', managerId: ali.id, handlerIds: [] }, email);
+      expect(res.statusCode).toBe(403);
+      assertMatchesContract('updateSection', res);
+    }
+    expect(await eventRows()).toEqual(events);
+  });
+
+  it('answers 409 and 422 in the contract shape, and writes nothing', async () => {
+    const id = await seedSection(t.deps, tenant.tenantId, 'Put refusals', {});
+    const events = await eventRows();
+    const sections = await sectionRows();
+
+    const taken = await put(
+      id,
+      { name: 'ROUTE MADE', managerId: ali.id, handlerIds: [] },
+      tenant.gc.email,
+    );
+    const inOther = await put(
+      id,
+      { name: 'Put refusals', managerId: ali.id, handlerIds: [sara.id] },
+      tenant.gc.email,
+    );
+    const spaces = await put(
+      id,
+      { name: '   ', managerId: ali.id, handlerIds: [] },
+      tenant.gc.email,
+    );
+    const ineligible = await put(
+      id,
+      { name: 'Put refusals', managerId: ali.id, handlerIds: [requester.id] },
+      tenant.gc.email,
+    );
+
+    expect(taken.json().code).toBe('section_name_taken');
+    expect(inOther.json().code).toBe('handler_in_other_section');
+    expect(spaces.json().errors).toEqual([{ field: 'name', code: 'required' }]);
+    expect(ineligible.json().errors).toEqual([
+      { field: 'handlerIds.0', code: 'handler_not_eligible' },
+    ]);
+    for (const [res, status] of [
+      [taken, 409],
+      [inOther, 409],
+      [spaces, 422],
+      [ineligible, 422],
+    ] as const) {
+      expect(res.statusCode).toBe(status);
+      assertMatchesContract('updateSection', res);
+    }
+    expect(await eventRows()).toEqual(events);
+    expect(await sectionRows()).toEqual(sections);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await put(randomUUID(), { name: 'Nope', managerId: ali.id, handlerIds: [] }, null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('updateSection', res);
+  });
+});
+
+describe('DELETE /sections/{id}', () => {
+  const del = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'DELETE',
+      url: `/sections/${id}`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 204, removes the section and its members, and a repeat is 404', async () => {
+    const pia = await addUser(t.deps, tenant, 'Pia', 'section_manager');
+    const id = await seedSection(t.deps, tenant.tenantId, 'Delete route', { managerId: pia.id });
+
+    const res = await del(id, tenant.gc.email);
+    const again = await del(id, tenant.gc.email);
+
+    expect(res.statusCode).toBe(204);
+    assertMatchesContract('deleteSection', res);
+    expect(again.statusCode).toBe(404);
+    assertMatchesContract('deleteSection', again);
+    const left = await t.deps.db
+      .selectFrom('section_members')
+      .select('user_id')
+      .where('user_id', '=', pia.id)
+      .execute();
+    expect(left).toEqual([]);
+  });
+
+  it('answers 404 for a non-UUID, 403 to a handler on a real section, and 401 with no session', async () => {
+    const id = await seedSection(t.deps, tenant.tenantId, 'Delete forbidden', {});
+    const events = await eventRows();
+
+    const notUuid = await del('not-a-uuid', tenant.gc.email);
+    const asHandler = await del(id, tenant.handlerOne.email);
+    const anonymous = await del(id, null);
+
+    expect(notUuid.statusCode).toBe(404);
+    expect(asHandler.statusCode).toBe(403);
+    expect(anonymous.statusCode).toBe(401);
+    for (const res of [notUuid, asHandler, anonymous]) assertMatchesContract('deleteSection', res);
+    expect(await sectionRows()).toContainEqual({ id });
+    expect(await eventRows()).toEqual(events);
+  });
+});
