@@ -363,7 +363,7 @@ export function lockOpenRequestsOfHandler(db: Db, tenantId: string, userId: stri
     .where('handler_id', '=', userId)
     .where('state', '=', 'open')
     .orderBy('id')
-    .forUpdate()
+    .forNoKeyUpdate()
     .execute();
 }
 
@@ -871,7 +871,7 @@ export function lockRequestForEscalation(db: Db, tenantId: string, requestId: st
     ])
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)
-    .forUpdate()
+    .forNoKeyUpdate()
     .executeTakeFirst();
 }
 
@@ -932,7 +932,7 @@ export async function clearSectionStampsOf(db: Db, tenantId: string, sectionId: 
     .where('tenant_id', '=', tenantId)
     .where('section_id', '=', sectionId)
     .orderBy('id')
-    .forUpdate()
+    .forNoKeyUpdate()
     .execute();
   if (rows.length === 0) return;
   await db
@@ -961,7 +961,7 @@ export async function clearStampsOfOpenRequestsOf(db: Db, tenantId: string, user
     .where('state', '=', 'open')
     .where('section_id', 'is not', null)
     .orderBy('id')
-    .forUpdate()
+    .forNoKeyUpdate()
     .execute();
   if (rows.length === 0) return;
   await db

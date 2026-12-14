@@ -36,7 +36,7 @@ export async function startCourtWait(
 ): Promise<void> {
   await db.transaction().execute(async (tx) => {
     // Why the lock: "no question is open" is read and the court pause is written, and a question
-    // doing the same on the same request must not interleave. FOR UPDATE makes them queue, so the
+    // doing the same on the same request must not interleave. FOR NO KEY UPDATE makes them queue, so the
     // second reads what the first left and is refused 409. The partial unique index on open
     // pauses is only the backstop: without this lock the loser would die on it as a 500.
     const request = await findVisibleRequestForUpdate(tx, actor, requestId);

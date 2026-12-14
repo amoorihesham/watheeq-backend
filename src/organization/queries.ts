@@ -277,7 +277,7 @@ export async function findWorkingCalendarForUpdate(db: Db, tenantId: string) {
     .selectFrom('working_calendars')
     .select(['time_zone', 'work_days', 'working_start', 'working_end'])
     .where('tenant_id', '=', tenantId)
-    .forUpdate()
+    .forNoKeyUpdate()
     .executeTakeFirst();
 }
 
