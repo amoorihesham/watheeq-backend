@@ -367,6 +367,126 @@ async function checkSection(sectionIds: Map<string, string | null>) {
   );
 }
 
+/**
+ * The link of the email to `address` whose path is exactly `path`, waiting up to `ms` for the
+ * sweep to send it (one look when `ms` is 0); null when none arrives. Matches by path, never by position in the results.
+ */
+async function linkWithPath(address: string, path: string, ms: number): Promise<string | null> {
+  const query = encodeURIComponent(`to:"${address}"`);
+  const deadline = Date.now() + ms;
+  do {
+    const result = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
+    for (const { ID } of (result.messages ?? []) as { ID: string }[]) {
+      const message = await (await fetch(`${MAIL}/api/v1/message/${ID}`)).json();
+      const link = (message.Text as string).match(/https?:\/\/\S+/)?.[0];
+      if (link !== undefined && new URL(link).pathname === path) return link;
+    }
+    if (Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
+  } while (Date.now() < deadline);
+  return null;
+}
+
+/**
+ * The roster through `GET /users` as the GC reads it at the start of a run: seven people, five in
+ * the handler picker, and each person's `sectionId` (the one section's ID for the manager and
+ * Commercial's handler, null for everyone else). `sectionIds` is what `GET /me` showed per person.
+ */
+async function checkRoster(sectionIds: Map<string, string | null>) {
+  const all = await call('GET', '/users');
+  const items: { email: string; sectionId: string | null }[] = all.body?.items ?? [];
+  check(
+    all.status === 200 && items.length === SEED.length,
+    `GET /users lists ${SEED.length} people at the start of a run`,
+    items.map((u) => u.email),
+  );
+  const sectionOf = (email: string) => items.find((u) => u.email === email)?.sectionId;
+  const commercialId = sectionIds.get(MANAGER.email);
+  check(typeof commercialId === 'string', 'the section ID is known from GET /me', commercialId);
+  for (const email of [MANAGER.email, COMMERCIAL.email]) {
+    check(
+      sectionOf(email) === commercialId,
+      `GET /users shows ${email} in Commercial`,
+      sectionOf(email),
+    );
+  }
+  for (const email of [
+    'admin@acme.sa',
+    IT.email,
+    GC.email,
+    'handler1@acme.sa',
+    'handler2@acme.sa',
+  ]) {
+    check(sectionOf(email) === null, `GET /users shows ${email} in no section`, sectionOf(email));
+  }
+
+  const picker = await call('GET', '/users?assignable=true');
+  const pickable: string[] = (picker.body?.items ?? []).map((u: { email: string }) => u.email);
+  const expected = [
+    'handler1@acme.sa',
+    'handler2@acme.sa',
+    COMMERCIAL.email,
+    MANAGER.email,
+    GC.email,
+  ];
+  check(
+    picker.status === 200 &&
+      pickable.length === expected.length &&
+      expected.every((email) => pickable.includes(email)),
+    'the handler picker lists the two handlers, Commercial, the manager, and the GC',
+    pickable,
+  );
+}
+
+/**
+ * `approval_requested` goes to the stamped section's manager, and to the GC when the request has no
+ * section. The GC logs one request with acceptNow for `commercial@acme.sa` and one for
+ * `handler1@acme.sa`; each handler moves theirs to Approval; the links are matched by path.
+ */
+async function checkApprovalNotices(ids: Map<string, string>) {
+  const logged = async (handlerEmail: string) => {
+    const address = `e2e-${randomUUID()}@acme.sa`;
+    const response = await logOnBehalf(address, { handlerId: ids.get(handlerEmail) });
+    check(response.status === 201, `the GC logs a request for ${handlerEmail}`, response.status);
+    return response.body.id as string;
+  };
+  const commercialRequest = await logged(COMMERCIAL.email);
+  const unsectionedRequest = await logged('handler1@acme.sa');
+
+  for (const [account, id] of [
+    [COMMERCIAL, commercialRequest],
+    [{ email: 'handler1@acme.sa', password: PASSWORD }, unsectionedRequest],
+  ] as const) {
+    const signedIn = await login(account.password, account.email);
+    check(signedIn.status === 200, `${account.email} signs in`, signedIn.status);
+    for (const toStageKey of ['research', 'drafting', 'approval']) {
+      const moved = await call('POST', `/requests/${id}/move`, { toStageKey });
+      check(moved.status === 200, `${account.email} moves it to ${toStageKey}`, moved.status);
+    }
+  }
+
+  const managerLink = await linkWithPath(MANAGER.email, `/requests/${commercialRequest}`, 5_000);
+  checkLink(
+    managerLink,
+    new RegExp(`/requests/${commercialRequest}`),
+    'the approval email to the section manager',
+  );
+  const gcLink = await linkWithPath(GC.email, `/requests/${unsectionedRequest}`, 5_000);
+  checkLink(
+    gcLink,
+    new RegExp(`/requests/${unsectionedRequest}`),
+    'the approval email to the GC for a request with no section',
+  );
+  // Both mails have arrived, so the sweep has run since both moves: nothing else is on its way.
+  check(
+    (await linkWithPath(MANAGER.email, `/requests/${unsectionedRequest}`, 0)) === null,
+    'the manager gets no approval email for a request with no section',
+  );
+  check(
+    (await linkWithPath(GC.email, `/requests/${commercialRequest}`, 0)) === null,
+    "the GC gets no approval email for a Commercial request, which is its manager's",
+  );
+}
+
 async function beforeRestart() {
   await checkCalendar();
   const ids = new Map<string, string>();
@@ -387,6 +507,7 @@ async function beforeRestart() {
   // checkSection left the manager signed in; the GC does the rest.
   const gcAgain = await login(GC.password);
   check(gcAgain.status === 200, `${GC.email} signs in again`, gcAgain.status);
+  await checkRoster(sectionIds);
   await checkPolicies();
   const me = await call('GET', '/me');
   check(me.body?.roles?.includes('gc'), 'the GC has the gc role', me.body?.roles);
@@ -455,6 +576,8 @@ async function beforeRestart() {
 
   await checkSlaDeadlines(ids.get('handler1@acme.sa'));
   await checkRequestLogged(ids.get('handler1@acme.sa'));
+
+  await checkApprovalNotices(ids);
 
   // Set up the restart check: lock the GC out, which only a fresh database undoes.
   for (let attempt = 0; attempt < ACCOUNT_FAILURE_LIMIT; attempt++) await login('wrong password');
