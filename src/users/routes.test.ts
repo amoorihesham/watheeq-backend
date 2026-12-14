@@ -36,12 +36,18 @@ const list = async (query: string, email: string | null) =>
   });
 
 describe('GET /users', () => {
-  it("gives the GC's handler picker the two handlers and the GC, not the requester", async () => {
+  it("gives the GC's handler picker everyone who can work: the two handlers, the Commercial handler and manager, and the GC, not the requester", async () => {
     const res = await list('?assignable=true', tenant.gc.email);
 
     expect(res.statusCode).toBe(200);
     const ids = res.json().items.map((item: { id: string }) => item.id);
-    expect(ids).toEqual([tenant.gc.id, tenant.handlerOne.id, tenant.handlerTwo.id]);
+    expect(ids).toEqual([
+      tenant.commercialHandler.id,
+      tenant.gc.id,
+      tenant.handlerOne.id,
+      tenant.handlerTwo.id,
+      tenant.sectionManager.id,
+    ]);
     expect(ids).not.toContain(requester.id);
     expect(res.json().nextCursor).toBeNull();
     assertMatchesContract('listUsers', res);

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { type ListUsersQuery, listUsers } from './list-users.ts';
@@ -14,7 +14,7 @@ function actorOf(tenantId: string, userId: string, role: Role): Actor {
   return { tenantId, userId, roles: [role], permissions: permissionsOf([role]) };
 }
 
-let tenant: Awaited<ReturnType<typeof makeTenant>>;
+let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let gc: Actor;
 let ids: { sara: string; manager: string; gone: string; past: string; erased: string };
 
@@ -25,7 +25,10 @@ async function namesOf(query: ListUsersQuery, actor = gc) {
 }
 
 beforeAll(async () => {
-  tenant = await makeTenant(t.deps, { name: 'Acme', domain: `users-${randomUUID()}.sa` });
+  tenant = await makeTenantWithoutSection(t.deps, {
+    name: 'Acme',
+    domain: `users-${randomUUID()}.sa`,
+  });
   gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
   const sara = await addRequester(t.deps, tenant, 'Sara');
   const manager = await addUser(t.deps, tenant, 'Mona', 'section_manager');
@@ -88,7 +91,7 @@ describe('listUsers', () => {
   });
 
   it('never lists an erased handler as assignable, even with status left active', async () => {
-    const other = await makeTenant(t.deps, { domain: `users-${randomUUID()}.sa` });
+    const other = await makeTenantWithoutSection(t.deps, { domain: `users-${randomUUID()}.sa` });
     await t.deps.db
       .updateTable('users')
       .set({ name: null, email: null, password_hash: null, erased_at: DEMO_INSTANT })
@@ -229,7 +232,9 @@ describe('listUsers', () => {
   );
 
   it("never lists another tenant's users", async () => {
-    const other = await makeTenant(t.deps, { domain: `users-other-${randomUUID()}.sa` });
+    const other = await makeTenantWithoutSection(t.deps, {
+      domain: `users-other-${randomUUID()}.sa`,
+    });
     const otherGc = actorOf(other.tenantId, other.gc.id, 'gc');
 
     const listed = (await listUsers(t.deps, otherGc, {})).items.map((item) => item.id);
@@ -241,7 +246,9 @@ describe('listUsers', () => {
 
 describe('listUsers sectionId', () => {
   it('fills each member with their section in one page', async () => {
-    const own = await makeTenant(t.deps, { domain: `users-sections-${randomUUID()}.sa` });
+    const own = await makeTenantWithoutSection(t.deps, {
+      domain: `users-sections-${randomUUID()}.sa`,
+    });
     const sectionId = await seedSection(t.deps, own.tenantId, 'Commercial', {
       handlerIds: [own.handlerOne.id],
     });

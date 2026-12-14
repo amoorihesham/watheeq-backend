@@ -3,15 +3,18 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addRequester, makeTenant } from '../../test/support/tenant.ts';
+import { addRequester, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import { getUser } from './get-user.ts';
 
 const t = useTestDeps();
-let tenant: Awaited<ReturnType<typeof makeTenant>>;
+let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let sara: Awaited<ReturnType<typeof addRequester>>;
 
 beforeAll(async () => {
-  tenant = await makeTenant(t.deps, { name: 'Acme', domain: `get-user-${randomUUID()}.sa` });
+  tenant = await makeTenantWithoutSection(t.deps, {
+    name: 'Acme',
+    domain: `get-user-${randomUUID()}.sa`,
+  });
   sara = await addRequester(t.deps, tenant, 'Sara');
   await t.deps.db
     .updateTable('role_grants')

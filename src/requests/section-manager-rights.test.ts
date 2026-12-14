@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import { downloadAttachment } from '../attachments/commands/download-attachment.ts';
 import { insertAttachment } from '../attachments/queries.ts';
 import type { Actor } from '../core/actor.ts';
@@ -36,7 +36,7 @@ type Fixture = Awaited<ReturnType<typeof setup>>;
 let f: Fixture;
 
 async function setup() {
-  const tenant = await makeTenant(t.deps);
+  const tenant = await makeTenantWithoutSection(t.deps);
   const gc = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
   const sara = actorOf(tenant.tenantId, (await addRequester(t.deps, tenant, 'Sara')).id, [
     'requester',

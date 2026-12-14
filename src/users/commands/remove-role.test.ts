@@ -10,7 +10,7 @@ import {
 import { submitRequest } from '../../../test/support/requests.ts';
 import { makeApprovalFixture } from '../../../test/support/section-approval.ts';
 import { seedSection } from '../../../test/support/sections.ts';
-import { addUser, makeTenant } from '../../../test/support/tenant.ts';
+import { addUser, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { createSection } from '../../legal-team/commands/create-section.ts';
 import { updateSection } from '../../legal-team/commands/update-section.ts';
@@ -23,7 +23,7 @@ import { removeRole } from './remove-role.ts';
 
 const t = useTestDeps();
 
-type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Tenant = Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 const gcOf = (tn: Tenant) => testActor(tn.tenantId, tn.gc.id, ['gc']);
 const adminOf = (tn: Tenant) => testActor(tn.tenantId, tn.tenantAdmin.id, ['tenant_admin']);
 
@@ -53,7 +53,7 @@ const eventsOf = (tn: Tenant, userId: string) =>
 
 /** A handler with one open request, in a tenant of its own. */
 async function saraWithWork() {
-  const tn = await makeTenant(t.deps);
+  const tn = await makeTenantWithoutSection(t.deps);
   const sara = await addUser(t.deps, tn, 'Sara', 'handler');
   const { id } = await submitRequest(t.deps, tn, 'Rana');
   await acceptRequest(t.deps, gcOf(tn), id, { handlerId: sara.id });
@@ -71,7 +71,7 @@ const handlerOf = async (id: string) =>
 
 describe('removeRole', () => {
   it('removes the role, writes role.removed, and answers nothing else for a requester role', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'Omar', 'requester');
     await grantRole(t.deps, gcOf(tn), omar.id, 'section_manager');
 
@@ -118,7 +118,7 @@ describe('removeRole', () => {
   });
 
   it('is a no-op with no event for a role not held', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'Omar', 'requester');
 
     await removeRole(t.deps, gcOf(tn), omar.id, 'handler');
@@ -128,7 +128,7 @@ describe('removeRole', () => {
   });
 
   it('waits for a deactivation in progress, then removes the role of the deactivated user (lockUserForRoleChange)', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'Omar', 'requester');
     await grantRole(t.deps, gcOf(tn), omar.id, 'section_manager');
     // Another transaction is deactivating Omar: it holds his row until `release`.
@@ -152,7 +152,7 @@ describe('removeRole', () => {
   });
 
   it('works on a deactivated user', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'Omar', 'handler');
     await t.deps.db
       .updateTable('users')
@@ -166,7 +166,7 @@ describe('removeRole', () => {
   });
 
   it('removes a handler role in a tenant with no GC and moves nothing', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'Omar', 'handler');
     await t.deps.db
       .deleteFrom('role_grants')
@@ -180,7 +180,7 @@ describe('removeRole', () => {
   });
 
   it('403 per role from the role alone: the GC cannot remove tenant_admin, a handler nothing (policies.ts)', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const handler = testActor(tn.tenantId, tn.handlerOne.id, ['handler']);
 
     expect(
@@ -194,8 +194,8 @@ describe('removeRole', () => {
   });
 
   it("404 for another tenant's user", async () => {
-    const mine = await makeTenant(t.deps);
-    const theirs = await makeTenant(t.deps);
+    const mine = await makeTenantWithoutSection(t.deps);
+    const theirs = await makeTenantWithoutSection(t.deps);
 
     const refusal = await refusalOf(
       removeRole(t.deps, gcOf(mine), theirs.handlerOne.id, 'handler'),
@@ -208,7 +208,7 @@ describe('removeRole', () => {
 
 describe('removeRole, the last Tenant-Admin', () => {
   it('409 is_last_tenant_admin when removing the only one, even their own', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
 
     const refusal = await refusalOf(
       removeRole(t.deps, adminOf(tn), tn.tenantAdmin.id, 'tenant_admin'),
@@ -219,7 +219,7 @@ describe('removeRole, the last Tenant-Admin', () => {
   });
 
   it('lets a Tenant-Admin remove their own role while another remains', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const second = await addUser(t.deps, tn, 'Nora', 'tenant_admin');
 
     await removeRole(t.deps, adminOf(tn), tn.tenantAdmin.id, 'tenant_admin');
@@ -229,7 +229,7 @@ describe('removeRole, the last Tenant-Admin', () => {
   });
 
   it('leaves one of two Tenant-Admins when both are removed at once (FOR UPDATE on the admin grants, remove-role queries)', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const nora = await addUser(t.deps, tn, 'Nora', 'tenant_admin');
     const asAdmin = adminOf(tn);
     const asNora = testActor(tn.tenantId, nora.id, ['tenant_admin']);
@@ -390,7 +390,7 @@ const sectionIdOf = async (userId: string) =>
 
 describe('removeRole and section membership (Q1 (c))', () => {
   it('takes Sara out of her section when she loses handler, writing only role.removed', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const sara = await addUser(t.deps, tn, 'Sara', 'handler');
     const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', {
@@ -412,7 +412,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
   });
 
   it('keeps Mona in the section as a handler when she loses section_manager but keeps handler', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const mona = await addUser(t.deps, tn, 'Mona', 'handler');
     await grantRole(t.deps, gcOf(tn), mona.id, 'section_manager');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { managerId: mona.id });
@@ -424,7 +424,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
   });
 
   it('takes a manager with only section_manager out of the section and hands her work to the GC', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { managerId: mona.id });
     const { id } = await submitRequest(t.deps, tn, 'Rana');
@@ -439,7 +439,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
   // Tech lead, 2026-12-14: a member stays eligible for their position.
   // Guard: the `leaveSectionAsHandler` call for `handler` in remove-role.ts.
   it('takes a handler member out of the section when she loses handler, though section_manager keeps her working', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const sara = await addUser(t.deps, tn, 'Sara', 'handler');
     await grantRole(t.deps, gcOf(tn), sara.id, 'section_manager');
     const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
@@ -460,7 +460,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
 
   // Guard: the `is_manager = false` filter of `deleteHandlerMembershipOf` (legal-team/queries.ts).
   it('keeps a manager in her section when she loses handler but keeps section_manager', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const mona = await addUser(t.deps, tn, 'Mona', 'handler');
     await grantRole(t.deps, gcOf(tn), mona.id, 'section_manager');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { managerId: mona.id });
@@ -473,7 +473,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
   // Guard: the `handler` check before `stepDownAsSectionManager` in remove-role.ts. A manager with
   // another work role but no handler role cannot sit in the section as a handler member.
   it('takes a manager out of the section when she loses section_manager and holds no handler role', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
     // One GC per tenant: the seeded one steps aside so Mona can hold the role.
     await t.deps.db
@@ -494,7 +494,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
   });
 
   it('leaves a section alone when a role other than section_manager goes and work remains', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
     await grantRole(t.deps, gcOf(tn), mona.id, 'requester');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { managerId: mona.id });
@@ -505,7 +505,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
   });
 
   it('is a no-op for a role not held: membership stays', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const sara = await addUser(t.deps, tn, 'Sara', 'handler');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { handlerIds: [sara.id] });
 
@@ -522,7 +522,7 @@ describe('removeRole and section membership (Q1 (c))', () => {
  * first (no member row to delete yet) and the stalled command then adds her.
  */
 async function hanaRaceSetup() {
-  const tn = await makeTenant(t.deps);
+  const tn = await makeTenantWithoutSection(t.deps);
   const hana = await addUser(t.deps, tn, 'Hana', 'handler');
   const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
   return { tn, hana, mona };

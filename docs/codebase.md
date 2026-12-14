@@ -92,6 +92,8 @@ Why: `platform` holds plumbing and `core` holds rules shared by two or more feat
 - Only the owning feature writes its tables; any feature may read through the visibility builder.
 - `auth` writes a new account and everything made with it (the user row, its invitation, the roles given in that step, as in `createInvitedAccount`); `users` writes every later role change (grant, remove, appoint).
   Why: the account must be created whole in one transaction, and the permission rules for changing roles live in one place.
+- Tenant setup (`provisionTenant`) is the one other writer of `users` and `role_grants`, because a tenant must be set up whole in one transaction.
+  It writes no section: it calls `legal-team`'s `buildSectionAtSetup` inside its transaction, as `users` calls `change-membership.ts`, so the section rules (who may sit in one) apply to a seed too.
 - Messages, pauses, and escalations belong to `requests`, because they change a request's clock and state.
 - A unit or integration test sits next to the file it tests, as `<name>.test.ts`; tests spanning features live in `test/`.
   Why: a missing test shows in the folder listing, and a moved file takes its test with it.

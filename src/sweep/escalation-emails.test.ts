@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
-import { addRequester, makeTenant } from '../../test/support/tenant.ts';
+import { addRequester, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf } from '../core/permissions.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
@@ -25,7 +25,10 @@ const GC_NAME = 'Qxzgcbrunhilde';
 
 const A_MONTH_LATER = new Date(DEMO_INSTANT.getTime() + 30 * 24 * 60 * 60_000);
 
-async function loggedRequest(tenant: Awaited<ReturnType<typeof makeTenant>>, accept: boolean) {
+async function loggedRequest(
+  tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>,
+  accept: boolean,
+) {
   const requester = await addRequester(t.deps, tenant, NAME + randomUUID().slice(0, 8));
   const { id, reference } = await createRequest(
     t.deps,
@@ -72,10 +75,10 @@ describe.each([
   ['ar', /[؀-ۿ]/],
   ['en', /^[^؀-ۿ]*$/],
 ] as const)('escalation emails in %s', (locale, script) => {
-  let tenant: Awaited<ReturnType<typeof makeTenant>>;
+  let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 
   beforeAll(async () => {
-    tenant = await makeTenant(t.deps, { domain: `esc-${locale}-${randomUUID()}.sa` });
+    tenant = await makeTenantWithoutSection(t.deps, { domain: `esc-${locale}-${randomUUID()}.sa` });
     await t.deps.db.updateTable('users').set({ locale }).where('id', '=', tenant.gc.id).execute();
     // Planted names, so an email that carried the handler's or the GC's name would show it.
     await t.deps.db

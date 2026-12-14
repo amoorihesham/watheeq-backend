@@ -7,7 +7,7 @@ import {
   waitForLockWaiters,
 } from '../../../test/support/lock-waiters.ts';
 import { deleteSectionHeldOpen, seedSection } from '../../../test/support/sections.ts';
-import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -20,7 +20,7 @@ import { editRequestInTriage } from './edit-request-in-triage.ts';
 
 const t = useTestDeps();
 
-type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Tenant = Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let acme: Tenant;
 let globex: Tenant;
 let gc: Actor;
@@ -34,8 +34,8 @@ const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
 });
 
 beforeAll(async () => {
-  acme = await makeTenant(t.deps);
-  globex = await makeTenant(t.deps);
+  acme = await makeTenantWithoutSection(t.deps);
+  globex = await makeTenantWithoutSection(t.deps);
   gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
   const saraRow = await addRequester(t.deps, acme, 'Sara');
   sara = actorOf(acme.tenantId, saraRow.id, ['requester']);

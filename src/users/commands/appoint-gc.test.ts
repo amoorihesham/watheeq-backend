@@ -9,7 +9,7 @@ import {
 } from '../../../test/support/lock-waiters.ts';
 import { submitRequest } from '../../../test/support/requests.ts';
 import { seedSection } from '../../../test/support/sections.ts';
-import { addUser, makeTenant } from '../../../test/support/tenant.ts';
+import { addUser, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { createSection } from '../../legal-team/commands/create-section.ts';
 import { deleteSection } from '../../legal-team/commands/delete-section.ts';
@@ -20,7 +20,7 @@ import { appointGc } from './appoint-gc.ts';
 
 const t = useTestDeps();
 
-type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Tenant = Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 const adminOf = (tn: Tenant) => testActor(tn.tenantId, tn.tenantAdmin.id, ['tenant_admin']);
 
 const refusalOf = async (run: Promise<unknown>) => {
@@ -34,7 +34,7 @@ const refusalOf = async (run: Promise<unknown>) => {
 
 /** A tenant with no GC, as a new one is before its first appointment (FR-1.10). */
 async function tenantWithoutGc() {
-  const tn = await makeTenant(t.deps);
+  const tn = await makeTenantWithoutSection(t.deps);
   await t.deps.db
     .deleteFrom('role_grants')
     .where('tenant_id', '=', tn.tenantId)
@@ -99,8 +99,8 @@ describe('appointGc', () => {
   });
 
   it("refuses 404 for another tenant's user, before the GC check", async () => {
-    const tn = await makeTenant(t.deps); // has a GC, so a wrong order would say 409
-    const other = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps); // has a GC, so a wrong order would say 409
+    const other = await makeTenantWithoutSection(t.deps);
 
     const refusal = await refusalOf(appointGc(t.deps, adminOf(tn), other.handlerOne.id));
 
@@ -108,7 +108,7 @@ describe('appointGc', () => {
   });
 
   it('refuses 409 gc_already_appointed while a GC exists, before the active check', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'Omar', 'requester');
     await t.deps.db
       .updateTable('users')
@@ -259,7 +259,7 @@ describe('appointGc and section membership', () => {
   });
 
   it('leaves the membership alone when the appointment is refused', async () => {
-    const tn = await makeTenant(t.deps); // has a GC: 409
+    const tn = await makeTenantWithoutSection(t.deps); // has a GC: 409
     const sara = await addUser(t.deps, tn, 'Sara', 'handler');
     const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { handlerIds: [sara.id] });
 
@@ -361,7 +361,7 @@ describe('appointGc racing a section command (FOR SHARE on the user, legal-team/
 
 describe('appointGc and the request stamp (Q3)', () => {
   it('clears the stamp of the appointee open requests and leaves other requests alone', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'StampGcOmar', 'handler');
     const other = await addUser(t.deps, tn, 'StampGcOther', 'handler');
     const section = await seedSection(t.deps, tn.tenantId, 'Appointee section', {
@@ -408,7 +408,7 @@ describe('appointGc racing deleteSection (requests before membership rows, appoi
   // and waits for the member row; the appointment, queued first on that row, would then take it
   // and wait for the request: a circle (40P01) if the membership were deleted first.
   it('ends without a deadlock when the section of the appointee is deleted at the same time', async () => {
-    const tn = await makeTenant(t.deps);
+    const tn = await makeTenantWithoutSection(t.deps);
     const omar = await addUser(t.deps, tn, 'RaceDelOmar', 'handler');
     const section = await seedSection(t.deps, tn.tenantId, 'Race delete', {
       handlerIds: [omar.id],

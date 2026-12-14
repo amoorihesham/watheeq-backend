@@ -1157,7 +1157,16 @@ const CASES: Record<string, () => Promise<void>> = {
       return res.body.items.map((item: { id: string }) => item.id);
     };
 
-    expect(await ids('assignable=true')).toEqual([a.gc.id, a.handlerOne.id, a.handlerTwo.id]);
+    // Only tenant A's five people who can work; the order is not what this test is about.
+    expect((await ids('assignable=true')).toSorted()).toEqual(
+      [
+        a.commercialHandler.id,
+        a.gc.id,
+        a.handlerOne.id,
+        a.handlerTwo.id,
+        a.sectionManager.id,
+      ].toSorted(),
+    );
     expect(await ids(`q=${encodeURIComponent(b.domain)}`)).toEqual([]);
   },
 

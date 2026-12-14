@@ -2,7 +2,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
-import { addUser, makeTenant, makeTenantWithoutGc } from '../../test/support/tenant.ts';
+import {
+  addUser,
+  makeTenantWithoutGc,
+  makeTenantWithoutSection,
+} from '../../test/support/tenant.ts';
 import { Refusal } from '../core/refusal.ts';
 import { createSection } from '../legal-team/commands/create-section.ts';
 import { sectionDeleted, sectionUpdated } from '../legal-team/core/section-events.ts';
@@ -72,7 +76,7 @@ describe('listAuditEvents', () => {
     // Every command of T4 to T13 runs once, in this order, all at the pinned instant. The tenant
     // has no GC, so `appointGc` can run last.
     tenant = await makeTenantWithoutGc(t.deps);
-    const other = await makeTenant(t.deps);
+    const other = await makeTenantWithoutSection(t.deps);
     const admin = adminOf(tenant);
     // Another tenant's event, which must never show below.
     await addEmailDomain(t.deps, adminOf(other), { domain: 'other-tenant-only.sa' });
@@ -244,7 +248,7 @@ describe('listAuditEvents', () => {
   });
 
   it('shows an erased actor and an erased person in data as erased', async () => {
-    const own = await makeTenant(t.deps);
+    const own = await makeTenantWithoutSection(t.deps);
     await grantRole(t.deps, adminOf(own), own.handlerOne.id, 'requester');
     await t.deps.db
       .updateTable('users')
@@ -264,7 +268,7 @@ describe('listAuditEvents', () => {
   });
 
   it('is open to the GC and the Tenant-Admin, and refuses a handler and an IT-Admin with 403', async () => {
-    const own = await makeTenant(t.deps);
+    const own = await makeTenantWithoutSection(t.deps);
     const itAdmin = await addUser(t.deps, own, 'Itadmin', 'it_admin');
 
     await listAuditEvents(t.deps, testActor(own.tenantId, own.gc.id, ['gc']), {});
@@ -280,7 +284,7 @@ describe('listAuditEvents', () => {
 
 describe('listAuditEvents of section changes', () => {
   it('shows a section manager and handlers as people, a missing manager as null, and erased people as erased', async () => {
-    const tenant = await makeTenant(t.deps);
+    const tenant = await makeTenantWithoutSection(t.deps);
     const mona = await addUser(t.deps, tenant, 'Mona', 'section_manager');
     const sara = await addUser(t.deps, tenant, 'Sara', 'handler');
     const omar = await addUser(t.deps, tenant, 'Omar', 'handler');

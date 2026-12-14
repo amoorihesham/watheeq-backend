@@ -19,7 +19,7 @@ import {
   type SeedKey,
   seedOversight,
 } from '../support/oversight-seed.ts';
-import { addRequester, makeTenant, TEST_PASSWORD } from '../support/tenant.ts';
+import { addRequester, makeTenantWithoutSection, TEST_PASSWORD } from '../support/tenant.ts';
 
 /**
  * The phase 6 exit demos (phase-6.md T13), against a seeded server with the clock pinned
@@ -96,10 +96,10 @@ async function loggedIn(email: string) {
   return person;
 }
 
-/** A tenant of its own with a GC, two handlers, and one requester, all created before the server is pinned. */
+/** A tenant of its own with no section (FR-1.8), a GC, two handlers, and one requester, all created before the server is pinned. */
 async function newWorld() {
   const early = { db: t.deps.db, now: () => new Date('2026-11-01T00:00:00+03:00') };
-  const tenant = await makeTenant(early, { domain: `demo6-${randomUUID()}.sa` });
+  const tenant = await makeTenantWithoutSection(early, { domain: `demo6-${randomUUID()}.sa` });
   const requester = await addRequester(early, tenant, 'requester');
   await clearMailTo(tenant.gc.email);
   return { tenant, requester };

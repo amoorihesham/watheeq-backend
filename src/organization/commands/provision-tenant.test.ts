@@ -7,6 +7,7 @@ import {
   testPasswordHashOf,
 } from '../../../test/support/tenant.ts';
 import { verifyPassword } from '../../auth/password.ts';
+import type { Role } from '../../core/permissions.ts';
 import type { Db } from '../../platform/db/db.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { acme } from '../../scripts/demo-tenant.ts';
@@ -138,7 +139,7 @@ describe('provisionTenant with the Acme seed', () => {
     );
   });
 
-  it('stores acme.sa, a Tenant-Admin, an IT-Admin, a GC, and two handlers, all active', async () => {
+  it('stores acme.sa, a Tenant-Admin, an IT-Admin, a GC, two handlers, a section manager, and a Commercial handler, all active', async () => {
     const domains = await t.deps.db
       .selectFrom('email_domains')
       .select('domain')
@@ -159,10 +160,34 @@ describe('provisionTenant with the Acme seed', () => {
       .execute();
     expect(users).toEqual([
       { email: 'admin@acme.sa', status: 'active', role: 'tenant_admin', granted_by: null },
+      { email: 'commercial@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'gc@acme.sa', status: 'active', role: 'gc', granted_by: null },
       { email: 'handler1@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'handler2@acme.sa', status: 'active', role: 'handler', granted_by: null },
       { email: 'it@acme.sa', status: 'active', role: 'it_admin', granted_by: null },
+      { email: 'manager@acme.sa', status: 'active', role: 'section_manager', granted_by: null },
+    ]);
+  });
+
+  it('seeds the section Commercial with manager@acme.sa and commercial@acme.sa, and no one else', async () => {
+    const sections = await t.deps.db
+      .selectFrom('sections')
+      .select(['id', 'name'])
+      .where('tenant_id', '=', acmeId)
+      .execute();
+    expect(sections.map((s) => s.name)).toEqual(['Commercial']);
+
+    const members = await t.deps.db
+      .selectFrom('section_members')
+      .innerJoin('users', 'users.id', 'section_members.user_id')
+      .select(['users.email', 'section_members.is_manager'])
+      .where('section_members.tenant_id', '=', acmeId)
+      .where('section_members.section_id', '=', sections[0]?.id ?? '')
+      .orderBy('users.email')
+      .execute();
+    expect(members).toEqual([
+      { email: 'commercial@acme.sa', is_manager: false },
+      { email: 'manager@acme.sa', is_manager: true },
     ]);
   });
 
@@ -237,6 +262,58 @@ describe('provisionTenant without a domain', () => {
     expect(await calendarOf(t.deps.db, first.tenantId)).toEqual(
       await calendarOf(t.deps.db, acmeId),
     );
+  });
+});
+
+describe('provisionTenant with an ineligible section member', () => {
+  const person = (email: string, roles: Role[]) => ({
+    email,
+    name: email,
+    roles,
+    passwordHash: null,
+  });
+
+  // The guard is `ineligiblePeople` in `buildSectionAtSetup` (legal-team/commands).
+  it.each([
+    ['a manager without section_manager', ['handler'], ['handler']],
+    ['a handler without handler', ['section_manager'], ['requester']],
+    ['the GC as a handler', ['section_manager'], ['gc']],
+  ] as const)('rolls the whole setup back for %s', async (_label, managerRoles, memberRoles) => {
+    const domain = `ineligible-${managerRoles.join('')}-${memberRoles.join('')}.sa`;
+    await expect(
+      provisionTenant(t.deps, {
+        name: 'Ineligible',
+        domain,
+        users: [person(`m@${domain}`, [...managerRoles]), person(`h@${domain}`, [...memberRoles])],
+        sections: [{ name: 'Bad', managerEmail: `m@${domain}`, handlerEmails: [`h@${domain}`] }],
+      }),
+    ).rejects.toThrow(/may not be in it/);
+
+    const left = await t.deps.db
+      .selectFrom('email_domains')
+      .select('tenant_id')
+      .where('domain', '=', domain)
+      .execute();
+    expect(left).toEqual([]);
+  });
+
+  it('refuses a person put in two sections', async () => {
+    const domain = 'twice.sa';
+    await expect(
+      provisionTenant(t.deps, {
+        name: 'Twice',
+        domain,
+        users: [
+          person(`m1@${domain}`, ['section_manager']),
+          person(`m2@${domain}`, ['section_manager']),
+          person(`h@${domain}`, ['handler']),
+        ],
+        sections: [
+          { name: 'One', managerEmail: `m1@${domain}`, handlerEmails: [`h@${domain}`] },
+          { name: 'Two', managerEmail: `m2@${domain}`, handlerEmails: [`h@${domain}`] },
+        ],
+      }),
+    ).rejects.toThrow(/already in a section/);
   });
 });
 

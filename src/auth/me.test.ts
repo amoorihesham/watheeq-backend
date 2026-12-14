@@ -3,17 +3,17 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addUser, makeTenant } from '../../test/support/tenant.ts';
+import { addUser, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import { signup } from './commands/signup.ts';
 import { getMe } from './me.ts';
 
 const t = useTestDeps();
-let acme: Awaited<ReturnType<typeof makeTenant>>;
-let other: Awaited<ReturnType<typeof makeTenant>>;
+let acme: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
+let other: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 
 beforeAll(async () => {
-  acme = await makeTenant(t.deps, { domain: `me-${randomUUID()}.sa` });
-  other = await makeTenant(t.deps, { domain: `me-other-${randomUUID()}.sa` });
+  acme = await makeTenantWithoutSection(t.deps, { domain: `me-${randomUUID()}.sa` });
+  other = await makeTenantWithoutSection(t.deps, { domain: `me-other-${randomUUID()}.sa` });
 });
 
 /** Checks a `Me` against the contract the way a `GET /me` reply would be checked. */

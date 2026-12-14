@@ -2,7 +2,11 @@ import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addUser, makeTenant, testPasswordHashOf } from '../../test/support/tenant.ts';
+import {
+  addUser,
+  makeTenantWithoutSection,
+  testPasswordHashOf,
+} from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import type { RequestChannel, ServiceType } from '../platform/db/schema.ts';
@@ -90,7 +94,7 @@ async function addRequest(
 }
 
 async function seed() {
-  const tenant = await makeTenant(t.deps);
+  const tenant = await makeTenantWithoutSection(t.deps);
   const sara = await addRequester(tenant.tenantId, tenant.domain, 'Sara');
   const khalid = await addRequester(tenant.tenantId, tenant.domain, 'Khalid');
   const omar = tenant.handlerOne.id;
@@ -246,7 +250,7 @@ describe('visibleRequests, the section manager grant (FR-R10a, Q3)', () => {
    * - c5: contract_review, Omar's, stamped nothing: Omar joined Commercial after it was accepted.
    */
   async function seedSections() {
-    const tenant = await makeTenant(t.deps);
+    const tenant = await makeTenantWithoutSection(t.deps);
     const sara = await addRequester(tenant.tenantId, tenant.domain, 'Sara');
     const mona = await addUser(t.deps, tenant, 'Mona', 'section_manager');
     const omar = tenant.handlerOne.id;
@@ -340,7 +344,7 @@ describe('visibleRequests, the section manager grant (FR-R10a, Q3)', () => {
   // carrying B's manager ID under tenant A's ID must not match A's stamped requests through it.
   it("does not let another tenant's manager row of a section with the same ID match", async () => {
     const f = await seedSections();
-    const other = await makeTenant(t.deps);
+    const other = await makeTenantWithoutSection(t.deps);
     const stranger = await addUser(t.deps, other, 'Stranger', 'section_manager');
     await t.deps.db
       .insertInto('sections')

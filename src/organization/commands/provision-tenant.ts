@@ -1,4 +1,5 @@
 import type { Deps } from '../../deps.ts';
+import { buildSectionAtSetup } from '../../legal-team/commands/build-section-at-setup.ts';
 import type { Role } from '../../platform/db/schema.ts';
 import { defaultCalendar } from '../core/default-calendar.ts';
 import { DEFAULT_SLA_POLICIES } from '../core/default-sla-policies.ts';
@@ -21,6 +22,8 @@ export type ProvisionTenantInput = {
     roles: readonly Role[];
     passwordHash: string | null;
   }[];
+  /** Sections built after the users exist; the manager and handlers are named by email, and must be in `users`. */
+  sections?: readonly { name: string; managerEmail: string; handlerEmails: readonly string[] }[];
 };
 
 export type ProvisionTenantResult =
@@ -35,9 +38,11 @@ export type ProvisionTenantResult =
  * One transaction, so a tenant is never half set up. A tenant already holding the domain is
  * left untouched and reported with `created: false`, which makes running a seed twice safe.
  * A call without a domain always builds a new tenant.
- * It writes `users` and `role_grants` itself because setup must be atomic (codebase.md section
- * 4): `auth` writes a new account and what is made with it, and `users` writes every later role
- * change; this setup is the one other writer.
+ * Optional `sections` are built last, from the users just made, by `legal-team`'s
+ * `buildSectionAtSetup`, which owns those tables and checks who may sit in a section.
+ * It writes `users` and `role_grants` itself because setup must be atomic (codebase.md section 4):
+ * `auth` writes a new account and what is made with it, and `users` writes every later role
+ * change; this setup is the one other writer of those two tables.
  */
 export async function provisionTenant(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -59,6 +64,24 @@ export async function provisionTenant(
     for (const user of input.users) {
       const email = user.email.toLowerCase();
       users.push({ id: await insertActiveUser(tx, tenantId, { ...user, email }, at), email });
+    }
+
+    const idOf = (email: string) => {
+      const user = users.find((u) => u.email === email.toLowerCase());
+      if (!user) throw new Error(`Section member ${email} is not in the users`);
+      return user.id;
+    };
+    for (const section of input.sections ?? []) {
+      await buildSectionAtSetup(
+        tx,
+        tenantId,
+        {
+          name: section.name,
+          managerId: idOf(section.managerEmail),
+          handlerIds: section.handlerEmails.map(idOf),
+        },
+        at,
+      );
     }
     return { created: true, tenantId, users };
   });

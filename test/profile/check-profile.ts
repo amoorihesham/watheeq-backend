@@ -20,6 +20,9 @@ const ORIGIN = process.env.E2E_APP_BASE_URL ?? 'http://localhost:5173';
 const PASSWORD = '16734950TestUser!';
 const IT = { email: 'it@acme.sa', password: PASSWORD };
 const GC = { email: 'gc@acme.sa', password: PASSWORD };
+// docs/test-profile.md "Seed": the section "Commercial" has this manager and this handler.
+const MANAGER = { email: 'manager@acme.sa', password: PASSWORD };
+const COMMERCIAL = { email: 'commercial@acme.sa', password: PASSWORD };
 // Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
 // session left behind is the GC's.
 const SEED = [
@@ -27,6 +30,8 @@ const SEED = [
   { email: IT.email, name: 'Acme IT', locale: 'ar' },
   { email: 'handler1@acme.sa', name: 'Acme Handler 1', locale: 'ar' },
   { email: 'handler2@acme.sa', name: 'Acme Handler 2', locale: 'ar' },
+  { email: MANAGER.email, name: 'Acme Manager', locale: 'ar' },
+  { email: COMMERCIAL.email, name: 'Acme Commercial', locale: 'ar' },
   { email: GC.email, name: 'Acme GC', locale: 'ar' },
 ];
 // docs/test-profile.md "SLA deadlines": the seeded calendar and policies, as the endpoints show them.
@@ -313,9 +318,179 @@ async function checkPolicies() {
   );
 }
 
+/**
+ * The section "Commercial": its manager and its handler both carry its `sectionId`, the two
+ * original handlers carry none, the manager has `oversight.section` and sees the section view,
+ * and the section list shows the one section to the manager.
+ */
+async function checkSection(sectionIds: Map<string, string | null>) {
+  const sectionId = sectionIds.get(MANAGER.email);
+  check(typeof sectionId === 'string', 'the section manager is in a section', sectionId);
+  check(
+    sectionIds.get(COMMERCIAL.email) === sectionId,
+    'commercial@acme.sa is in the same section',
+    sectionIds.get(COMMERCIAL.email),
+  );
+  for (const email of ['handler1@acme.sa', 'handler2@acme.sa', GC.email]) {
+    check(sectionIds.get(email) === null, `${email} is in no section`, sectionIds.get(email));
+  }
+
+  const signedIn = await login(MANAGER.password, MANAGER.email);
+  check(signedIn.status === 200, `${MANAGER.email} signs in`, signedIn.status);
+  const me = await call('GET', '/me');
+  check(
+    me.body?.roles?.includes('section_manager') &&
+      me.body?.permissions?.includes('oversight.section'),
+    'the section manager has oversight.section',
+    { roles: me.body?.roles, permissions: me.body?.permissions },
+  );
+  const oversight = await call('GET', '/oversight');
+  check(
+    oversight.status === 200 &&
+      oversight.body?.scope === 'section' &&
+      oversight.body?.sectionId === sectionId,
+    'GET /oversight is the section view of Commercial',
+    {
+      status: oversight.status,
+      scope: oversight.body?.scope,
+      sectionId: oversight.body?.sectionId,
+    },
+  );
+  const sections = await call('GET', '/sections');
+  check(
+    sections.status === 200 &&
+      sections.body?.items?.length === 1 &&
+      sections.body.items[0].id === sectionId &&
+      sections.body.items[0].name === 'Commercial',
+    'GET /sections shows the manager only Commercial',
+    sections.body,
+  );
+}
+
+/**
+ * The link of the email to `address` whose path is exactly `path`, waiting up to `ms` for the
+ * sweep to send it (one look when `ms` is 0); null when none arrives. Matches by path, never by position in the results.
+ */
+async function linkWithPath(address: string, path: string, ms: number): Promise<string | null> {
+  const query = encodeURIComponent(`to:"${address}"`);
+  const deadline = Date.now() + ms;
+  do {
+    const result = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
+    for (const { ID } of (result.messages ?? []) as { ID: string }[]) {
+      const message = await (await fetch(`${MAIL}/api/v1/message/${ID}`)).json();
+      const link = (message.Text as string).match(/https?:\/\/\S+/)?.[0];
+      if (link !== undefined && new URL(link).pathname === path) return link;
+    }
+    if (Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
+  } while (Date.now() < deadline);
+  return null;
+}
+
+/**
+ * The roster through `GET /users` as the GC reads it at the start of a run: seven people, five in
+ * the handler picker, and each person's `sectionId` (the one section's ID for the manager and
+ * Commercial's handler, null for everyone else). `sectionIds` is what `GET /me` showed per person.
+ */
+async function checkRoster(sectionIds: Map<string, string | null>) {
+  const all = await call('GET', '/users');
+  const items: { email: string; sectionId: string | null }[] = all.body?.items ?? [];
+  check(
+    all.status === 200 && items.length === SEED.length,
+    `GET /users lists ${SEED.length} people at the start of a run`,
+    items.map((u) => u.email),
+  );
+  const sectionOf = (email: string) => items.find((u) => u.email === email)?.sectionId;
+  const commercialId = sectionIds.get(MANAGER.email);
+  check(typeof commercialId === 'string', 'the section ID is known from GET /me', commercialId);
+  for (const email of [MANAGER.email, COMMERCIAL.email]) {
+    check(
+      sectionOf(email) === commercialId,
+      `GET /users shows ${email} in Commercial`,
+      sectionOf(email),
+    );
+  }
+  for (const email of [
+    'admin@acme.sa',
+    IT.email,
+    GC.email,
+    'handler1@acme.sa',
+    'handler2@acme.sa',
+  ]) {
+    check(sectionOf(email) === null, `GET /users shows ${email} in no section`, sectionOf(email));
+  }
+
+  const picker = await call('GET', '/users?assignable=true');
+  const pickable: string[] = (picker.body?.items ?? []).map((u: { email: string }) => u.email);
+  const expected = [
+    'handler1@acme.sa',
+    'handler2@acme.sa',
+    COMMERCIAL.email,
+    MANAGER.email,
+    GC.email,
+  ];
+  check(
+    picker.status === 200 &&
+      pickable.length === expected.length &&
+      expected.every((email) => pickable.includes(email)),
+    'the handler picker lists the two handlers, Commercial, the manager, and the GC',
+    pickable,
+  );
+}
+
+/**
+ * `approval_requested` goes to the stamped section's manager, and to the GC when the request has no
+ * section. The GC logs one request with acceptNow for `commercial@acme.sa` and one for
+ * `handler1@acme.sa`; each handler moves theirs to Approval; the links are matched by path.
+ */
+async function checkApprovalNotices(ids: Map<string, string>) {
+  const logged = async (handlerEmail: string) => {
+    const address = `e2e-${randomUUID()}@acme.sa`;
+    const response = await logOnBehalf(address, { handlerId: ids.get(handlerEmail) });
+    check(response.status === 201, `the GC logs a request for ${handlerEmail}`, response.status);
+    return response.body.id as string;
+  };
+  const commercialRequest = await logged(COMMERCIAL.email);
+  const unsectionedRequest = await logged('handler1@acme.sa');
+
+  for (const [account, id] of [
+    [COMMERCIAL, commercialRequest],
+    [{ email: 'handler1@acme.sa', password: PASSWORD }, unsectionedRequest],
+  ] as const) {
+    const signedIn = await login(account.password, account.email);
+    check(signedIn.status === 200, `${account.email} signs in`, signedIn.status);
+    for (const toStageKey of ['research', 'drafting', 'approval']) {
+      const moved = await call('POST', `/requests/${id}/move`, { toStageKey });
+      check(moved.status === 200, `${account.email} moves it to ${toStageKey}`, moved.status);
+    }
+  }
+
+  const managerLink = await linkWithPath(MANAGER.email, `/requests/${commercialRequest}`, 5_000);
+  checkLink(
+    managerLink,
+    new RegExp(`/requests/${commercialRequest}`),
+    'the approval email to the section manager',
+  );
+  const gcLink = await linkWithPath(GC.email, `/requests/${unsectionedRequest}`, 5_000);
+  checkLink(
+    gcLink,
+    new RegExp(`/requests/${unsectionedRequest}`),
+    'the approval email to the GC for a request with no section',
+  );
+  // Both mails have arrived, so the sweep has run since both moves: nothing else is on its way.
+  check(
+    (await linkWithPath(MANAGER.email, `/requests/${unsectionedRequest}`, 0)) === null,
+    'the manager gets no approval email for a request with no section',
+  );
+  check(
+    (await linkWithPath(GC.email, `/requests/${commercialRequest}`, 0)) === null,
+    "the GC gets no approval email for a Commercial request, which is its manager's",
+  );
+}
+
 async function beforeRestart() {
   await checkCalendar();
   const ids = new Map<string, string>();
+  const sectionIds = new Map<string, string | null>();
   for (const account of SEED) {
     const signedIn = await login(PASSWORD, account.email);
     check(signedIn.status === 200, `${account.email} signs in`, signedIn.status);
@@ -326,7 +501,13 @@ async function beforeRestart() {
       { name: user?.name, locale: user?.locale },
     );
     ids.set(account.email, user?.id);
+    sectionIds.set(account.email, (await call('GET', '/me')).body?.sectionId);
   }
+  await checkSection(sectionIds);
+  // checkSection left the manager signed in; the GC does the rest.
+  const gcAgain = await login(GC.password);
+  check(gcAgain.status === 200, `${GC.email} signs in again`, gcAgain.status);
+  await checkRoster(sectionIds);
   await checkPolicies();
   const me = await call('GET', '/me');
   check(me.body?.roles?.includes('gc'), 'the GC has the gc role', me.body?.roles);
@@ -395,6 +576,8 @@ async function beforeRestart() {
 
   await checkSlaDeadlines(ids.get('handler1@acme.sa'));
   await checkRequestLogged(ids.get('handler1@acme.sa'));
+
+  await checkApprovalNotices(ids);
 
   // Set up the restart check: lock the GC out, which only a fresh database undoes.
   for (let attempt = 0; attempt < ACCOUNT_FAILURE_LIMIT; attempt++) await login('wrong password');

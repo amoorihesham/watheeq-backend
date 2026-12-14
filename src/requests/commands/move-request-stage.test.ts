@@ -7,7 +7,7 @@ import {
   makeApprovalFixture,
 } from '../../../test/support/section-approval.ts';
 import { seedSection } from '../../../test/support/sections.ts';
-import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -20,7 +20,7 @@ import { sendBackRequest } from './send-back-request.ts';
 
 const t = useTestDeps();
 
-type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Tenant = Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let acme: Tenant;
 let gc: Actor;
 let handler: Actor;
@@ -34,7 +34,7 @@ const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
 });
 
 beforeAll(async () => {
-  acme = await makeTenant(t.deps);
+  acme = await makeTenantWithoutSection(t.deps);
   gc = actorOf(acme.tenantId, acme.gc.id, ['gc']);
   handler = actorOf(acme.tenantId, acme.handlerOne.id, ['handler']);
   const saraRow = await addRequester(t.deps, acme, 'Sara');
