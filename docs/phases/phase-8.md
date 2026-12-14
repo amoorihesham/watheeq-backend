@@ -376,3 +376,12 @@ Fourth place: the new profile accounts change the roster count a frontend team-l
 
 - Lost approval notice (slice D1 review, finding 5, option b): the approver snapshot claims only the requests already in Approval and not held by another command (`claimApprovalRequests`). A request moving into Approval, or being changed by another command, at the instant a manager is replaced or removed or a section is changed or deleted does not tell its new approver; the move itself told the approver it saw. Chosen over a lock that waits because every such lock needs a request lock after a user or section lock, which deadlocks with reassign (single order kept: request first, then users and sections). Trigger: a user reports a missing approval notice after a section or role change; then add a sweep that finds requests in Approval with no `approval_requested` for their current approver.
 - Three-command cycles through the notice (updateSection, a removal, a reassign to the removed user) are not proven absent: the notice inserts a row pointing at a request, and `claimApprovalRequests` skips held requests, so the only waits left are on rows this transaction holds. Trigger: any `40P01` in the logs from these commands.
+
+## Decisions at slice D gate 2
+
+- D-a. A notice lost in a race: a handler moves a request into Approval at the same instant the GC replaces the section's manager, and the new manager gets no `approval_requested`.
+  (a) Close the gap: section and role changes wait on requests, which brings back the deadlocks of the D1 review. (b) Accept it: the request still shows in the new manager's queue.
+  Resolution (2026-12-14): (b), owner approved at gate 2 ("go"). Recorded under Deferred hardening with its trigger.
+- D-b. A new GC is not told of approvals they inherit: a request in Approval whose approver is the GC (for example, the section manager handles it) gets a new approver when `appointGc` names a new GC, and nobody is told.
+  (a) Send the new GC one `approval_requested` per waiting request (about 4 files). (b) Say in the contract that appointing a GC sends no approval notice; the new GC sees the requests in their queues.
+  Resolution (2026-12-14): (b), owner approved at gate 2 ("go"). The contract says so in slice D2. Trigger to revisit: a pilot asks for the notice.
