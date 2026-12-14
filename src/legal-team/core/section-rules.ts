@@ -8,9 +8,11 @@ const NAME_MAX = 100;
  * A `SectionInput` as the commands store it, or the field errors that refuse it.
  * The name is trimmed and must keep at least one character: a name of only spaces counts as
  * missing, `required` (the schema only sees the untrimmed text, so "   " reaches us; the empty
- * string never does, since the schema's `minLength` answers it as `too_short` first), at most 100 counted in code points as the schema counts them. The
- * manager may not also be a handler (`invalid_value` on that `handlerIds.N`). Handler IDs are kept
- * in the order given; the schema already refuses a repeated one (`uniqueItems`).
+ * string never does, since the schema's `minLength` answers it as `too_short` first), and it has
+ * at most 100 characters, counted in code points as the schema counts them.
+ * The manager may not also be a handler (`invalid_value` on that `handlerIds.N`).
+ * Handler IDs are kept in the order given; the schema already refuses a repeated one
+ * (`uniqueItems`).
  * Whether the people exist, are active, and hold the right role is the database's to answer.
  */
 export function normaliseSectionInput(

@@ -21,8 +21,11 @@ import { findSectionIdsOf } from '../section-membership.ts';
 /**
  * Replaces a section's name, manager, and handlers with the body (PUT); anyone left out leaves.
  * Refuses in the order 404, 403, 409 (`section_name_taken`, then `handler_in_other_section`), 422,
- * as `createSection` does; a body that changes nothing answers like any update but writes no event; a person already in this same section is not in another one, and the
- * section's own name is not a repeat. A refusal rolls everything back: no row, no event.
+ * as `createSection` does.
+ * A body that changes nothing answers like any update but writes no event.
+ * A person already in this same section is not in another one, and the section's own name is not a
+ * repeat.
+ * A refusal rolls everything back: no row, no event.
  *
  * Guards: the section row `FOR NO KEY UPDATE`, so a second update waits and reads the first's
  * result as its `from`; the named users `FOR SHARE` (taken after the section, before the member

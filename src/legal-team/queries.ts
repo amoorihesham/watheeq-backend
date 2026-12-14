@@ -3,6 +3,9 @@ import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { SectionCandidate } from './core/section-eligibility.ts';
 
+/** The unique index on `(tenant_id, lower(name))`, named in migration 0024. */
+const SECTION_NAME_INDEX = 'sections_tenant_name_key';
+
 /**
  * Registers a section unless the tenant has one with the same name (compared without case): the
  * unique index on `(tenant_id, lower(name))` decides two creations at once, and the loser gets
@@ -185,7 +188,9 @@ export async function nameTakenElsewhere(
 /**
  * Renames a section. Returns false when another section took the name at the same instant: the
  * unique index on `(tenant_id, lower(name))` makes the loser wait for the winner and then fail,
- * and that failure is the answer `section_name_taken`, never a 500.
+ * and that failure is the answer `section_name_taken`, never a 500. Only that index's violation
+ * is caught; any other error, including another unique violation, is a defect and escapes. An
+ * `UPDATE` has no `ON CONFLICT`, so this is the one caught database error (codebase.md section 5).
  */
 export async function renameSection(
   db: Db,
@@ -202,7 +207,8 @@ export async function renameSection(
       .execute();
     return true;
   } catch (error) {
-    if ((error as { code?: string }).code === '23505') return false;
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code === '23505' && constraint === SECTION_NAME_INDEX) return false;
     throw error;
   }
 }
