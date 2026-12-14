@@ -1216,6 +1216,53 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(mine.status).toBe(200);
   },
 
+  // A's GC names B's people as manager and handler: unknown to A, so refused as ineligible, and
+  // nothing is written in either tenant. The list holds only A's sections.
+  async createSection() {
+    const cookie = await sessionOf(a.gc);
+    const rowsOf = (tenantId: string) =>
+      t.deps.db.selectFrom('sections').select('id').where('tenant_id', '=', tenantId).execute();
+    const bBefore = await rowsOf(b.tenantId);
+    const aBefore = await rowsOf(a.tenantId);
+
+    const theirs = await call('POST', '/sections', {
+      cookie,
+      json: {
+        name: 'Crossing',
+        managerId: b.handlerOne.id,
+        handlerIds: [b.handlerTwo.id],
+      },
+    });
+
+    expect(theirs.status).toBe(422);
+    expect(theirs.body.errors).toEqual([
+      { field: 'managerId', code: 'handler_not_eligible' },
+      { field: 'handlerIds.0', code: 'handler_not_eligible' },
+    ]);
+    expect(await rowsOf(a.tenantId)).toEqual(aBefore);
+    expect(await rowsOf(b.tenantId)).toEqual(bBefore);
+    const members = await t.deps.db
+      .selectFrom('section_members')
+      .select('user_id')
+      .where('user_id', 'in', [b.handlerOne.id, b.handlerTwo.id])
+      .execute();
+    expect(members).toEqual([]);
+  },
+
+  async listSections() {
+    const theirs = await t.deps.db
+      .insertInto('sections')
+      .values({ tenant_id: b.tenantId, name: 'Only in B', created_at: t.deps.now() })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+
+    const res = await call('GET', '/sections', { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((s: { id: string }) => s.id)).not.toContain(theirs.id);
+    expect(res.body.items.map((s: { name: string }) => s.name)).not.toContain('Only in B');
+  },
+
   async removeRole() {
     const cookie = await sessionOf(a.gc);
 

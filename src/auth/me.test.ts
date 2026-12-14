@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { makeTenant } from '../../test/support/tenant.ts';
+import { seedSection } from '../../test/support/sections.ts';
+import { addUser, makeTenant } from '../../test/support/tenant.ts';
 import { signup } from './commands/signup.ts';
 import { getMe } from './me.ts';
 
@@ -78,6 +79,25 @@ describe('getMe', () => {
     expect((await at(-1))?.permissions).toContain('request.read_all');
     expect((await at(0))?.roles).toEqual(['handler']);
     expect((await at(0))?.permissions).not.toContain('request.read_all');
+  });
+
+  it("gives a section member the section's ID, and a manager too", async () => {
+    const manager = await addUser(t.deps, acme, 'Mona', 'section_manager');
+    const sectionId = await seedSection(t.deps, acme.tenantId, 'Commercial', {
+      managerId: manager.id,
+      handlerIds: [acme.handlerTwo.id],
+    });
+
+    for (const userId of [manager.id, acme.handlerTwo.id]) {
+      const me = await getMe(t.deps.db, DEMO_INSTANT, { tenantId: acme.tenantId, userId });
+      expect(me?.sectionId).toBe(sectionId);
+      assertIsContractMe(me);
+    }
+    const sectionless = await getMe(t.deps.db, DEMO_INSTANT, {
+      tenantId: acme.tenantId,
+      userId: acme.gc.id,
+    });
+    expect(sectionless?.sectionId).toBeNull();
   });
 
   it("finds nothing for another tenant's user", async () => {

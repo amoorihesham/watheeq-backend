@@ -3,21 +3,41 @@
  * them at read time, and an erased person shows as erased in every event that named them. Each
  * feature owns its map of `action -> { stored key -> shown key }`; the reading is the same, so it
  * lives here (a second feature needed it).
+ *
+ * A key holding exactly one ID is listed as its shown name. A key that may be null (a section
+ * without a manager) or holds a list of IDs (a section's handlers) is listed as
+ * `{ shown, shape: 'nullable' | 'list' }`; the shape is read from the stored value, which must
+ * match it.
  */
 
-export type PersonKeys = { readonly [action: string]: { readonly [stored: string]: string } };
+export type PersonKey = string | { shown: string; shape: 'nullable' | 'list' };
+
+export type PersonKeys = {
+  readonly [action: string]: { readonly [stored: string]: PersonKey };
+};
 
 type EventLike = { id: string; action: string; data: unknown };
+
+const shownOf = (key: PersonKey) => (typeof key === 'string' ? key : key.shown);
+const shapeOf = (key: PersonKey) => (typeof key === 'string' ? 'one' : key.shape);
 
 /** The person IDs an event's `data` holds, read through `keys`; throws when a listed key is missing. */
 export function personIdsIn(keys: PersonKeys, row: EventLike): string[] {
   const stored = keys[row.action];
   if (!stored) return [];
   const data = row.data as { [key: string]: unknown };
-  return Object.keys(stored).map((key) => {
-    const id = data[key];
-    if (typeof id !== 'string') throw new Error(`Audit event ${row.id} has no ${key}`);
-    return id;
+  return Object.entries(stored).flatMap(([key, spec]) => {
+    const value = data[key];
+    const shape = shapeOf(spec);
+    if (shape === 'nullable' && value === null) return [];
+    if (shape === 'list') {
+      if (!Array.isArray(value) || value.some((id) => typeof id !== 'string')) {
+        throw new Error(`Audit event ${row.id} has no ${key}`);
+      }
+      return value as string[];
+    }
+    if (typeof value !== 'string') throw new Error(`Audit event ${row.id} has no ${key}`);
+    return [value];
   });
 }
 
@@ -31,8 +51,12 @@ export function dataFor<Person>(
   if (!stored) return row.data;
   return Object.fromEntries(
     Object.entries(row.data as { [key: string]: unknown }).map(([key, value]) => {
-      const shown = stored[key];
-      return shown === undefined ? [key, value] : [shown, personRef(value as string)];
+      const spec = stored[key];
+      if (spec === undefined) return [key, value];
+      const shape = shapeOf(spec);
+      if (shape === 'nullable' && value === null) return [shownOf(spec), null];
+      if (shape === 'list') return [shownOf(spec), (value as string[]).map(personRef)];
+      return [shownOf(spec), personRef(value as string)];
     }),
   );
 }

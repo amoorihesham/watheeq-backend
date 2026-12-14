@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { seedSection } from '../../test/support/sections.ts';
 import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
@@ -235,5 +236,20 @@ describe('listUsers', () => {
 
     expect(listed).toHaveLength(5);
     expect(listed).not.toContain(tenant.gc.id);
+  });
+});
+
+describe('listUsers sectionId', () => {
+  it('fills each member with their section in one page', async () => {
+    const own = await makeTenant(t.deps, { domain: `users-sections-${randomUUID()}.sa` });
+    const sectionId = await seedSection(t.deps, own.tenantId, 'Commercial', {
+      handlerIds: [own.handlerOne.id],
+    });
+
+    const page = await listUsers(t.deps, actorOf(own.tenantId, own.gc.id, 'gc'), {});
+    const sectionOf = Object.fromEntries(page.items.map((item) => [item.id, item.sectionId]));
+
+    expect(sectionOf[own.handlerOne.id]).toBe(sectionId);
+    expect(sectionOf[own.gc.id]).toBeNull();
   });
 });

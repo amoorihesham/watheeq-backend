@@ -1,0 +1,29 @@
+import type { Deps } from '../../src/deps.ts';
+
+/**
+ * Inserts a section and its members straight into the tables, for tests of code that only reads
+ * membership. A command that builds sections tests itself through its own operation instead.
+ */
+export async function seedSection(
+  deps: Pick<Deps, 'db' | 'now'>,
+  tenantId: string,
+  name: string,
+  { managerId, handlerIds = [] }: { managerId?: string; handlerIds?: readonly string[] },
+) {
+  const { id } = await deps.db
+    .insertInto('sections')
+    .values({ tenant_id: tenantId, name, created_at: deps.now() })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  const members = [
+    ...(managerId ? [{ user_id: managerId, is_manager: true }] : []),
+    ...handlerIds.map((user_id) => ({ user_id, is_manager: false })),
+  ];
+  if (members.length > 0) {
+    await deps.db
+      .insertInto('section_members')
+      .values(members.map((m) => ({ tenant_id: tenantId, section_id: id, ...m })))
+      .execute();
+  }
+  return id;
+}

@@ -1,4 +1,5 @@
 import { type Permission, permissionsOf, type Role } from '../core/permissions.ts';
+import { findSectionIdOf } from '../legal-team/section-membership.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { Locale } from '../platform/db/schema.ts';
 import { activeRolesOf, findUserWithTenant } from './queries.ts';
@@ -9,7 +10,7 @@ export type Me = {
   tenant: { id: string; name: string };
   roles: Role[];
   permissions: Permission[];
-  /** Null until sections exist (FR-1.8); see the phase 1 notes. */
+  /** The section the person manages or belongs to now; null when they are in none (FR-1.8). */
   sectionId: string | null;
 };
 
@@ -31,6 +32,6 @@ export async function getMe(
     tenant: { id: user.tenant_id, name: user.tenant_name },
     roles,
     permissions: permissionsOf(roles),
-    sectionId: null,
+    sectionId: await findSectionIdOf(db, tenantId, userId),
   };
 }
