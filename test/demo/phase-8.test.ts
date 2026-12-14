@@ -239,7 +239,7 @@ describe('phase 8 exit demos, against a running server with the clock pinned', {
     const still = await lina.call('getRequest', `/requests/${theirs.id}`);
     expect(still.status).toBe(200);
     expect(still.json().stageKey).toBe('approval');
-  }, 90_000);
+  });
 
   it('a breach on a stamped contract_review alerts the section manager in-app and by email, and the same breach on an investigation alerts the GC (FR-6.8)', async () => {
     await serverAt(SUN_0800);
@@ -270,7 +270,7 @@ describe('phase 8 exit demos, against a running server with the clock pinned', {
     expect(await emailsAbout(gcEmail, investigation.reference)).toHaveLength(1);
     expect(await alertsAbout(managerEmail, investigation.id)).toEqual([]);
     expect(await emailsAbout(managerEmail, investigation.reference)).toEqual([]);
-  }, 90_000);
+  });
 
   // contract-coverage (test/contract-coverage.test.ts) already fails when a built operation keeps
   // its mark or a marked one has a route; this names the phase 8 operations as well.
