@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.8
+  version: 0.17.9
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2089,6 +2089,7 @@ paths:
         Refusals come in this order: 403 without `roles.manage_admin`, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
         Two appointments at once give one GC: the later one is 409 `gc_already_appointed`.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
+        Arrives in a later version; until then no request has a stored section.
         Writes `gc.appointed` to the record of changes, and no `role.granted`.
       requestBody:
         required: true
