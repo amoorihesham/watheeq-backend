@@ -312,6 +312,7 @@ Each slice is one branch and one PR into `dev`, reviewed as a whole.
 - Slice A carries this plan, so the plan, the contract, and the product doc changes merge together.
 - B branches after A merges; C after B; D after C, because the oversight set needs C's stamp and visibility, and the demo needs everything.
 - Counts exclude `src/platform/db/schema.ts` and the lockfile.
+- Cut during the build, 2026-12-14 (tech lead): slice D reached 47 files, because T17 moved about 20 existing tests to a tenant without the seeded section. It is now D1 `feat/phase-8d1-alerts` (T12b to T16, 27 files) and D2 `feat/phase-8d2-proof` (T17, T18), stacked on D1.
 - The stamp is its own task (T8) with its own migration in slice C, not in T2: folded into B it would bring B to about 42 files, since its writers are four commands and their tests.
 - C is the largest at about 35; if it passes 40, T12 moves to the start of D (D then about 32, or 40 with T12b).
 - T12b sits in D, not C, because it calls into three commands of slice B, `reassignRequest` of slice C, and the notice of T12, and C has no room.
