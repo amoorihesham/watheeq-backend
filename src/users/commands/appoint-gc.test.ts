@@ -2,10 +2,17 @@ import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { createSection } from '../../legal-team/commands/create-section.ts';
+import { updateSection } from '../../legal-team/commands/update-section.ts';
+import { insertSectionIfFree } from '../../legal-team/queries.ts';
 import { appointGc } from './appoint-gc.ts';
 
 const t = useTestDeps();
@@ -256,5 +263,95 @@ describe('appointGc and section membership', () => {
     await refusalOf(appointGc(t.deps, adminOf(tn), sara.id));
 
     expect(await membersOf(section)).toEqual([{ user_id: sara.id, is_manager: false }]);
+  });
+});
+
+/**
+ * Hana is a handler with no section, and a section command is stalled after it has read and
+ * locked her; appointing her GC races it. The GC is never in a section, so she must end in none.
+ * Without the section command's `FOR SHARE` on the user, the appointment finishes first (no member
+ * row to delete yet) and the stalled command then adds her.
+ */
+describe('appointGc racing a section command (FOR SHARE on the user, legal-team/queries.ts)', () => {
+  const sectionOf = async (userId: string) =>
+    (
+      await t.deps.db
+        .selectFrom('section_members')
+        .select('section_id')
+        .where('user_id', '=', userId)
+        .executeTakeFirst()
+    )?.section_id ?? null;
+
+  // Guard: the `.forShare()` of `lockSectionCandidates`, as reached from update-section.ts.
+  it('ends with the appointee in no section when updateSection adds her at the same time', async () => {
+    const tn = await tenantWithoutGc();
+    const hana = await addUser(t.deps, tn, 'Hana', 'handler');
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    const zed = await addUser(t.deps, tn, 'Zed', 'handler');
+    const section = await seedSection(t.deps, tn.tenantId, 'Race update', {
+      managerId: mona.id,
+      handlerIds: [zed.id],
+    });
+    // Zed's member row is held, so the update stalls at deleting the members, after its locks.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('section_members')
+        .select('user_id')
+        .where('user_id', '=', zed.id)
+        .forUpdate()
+        .execute(),
+    );
+    const updating = Promise.allSettled([
+      updateSection(t.deps, adminOf(tn), section, {
+        name: 'Race update',
+        managerId: mona.id,
+        handlerIds: [hana.id],
+      }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const appointing = Promise.allSettled([appointGc(t.deps, adminOf(tn), hana.id)]);
+    expect(await blockedOrSettled(t.deps.db, 2, appointing)).toBe('blocked');
+    holder.release();
+    await holder.done;
+    await Promise.all([updating, appointing]);
+
+    expect((await gcGrants(tn)).map((g) => g.user_id)).toEqual([hana.id]);
+    expect(await sectionOf(hana.id)).toBeNull();
+  });
+
+  // Guard: the same `.forShare()`, as reached from create-section.ts.
+  it('ends with the appointee in no section when createSection adds her at the same time', async () => {
+    const tn = await tenantWithoutGc();
+    const hana = await addUser(t.deps, tn, 'Hana', 'handler');
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    const name = `Race create ${tn.tenantId}`;
+    // Another transaction has inserted the name and not yet rolled back, so the create stalls at
+    // its section insert, after it has locked its people.
+    let release!: () => void;
+    let held!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const isHeld = new Promise<void>((resolve) => (held = resolve));
+    const holder = t.deps.db
+      .transaction()
+      .execute(async (tx) => {
+        await insertSectionIfFree(tx, tn.tenantId, name, DEMO_INSTANT);
+        held();
+        await released;
+        throw new Error('rollback');
+      })
+      .catch(() => undefined);
+    await isHeld;
+    const creating = Promise.allSettled([
+      createSection(t.deps, adminOf(tn), { name, managerId: mona.id, handlerIds: [hana.id] }),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+    const appointing = Promise.allSettled([appointGc(t.deps, adminOf(tn), hana.id)]);
+    expect(await blockedOrSettled(t.deps.db, 2, appointing)).toBe('blocked');
+    release();
+    await holder;
+    await Promise.all([creating, appointing]);
+
+    expect((await gcGrants(tn)).map((g) => g.user_id)).toEqual([hana.id]);
+    expect(await sectionOf(hana.id)).toBeNull();
   });
 });

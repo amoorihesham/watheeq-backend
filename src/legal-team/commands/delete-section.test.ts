@@ -7,7 +7,12 @@ import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
-import { renameSection } from '../queries.ts';
+import {
+  deleteSectionMembers,
+  deleteSectionRow,
+  lockSectionForDelete,
+  renameSection,
+} from '../queries.ts';
 import { deleteSection } from './delete-section.ts';
 
 const t = useTestDeps();
@@ -177,5 +182,50 @@ describe('deleteSection', () => {
       manager: mona.id,
       handlers: [],
     });
+  });
+
+  // Guard: `if (!section) throw not_found` inside the transaction of delete-section.ts. A delete in
+  // flight holds the row; the second delete passed its plain 404 read, waits, and must find the
+  // section gone and answer 404, not fail on a missing row.
+  it('answers 404, not 500, to a second delete that waited for the first', async () => {
+    const mona = await person('section_manager');
+    const id = await seedSection(t.deps, tenant.tenantId, 'Double delete', { managerId: mona.id });
+    const first = await heldOpen(t.deps.db, async (tx) => {
+      await lockSectionForDelete(tx, tenant.tenantId, id);
+      await deleteSectionMembers(tx, tenant.tenantId, id);
+      await deleteSectionRow(tx, tenant.tenantId, id);
+    });
+    const before = await stateOf(tenant);
+
+    const second = refusalOf(deleteSection(t.deps, gcOf(tenant), id));
+    await waitForLockWaiters(t.deps.db, 1);
+    first.release();
+    await first.done;
+
+    expect(await second).toMatchObject({ kind: 'not_found', code: 'not_found' });
+    expect(await eventsOf(id)).toEqual([]);
+    expect((await stateOf(tenant)).events).toEqual(before.events);
+  });
+
+  // Guard: the tenant filter of `lockSectionRow` (queries.ts). `sectionExists` filters by tenant
+  // too, so the lock's filter is reached only when another tenant holds a section with the same
+  // ID (the key is `(tenant_id, id)`, so the database allows it). Without the filter the lock
+  // returns the other tenant's row and the event records its name.
+  it('locks and records its own tenant section when another tenant has the same section ID', async () => {
+    const id = randomUUID();
+    await t.deps.db
+      .insertInto('sections')
+      .values({ tenant_id: other.tenantId, id, name: 'Theirs same id', created_at: t.deps.now() })
+      .execute();
+    await t.deps.db
+      .insertInto('sections')
+      .values({ tenant_id: tenant.tenantId, id, name: 'Ours same id', created_at: t.deps.now() })
+      .execute();
+
+    await deleteSection(t.deps, gcOf(tenant), id);
+
+    const [event] = await eventsOf(id);
+    expect(event?.data).toMatchObject({ name: 'Ours same id' });
+    expect((await stateOf(other)).sections.map((s) => s.name)).toContain('Theirs same id');
   });
 });

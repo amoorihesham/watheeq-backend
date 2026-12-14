@@ -7,7 +7,13 @@ import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
-import { deleteSectionMembers, insertSectionMembersIfFree, renameSection } from '../queries.ts';
+import {
+  deleteSectionMembers,
+  deleteSectionRow,
+  insertSectionMembersIfFree,
+  lockSectionForDelete,
+  renameSection,
+} from '../queries.ts';
 import { updateSection } from './update-section.ts';
 
 const t = useTestDeps();
@@ -485,6 +491,66 @@ describe('updateSection', () => {
     expect(await loser).toMatchObject({ kind: 'conflict', code: 'handler_in_other_section' });
     expect(await membersOf(mine)).toEqual([{ user_id: mona.id, is_manager: true }]);
     expect(await eventsOf(mine)).toEqual([]);
+  });
+
+  // Guard: `if (!section) throw not_found` inside the transaction of update-section.ts. A delete in
+  // flight holds the row; the update passed its plain 404 read, waits, and must answer 404 and
+  // write nothing, not fail reading the missing section.
+  it('answers 404, not 500, to an update that waited for a delete', async () => {
+    const mona = await manager();
+    const sara = await handler();
+    const id = await seedSection(t.deps, tenant.tenantId, `Update after delete ${++made}`, {
+      managerId: mona.id,
+    });
+    const removal = await heldOpen(t.deps.db, async (tx) => {
+      await lockSectionForDelete(tx, tenant.tenantId, id);
+      await deleteSectionMembers(tx, tenant.tenantId, id);
+      await deleteSectionRow(tx, tenant.tenantId, id);
+    });
+    const before = await stateOf(tenant);
+
+    const update = refusalOf(
+      updateSection(t.deps, gcOf(tenant), id, {
+        name: 'Too late',
+        managerId: mona.id,
+        handlerIds: [sara.id],
+      }),
+    );
+    await waitForLockWaiters(t.deps.db, 1);
+    removal.release();
+    await removal.done;
+
+    expect(await update).toMatchObject({ kind: 'not_found', code: 'not_found' });
+    const after = await stateOf(tenant);
+    expect(after.events).toEqual(before.events);
+    expect(after.members.map((m) => m.user_id)).not.toContain(sara.id);
+    expect(after.members.map((m) => m.user_id)).not.toContain(mona.id);
+  });
+
+  // Guard: the tenant filter of `lockSectionRow` (queries.ts), reached only when another tenant has
+  // a section with the same ID, since `sectionExists` filters by tenant first. Without it the lock
+  // returns the other tenant's row, and the event's `fromName` is its name.
+  it('locks and records its own tenant section when another tenant has the same section ID', async () => {
+    const mona = await manager();
+    const id = randomUUID();
+    await t.deps.db
+      .insertInto('sections')
+      .values({ tenant_id: other.tenantId, id, name: 'Theirs same id', created_at: t.deps.now() })
+      .execute();
+    await t.deps.db
+      .insertInto('sections')
+      .values({ tenant_id: tenant.tenantId, id, name: 'Ours same id', created_at: t.deps.now() })
+      .execute();
+
+    await updateSection(t.deps, gcOf(tenant), id, {
+      name: 'Ours renamed',
+      managerId: mona.id,
+      handlerIds: [],
+    });
+
+    const [event] = await eventsOf(id);
+    expect(event?.data).toMatchObject({ fromName: 'Ours same id', toName: 'Ours renamed' });
+    expect((await stateOf(other)).sections.map((s) => s.name)).toContain('Theirs same id');
   });
 });
 
