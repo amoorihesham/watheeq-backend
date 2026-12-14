@@ -223,6 +223,11 @@ The tenant export and deletion at subscription end are operator actions, outside
 - `createRequest` reads the GC outside its transaction for `tenant_not_ready`, safe only while a GC cannot disappear; once a GC grant can end, that check moves under a lock.
 - `findTenantGcId` exists in `users` and `requests`; the outgoing-GC rule changes both, or moves them to one read.
 
+**From the phase 8 retro.**
+- The handover to a new GC decides whether the approvals the new GC inherits send `approval_requested`; today `appointGc` sends none (phase 8 decision D-b, contract 0.17.22).
+- Deactivation changes the test roster again, so the test profile update and its `handoff` issue are a task in the phase 9 plan, opened before the slice merges.
+- `handOverOpenWork` now also clears the section stamp and notifies the new approver of requests in Approval; deactivation inherits both.
+
 **Exit criteria.**
 - Demo: deactivating a handler logs out their open session and their two open requests appear under the GC with the GC alerted.
 - Demo: after an erasure, searching the database dump for the person's name and email returns nothing, and their requests still exist.
