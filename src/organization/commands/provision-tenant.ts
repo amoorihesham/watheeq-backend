@@ -1,5 +1,6 @@
 import type { Deps } from '../../deps.ts';
 import type { Role } from '../../platform/db/schema.ts';
+import { buildSectionAtSetup } from '../../legal-team/commands/build-section-at-setup.ts';
 import { defaultCalendar } from '../core/default-calendar.ts';
 import { DEFAULT_SLA_POLICIES } from '../core/default-sla-policies.ts';
 import {
@@ -7,7 +8,6 @@ import {
   insertActiveUser,
   insertCalendar,
   insertEmailDomain,
-  insertSection,
   insertSlaPolicies,
   insertTenant,
 } from '../queries.ts';
@@ -38,10 +38,11 @@ export type ProvisionTenantResult =
  * One transaction, so a tenant is never half set up. A tenant already holding the domain is
  * left untouched and reported with `created: false`, which makes running a seed twice safe.
  * A call without a domain always builds a new tenant.
- * Optional `sections` are built last, from the users just made.
- * It writes `users`, `role_grants`, `sections`, and `section_members` itself because setup must be atomic (codebase.md section
- * 4): `auth` writes a new account and what is made with it, and `users` writes every later role
- * change; this setup is the one other writer.
+ * Optional `sections` are built last, from the users just made, by `legal-team`'s
+ * `buildSectionAtSetup`, which owns those tables and checks who may sit in a section.
+ * It writes `users` and `role_grants` itself because setup must be atomic (codebase.md section 4):
+ * `auth` writes a new account and what is made with it, and `users` writes every later role
+ * change; this setup is the one other writer of those two tables.
  */
 export async function provisionTenant(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -71,10 +72,16 @@ export async function provisionTenant(
       return user.id;
     };
     for (const section of input.sections ?? []) {
-      await insertSection(tx, tenantId, section.name, at, [
-        { userId: idOf(section.managerEmail), isManager: true },
-        ...section.handlerEmails.map((email) => ({ userId: idOf(email), isManager: false })),
-      ]);
+      await buildSectionAtSetup(
+        tx,
+        tenantId,
+        {
+          name: section.name,
+          managerId: idOf(section.managerEmail),
+          handlerIds: section.handlerEmails.map(idOf),
+        },
+        at,
+      );
     }
     return { created: true, tenantId, users };
   });

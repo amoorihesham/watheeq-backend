@@ -27,112 +27,97 @@ export async function testPasswordHashOf(): Promise<string> {
 
 let made = 0;
 
+type DemoRoster = ReturnType<typeof demoTenant>['roster'];
+type TenantOptions = { name?: string; domain?: string };
+
+/**
+ * The one builder behind `makeTenant`, `makeTenantWithoutGc`, and `makeTenantWithoutSection`: it
+ * provisions the named people of the demo roster, and the section "Commercial" only when asked
+ * (its manager and handler must then be among the people). Returns each person by roster key.
+ */
+async function provisionDemoTenant<K extends keyof DemoRoster>(
+  deps: Pick<Deps, 'db' | 'now'>,
+  { name, domain }: TenantOptions,
+  people: readonly K[],
+  withSection: boolean,
+) {
+  made++;
+  const { roster, input } = demoTenant(
+    name ?? `Tenant ${made}`,
+    domain ?? `tenant-${made}.sa`,
+    await testPasswordHashOf(),
+  );
+  const result = await provisionTenant(deps, {
+    name: input.name,
+    domain: input.domain,
+    users: people.map((key) => roster[key]),
+    ...(withSection ? { sections: input.sections } : {}),
+  });
+  if (!result.created) throw new Error(`${input.domain} already belongs to a tenant`);
+  const userOf = ({ email }: { email: string }) => {
+    const user = result.users.find((u) => u.email === email);
+    if (!user) throw new Error(`No user ${email}`);
+    return user;
+  };
+  const users = Object.fromEntries(people.map((key) => [key, userOf(roster[key])])) as Record<
+    K,
+    { id: string; email: string }
+  >;
+  return { tenantId: result.tenantId, domain: input.domain, ...users };
+}
+
 /**
  * A new tenant built exactly as `pnpm seed:demo` builds Acme: default calendar, default SLA
  * table, a Tenant-Admin, an IT-Admin, a GC, two handlers, and the section "Commercial" with its
  * manager and one more handler, each able to log in with TEST_PASSWORD.
  * Each call gets its own domain, `tenant-N.sa`.
  */
-export async function makeTenant(
-  deps: Pick<Deps, 'db' | 'now'>,
-  { name, domain }: { name?: string; domain?: string } = {},
-) {
-  made++;
-  const { roster, input } = demoTenant(
-    name ?? `Tenant ${made}`,
-    domain ?? `tenant-${made}.sa`,
-    await testPasswordHashOf(),
+export function makeTenant(deps: Pick<Deps, 'db' | 'now'>, options: TenantOptions = {}) {
+  return provisionDemoTenant(
+    deps,
+    options,
+    [
+      'tenantAdmin',
+      'itAdmin',
+      'gc',
+      'handlerOne',
+      'handlerTwo',
+      'sectionManager',
+      'commercialHandler',
+    ],
+    true,
   );
-  const result = await provisionTenant(deps, input);
-  if (!result.created) throw new Error(`${input.domain} already belongs to a tenant`);
-
-  const userOf = ({ email }: { email: string }) => {
-    const user = result.users.find((u) => u.email === email);
-    if (!user) throw new Error(`No user ${email}`);
-    return user;
-  };
-  return {
-    tenantId: result.tenantId,
-    domain: input.domain,
-    tenantAdmin: userOf(roster.tenantAdmin),
-    itAdmin: userOf(roster.itAdmin),
-    gc: userOf(roster.gc),
-    handlerOne: userOf(roster.handlerOne),
-    handlerTwo: userOf(roster.handlerTwo),
-    sectionManager: userOf(roster.sectionManager),
-    commercialHandler: userOf(roster.commercialHandler),
-  };
 }
 
 /**
  * `makeTenant()` without the Commercial section and its two people: the five users every tenant
  * had before phase 8, all section-less. For a test that builds its own sections and section
- * managers, which would otherwise collide with the seeded ones.
+ * managers, which would otherwise collide with the seeded ones, and for the FR-1.8 checks (a
+ * tenant with no sections works as before).
  */
-export async function makeTenantWithoutSection(
+export function makeTenantWithoutSection(
   deps: Pick<Deps, 'db' | 'now'>,
-  { name, domain }: { name?: string; domain?: string } = {},
+  options: TenantOptions = {},
 ) {
-  made++;
-  const { roster, input } = demoTenant(
-    name ?? `Tenant ${made}`,
-    domain ?? `tenant-${made}.sa`,
-    await testPasswordHashOf(),
+  return provisionDemoTenant(
+    deps,
+    options,
+    ['tenantAdmin', 'itAdmin', 'gc', 'handlerOne', 'handlerTwo'],
+    false,
   );
-  const result = await provisionTenant(deps, {
-    name: input.name,
-    domain: input.domain,
-    users: [roster.tenantAdmin, roster.itAdmin, roster.gc, roster.handlerOne, roster.handlerTwo],
-  });
-  if (!result.created) throw new Error(`${input.domain} already belongs to a tenant`);
-  const userOf = ({ email }: { email: string }) => {
-    const user = result.users.find((u) => u.email === email);
-    if (!user) throw new Error(`No user ${email}`);
-    return user;
-  };
-  return {
-    tenantId: result.tenantId,
-    domain: input.domain,
-    tenantAdmin: userOf(roster.tenantAdmin),
-    itAdmin: userOf(roster.itAdmin),
-    gc: userOf(roster.gc),
-    handlerOne: userOf(roster.handlerOne),
-    handlerTwo: userOf(roster.handlerTwo),
-  };
 }
 
 /**
- * A tenant not yet ready for requests: `makeTenant()`'s roster without the GC, so it has a
- * Tenant-Admin and two handlers (FR-1.10). `appointGc` makes it ready.
+ * A tenant not yet ready for requests: the five-user roster without the GC, so it has a
+ * Tenant-Admin, an IT-Admin, and two handlers (FR-1.10). `appointGc` makes it ready.
  */
-export async function makeTenantWithoutGc(
-  deps: Pick<Deps, 'db' | 'now'>,
-  { name, domain }: { name?: string; domain?: string } = {},
-) {
-  made++;
-  const { roster, input } = demoTenant(
-    name ?? `Tenant ${made}`,
-    domain ?? `tenant-${made}.sa`,
-    await testPasswordHashOf(),
+export function makeTenantWithoutGc(deps: Pick<Deps, 'db' | 'now'>, options: TenantOptions = {}) {
+  return provisionDemoTenant(
+    deps,
+    options,
+    ['tenantAdmin', 'itAdmin', 'handlerOne', 'handlerTwo'],
+    false,
   );
-  const result = await provisionTenant(deps, {
-    name: input.name,
-    domain: input.domain,
-    users: [roster.tenantAdmin, roster.itAdmin, roster.handlerOne, roster.handlerTwo],
-  });
-  if (!result.created) throw new Error(`${input.domain} already belongs to a tenant`);
-  const userOf = ({ email }: { email: string }) => {
-    const user = result.users.find((u) => u.email === email);
-    if (!user) throw new Error(`No user ${email}`);
-    return user;
-  };
-  return {
-    tenantId: result.tenantId,
-    domain: input.domain,
-    tenantAdmin: userOf(roster.tenantAdmin),
-    handlerOne: userOf(roster.handlerOne),
-    handlerTwo: userOf(roster.handlerTwo),
-  };
 }
 
 /**
