@@ -23,6 +23,16 @@ export async function findSectionIdOf(
   return row?.section_id ?? null;
 }
 
+/** The section this user manages now, or null when they manage none (a user manages at most one). */
+export async function findManagedSectionId(
+  db: Db,
+  tenantId: string,
+  userId: string,
+): Promise<string | null> {
+  const row = await managedSectionIds(db, tenantId, userId).executeTakeFirst();
+  return row?.section_id ?? null;
+}
+
 /**
  * The section of each of these users, for a page of `User`s in one read. A user in no section
  * is absent from the map.

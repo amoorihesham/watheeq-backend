@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.18
+  version: 0.17.19
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -107,7 +107,7 @@ tags:
       - Deleting a section clears the stored section of every request that carried it, open and closed; those requests go to the GC for approval and breach alerts and leave every section figure.
       - A section whose manager lost the `section_manager` role stays with `manager` null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager with `updateSection`.
       - The approver of a request in Approval is the manager of its stored section; the GC when the request is an investigation, has no stored section, its section has no manager, or the manager is the request's handler or requester (the cases where the manager's own approval would be `self_approval`).
-      Arrives in a later version; until then the stored section decides who sees a request, who approves it, and who is told it waits for approval, but who is alerted at breach, and which section's figures and queues count it, still behave as for a request with none.
+      Arrives in a later version; until then the figures of `GET /oversight` do not count a request by its stored section (section figures are not live yet; the section queues of `GET /requests` are).
   - name: users
     description: |
       Invitations, roles, deactivation, GC appointment, and the record of changes (J1, J8).
@@ -444,7 +444,6 @@ paths:
         Their own investigations stay in `assigned_to_me`, and requests they filed in `mine`; an investigation is in none of the figure queues for them, even one their section's handler holds (FR-R11, FR-7.2).
         `handlerId` narrows within that set, so a handler who has since moved to another section still opens the list of the requests of the section that were stored with it.
         A request a section manager handles that has no section, or another section's, is in none of those queues for them: it appears only in `assigned_to_me`, so their `open` list can be shorter than the requests assigned to them.
-        Arrives in a later version; until then a section manager's queues hold every request they may see: the requests stored with their section, plus the ones they handle or filed that have none, split by the queue's own rule. An investigation held by a handler of their section is in none of them. The exact queue split described above arrives with the section set.
       parameters:
         - name: queue
           in: query

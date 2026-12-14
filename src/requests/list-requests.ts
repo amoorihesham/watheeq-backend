@@ -10,6 +10,7 @@ import { defaultQueue, mayUseQueue, type RequestQueue } from './core/queues.ts';
 import { clockStatusOf, requestClock, type StoredPause } from './core/request-clock.ts';
 import { findPausesByRequest } from './queries.ts';
 import { clockReply, openQuestionReply } from './request-detail.ts';
+import { findSectionScope, sectionSetRequests } from './section-set.ts';
 import { visibleRequests } from './visibility.ts';
 
 export type ListRequestsQuery = {
@@ -59,7 +60,11 @@ export async function listRequests(
   const order = queue === 'triage' ? 'deadline' : 'newest';
   const after = query.cursor === undefined ? null : decodeTimeCursor(query.cursor, order);
 
-  let rows = summaryRows(db, actor);
+  // A section manager's figure queues hold the section set, which is what their figures count;
+  // every other queue, and every other caller, reads what the caller may see (FR-R11, FR-7.2).
+  const inSectionSet =
+    queue !== null && FIGURE_QUEUES.has(queue) && (await findSectionScope(db, actor)) !== null;
+  let rows = summaryRows(inSectionSet ? sectionSetRequests(db, actor) : visibleRequests(db, actor));
 
   const state = queue ? QUEUE_STATES[queue] : undefined;
   if (state) rows = rows.where('requests.state', '=', state);
@@ -200,8 +205,8 @@ export async function listRequests(
 }
 
 /** The columns a `RequestSummary` is built from, with the people's names joined in. */
-function summaryRows(db: Deps['db'], actor: Actor) {
-  return visibleRequests(db, actor)
+function summaryRows(base: ReturnType<typeof visibleRequests>) {
+  return base
     .innerJoin('users as requester', (join) =>
       join
         .onRef('requester.tenant_id', '=', 'requests.tenant_id')
@@ -237,6 +242,17 @@ type Row = Awaited<ReturnType<ReturnType<typeof summaryRows>['execute']>>[number
 
 type Key = { at: Date; id: string };
 type Order = 'deadline' | 'newest';
+
+/** The queues a figure of `GET /oversight` counts; for a section scope they hold the section set. */
+const FIGURE_QUEUES: ReadonlySet<RequestQueue> = new Set([
+  'triage',
+  'open',
+  'at_risk',
+  'overdue',
+  'paused_requester',
+  'paused_court',
+  'closed',
+]);
 
 /** The queues that are a plain state filter. */
 const QUEUE_STATES: Partial<Record<RequestQueue, Row['state']>> = {
