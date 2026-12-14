@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.6
+  version: 0.17.7
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2048,7 +2048,6 @@ paths:
         A deactivated user may have a role removed: 200 like any removal, since taking access from them is harmless.
         Section membership goes only when the person loses `request.work` (no `handler`, `section_manager`, or `gc` role is left): they leave their section in the same step, and a manager's section is then left without one (`manager` null).
         A manager who loses `section_manager` but keeps `handler` stays in the section as a handler member (their `sectionId` is unchanged), and the section's `manager` becomes null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager.
-        Arrives in a later version; until then removing a role changes no section.
         The GC is told with one `approval_requested` per request, in-app and by email, only for the requests waiting in Approval for that manager's approval, never for the section's other requests.
         Arrives in a later version; until then removing a role sends no `approval_requested`.
         The handover happens only when the user loses the ability to work requests altogether: a handler who is also a section manager keeps their work.
@@ -2086,7 +2085,6 @@ paths:
         Refusals come in this order: 403 without `roles.manage_admin`, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
         Two appointments at once give one GC: the later one is 409 `gc_already_appointed`.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
-        Arrives in a later version; until then an appointment changes no section.
         Writes `gc.appointed` to the record of changes, and no `role.granted`.
       requestBody:
         required: true

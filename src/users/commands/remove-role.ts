@@ -3,6 +3,10 @@ import type { Actor } from '../../core/actor.ts';
 import { type Role, rolesWith } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import {
+  leaveSection,
+  stepDownAsSectionManager,
+} from '../../legal-team/commands/change-membership.ts';
 import { handOverOpenWork } from '../../requests/commands/hand-over-open-work.ts';
 import { canGrantRole } from '../core/policies.ts';
 import {
@@ -21,7 +25,10 @@ import {
  *
  * The lock order, shared with reassign and accept so they never wait in a circle: the user row,
  * then the grant is deleted, and only then, when the user no longer holds `request.work`, the
- * handover locks their open requests (Q3). `role.removed` closes the transaction.
+ * handover locks their open requests (Q3) and their section membership goes (a section they
+ * managed is left without a manager). A manager who loses `section_manager` but keeps a work
+ * role stays in the section with `is_manager` cleared. `role.removed` closes the transaction and
+ * is the only event: the membership change writes none.
  */
 export async function removeRole(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -52,6 +59,10 @@ export async function removeRole(
         { db: tx, now },
         { tenantId: actor.tenantId, actorId: actor.userId, userId },
       );
+      await leaveSection(tx, actor.tenantId, userId);
+    } else if (role === 'section_manager') {
+      // Still a worker (a handler): they stay in the section, which is left without a manager.
+      await stepDownAsSectionManager(tx, actor.tenantId, userId);
     }
 
     await recordAuditEvent(

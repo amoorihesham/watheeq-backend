@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { appointGc } from './appoint-gc.ts';
@@ -206,5 +207,54 @@ describe('appointGc', () => {
 
     expect((await appointing).code).toBe('user_not_active');
     expect(await gcGrants(tn)).toEqual([]);
+  });
+});
+
+describe('appointGc and section membership', () => {
+  const membersOf = (sectionId: string) =>
+    t.deps.db
+      .selectFrom('section_members')
+      .select(['user_id', 'is_manager'])
+      .where('section_id', '=', sectionId)
+      .orderBy('user_id')
+      .execute();
+
+  it("removes a section manager's membership and leaves the section without a manager", async () => {
+    const tn = await tenantWithoutGc();
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    const sara = await addUser(t.deps, tn, 'Sara', 'handler');
+    const section = await seedSection(t.deps, tn.tenantId, 'Commercial', {
+      managerId: mona.id,
+      handlerIds: [sara.id],
+    });
+
+    await appointGc(t.deps, adminOf(tn), mona.id);
+
+    expect(await membersOf(section)).toEqual([{ user_id: sara.id, is_manager: false }]);
+    expect((await eventsOf(tn)).map((e) => e.action)).toEqual(['gc.appointed']);
+  });
+
+  it('removes the membership of a handler who is appointed', async () => {
+    const tn = await tenantWithoutGc();
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    const sara = await addUser(t.deps, tn, 'Sara', 'handler');
+    const section = await seedSection(t.deps, tn.tenantId, 'Commercial', {
+      managerId: mona.id,
+      handlerIds: [sara.id],
+    });
+
+    await appointGc(t.deps, adminOf(tn), sara.id);
+
+    expect(await membersOf(section)).toEqual([{ user_id: mona.id, is_manager: true }]);
+  });
+
+  it('leaves the membership alone when the appointment is refused', async () => {
+    const tn = await makeTenant(t.deps); // has a GC: 409
+    const sara = await addUser(t.deps, tn, 'Sara', 'handler');
+    const section = await seedSection(t.deps, tn.tenantId, 'Commercial', { handlerIds: [sara.id] });
+
+    await refusalOf(appointGc(t.deps, adminOf(tn), sara.id));
+
+    expect(await membersOf(section)).toEqual([{ user_id: sara.id, is_manager: false }]);
   });
 });

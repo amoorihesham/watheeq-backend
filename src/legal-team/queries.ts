@@ -220,3 +220,23 @@ export async function deleteSectionMembers(db: Db, tenantId: string, sectionId: 
 export async function deleteSectionRow(db: Db, tenantId: string, id: string) {
   await db.deleteFrom('sections').where('tenant_id', '=', tenantId).where('id', '=', id).execute();
 }
+
+/** Removes the user from their section, as its manager or as a handler; no row is no change. */
+export async function deleteMembershipOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('section_members')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/** Keeps the user in their section as a handler; a user who is not its manager changes nothing. */
+export async function clearManagerFlag(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('section_members')
+    .set({ is_manager: false })
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('is_manager', '=', true)
+    .execute();
+}
