@@ -1,7 +1,7 @@
 # Phase 8 - Sections (backend)
 
 Inputs: [roadmap.md](../roadmap.md) phase 8 and section 4, [prd.md](../prd.md) J1 step 4, J5 to J7, FR-R6, FR-R10a, FR-R11, FR-R12, FR-1.8, FR-1.9, FR-5.9 to FR-5.11, FR-6.2, FR-6.7, FR-6.8, FR-7.2, [design.md](../design.md), [codebase.md](../codebase.md), [decisions/](../decisions/) (ADR 0003, 0005, 0008 most), [test-profile.md](../test-profile.md), [phase-7.md](phase-7.md) retro and [phase-7.notes.md](phase-7.notes.md), phase 6 retro note (a), contract [openapi.yaml](../../contracts/openapi.yaml) v0.16.13 at `0fe9906`.
-Status: gate 1 approved 2026-12-14 (Q1 to Q6 answered); away mode not set; slice A merged (#54); building slice B.
+Status: gate 1 approved 2026-12-14 (Q1 to Q6 answered); away mode not set; slices A (#54), B1 (#55), B2 (#56) merged; building slice C.
 
 ## Goal
 
