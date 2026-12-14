@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { notifyNewApprovers, snapshotApprovers } from '../../requests/commands/notify-approver.ts';
 import { canManageSections } from '../core/policies.ts';
 import { ineligiblePeople } from '../core/section-eligibility.ts';
 import { sectionUpdated } from '../core/section-events.ts';
@@ -26,6 +27,8 @@ import { findSectionIdsOf } from '../section-membership.ts';
  * A person already in this same section is not in another one, and the section's own name is not a
  * repeat.
  * A refusal rolls everything back: no row, no event.
+ * Requests waiting in Approval whose approver changes (a manager replaced, or named for a section
+ * that had none) tell the new approver once each, in the same transaction (Q5 (b)).
  *
  * Guards: the section row `FOR NO KEY UPDATE`, so a second update waits and reads the first's
  * result as its `from`; the named users `FOR SHARE` (taken after the section, before the member
@@ -44,6 +47,12 @@ export async function updateSection(
 
   await db.transaction().execute(async (tx) => {
     const at = now();
+    // Requests first, then the section, the order every request command keeps (see `deleteSection`).
+    const approversBefore = await snapshotApprovers(tx, {
+      tenantId: actor.tenantId,
+      at,
+      sectionId: id,
+    });
     const section = await lockSectionForUpdate(tx, actor.tenantId, id);
     if (!section) throw new Refusal('not_found', 'not_found');
     const people = [...new Set([body.managerId, ...body.handlerIds])].sort();
@@ -83,6 +92,13 @@ export async function updateSection(
       ...body.handlerIds.map((userId) => ({ userId, isManager: false })),
     ]);
     if (added.length < people.length) throw new Refusal('conflict', 'handler_in_other_section');
+
+    await notifyNewApprovers(tx, {
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      at,
+      before: approversBefore,
+    });
 
     await recordAuditEvent(
       { db: tx, now },

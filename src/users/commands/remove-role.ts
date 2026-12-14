@@ -8,7 +8,9 @@ import {
   leaveSectionAsHandler,
   stepDownAsSectionManager,
 } from '../../legal-team/commands/change-membership.ts';
+import { findSectionIdOf } from '../../legal-team/section-membership.ts';
 import { handOverOpenWork } from '../../requests/commands/hand-over-open-work.ts';
+import { notifyNewApprovers, snapshotApprovers } from '../../requests/commands/notify-approver.ts';
 import { canGrantRole } from '../core/policies.ts';
 import {
   deleteRoleGrant,
@@ -31,6 +33,7 @@ import {
  * 2026-12-14): a manager who loses `section_manager` but keeps `handler` stays as a handler member
  * with `is_manager` cleared; a handler member who loses `handler` leaves even if `section_manager`
  * keeps them working (their requests stay with them); a manager who loses `handler` stays.
+ * A manager removed tells the GC once for each request waiting in Approval for them (Q5 (b)).
  * `role.removed` closes the transaction and is the only event: the membership change writes none.
  */
 export async function removeRole(
@@ -57,6 +60,14 @@ export async function removeRole(
 
     // Read after the locks, so a removal that waited is stamped after what it waited for.
     const at = now();
+    // A manager removed leaves the requests waiting for them with the GC (Q5 (b)); read who
+    // approves them before the handover and the membership change, compare after. Only the
+    // manager role moves an approver, and a user in no section has nothing to read.
+    const sectionId =
+      role === 'section_manager' ? await findSectionIdOf(tx, actor.tenantId, userId) : null;
+    const approversBefore = sectionId
+      ? await snapshotApprovers(tx, { tenantId: actor.tenantId, at, sectionId })
+      : null;
     if (!(await holdsAnyRole(tx, actor.tenantId, userId, rolesWith('request.work'), at))) {
       await handOverOpenWork(
         { db: tx, now },
@@ -75,6 +86,15 @@ export async function removeRole(
       // A handler member who loses `handler` leaves even if section_manager keeps them working;
       // a manager stays, since `section_manager` is what they hold the position by.
       await leaveSectionAsHandler(tx, actor.tenantId, userId);
+    }
+
+    if (approversBefore) {
+      await notifyNewApprovers(tx, {
+        tenantId: actor.tenantId,
+        actorId: actor.userId,
+        at,
+        before: approversBefore,
+      });
     }
 
     await recordAuditEvent(

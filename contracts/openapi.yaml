@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.16
+  version: 0.17.17
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -813,7 +813,6 @@ paths:
         - 422 `validation_failed` with `{ field: handlerId, code: handler_not_eligible }` for a handler who is not an active user who may work requests, an unknown ID, or the request's requester.
         The request takes the new handler's section at that moment, and none when that handler has no section or the request is an investigation; a request stays with the section it had until then, even if its old handler moves to another section.
         When the request is in Approval and the new stored section changes who its approver is (see the `legal-team` tag), the new approver gets one `approval_requested`, in-app and by email, in the same transaction; the old approver gets nothing.
-        Arrives in a later version; until then reassigning a request sends no `approval_requested`.
         Only the handler (and with it the stored section) changes: `acceptedAt`, the SLA minutes and so `clock.deadlineAt`, the stage, and any open pause or open question stay as they were; a requester's answer to an open question then notifies the new handler.
         The previous handler loses access at once (FR-4.10): the request, its messages, and its history are 404 for them.
         The new handler gets an `assigned` notification and the previous one an `unassigned` notification, both in-app with no email (FR-4.11).
@@ -1799,7 +1798,6 @@ paths:
         A body that changes nothing (the same trimmed name, manager, and handler set) is 200 with the section unchanged and writes no event; it is still refused when invalid.
         Refusals come in the order 404 (an unknown ID, another tenant's, or one that is not a UUID), 403, 409, then 422, with the rules and the 409 precedence of `createSection`; a name that is another section's is `section_name_taken`, while the section's own name is not a repeat, and a person who already belongs to this same section is not in another one.
         When requests are waiting in Approval and the approver changes (a manager replaced, or a manager named for a section that had none, which moves the approver from the GC to that manager), the new approver gets one `approval_requested` per request, in-app and by email, in the same transaction; the old approver gets nothing.
-        Arrives in a later version; until then updating a section sends no `approval_requested`.
         Two updates at once are decided by a lock: the second sees the first's result, and its `section.updated` event records that as `from`.
         Writes `section.updated` to the record of changes.
       requestBody:
@@ -1832,7 +1830,6 @@ paths:
         Needs `team.manage`; refusals are 404 (as for `updateSection`), then 403.
         The members leave the section, and every request stored with it, open or closed, loses that section: its approvals and breach alerts go to the GC, and it leaves every section figure.
         When requests are waiting in Approval for the section's manager, the GC is told with one `approval_requested` per request, in-app and by email.
-        Arrives in a later version; until then deleting a section sends no `approval_requested`.
         Writes `section.deleted` to the record of changes.
       responses:
         '204': { description: Removed. }
@@ -2040,7 +2037,6 @@ paths:
         A manager who loses `section_manager` but keeps `handler` stays in the section as a handler member (their `sectionId` is unchanged), and the section's `manager` becomes null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager.
         A manager who loses `handler` but keeps `section_manager` stays the manager.
         The GC is told with one `approval_requested` per request, in-app and by email, only for the requests waiting in Approval for that manager's approval, never for the section's other requests.
-        Arrives in a later version; until then removing a role sends no `approval_requested`.
         The handover happens only when the user loses the ability to work requests altogether: a handler who is also a section manager keeps their work.
         A request handed over to the GC loses its stored section, since the GC is never in a section.
         Then every open request of theirs moves to the GC in the same step, with its SLA still running; each move is recorded as `request.reassigned`, and a request at or past 70% of its SLA gives the GC one `sla_at_risk` notification, as `POST /requests/{id}/reassign` does (FR-6.6).
@@ -3018,7 +3014,6 @@ components:
             Arrives in a later version; until then `sla_breached` always goes to the GC.
             `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`. It is not sent to the person who made the move.
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned.
-            Arrives in a later version; until then a change of approver notifies nobody.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.
             `notice_at_risk` goes to the GC, in-app only, at 70% of the triage notice time of a request waiting for triage.
             `notice_breached` goes to the GC, in-app and by email, when that notice time runs out (the `clock` of a request in triage reads `overdue`).

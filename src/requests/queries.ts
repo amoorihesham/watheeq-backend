@@ -358,6 +358,31 @@ export function lockOpenRequestsOfHandler(db: Db, tenantId: string, userId: stri
 }
 
 /**
+ * The open requests sitting in Approval, locked in ID order like the handover, for one section's
+ * stamp or a list of request IDs. The approver of each depends on its handler, requester, and
+ * stamp, so those come with the ID. Used to compare who the approver was before a change with who
+ * it is after (Q5 (b)).
+ */
+export function lockApprovalRequests(
+  db: Db,
+  tenantId: string,
+  scope: { sectionId: string } | { requestIds: readonly string[] },
+) {
+  if (!db.isTransaction) throw new Error('lockApprovalRequests needs a transaction');
+  const query = db
+    .selectFrom('requests')
+    .select(['id', 'handler_id', 'requester_id', 'section_id'])
+    .where('tenant_id', '=', tenantId)
+    .where('state', '=', 'open')
+    .where('stage_key', '=', 'approval');
+  const scoped =
+    'sectionId' in scope
+      ? query.where('section_id', '=', scope.sectionId)
+      : query.where('id', 'in', scope.requestIds.length > 0 ? scope.requestIds : [null as never]);
+  return scoped.orderBy('id').forUpdate().execute();
+}
+
+/**
  * Writes what rejecting records (FR-4.4): the `rejected` state, the trimmed reason, and its time.
  * The caller holds the row lock and has made every check. The database refuses a rejected
  * request without a reason, a reason on any other state, and a rejection of an accepted request

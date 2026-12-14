@@ -3,14 +3,13 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
-import { notifyUser } from '../../notifications/commands/notify-user.ts';
-import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { approverOf, canMove, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { checkMove } from '../core/stage-rules.ts';
 import { findTenantGcId, updateRequestStage } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
+import { tellApprover } from './notify-approver.ts';
 
 export type MoveStageInput = {
   toStageKey: string;
@@ -94,22 +93,13 @@ export async function moveRequestStage(
       const approverId = approverOf(requestPolicy, await findTenantGcId(tx, actor.tenantId, at));
       // A tenant with no GC and no manager has nobody to tell, and the actor needs no message
       // about their own move (the GC handling the request); the move stands either way.
-      if (approverId !== null && approverId !== actor.userId) {
-        const write = { db: tx, now: fixedNow(at) };
-        await notifyUser(write, {
-          tenantId: actor.tenantId,
-          userId: approverId,
-          kind: 'approval_requested',
-          requestId: request.id,
-        });
-        await queueEmail(write, {
-          tenantId: actor.tenantId,
-          userId: approverId,
-          template: 'approval_requested',
-          requestId: request.id,
-          linkPath: `/requests/${request.id}`,
-        });
-      }
+      await tellApprover(tx, {
+        tenantId: actor.tenantId,
+        actorId: actor.userId,
+        approverId,
+        requestId: request.id,
+        at,
+      });
     }
   });
 }
