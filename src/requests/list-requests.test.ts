@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
-import { addRequester, makeTenant } from '../../test/support/tenant.ts';
+import { seedSection } from '../../test/support/sections.ts';
+import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { acceptRequest } from './commands/accept-request.ts';
 import { closeRequest } from './commands/close-request.ts';
+import { createRequest } from './commands/create-request.ts';
 import { listRequests } from './list-requests.ts';
 import { allocateReference, insertRequest } from './queries.ts';
 
@@ -229,5 +231,63 @@ describe('listRequests filters and access', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(page),
     });
+  });
+});
+
+// Guard: `listRequests` starts at `visibleRequests`, so the section clause decides which requests
+// reach a section manager's list. Another section's requests and an investigation of the
+// manager's own handler must stay out, in every queue.
+describe('listRequests for a section manager (visibility, T9)', () => {
+  let manager: Actor;
+  let own: string;
+
+  beforeAll(async () => {
+    const tenant = await makeTenant(t.deps);
+    const mona = await addUser(t.deps, tenant, 'MonaList', 'section_manager');
+    const hana = await addUser(t.deps, tenant, 'HanaList', 'handler');
+    const hadi = await addUser(t.deps, tenant, 'HadiList', 'handler');
+    await seedSection(t.deps, tenant.tenantId, 'List own', {
+      managerId: mona.id,
+      handlerIds: [hana.id],
+    });
+    await seedSection(t.deps, tenant.tenantId, 'List other', { handlerIds: [hadi.id] });
+    manager = {
+      tenantId: tenant.tenantId,
+      userId: mona.id,
+      roles: ['section_manager'],
+      permissions: permissionsOf(['section_manager']),
+    };
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    const logged = async (
+      kind: string,
+      serviceType: 'legal_opinion' | 'investigation',
+      handlerId: string,
+    ) =>
+      (
+        await createRequest(t.deps, gc, {
+          serviceType,
+          priority: 'normal',
+          urgentReason: null,
+          subject: `List ${kind}`,
+          description: 'Logged on a call.',
+          attachmentIds: [],
+          onBehalfOf: {
+            email: `${kind}@${tenant.domain}`,
+            name: `Caller ${kind}`,
+            channel: 'call',
+          },
+          acceptNow: { handlerId },
+        })
+      ).id;
+    own = await logged('own', 'legal_opinion', hana.id);
+    await logged('other', 'legal_opinion', hadi.id);
+    await logged('investigation', 'investigation', hana.id);
+  });
+
+  it('lists the requests of their section and neither another section nor an investigation', async () => {
+    for (const queue of [undefined, 'open'] as const) {
+      const page = await listRequests(t.deps, manager, queue ? { queue } : {});
+      expect(page.items.map((item) => item.id)).toEqual([own]);
+    }
   });
 });

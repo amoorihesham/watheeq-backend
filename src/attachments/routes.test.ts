@@ -8,6 +8,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { seedSection } from '../../test/support/sections.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import type { Actor } from '../core/actor.ts';
@@ -421,5 +422,72 @@ describe('GET /attachments/{id}/download-link', () => {
       url: `/attachments/${file.onRequest}/download-link`,
     });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+// Guard: `findVisibleAttachment` starts at `visibleRequests`, so the section clause decides which
+// files a section manager may even look up. The manager manages one section; the other section
+// and an investigation of the manager's own handler must find nothing, not a refusal that
+// confirms the file exists.
+describe('GET /attachments/{id}/download-link for a section manager (visibility, T9)', () => {
+  let mona: Awaited<ReturnType<typeof addUser>>;
+  const files: Record<'own' | 'otherSection' | 'investigation', string> = {
+    own: '',
+    otherSection: '',
+    investigation: '',
+  };
+
+  beforeAll(async () => {
+    mona = await addUser(t.deps, site, 'MonaDownload', 'section_manager');
+    const hana = await addUser(t.deps, site, 'HanaDownload', 'handler');
+    const hadi = await addUser(t.deps, site, 'HadiDownload', 'handler');
+    await seedSection(t.deps, site.tenantId, 'Download own', {
+      managerId: mona.id,
+      handlerIds: [hana.id],
+    });
+    await seedSection(t.deps, site.tenantId, 'Download other', { handlerIds: [hadi.id] });
+    const gc = actorOf(site.tenantId, site.gc.id, ['gc']);
+    // The GC logs each request for an address and accepts it at once: the stamp is the handler's section.
+    const logged = async (
+      kind: 'own' | 'otherSection' | 'investigation',
+      serviceType: 'legal_opinion' | 'investigation',
+      handlerId: string,
+    ) => {
+      files[kind] = await storedFile(gc.userId, `${kind}.pdf`);
+      await createRequest(t.deps, gc, {
+        serviceType,
+        priority: 'normal',
+        urgentReason: null,
+        subject: `Download ${kind}`,
+        description: 'A file sits on this request.',
+        attachmentIds: [files[kind]],
+        onBehalfOf: {
+          email: `${kind.toLowerCase()}@${site.domain}`,
+          name: `Caller ${kind}`,
+          channel: 'call',
+        },
+        acceptNow: { handlerId },
+      });
+    };
+    await logged('own', 'legal_opinion', hana.id);
+    await logged('otherSection', 'legal_opinion', hadi.id);
+    // An investigation held by the manager's own handler: never stamped, never theirs to see.
+    await logged('investigation', 'investigation', hana.id);
+  });
+
+  it('gives the manager a link to a file on a request stamped with their section', async () => {
+    expect((await link(mona.email, files.own)).statusCode).toBe(200);
+  });
+
+  it('answers 404 for a file on another section request', async () => {
+    const res = await link(mona.email, files.otherSection);
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('downloadAttachment', res);
+  });
+
+  it('answers 404 for a file on an investigation of their own handler', async () => {
+    const res = await link(mona.email, files.investigation);
+    expect(res.statusCode).toBe(404);
+    assertMatchesContract('downloadAttachment', res);
   });
 });
