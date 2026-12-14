@@ -3,6 +3,9 @@ import type { Role } from '../core/permissions.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { SectionCandidate } from './core/section-eligibility.ts';
 
+/** The unique index on `(tenant_id, lower(name))`, named in migration 0024. */
+const SECTION_NAME_INDEX = 'sections_tenant_name_key';
+
 /**
  * Registers a section unless the tenant has one with the same name (compared without case): the
  * unique index on `(tenant_id, lower(name))` decides two creations at once, and the loser gets
@@ -117,5 +120,139 @@ export function findSectionMembers(db: Db, tenantId: string, sectionIds: readonl
     .orderBy(sql`u.name is null`)
     .orderBy(sql`coalesce(u.name, '')`)
     .orderBy('m.user_id')
+    .execute();
+}
+
+/** Whether the tenant has this section; a plain read, for the 404 that comes before the 403. */
+export async function sectionExists(db: Db, tenantId: string, id: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('sections')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Locks one section row so it can be changed and returns it, or `undefined` when it is gone. */
+export function lockSectionForUpdate(db: Db, tenantId: string, id: string) {
+  return lockSectionRow(db, tenantId, id).forNoKeyUpdate().executeTakeFirst();
+}
+
+/** Locks the section row to remove it, so no update or insert pointing at it runs meanwhile. */
+export function lockSectionForDelete(db: Db, tenantId: string, id: string) {
+  return lockSectionRow(db, tenantId, id).forUpdate().executeTakeFirst();
+}
+
+function lockSectionRow(db: Db, tenantId: string, id: string) {
+  if (!db.isTransaction) throw new Error('A section lock needs a transaction');
+  return db
+    .selectFrom('sections')
+    .select(['id', 'name'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id);
+}
+
+/** The members of one section as IDs, for the record of changes; no names. */
+export async function findMemberIds(db: Db, tenantId: string, sectionId: string) {
+  const rows = await db
+    .selectFrom('section_members')
+    .select(['user_id', 'is_manager'])
+    .where('tenant_id', '=', tenantId)
+    .where('section_id', '=', sectionId)
+    .orderBy('user_id')
+    .execute();
+  return {
+    managerId: rows.find((r) => r.is_manager)?.user_id ?? null,
+    handlerIds: rows.filter((r) => !r.is_manager).map((r) => r.user_id),
+  };
+}
+
+/** Whether another section of the tenant already has this name, compared without case. */
+export async function nameTakenElsewhere(
+  db: Db,
+  tenantId: string,
+  name: string,
+  sectionId: string,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom('sections')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '<>', sectionId)
+    .where(sql<boolean>`lower(name) = lower(${name})`)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Renames a section. Returns false when another section took the name at the same instant: the
+ * unique index on `(tenant_id, lower(name))` makes the loser wait for the winner and then fail,
+ * and that failure is the answer `section_name_taken`, never a 500. Only that index's violation
+ * is caught; any other error, including another unique violation, is a defect and escapes. An
+ * `UPDATE` has no `ON CONFLICT`, so this is the one caught database error (codebase.md section 5).
+ */
+export async function renameSection(
+  db: Db,
+  tenantId: string,
+  id: string,
+  name: string,
+): Promise<boolean> {
+  try {
+    await db
+      .updateTable('sections')
+      .set({ name })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', id)
+      .execute();
+    return true;
+  } catch (error) {
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code === '23505' && constraint === SECTION_NAME_INDEX) return false;
+    throw error;
+  }
+}
+
+/** Removes every member of one section. */
+export async function deleteSectionMembers(db: Db, tenantId: string, sectionId: string) {
+  await db
+    .deleteFrom('section_members')
+    .where('tenant_id', '=', tenantId)
+    .where('section_id', '=', sectionId)
+    .execute();
+}
+
+/** Removes the section row; its members must already be gone. */
+export async function deleteSectionRow(db: Db, tenantId: string, id: string) {
+  await db.deleteFrom('sections').where('tenant_id', '=', tenantId).where('id', '=', id).execute();
+}
+
+/** Removes the user from their section, as its manager or as a handler; no row is no change. */
+export async function deleteMembershipOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('section_members')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/** Removes the user from their section only when they are a handler member there, not its manager. */
+export async function deleteHandlerMembershipOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('section_members')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('is_manager', '=', false)
+    .execute();
+}
+
+/** Keeps the user in their section as a handler; a user who is not its manager changes nothing. */
+export async function clearManagerFlag(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('section_members')
+    .set({ is_manager: false })
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('is_manager', '=', true)
     .execute();
 }

@@ -23,12 +23,7 @@ export function ineligiblePeople(
 ): FieldError[] {
   const fits = (id: string, role: Role) => {
     const person = known.get(id);
-    return (
-      person !== undefined &&
-      person.active &&
-      person.roles.includes(role) &&
-      !person.roles.includes('gc')
-    );
+    return person?.active && person.roles.includes(role) && !person.roles.includes('gc');
   };
   const errors: FieldError[] = [];
   if (!fits(input.managerId, 'section_manager')) {

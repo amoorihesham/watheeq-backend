@@ -188,4 +188,37 @@ describe('sections schema', () => {
       CHECK_VIOLATION,
     );
   });
+
+  // Guards: `sections_name_length` and `sections_name_no_control_characters` (migration 0025),
+  // the contract's bounds on `SectionInput.name` held by the database as well.
+  it.each([
+    ['101 characters', 'a'.repeat(101)],
+    ['101 Arabic letters', '\u0628'.repeat(101)],
+    ['a tab', 'Comm\terce'],
+    ['a newline', 'Comm\nerce'],
+    ['the delete character U+007F', 'Comm\u007ferce'],
+    ['a C1 control U+0085', 'Comm\u0085erce'],
+    ['a line separator U+2028', 'Comm\u2028erce'],
+    ['a paragraph separator U+2029', 'Comm\u2029erce'],
+    ['an embedding mark U+202A', 'Comm\u202aerce'],
+    ['an override mark U+202E', 'Comm\u202eerce'],
+    ['an isolate mark U+2066', 'Comm\u2066erce'],
+    ['an isolate mark U+2069', 'Comm\u2069erce'],
+  ])('refuses a section name with %s', async (_what, name) => {
+    await expect(addSection(t.deps.db, acme.tenantId, name)).rejects.toMatchObject(CHECK_VIOLATION);
+  });
+
+  it.each([
+    ['100 characters', 'b'.repeat(100)],
+    ['100 Arabic letters', '\u0628'.repeat(100)],
+    ['a left-to-right mark U+200E', 'Okay\u200eone'],
+    ['a right-to-left mark U+200F', 'Okay\u200ftwo'],
+    ['a no-break space U+00A0', 'Okay\u00a0three'],
+    ['a narrow no-break space U+202F', 'Okay\u202ffour'],
+    ['U+2065, just below the isolates', 'Okay\u2065five'],
+    ['U+206A, just above the isolates', 'Okay\u206asix'],
+    ['Arabic text', '\u0627\u0644\u062a\u062c\u0627\u0631\u064a'],
+  ])('accepts a section name with %s', async (_what, name) => {
+    await addSection(t.deps.db, acme.tenantId, name);
+  });
 });

@@ -88,7 +88,7 @@ Why: `platform` holds plumbing and `core` holds rules shared by two or more feat
 - No `utils`, `helpers`, `common`, or `shared`; a file or folder is named for what it does.
   Why: a name that admits anything ends up holding everything.
 - A rule starts in its feature's `core/` and moves to `src/core/` when a second feature needs it.
-- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`); `queries.ts` and `routes.ts` are private.
+- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`, `section-membership.ts`); `queries.ts` and `routes.ts` are private.
 - Only the owning feature writes its tables; any feature may read through the visibility builder.
 - `auth` writes a new account and everything made with it (the user row, its invitation, the roles given in that step, as in `createInvitedAccount`); `users` writes every later role change (grant, remove, appoint).
   Why: the account must be created whole in one transaction, and the permission rules for changing roles live in one place.
@@ -130,6 +130,7 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
 - Errors are caught in exactly three places: the Fastify error handler, the sweep loop around each item, and the sweep's escalation listing around each tenant's reads.
   Why the third: one tenant's unreadable calendar stopped every tenant's alerts (phase 6).
 - Nothing else catches unless it can handle the failure; an expected repeat is handled in SQL (`ON CONFLICT DO NOTHING`), not caught.
+  The one exception is `renameSection` (`legal-team/queries.ts`): an `UPDATE` has no `ON CONFLICT`, so it catches the unique violation of the section name index (`23505`, constraint `sections_tenant_name_key`) and nothing else, and answers `section_name_taken`; any other database error escapes as a defect.
 - A `Refusal` is logged at `info` with its code and IDs; a defect at `error` with its stack.
 - Logs never hold names, emails, or text; a Postgres error's `detail`, which contains row values, is stripped before logging.
 
