@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.21
+  version: 0.17.22
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2068,6 +2068,7 @@ paths:
         Two appointments at once give one GC: the later one is 409 `gc_already_appointed`.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
         Writes `gc.appointed` to the record of changes, and no `role.granted`.
+        Sends no `approval_requested`, even when the new GC becomes the approver of requests in Approval; the new GC finds them in their queues.
       requestBody:
         required: true
         content:
@@ -3009,6 +3010,7 @@ components:
             `sla_breached` goes, in-app and by email, to the manager of the section stored on the request once its `clock.status` is `overdue`; to the GC when the request is an investigation, has no section, its section has no manager, or that manager is the request's handler. The recipient is judged when the level fires, from the handler and the stored section at that moment.
             `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`. It is not sent to the person who made the move.
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned. It is not sent to the person who made the change.
+            Appointing a new GC (`appointGc`) sends no `approval_requested`, even when the new GC becomes the approver of requests in Approval; the new GC finds them in their queues.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.
             `notice_at_risk` goes to the GC, in-app only, at 70% of the triage notice time of a request waiting for triage.
             `notice_breached` goes to the GC, in-app and by email, when that notice time runs out (the `clock` of a request in triage reads `overdue`).
