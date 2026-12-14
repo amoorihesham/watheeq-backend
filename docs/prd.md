@@ -160,7 +160,7 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-1.7.** The system must count working time so that reduced working hours never shorten the real working time a handler gets before a deadline.
 *Check:* a request whose SLA runs through Ramadan gets the same number of working hours as one outside Ramadan, counted against the Ramadan hours.
 
-**FR-1.8.** The system must let the GC create sections, each with one manager and its handlers, and must let a tenant have no sections.
+**FR-1.8.** The system must let the GC create sections, each with its handlers and at most one manager, and must let a tenant have no sections; a section whose manager has left stays without one until the GC names a new manager.
 *Check:* a tenant with no sections can receive, assign, and escalate requests.
 
 **FR-1.9.** The system must let a handler belong to at most one section.
@@ -295,7 +295,7 @@ The email names only the request's reference and the event (NFR-2); the handler'
 **FR-5.8.** The system must provide each request with a thread between the requester and legal, and with internal notes that the requester never sees.
 *Check:* the requester sees thread messages and sees no internal note.
 
-**FR-5.9.** The system must let the section manager of the handler's section, or the GC when there is no section, approve or send back a request in Approval, and must let the GC always approve.
+**FR-5.9.** The system must let the manager of the section stored on a request approve or send back the request in Approval, or the GC when the request has no stored section or that section has no manager, and must let the GC always approve.
 *Check:* the right approver can approve, and a send-back returns the request to the previous stage.
 
 **FR-5.10.** The system must let only the GC approve an investigation.
@@ -315,9 +315,8 @@ The email names only the request's reference and the event (NFR-2); the handler'
 **FR-6.1.** The system must alert the assigned handler in-app at 70% of the SLA.
 *Check:* the alert fires when 70% of the unpaused working time has elapsed.
 
-**FR-6.2.** The system must alert the section manager in-app and by email at breach, and go straight to the GC when there is no section.
+**FR-6.2.** The system must alert the manager of the section stored on the request (set when it was accepted or last reassigned) in-app and by email at breach, and go straight to the GC when there is no such section or it has no manager (an investigation, a handler with no section, a section without a manager).
 *Check:* a breach in a tenant without sections alerts the GC.
-The recipient is the manager of the section stored on the request when it was accepted or last reassigned, and the GC when it has none (an investigation, a handler with no section, a section with no manager).
 
 **FR-6.3.** The system must alert the GC in-app and by email one working day after breach.
 *Check:* the alert fires one working day after the deadline if the request is still open.
@@ -356,9 +355,8 @@ The recipient is the manager of the section stored on the request when it was ac
 
 *Check:* each figure matches a manual count of the same requests.
 
-**FR-7.2.** The system must show each section manager the same view limited to their section, excluding investigations from every list and count.
+**FR-7.2.** The system must show each section manager the same view limited to the requests stored with their section (set when each was accepted or last reassigned, so a handler moving to another section moves none of them), excluding investigations from every list and count.
 *Check:* a section manager's view never includes or counts an investigation.
-The section's figures and lists count the requests stored with the section when they were accepted or last reassigned, so a handler moving to another section moves none of them.
 
 **FR-7.3.** The system must report the share of logged-on-behalf requests coming from requesters who already have an active account.
 *Check:* the figure matches a manual count over the chosen period.
@@ -522,7 +520,7 @@ Service types and their stages must be defined so that per-tenant stages can be 
 | Legal front door | The single official place where all requests to legal enter. |
 | Requester | An employee who asks legal for help. |
 | Handler | A legal team member who does the work on a request. |
-| Section | An optional group inside the legal team, with one manager. |
+| Section | An optional group inside the legal team, with at most one manager; it may be without one until the GC names one. |
 | GC (General Counsel) | The head of the legal department, the buyer, and the one triager. |
 | Outgoing GC | The previous GC during the one-month handover, with read-only access. |
 | IT-Admin | The role that manages organization-wide settings and never sees request content. |

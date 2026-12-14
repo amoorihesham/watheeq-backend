@@ -47,7 +47,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         │
         ├─< Request ──── requester → User
         │     │    ──── handler   → User?        (null until accepted)
-        │     │    ──── section?  → Section      (copied at accept and reassign; never for an investigation)
+        │     │    ──── section?  → Section      (copied at accept and reassign; never for an investigation; cleared by the handover to the GC and by deleting the section)
         │     │    ──── logged_by → User?, channel, requester_was_active? (set with logged_by)
         │     │    stage: (service_type, definition_version, stage_key)
         │     │    snapshots: notice_minutes (at submit), sla_minutes (at accept)
@@ -69,13 +69,14 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
 - The tenant owns every request; requester and handler are links, which is why the requester on record can change (FR-8.8) and requests survive a person's erasure (FR-8.13).
 - Settings that apply "from now on" are copied onto the request (SLA and notice durations, FR-1.5, and the handler's section, set when the request is accepted or reassigned and cleared by the handover to the GC); settings that apply "everywhere" are read live (the calendar, FR-1.6).
   The stored section alone decides every section rule: who sees a request, who approves it, who is told it waits for approval, who is alerted at breach, and which section's figures count it; a handler moving to another section moves none of their requests.
+  The GC is never in a section: appointing a member as GC removes their membership, and the handover of a leaver's work to the GC clears the stored section.
 - Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
 - One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
 - A prepared account (made when a handler logs a request for a new address) holds at most one live invite: `Invitation` is keyed by user, like the email verification, a newer logging replaces it, and accepting deletes it (phase 5).
   An `invited` account (made by `inviteUser`, with its roles) holds one the same way; accepting the invite deletes it, and so does sign-up on that address, which turns the account into a pending one like a prepared account (phase 7).
   `requester_was_active` is kept at logging because users keep no activation date, and it is null exactly when `logged_by` is null.
 - Fire-once escalation is a unique rule on `Escalation (request, level)`, so a repeated sweep cannot double-alert (FR-6.5).
-  The row is the receipt: only the transaction that inserted it writes the notification and email, and the recipient is the handler for `sla_at_risk`, the manager of the request's stored section (the GC when it has none) for `sla_breached`, and the GC for the other three (FR-6.7 skips a self-alert).
+  The row is the receipt: only the transaction that inserted it writes the notification and email, and the recipient is the handler for `sla_at_risk`, the manager of the request's stored section for `sla_breached` (the GC when the request has no stored section, its section has no manager, or the manager is the handler), and the GC for the other three (FR-6.7 skips a self-alert).
 - Emails are written to `OutboxEmail` in the same transaction as the change that causes them.
 
 ## 4. Contract
