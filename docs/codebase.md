@@ -158,7 +158,7 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - A command opens one transaction with `db.transaction().execute(async (tx) => ...)` and passes `tx` to every query it calls.
 - Query functions take one `db` parameter that is either the pool or a transaction; they never open a transaction themselves.
 - Reads such as `getRequestDetail` use `db` directly.
-- A command that changes a request loads it with `SELECT ... FOR UPDATE` (`findVisibleRequestForUpdate`), so two people acting at once cannot overwrite each other (lost update).
+- A command that changes a request loads it with `SELECT ... FOR NO KEY UPDATE` (`findVisibleRequestForUpdate`), so two people acting at once cannot overwrite each other (lost update).
 - A write that depends on something read before a slow step re-checks it inside the write itself, so a change committed during that step is seen (time of check to time of use).
   Example: login checks the password for a quarter second, then creates the session only `WHERE password_hash = <the hash it checked>`, reading the user row `FOR SHARE`, so a reset in progress makes it wait (phase 2).
 - A call to an outside service made while holding a lock or a transaction has a timeout that throws: S3 calls fail after 5 seconds (`S3_TIMEOUT_MS`, with `throwOnRequestTimeout`, since the SDK's request timeout only warns without it), SMTP after 10.
@@ -219,6 +219,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   The phase demos still run at full cost, as the owner would, and get a 30 s per-test timeout for that (`DEMO_TEST_TIMEOUT`).
 - A race test must fail with only this command's guard removed: a mutation check names the guard and the file it lives in, and a function another command shares proves nothing about this one.
   Why: phase 5's reassign test passed with the lock removed from `findVisibleRequestForUpdate`, because the move's own lock was the one under test, and an earlier lock can hide a missing one (phases 3 and 5).
+- `test/lock-strength.test.ts` fails on any `FOR UPDATE` or `.forUpdate()` in `src/` that is not on its allowlist (no foreign key points at the table, the write removes the row, or a `SKIP LOCKED` clean-up), and on an allowlist entry that matches nothing.
+  Why: the rule "`FOR NO KEY UPDATE` on referenced rows" was broken in phase 7 and again in phase 8, so it became a test.
 - One command: `pnpm check` runs typecheck, lint, and every test, with the stack up first (`pnpm infra:up`).
 - Two vitest projects: `unit` runs every `core` test with no global setup, so `pnpm vitest run --project unit` works with the stack down; `integration` runs the rest after building the template database.
 - The e2e test profile (`compose.e2e.yaml`, [test-profile.md](test-profile.md), ADR 0012) is what the frontend's end-to-end suite runs against.
@@ -282,7 +284,7 @@ New starter files:
 - Composition root: the one place that builds the real parts and hands them down; here `server.ts`.
 - Build once, configure per environment: the tested build runs everywhere, and only config values differ.
 - Transaction boundary: where a group of writes that succeed or fail together begins and ends; here the command.
-- Lost update: two transactions read the same row and the second write silently replaces the first; prevented with `SELECT ... FOR UPDATE`.
+- Lost update: two transactions read the same row and the second write silently replaces the first; prevented with `SELECT ... FOR NO KEY UPDATE`.
 - Time of check to time of use (TOCTOU): a decision made on a value that changed before the action that relied on it; prevented by putting the check inside the write.
 - `SKIP LOCKED`: a row lock option that passes over rows another transaction holds instead of waiting for them.
 - Forward-only migrations: a mistake is fixed by a new migration, never by running one backwards.
