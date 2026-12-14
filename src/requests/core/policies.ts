@@ -113,6 +113,18 @@ function isAssignedHandler(actor: Actor, request: RequestFacts): boolean {
   return actor.permissions.includes('request.work') && request.handlerId === actor.userId;
 }
 
+/**
+ * The section manager's relationship (Q2 (a)): `oversight.section` (the permission) and being the
+ * current manager of the section stored on this request. It grants reading the internal record and
+ * writing internal notes, never work: moving, thread messages, and pauses stay with the handler.
+ * A request the manager filed is read as its requester, so the requester rule wins where it is asked.
+ */
+function isSectionManagerOf(actor: Actor, request: RequestFacts): boolean {
+  return (
+    actor.permissions.includes('oversight.section') && request.sectionManagerId === actor.userId
+  );
+}
+
 /** The GC's part in a request: triaging holds for every request, whoever handles it. */
 function isTriager(actor: Actor): boolean {
   return actor.permissions.includes('request.triage');
@@ -185,22 +197,25 @@ export const canPostMessage: FactsPolicy = (actor, request) =>
   (isWritingRequester(actor, request) || isAssignedHandler(actor, request) || isTriager(actor));
 
 /**
- * An internal note: the assigned handler or the GC, never the requester of this request, even
- * when their role would otherwise allow it (a handler who filed the request is refused on it).
+ * An internal note: the assigned handler, the GC, or the manager of the request's stored section,
+ * never the requester of this request, even when their role would otherwise allow it (a handler
+ * or section manager who filed the request is refused on it).
  */
 export const canPostInternalNote: FactsPolicy = (actor, request) =>
   acceptsMessages(request) &&
   !isRequesterOf(actor, request) &&
-  (isAssignedHandler(actor, request) || isTriager(actor));
+  (isAssignedHandler(actor, request) || isTriager(actor) || isSectionManagerOf(actor, request));
 
 /**
- * Reading internal notes, in any state: the assigned handler, the GC, or whoever reads every
- * request (the outgoing GC, FR-8.9). The requester of this request never does.
+ * Reading internal notes, in any state: the assigned handler, the GC, the manager of the request's
+ * stored section, or whoever reads every request (the outgoing GC, FR-8.9). The requester of this
+ * request never does.
  */
 export const canReadInternalNotes: FactsPolicy = (actor, request) =>
   !isRequesterOf(actor, request) &&
   (isAssignedHandler(actor, request) ||
     isTriager(actor) ||
+    isSectionManagerOf(actor, request) ||
     actor.permissions.includes('request.read_all'));
 
 /**

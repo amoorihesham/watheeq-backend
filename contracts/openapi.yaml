@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.11
+  version: 0.17.12
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -640,7 +640,6 @@ paths:
         On such a request they read what legal reads: the thread, the internal notes, the history, and the attachments.
         They may post internal notes, and approve or send back while it is in Approval; they may not move stages, write thread messages to the requester, ask questions, or pause the clock, which stay with the assigned handler.
         `allowedActions` lists only what the caller may do.
-        Arrives in a later version; until then a section manager has none of these rights on a request they do not handle.
       responses:
         '200':
           description: The request.
@@ -684,7 +683,6 @@ paths:
         Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`, as is every person inside its `data` (for example `request.accepted`'s `handler`), so a handler who may not call `GET /users/{id}` still sees who each event names.
         The action codes and the `data` keys of each are listed under `AuditEvent`.
         A section manager reads the history of a request stored with the section they manage, as for `getRequest`.
-        Arrives in a later version; until then a section manager reads the history only of a request assigned to them.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -1090,7 +1088,6 @@ paths:
         `sendBack` is `{ fromStageKey, toStageKey }` on the internal note that holds a send-back reason, and `null` on every other message.
         The manager of the section stored on the request (see the `legal-team` tag) also receives internal notes, as for `getRequest`; an investigation they neither handle nor filed is 404.
         A section manager who filed the request is its requester and receives no internal notes, whatever their role.
-        Arrives in a later version; until then a section manager receives the messages only of a request assigned to them.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -1118,7 +1115,6 @@ paths:
         Who may write follows the caller's relationship to this request: `thread` is for the requester of the request, its assigned handler, and the GC; `internal_note` is for the assigned handler and the GC only, and the requester of this request is 403 `forbidden` whatever their role.
         A caller who only reads (`request.read_all` alone, the outgoing GC) writes neither and is 403 `forbidden`.
         The manager of the section stored on the request, who is not its handler, may post `internal_note` and nothing else: a `thread` message, a `question`, or an `answer` is 403 `forbidden` for them (see `getRequest`).
-        Arrives in a later version; until then a section manager who is not the handler cannot see the request and gets 404.
         A request that is closed or rejected refuses new messages with 409 `invalid_transition`; while it waits for triage or is open they are accepted.
         `attachmentIds` must be the caller's own unlinked uploads, otherwise 422 with `{ field: attachmentIds.N, code: attachment_not_usable }`; the files then belong to the message.
         `answersMessageId` must be null for `thread` and `internal_note`, otherwise 422 `invalid_value` on that field.
@@ -1236,7 +1232,6 @@ paths:
         It forces a download (`Content-Disposition: attachment` with the original filename) and carries its own permission, so the browser opens it without the session cookie.
         Ask for a link when the user clicks, and never store one.
         404 `not_found` for: a file on a request the caller may not see; a file of an internal note when the caller is not the request's assigned handler, the GC, the manager of the section stored on the request, or a holder of `request.read_all` (the outgoing GC), and always for the requester of this request, whatever their role (a handler who filed a request is its requester); and an upload that is not yet linked to a request or message, for everyone including the uploader.
-        Arrives in a later version; until then a section manager gets a link only for a file on a request assigned to them or filed by them.
       responses:
         '200':
           description: Signed link to the file in storage.
@@ -2377,7 +2372,7 @@ components:
         `court_resume` is listed for the assigned handler while the request waits on the court.
         `reassign` is listed for a caller with `request.triage` on an `open` request, whoever its handler is, since the GC may move a request between any two handlers.
         A closed request lists no work action.
-        Arrives in a later version; until then `approve` and `send_back` are listed only for a caller with `request.approve_any`, and `post_internal_note` only for the assigned handler and the GC.
+        Arrives in a later version; until then `approve` and `send_back` are listed only for a caller with `request.approve_any`.
       enum:
         - accept
         - reject

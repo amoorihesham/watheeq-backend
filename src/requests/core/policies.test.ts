@@ -358,6 +358,95 @@ describe('work policies', () => {
     },
   );
 
+  // Q2 (a), written by hand: a section manager on a request stamped with their section reads the
+  // internal record and posts internal notes, and does nothing else. `permissions` guard: a
+  // handler holds no `oversight.section`, so the same facts grant them nothing.
+  describe('section manager rights', () => {
+    const ME = 'me';
+    const facts = (over: Partial<RequestFacts>): RequestFacts => ({
+      requesterId: 'someone',
+      sectionManagerId: ME,
+      handlerId: 'sara',
+      state: 'open',
+      stageKey: 'assigned',
+      ...over,
+    });
+    const asRole = (role: Role) => ({
+      tenantId: 't',
+      userId: ME,
+      roles: [role],
+      permissions: permissionsOf([role]),
+    });
+    const full = (r: RequestFacts): PolicyRequest => ({
+      ...r,
+      serviceType: 'contract_review',
+      openPause: null,
+    });
+
+    it('on a request stamped with their section: reads notes and history, posts a note, nothing else', () => {
+      const actor = asRole('section_manager');
+      const r = facts({});
+      expect(canReadInternalNotes(actor, r)).toBe(true);
+      expect(canReadHistory(actor, r)).toBe(true);
+      expect(canPostInternalNote(actor, r)).toBe(true);
+      expect(canPostMessage(actor, r)).toBe(false);
+      expect(canMove(actor, r)).toBe(false);
+      expect(canClose(actor, r)).toBe(false);
+      expect(canAskQuestion(actor, full(r))).toBe(false);
+      expect(canStartCourtWait(actor, { ...full(r), serviceType: 'litigation_case' })).toBe(false);
+      expect(canEndCourtWait(actor, { ...full(r), openPause: { kind: 'court' } })).toBe(false);
+      expect(canWithdraw(actor, r)).toBe(false);
+      expect(allowedActionsFor(actor, full(r))).toEqual(['post_internal_note']);
+    });
+
+    it('posts an internal note while the request waits for triage or is open, not after it ends', () => {
+      const actor = asRole('section_manager');
+      expect(canPostInternalNote(actor, facts({ state: 'waiting_triage' }))).toBe(true);
+      expect(canPostInternalNote(actor, facts({ state: 'closed' }))).toBe(false);
+      expect(canPostInternalNote(actor, facts({ state: 'rejected' }))).toBe(false);
+      expect(canReadInternalNotes(actor, facts({ state: 'closed' }))).toBe(true);
+    });
+
+    it('on a request they filed: reads it as its requester, no notes, no history, no note', () => {
+      const actor = asRole('section_manager');
+      const r = facts({ requesterId: ME });
+      expect(canReadInternalNotes(actor, r)).toBe(false);
+      expect(canReadHistory(actor, r)).toBe(false);
+      expect(canPostInternalNote(actor, r)).toBe(false);
+      expect(canPostMessage(actor, r)).toBe(true);
+      expect(allowedActionsFor(actor, full(r))).toEqual(['withdraw', 'post_message']);
+    });
+
+    it('on another section request: no notes, no note; history only as any legal user', () => {
+      const actor = asRole('section_manager');
+      for (const sectionManagerId of ['someone-else', null]) {
+        const r = facts({ sectionManagerId });
+        expect(canReadInternalNotes(actor, r)).toBe(false);
+        expect(canPostInternalNote(actor, r)).toBe(false);
+        expect(allowedActionsFor(actor, full(r))).toEqual([]);
+      }
+    });
+
+    it('is a relationship plus the permission: a handler named as section manager gets nothing', () => {
+      const actor = asRole('handler');
+      const r = facts({});
+      expect(canReadInternalNotes(actor, r)).toBe(false);
+      expect(canPostInternalNote(actor, r)).toBe(false);
+    });
+
+    it('as the handler of their own section request: the handler rights, unchanged', () => {
+      const actor = asRole('section_manager');
+      const r = facts({ handlerId: ME });
+      expect(allowedActionsFor(actor, full(r))).toEqual([
+        'move',
+        'close',
+        'ask_question',
+        'post_message',
+        'post_internal_note',
+      ]);
+    });
+  });
+
   it('gives a handler who is the requester of a request assigned to someone else no note and no history', () => {
     const roles: Role[] = ['handler'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
