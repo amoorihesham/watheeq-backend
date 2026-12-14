@@ -1,6 +1,7 @@
 import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
+import { findManagerOfStamp } from '../legal-team/section-membership.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
 import {
@@ -80,6 +81,7 @@ export async function getRequestDetail(
 
   const policyRequest: PolicyRequest = {
     requesterId: request.requester_id,
+    sectionManagerId: await findManagerOfStamp(db, actor.tenantId, request.section_id),
     handlerId: request.handler_id,
     state: request.state,
     stageKey: request.stage_key,

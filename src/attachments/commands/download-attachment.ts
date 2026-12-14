@@ -1,6 +1,7 @@
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { DOWNLOAD_LINK_SECONDS, signDownloadLink } from '../../platform/storage/download-link.ts';
 import { canReadInternalNotes } from '../../requests/core/policies.ts';
 import { findVisibleAttachment } from '../queries.ts';
@@ -22,6 +23,7 @@ export async function downloadAttachment(
     file.message_kind === 'internal_note' &&
     !canReadInternalNotes(actor, {
       requesterId: file.requester_id,
+      sectionManagerId: await findManagerOfStamp(db, actor.tenantId, file.section_id),
       handlerId: file.handler_id,
       state: file.state,
       stageKey: file.stage_key,

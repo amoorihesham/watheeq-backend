@@ -2,6 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canEndCourtWait, type PolicyRequest } from '../core/policies.ts';
 import { endCourtPause, findOpenPause } from '../queries.ts';
@@ -36,6 +37,7 @@ export async function endCourtWait(
     const facts: PolicyRequest = {
       handlerId: request.handler_id,
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
       stageKey: request.stage_key,
       state: request.state,
       serviceType: request.service_type,

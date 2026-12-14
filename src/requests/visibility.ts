@@ -1,4 +1,5 @@
 import type { Actor } from '../core/actor.ts';
+import { managedSectionIds } from '../legal-team/section-membership.ts';
 import type { Db } from '../platform/db/db.ts';
 
 /**
@@ -12,10 +13,13 @@ import type { Db } from '../platform/db/db.ts';
  * - its requester.
  * - its assigned handler, only while they hold `request.work`, so removing the role ends
  *   their access even to requests still assigned to them.
+ * - for `oversight.section`, a request whose stored section is one the actor manages now
+ *   (FR-R10a). The stamp decides, never the handler's membership, so a handler who moved keeps
+ *   their requests with the old section's manager.
  * Logging a request for someone grants nothing (FR-R10).
  *
- * Investigations need no clause of their own because these grants are exactly FR-R11's list.
- * The section manager grant (FR-R10a) must exclude investigations when sections arrive.
+ * Investigations need no clause of their own: they are never stamped (a database check), so the
+ * section grant cannot match one, and the other grants are exactly FR-R11's list.
  */
 export function visibleRequests(db: Db, actor: Actor) {
   const requestsQuery = db.selectFrom('requests').where('requests.tenant_id', '=', actor.tenantId);
@@ -26,6 +30,10 @@ export function visibleRequests(db: Db, actor: Actor) {
     const grants = [eb('requests.requester_id', '=', actor.userId)];
     if (actor.permissions.includes('request.work'))
       grants.push(eb('requests.handler_id', '=', actor.userId));
+    if (actor.permissions.includes('oversight.section'))
+      grants.push(
+        eb('requests.section_id', 'in', managedSectionIds(db, actor.tenantId, actor.userId)),
+      );
 
     return eb.or(grants);
   });

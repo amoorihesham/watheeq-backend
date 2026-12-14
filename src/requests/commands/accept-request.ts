@@ -2,7 +2,7 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
-import { findSectionStampFor } from '../../legal-team/section-membership.ts';
+import { findManagerOfStamp, findSectionStampFor } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { slaMinutesFor } from '../../organization/sla-duration.ts';
@@ -58,6 +58,7 @@ export async function acceptRequest(
 
     const policyRequest = {
       requesterId: request.requester_id,
+      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
       handlerId: request.handler_id,
       state: request.state,
       stageKey: request.stage_key,

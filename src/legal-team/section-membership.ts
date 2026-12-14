@@ -91,3 +91,31 @@ export async function findSectionStampFor(
     .executeTakeFirst();
   return section?.id ?? null;
 }
+
+/**
+ * The current manager of the section a request is stamped with, or null when the stamp is null
+ * (no query then) or the section has no manager. This is `RequestFacts.sectionManagerId`.
+ */
+export async function findManagerOfStamp(
+  db: Db,
+  tenantId: string,
+  sectionId: string | null,
+): Promise<string | null> {
+  if (sectionId === null) return null;
+  return findSectionManagerId(db, tenantId, sectionId);
+}
+
+/**
+ * The IDs of the sections this user manages now, as a subquery for `visibleRequests` (FR-R10a):
+ * a request is the manager's when its stored section is one of these. It reads the stamp and the
+ * current manager row, never the handler's membership, so a handler who moved away takes nothing
+ * from the old section's manager. Tenant-scoped on its own.
+ */
+export function managedSectionIds(db: Db, tenantId: string, userId: string) {
+  return db
+    .selectFrom('section_members')
+    .select('section_id')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('is_manager', '=', true);
+}

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.10
+  version: 0.17.11
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -637,7 +637,6 @@ paths:
       description: |
         A section manager (`oversight.section`) also sees every request stored with the section they manage now, open or closed, whoever handles it today; an investigation they neither handle nor filed is 404 for them, even in their section (FR-R10a, FR-R11).
         They lose that access the moment they stop managing the section, and a new manager sees the section's whole history.
-        Arrives in a later version; until then a section manager sees only the requests assigned to them or filed by them.
         On such a request they read what legal reads: the thread, the internal notes, the history, and the attachments.
         They may post internal notes, and approve or send back while it is in Approval; they may not move stages, write thread messages to the requester, ask questions, or pause the clock, which stay with the assigned handler.
         `allowedActions` lists only what the caller may do.

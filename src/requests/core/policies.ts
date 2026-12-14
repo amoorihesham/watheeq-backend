@@ -40,6 +40,11 @@ export type RequestAction = (typeof REQUEST_ACTIONS)[number];
 export type RequestFacts = {
   requesterId: string;
   handlerId: string | null;
+  /**
+   * The current manager of the request's stored section; null when the request has no stamp or
+   * its section has no manager. Loaded with the request row (phase 8).
+   */
+  sectionManagerId: string | null;
   state: RequestState;
   stageKey: string;
 };

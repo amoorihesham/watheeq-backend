@@ -3,7 +3,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../test/support/tenant.ts';
-import { findSectionIdOf, findSectionIdsOf, findSectionManagerId } from './section-membership.ts';
+import {
+  findManagerOfStamp,
+  findSectionIdOf,
+  findSectionIdsOf,
+  findSectionManagerId,
+} from './section-membership.ts';
 
 const t = useTestDeps();
 
@@ -86,5 +91,17 @@ describe('findSectionManagerId', () => {
   it('gives null for an unknown section and for another tenant', async () => {
     expect(await findSectionManagerId(t.deps.db, tenant.tenantId, randomUUID())).toBeNull();
     expect(await findSectionManagerId(t.deps.db, other.tenantId, commercial)).toBeNull();
+  });
+});
+
+describe('findManagerOfStamp (RequestFacts.sectionManagerId)', () => {
+  it("gives the stamped section's current manager", async () => {
+    expect(await findManagerOfStamp(t.deps.db, tenant.tenantId, commercial)).toBe(mona.id);
+  });
+
+  it('gives null for no stamp, a managerless section, and another tenant', async () => {
+    expect(await findManagerOfStamp(t.deps.db, tenant.tenantId, null)).toBeNull();
+    expect(await findManagerOfStamp(t.deps.db, tenant.tenantId, disputes)).toBeNull();
+    expect(await findManagerOfStamp(t.deps.db, other.tenantId, commercial)).toBeNull();
   });
 });

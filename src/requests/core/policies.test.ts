@@ -52,6 +52,7 @@ describe('allowedActionsFor', () => {
   });
   const request = (state: RequestState, requesterId = 'someone'): PolicyRequest => ({
     requesterId,
+    sectionManagerId: null,
     handlerId: null,
     state,
     stageKey: 'new',
@@ -81,6 +82,7 @@ describe('allowedActionsFor', () => {
   it('offers the GC approve and send_back only on an open request in Approval, and a section manager never', () => {
     const inApproval = (stageKey: string): PolicyRequest => ({
       requesterId: 'someone',
+      sectionManagerId: null,
       handlerId: 'someone-else',
       state: 'open',
       stageKey,
@@ -105,6 +107,7 @@ describe('allowedActionsFor', () => {
   it('offers the assigned handler move, close, and a question at a working stage, and no move in Approval', () => {
     const assigned = (stageKey: string): PolicyRequest => ({
       requesterId: 'someone',
+      sectionManagerId: null,
       handlerId: 'u',
       state: 'open',
       stageKey,
@@ -171,6 +174,7 @@ describe('triage policies: canAccept, canReject, canEdit', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const request: RequestFacts = {
       requesterId: relation === 'requester' ? 'me' : 'someone',
+      sectionManagerId: null,
       handlerId: relation === 'handler' ? 'me' : null,
       state,
       stageKey: 'new',
@@ -203,6 +207,7 @@ describe('reassign policy: canReassign', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const request: RequestFacts = {
       requesterId: relation === 'requester' ? 'me' : 'someone',
+      sectionManagerId: null,
       handlerId: relation === 'handler' ? 'me' : 'other',
       state,
       stageKey: 'assigned',
@@ -214,6 +219,7 @@ describe('reassign policy: canReassign', () => {
   it('is offered in allowedActions to the GC on an open request, whoever handles it, and to nobody else', () => {
     const open = (handlerId: string): PolicyRequest => ({
       requesterId: 'someone',
+      sectionManagerId: null,
       handlerId,
       state: 'open',
       stageKey: 'assigned',
@@ -318,6 +324,7 @@ describe('work policies', () => {
       const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
       const request: RequestFacts = {
         requesterId: relation === 'requester' ? 'me' : 'someone',
+        sectionManagerId: null,
         handlerId: relation === 'handler' ? 'me' : null,
         state,
         stageKey,
@@ -356,6 +363,7 @@ describe('work policies', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const mine: RequestFacts = {
       requesterId: 'me',
+      sectionManagerId: null,
       handlerId: 'someone',
       state: 'open',
       stageKey: 'assigned',
@@ -375,6 +383,7 @@ describe('work policies', () => {
       const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
       const own: PolicyRequest = {
         requesterId: 'me',
+        sectionManagerId: null,
         handlerId: 'y',
         state: 'open',
         stageKey: 'assigned',
@@ -392,6 +401,7 @@ describe('work policies', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const closed: RequestFacts = {
       requesterId: 'x',
+      sectionManagerId: null,
       handlerId: 'y',
       state: 'closed',
       stageKey: 'closed',
@@ -412,6 +422,7 @@ describe('work policies', () => {
     };
     const own: RequestFacts = {
       requesterId: 'x',
+      sectionManagerId: null,
       handlerId: 'me',
       state: 'open',
       stageKey: 'approval',
@@ -428,6 +439,7 @@ describe('work policies', () => {
     };
     const own: RequestFacts = {
       requesterId: 'me',
+      sectionManagerId: null,
       handlerId: 'x',
       state: 'open',
       stageKey: 'approval',
@@ -441,6 +453,7 @@ describe('work policies', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const own: RequestFacts = {
       requesterId: 'x',
+      sectionManagerId: null,
       handlerId: 'me',
       state: 'open',
       stageKey: 'approval',
@@ -694,6 +707,7 @@ describe('pause policies: ask, answer, court wait, court resume', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const request: PolicyRequest = {
       requesterId: combo.relation === 'requester' ? 'me' : 'someone',
+      sectionManagerId: null,
       handlerId: combo.relation === 'handler' ? 'me' : null,
       state: combo.state,
       stageKey: 'assigned',
@@ -717,6 +731,7 @@ describe('pause policies: ask, answer, court wait, court resume', () => {
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
     const own: PolicyRequest = {
       requesterId: 'me',
+      sectionManagerId: null,
       handlerId: 'x',
       state: 'open',
       stageKey: 'assigned',
@@ -739,6 +754,7 @@ describe('allowedMoveTargetsFor and allowedCloseOutcomesFor', () => {
   const STATES: RequestState[] = ['waiting_triage', 'open', 'closed', 'rejected'];
   const facts = (stageKey: string, state: RequestState = 'open', requesterId = 'someone') => ({
     requesterId,
+    sectionManagerId: null,
     handlerId: 'u',
     state,
     stageKey,

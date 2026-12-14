@@ -85,6 +85,7 @@ export function findVisibleAttachment(db: Db, actor: Actor, attachmentId: string
       'attachments.storage_key',
       'messages.kind as message_kind',
       'requests.requester_id',
+      'requests.section_id',
       'requests.handler_id',
       'requests.state',
       'requests.stage_key',
