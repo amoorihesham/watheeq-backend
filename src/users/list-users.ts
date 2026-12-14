@@ -2,6 +2,7 @@ import type { Actor } from '../core/actor.ts';
 import { type Role, rolesWith } from '../core/permissions.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
+import { findSectionIdsOf } from '../legal-team/section-membership.ts';
 import type { UserStatus } from '../platform/db/schema.ts';
 import { decodeNameCursor, encodeNameCursor } from '../platform/http/cursor.ts';
 import { canListUsers } from './core/policies.ts';
@@ -54,10 +55,15 @@ export async function listUsers(
     page.map((row) => row.id),
     at,
   );
+  const sectionIds = await findSectionIdsOf(
+    db,
+    actor.tenantId,
+    page.map((row) => row.id),
+  );
 
   const last = page.at(-1);
   return {
-    items: page.map((row) => toUser(row, grants)),
+    items: page.map((row) => toUser(row, grants, sectionIds)),
     nextCursor:
       rows.length > limit && last
         ? encodeNameCursor('users', { name: last.name, id: last.id })

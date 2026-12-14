@@ -1,6 +1,7 @@
 import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
+import { findSectionIdsOf } from '../legal-team/section-membership.ts';
 import { canListUsers } from './core/policies.ts';
 import { findLiveGrants, findUserById } from './queries.ts';
 import { toUser } from './user-view.ts';
@@ -27,5 +28,6 @@ export async function readUser(
   const row = await findUserById(db, tenantId, id);
   if (!row) throw new Refusal('not_found', 'not_found');
   const grants = await findLiveGrants(db, tenantId, [row.id], now());
-  return toUser(row, grants);
+  const sectionIds = await findSectionIdsOf(db, tenantId, [row.id]);
+  return toUser(row, grants, sectionIds);
 }

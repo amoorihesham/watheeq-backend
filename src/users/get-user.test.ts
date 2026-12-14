@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { seedSection } from '../../test/support/sections.ts';
 import { addRequester, makeTenant } from '../../test/support/tenant.ts';
 import { getUser } from './get-user.ts';
 
@@ -30,6 +31,16 @@ describe('getUser', () => {
     expect(user).toMatchObject({ id: sara.id, name: 'Sara', erased: false, status: 'active' });
     expect(user.roles.map((r) => r.role)).toEqual(['requester']);
     expect(user.roles[0]?.grantedBy).toMatchObject({ id: tenant.gc.id, erased: false });
+  });
+
+  it("gives a member's section in sectionId, and null to one in no section", async () => {
+    const actor = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
+    const sectionId = await seedSection(t.deps, tenant.tenantId, 'Commercial', {
+      handlerIds: [tenant.handlerOne.id],
+    });
+
+    expect((await getUser(t.deps, actor, tenant.handlerOne.id)).sectionId).toBe(sectionId);
+    expect((await getUser(t.deps, actor, sara.id)).sectionId).toBeNull();
   });
 
   it('gives 404 to a handler', async () => {
