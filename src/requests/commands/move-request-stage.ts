@@ -32,7 +32,7 @@ export type MoveStageInput = {
  * answer does not depend on who asks.
  *
  * A move into Approval tells the approver (`approverOf`) in-app and by email, in the same
- * transaction, once per move, so a send-back and a second move notify again (Q4).
+ * transaction, once per move, unless the approver is the person who moved it, so a send-back and a second move notify again (Q4).
  *
  * The request, the audit event, and the time all commit together, the time read once after the lock.
  */
@@ -92,8 +92,9 @@ export async function moveRequestStage(
 
     if (input.toStageKey === 'approval') {
       const approverId = approverOf(requestPolicy, await findTenantGcId(tx, actor.tenantId, at));
-      // A tenant with no GC and no manager has nobody to tell; the move still stands.
-      if (approverId !== null) {
+      // A tenant with no GC and no manager has nobody to tell, and the actor needs no message
+      // about their own move (the GC handling the request); the move stands either way.
+      if (approverId !== null && approverId !== actor.userId) {
         const write = { db: tx, now: fixedNow(at) };
         await notifyUser(write, {
           tenantId: actor.tenantId,

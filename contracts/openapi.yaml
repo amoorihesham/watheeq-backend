@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.14
+  version: 0.17.15
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -857,6 +857,7 @@ paths:
         Two moves at once are decided by a lock: one succeeds, and the other sees the new stage and is answered by the same rules.
         A move into Approval sends `approval_requested` in-app and by email to the approver: the manager of the section stored on the request, or the GC when the request is an investigation, has no section, its section has no manager, or the manager is the request's handler or requester.
         One notice per move into Approval: a send-back and a second move notify again.
+        Nobody is told of their own move: when the approver is the person who made it (the GC handling the request), no notice is sent; a tenant with no GC and no manager has no approver, and the move still succeeds.
       requestBody:
         required: true
         content:
@@ -3015,7 +3016,7 @@ components:
             `sla_at_risk` goes to the request's assigned handler, in-app only, at 70% of the SLA (`clock.status` becomes `at_risk`); it also goes to a new handler on reassignment past 70% (see `reassignRequest`).
             `sla_breached` goes, in-app and by email, to the manager of the section stored on the request once its `clock.status` is `overdue`; to the GC when the request is an investigation, has no section, its section has no manager, or that manager is the request's handler. The recipient is judged when the level fires, from the handler and the stored section at that moment.
             Arrives in a later version; until then `sla_breached` always goes to the GC.
-            `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`.
+            `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`. It is not sent to the person who made the move.
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned.
             Arrives in a later version; until then a change of approver notifies nobody.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.

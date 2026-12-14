@@ -365,17 +365,44 @@ describe('moveRequestStage into Approval: the approval notice (Q4)', () => {
     expect(await toldAbout(id)).toEqual({ notices: [], emails: [] });
   });
 
-  it('moves the request and tells nobody when the tenant has no approver at all', async () => {
-    const id = await f.openAt('contract_review', 'negotiation', f.hana);
-    await t.deps.db
-      .deleteFrom('role_grants')
-      .where('tenant_id', '=', f.tenantId)
-      .where('role', '=', 'gc')
-      .execute();
+  it('tells nobody when the approver is the person who made the move (the GC handling it)', async () => {
+    const id = await f.openAt('contract_review', 'negotiation', f.gc);
 
-    await moveRequestStage(t.deps, f.hana, id, { toStageKey: 'approval' });
+    await moveRequestStage(t.deps, f.gc, id, { toStageKey: 'approval' });
 
     expect((await f.requestRow(id)).stage_key).toBe('approval');
     expect(await toldAbout(id)).toEqual({ notices: [], emails: [] });
+  });
+});
+
+describe('moveRequestStage into Approval in a tenant with no approver', () => {
+  it('moves the request and tells nobody when there is no GC and no manager', async () => {
+    // Its own tenant, so deleting the GC grant touches no other test.
+    const own = await makeApprovalFixture(t.deps);
+    const id = await own.openAt('contract_review', 'negotiation', own.hana);
+    await t.deps.db
+      .deleteFrom('role_grants')
+      .where('tenant_id', '=', own.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+
+    await moveRequestStage(t.deps, own.hana, id, { toStageKey: 'approval' });
+
+    expect((await own.requestRow(id)).stage_key).toBe('approval');
+    const notices = await t.deps.db
+      .selectFrom('notifications')
+      .select('id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('request_id', '=', id)
+      .where('kind', '=', 'approval_requested')
+      .execute();
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('request_id', '=', id)
+      .where('template', '=', 'approval_requested')
+      .execute();
+    expect({ notices, emails }).toEqual({ notices: [], emails: [] });
   });
 });
