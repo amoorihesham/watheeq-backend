@@ -301,7 +301,7 @@ describe('who is alerted at each level, by handler, stamp, and manager (FR-6.2, 
       expected: [GC, null, null],
     },
     {
-      name: 'the GC handles it under a stamp: the manager is still alerted at breach, nobody after',
+      name: 'not reachable (the GC is never stamped, T7/T8), the rule alone: the GC handles it under a stamp, the manager is alerted at breach, nobody after',
       handler: GC,
       manager: MANAGER,
       expected: [GC, MANAGER, null],
