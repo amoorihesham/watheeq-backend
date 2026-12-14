@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { submitRequest } from '../../../test/support/requests.ts';
+import { seedSection } from '../../../test/support/sections.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
@@ -256,5 +257,23 @@ describe('handOverOpenWork', () => {
       handler_id: f.tenant.handlerOne.id,
     });
     expect(await gcAlerts(f)).toEqual([]);
+  });
+});
+
+describe('handOverOpenWork, the section stamp (Q3)', () => {
+  it('clears the stamp of the requests it moves to the GC', async () => {
+    const f = await fresh();
+    await seedSection(t.deps, f.tenant.tenantId, 'Handover commercial', {
+      handlerIds: [f.tenant.handlerOne.id],
+    });
+    const id = await openFor(f);
+    expect((await requestRow(f, id)).section_id).not.toBeNull();
+
+    await handOver(f);
+
+    expect(await requestRow(f, id)).toMatchObject({
+      handler_id: f.tenant.gc.id,
+      section_id: null,
+    });
   });
 });

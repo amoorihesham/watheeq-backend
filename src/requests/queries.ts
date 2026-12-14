@@ -86,6 +86,8 @@ export type NewRequest = {
 
 export type Acceptance = {
   handlerId: string;
+  /** The handler's section at this moment (Q3), null for a section-less handler or an investigation. */
+  sectionId: string | null;
   acceptedAt: Date;
   slaMinutes: number;
   state: 'open';
@@ -125,6 +127,7 @@ export async function insertRequest(db: Db, row: NewRequest) {
       submitted_at: row.submittedAt,
       ...(row.acceptance && {
         handler_id: row.acceptance.handlerId,
+        section_id: row.acceptance.sectionId,
         accepted_at: row.acceptance.acceptedAt,
         sla_minutes: row.acceptance.slaMinutes,
       }),
@@ -302,6 +305,7 @@ export async function updateAcceptedRequest(
     .updateTable('requests')
     .set({
       handler_id: fields.handlerId,
+      section_id: fields.sectionId,
       accepted_at: fields.acceptedAt,
       stage_key: fields.stageKey,
       state: fields.state,
@@ -313,9 +317,11 @@ export async function updateAcceptedRequest(
 }
 
 /**
- * Gives an open request another handler (FR-4.9) and changes nothing else: the deadline is
- * computed from `accepted_at`, `sla_minutes`, and the pauses, so leaving them alone is what keeps
- * the clock. The caller holds the row lock and has made every check. The database still refuses
+ * Gives an open request another handler (FR-4.9) and the section that handler is in now (Q3), and
+ * changes nothing else: the deadline is computed from `accepted_at`, `sla_minutes`, and the
+ * pauses, so leaving them alone is what keeps the clock. `sectionId` is required so a path that
+ * sets a handler cannot compile without deciding the stamp; the GC and a section-less handler are
+ * null. The caller holds the row lock and has made every check. The database still refuses
  * an open request without a handler (migration 0011).
  */
 export async function updateRequestHandler(
@@ -323,10 +329,11 @@ export async function updateRequestHandler(
   tenantId: string,
   requestId: string,
   handlerId: string,
+  sectionId: string | null,
 ) {
   await db
     .updateTable('requests')
-    .set({ handler_id: handlerId })
+    .set({ handler_id: handlerId, section_id: sectionId })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', requestId)
     .executeTakeFirstOrThrow();
@@ -858,4 +865,61 @@ export async function findTenantGcId(db: Db, tenantId: string, now: Date) {
     .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
     .executeTakeFirst();
   return row?.user_id ?? null;
+}
+
+/**
+ * Clears the stamp of every request that carries this section, open and closed alike, locking
+ * them in ID order first so two clearers (and the handover, which also locks in ID order) never
+ * wait on each other in a circle.
+ */
+export async function clearSectionStampsOf(db: Db, tenantId: string, sectionId: string) {
+  if (!db.isTransaction) throw new Error('clearSectionStampsOf needs a transaction');
+  const rows = await db
+    .selectFrom('requests')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('section_id', '=', sectionId)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  if (rows.length === 0) return;
+  await db
+    .updateTable('requests')
+    .set({ section_id: null })
+    .where('tenant_id', '=', tenantId)
+    .where(
+      'id',
+      'in',
+      rows.map((row) => row.id),
+    )
+    .execute();
+}
+
+/**
+ * Clears the stamp of every open request `userId` handles, locked in ID order like the handover.
+ * For a user who becomes the GC, who is never in a section.
+ */
+export async function clearStampsOfOpenRequestsOf(db: Db, tenantId: string, userId: string) {
+  if (!db.isTransaction) throw new Error('clearStampsOfOpenRequestsOf needs a transaction');
+  const rows = await db
+    .selectFrom('requests')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('handler_id', '=', userId)
+    .where('state', '=', 'open')
+    .where('section_id', 'is not', null)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  if (rows.length === 0) return;
+  await db
+    .updateTable('requests')
+    .set({ section_id: null })
+    .where('tenant_id', '=', tenantId)
+    .where(
+      'id',
+      'in',
+      rows.map((row) => row.id),
+    )
+    .execute();
 }

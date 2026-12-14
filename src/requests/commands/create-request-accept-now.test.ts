@@ -6,6 +6,7 @@ import {
   heldOpen,
   waitForLockWaiters,
 } from '../../../test/support/lock-waiters.ts';
+import { deleteSectionHeldOpen, seedSection } from '../../../test/support/sections.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
@@ -355,5 +356,55 @@ describe('log-and-accept racing the removal of the handler role (findAssignableU
     expect(logged?.status).toBe('fulfilled');
     const id = logged?.status === 'fulfilled' ? logged.value.id : '';
     expect(await requestRow(id)).toMatchObject({ state: 'open', handler_id: acme.gc.id });
+  });
+});
+
+describe('createRequest with acceptNow, the section stamp (Q3)', () => {
+  const stampOf = async (id: string) => (await requestRow(id)).section_id;
+
+  it('stamps the handler section; a section-less handler gets none', async () => {
+    const omar = await addUser(t.deps, acme, 'LogStampOmar', 'handler');
+    const commercial = await seedSection(t.deps, acme.tenantId, 'Log commercial', {
+      handlerIds: [omar.id],
+    });
+    const khalid = await newRequester();
+
+    const stamped = await createRequest(t.deps, gc, logAndAccept(khalid.email, omar.id));
+    const plain = await createRequest(t.deps, gc, logAndAccept(khalid.email, acme.handlerTwo.id));
+
+    expect(await stampOf(stamped.id)).toBe(commercial);
+    expect(await stampOf(plain.id)).toBeNull();
+  });
+
+  it('stamps nothing on an investigation logged and accepted at once', async () => {
+    const omar = await addUser(t.deps, acme, 'LogStampInv', 'handler');
+    await seedSection(t.deps, acme.tenantId, 'Log investigation', { handlerIds: [omar.id] });
+    const khalid = await newRequester();
+
+    const { id } = await createRequest(
+      t.deps,
+      gc,
+      logAndAccept(khalid.email, omar.id, { serviceType: 'investigation' }),
+    );
+
+    expect(await requestRow(id)).toMatchObject({ state: 'open', section_id: null });
+  });
+
+  // Guard: the `FOR KEY SHARE` of `findSectionStampFor`, as createRequest calls it for acceptNow.
+  it('ends with a null stamp, never a 500, when the section is deleted at the same instant', async () => {
+    const omar = await addUser(t.deps, acme, 'LogStampRacer', 'handler');
+    const doomed = await seedSection(t.deps, acme.tenantId, 'Doomed log stamp', {
+      handlerIds: [omar.id],
+    });
+    const khalid = await newRequester();
+    const deleting = await deleteSectionHeldOpen(t.deps, acme.tenantId, doomed);
+
+    const logging = createRequest(t.deps, gc, logAndAccept(khalid.email, omar.id));
+    await waitForLockWaiters(t.deps.db, 1);
+    deleting.release();
+    await deleting.done;
+    const { id } = await logging;
+
+    expect(await requestRow(id)).toMatchObject({ state: 'open', section_id: null });
   });
 });

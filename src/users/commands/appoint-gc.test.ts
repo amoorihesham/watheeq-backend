@@ -7,12 +7,14 @@ import {
   heldOpen,
   waitForLockWaiters,
 } from '../../../test/support/lock-waiters.ts';
+import { submitRequest } from '../../../test/support/requests.ts';
 import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { createSection } from '../../legal-team/commands/create-section.ts';
 import { updateSection } from '../../legal-team/commands/update-section.ts';
 import { insertSectionIfFree } from '../../legal-team/queries.ts';
+import { acceptRequest } from '../../requests/commands/accept-request.ts';
 import { appointGc } from './appoint-gc.ts';
 
 const t = useTestDeps();
@@ -353,5 +355,49 @@ describe('appointGc racing a section command (FOR SHARE on the user, legal-team/
 
     expect((await gcGrants(tn)).map((g) => g.user_id)).toEqual([hana.id]);
     expect(await sectionOf(hana.id)).toBeNull();
+  });
+});
+
+describe('appointGc and the request stamp (Q3)', () => {
+  it('clears the stamp of the appointee open requests and leaves other requests alone', async () => {
+    const tn = await makeTenant(t.deps);
+    const omar = await addUser(t.deps, tn, 'StampGcOmar', 'handler');
+    const other = await addUser(t.deps, tn, 'StampGcOther', 'handler');
+    const section = await seedSection(t.deps, tn.tenantId, 'Appointee section', {
+      handlerIds: [omar.id, other.id],
+    });
+    const { id: mine } = await submitRequest(t.deps, tn, 'GcStampReq1x');
+    const { id: theirs } = await submitRequest(t.deps, tn, 'GcStampReq2x');
+    const gc = testActor(tn.tenantId, tn.gc.id, ['gc']);
+    await acceptRequest(t.deps, gc, mine, { handlerId: omar.id });
+    await acceptRequest(t.deps, gc, theirs, { handlerId: other.id });
+    expect(
+      await t.deps.db
+        .selectFrom('requests')
+        .select('section_id')
+        .where('tenant_id', '=', tn.tenantId)
+        .where('id', 'in', [mine, theirs])
+        .execute(),
+    ).toEqual([{ section_id: section }, { section_id: section }]);
+    // The tenant now has no GC, as before a first appointment.
+    await t.deps.db
+      .deleteFrom('role_grants')
+      .where('tenant_id', '=', tn.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+
+    await appointGc(t.deps, adminOf(tn), omar.id);
+
+    const stamps = await t.deps.db
+      .selectFrom('requests')
+      .select(['id', 'section_id'])
+      .where('tenant_id', '=', tn.tenantId)
+      .where('id', 'in', [mine, theirs])
+      .orderBy('id')
+      .execute();
+    expect(Object.fromEntries(stamps.map((r) => [r.id, r.section_id]))).toEqual({
+      [mine]: null,
+      [theirs]: section,
+    });
   });
 });

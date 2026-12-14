@@ -5,6 +5,7 @@ import { issueInvitation, prepareRequester } from '../../auth/commands/prepare-r
 import type { Actor } from '../../core/actor.ts';
 import { type FieldError, Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findSectionStampFor } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { noticeMinutesFor } from '../../organization/notice-duration.ts';
@@ -161,6 +162,12 @@ export async function createRequest(
         ? undefined
         : {
             handlerId: acceptNow.handlerId,
+            sectionId: await findSectionStampFor(
+              tx,
+              actor.tenantId,
+              acceptNow.handlerId,
+              input.serviceType,
+            ),
             acceptedAt: at,
             slaMinutes: await slaMinutesFor(tx, actor.tenantId, input.serviceType, input.priority),
             state: 'open' as const,

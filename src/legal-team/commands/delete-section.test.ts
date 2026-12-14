@@ -3,10 +3,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import { submitRequest } from '../../../test/support/requests.ts';
 import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { acceptRequest } from '../../requests/commands/accept-request.ts';
+import { closeRequest } from '../../requests/commands/close-request.ts';
+import { reassignRequest } from '../../requests/commands/reassign-request.ts';
 import {
   deleteSectionMembers,
   deleteSectionRow,
@@ -227,5 +231,86 @@ describe('deleteSection', () => {
     const [event] = await eventsOf(id);
     expect(event?.data).toMatchObject({ name: 'Ours same id' });
     expect((await stateOf(other)).sections.map((s) => s.name)).toContain('Theirs same id');
+  });
+});
+
+describe('deleteSection and the request stamp (Q3)', () => {
+  const stampOf = async (id: string) =>
+    (
+      await t.deps.db
+        .selectFrom('requests')
+        .select(['section_id', 'handler_id', 'state'])
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).section_id;
+  let named = 0;
+  const filed = async () => (await submitRequest(t.deps, tenant, `StampReq${++named}x`)).id;
+
+  it('clears the stamp of open and closed requests, and leaves other sections untouched', async () => {
+    const omar = await person('handler');
+    const ali = await person('handler');
+    const doomed = await seedSection(t.deps, tenant.tenantId, 'Stamp doomed', {
+      handlerIds: [omar.id],
+    });
+    const kept = await seedSection(t.deps, tenant.tenantId, 'Stamp kept', { handlerIds: [ali.id] });
+    const [openId, closedId, keptId] = [await filed(), await filed(), await filed()] as [
+      string,
+      string,
+      string,
+    ];
+    await acceptRequest(t.deps, gcOf(tenant), openId, { handlerId: omar.id });
+    await acceptRequest(t.deps, gcOf(tenant), closedId, { handlerId: omar.id });
+    await acceptRequest(t.deps, gcOf(tenant), keptId, { handlerId: ali.id });
+    await closeRequest(t.deps, testActor(tenant.tenantId, omar.id, ['handler']), closedId, {
+      outcome: 'withdrawn',
+    });
+    expect(await stampOf(closedId)).toBe(doomed);
+
+    await deleteSection(t.deps, gcOf(tenant), doomed);
+
+    expect(await stampOf(openId)).toBeNull();
+    expect(await stampOf(closedId)).toBeNull();
+    expect(await stampOf(keptId)).toBe(kept);
+  });
+
+  // Guard: requests are cleared before the section is locked (delete-section.ts). The reassign
+  // holds the request and waits for the new handler's user row; the delete then waits for the
+  // request. Locking the section first makes the reassign wait for the section and the delete wait
+  // for the request: a deadlock.
+  it('ends without a deadlock when a reassign into the section is in flight', async () => {
+    const omar = await person('handler');
+    const ali = await person('handler');
+    const doomed = await seedSection(t.deps, tenant.tenantId, 'Stamp deadlock', {
+      handlerIds: [omar.id, ali.id],
+    });
+    const id = await filed();
+    await acceptRequest(t.deps, gcOf(tenant), id, { handlerId: omar.id });
+    const userHeld = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('users')
+        .select('id')
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('id', '=', ali.id)
+        .forNoKeyUpdate()
+        .execute(),
+    );
+    const reassigning = reassignRequest(t.deps, gcOf(tenant), id, { handlerId: ali.id });
+    await waitForLockWaiters(t.deps.db, 1);
+
+    const deleting = deleteSection(t.deps, gcOf(tenant), doomed);
+    await waitForLockWaiters(t.deps.db, 2);
+    userHeld.release();
+    await userHeld.done;
+    await Promise.all([reassigning, deleting]);
+
+    expect(await stampOf(id)).toBeNull();
+    const gone = await t.deps.db
+      .selectFrom('sections')
+      .select('id')
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', doomed)
+      .execute();
+    expect(gone).toEqual([]);
   });
 });

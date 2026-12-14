@@ -6,6 +6,7 @@ import {
   heldOpen,
   waitForLockWaiters,
 } from '../../../test/support/lock-waiters.ts';
+import { deleteSectionHeldOpen, seedSection } from '../../../test/support/sections.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
@@ -403,5 +404,79 @@ describe('acceptRequest racing the removal of the handler role (findAssignableUs
     expect(removed?.status).toBe('fulfilled');
     expect(accepted?.status).toBe('fulfilled');
     expect(await requestRow(id)).toMatchObject({ state: 'open', handler_id: acme.gc.id });
+  });
+});
+
+describe('acceptRequest, the section stamp (Q3)', () => {
+  const stampOf = async (id: string) => (await requestRow(id)).section_id;
+  const investigation = async () =>
+    (
+      await createRequest(t.deps, gc, {
+        serviceType: 'investigation',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Expense sign-offs in Finance',
+        description: 'Several sign-offs look alike.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      })
+    ).id;
+
+  it('stamps the handler section, and leaves a section-less handler and an investigation null', async () => {
+    const omar = await addUser(t.deps, acme, 'StampOmar', 'handler');
+    const commercial = await seedSection(t.deps, acme.tenantId, 'Stamp commercial', {
+      handlerIds: [omar.id],
+    });
+    const inSection = await submit();
+    const sectionless = await submit();
+    const probe = await investigation();
+
+    await acceptRequest(t.deps, gc, inSection, { handlerId: omar.id });
+    await acceptRequest(t.deps, gc, sectionless, { handlerId: acme.handlerTwo.id });
+    await acceptRequest(t.deps, gc, probe, { handlerId: omar.id });
+
+    expect(await stampOf(inSection)).toBe(commercial);
+    expect(await stampOf(sectionless)).toBeNull();
+    expect(await stampOf(probe)).toBeNull();
+  });
+
+  it('keeps the stamp when the handler moves to another section later', async () => {
+    const omar = await addUser(t.deps, acme, 'StampMover', 'handler');
+    const commercial = await seedSection(t.deps, acme.tenantId, 'Mover commercial', {
+      handlerIds: [omar.id],
+    });
+    const id = await submit();
+    await acceptRequest(t.deps, gc, id, { handlerId: omar.id });
+    const disputes = await seedSection(t.deps, acme.tenantId, 'Mover disputes', {});
+
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ section_id: disputes })
+      .where('tenant_id', '=', acme.tenantId)
+      .where('user_id', '=', omar.id)
+      .execute();
+
+    expect(await stampOf(id)).toBe(commercial);
+  });
+
+  // Guard: the `FOR KEY SHARE` in `findSectionStampFor` (legal-team/section-membership.ts), called
+  // by acceptRequest. The delete holds the section; an accept that read the membership before it
+  // must wait, then stamp a section that is gone: never a 500 from the foreign key.
+  it('ends with a null stamp, never a 500, when the section is deleted at the same instant', async () => {
+    const omar = await addUser(t.deps, acme, 'StampRacer', 'handler');
+    const doomed = await seedSection(t.deps, acme.tenantId, 'Doomed stamp', {
+      handlerIds: [omar.id],
+    });
+    const id = await submit();
+    const deleting = await deleteSectionHeldOpen(t.deps, acme.tenantId, doomed);
+
+    const accepting = acceptRequest(t.deps, gc, id, { handlerId: omar.id });
+    await waitForLockWaiters(t.deps.db, 1);
+    deleting.release();
+    await deleting.done;
+    await accepting;
+
+    expect(await requestRow(id)).toMatchObject({ state: 'open', section_id: null });
   });
 });

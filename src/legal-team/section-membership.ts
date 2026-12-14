@@ -60,3 +60,34 @@ export async function findSectionManagerId(
     .executeTakeFirst();
   return row?.user_id ?? null;
 }
+
+/**
+ * The section a request takes when `handlerId` becomes its handler: the section they manage or
+ * belong to now, or null for a section-less handler and for an investigation, which is never
+ * stamped (FR-R11, FR-5.10; the database check on `requests` is the guard behind this).
+ *
+ * The section row is read `FOR KEY SHARE`, the lock the stamp's foreign key takes anyway, so a
+ * section deleted at the same instant either waits for the stamp and then clears it, or is gone
+ * and the stamp is null, never a 500 from the foreign key. No lock guards the membership read: a
+ * handler moved at the same instant gets the section they were in when this read ran, which is a
+ * valid order of the two actions.
+ */
+export async function findSectionStampFor(
+  tx: Db,
+  tenantId: string,
+  handlerId: string,
+  serviceType: string,
+): Promise<string | null> {
+  if (!tx.isTransaction) throw new Error('findSectionStampFor needs a transaction');
+  if (serviceType === 'investigation') return null;
+  const sectionId = await findSectionIdOf(tx, tenantId, handlerId);
+  if (sectionId === null) return null;
+  const section = await tx
+    .selectFrom('sections')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', sectionId)
+    .forKeyShare()
+    .executeTakeFirst();
+  return section?.id ?? null;
+}
