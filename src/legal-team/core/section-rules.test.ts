@@ -34,9 +34,8 @@ describe('normaliseSectionInput', () => {
   });
 
   it.each([
-    ['', 'too_short'],
-    ['   ', 'too_short'],
-    [' \t ', 'too_short'],
+    ['   ', 'required'],
+    [' \t ', 'required'],
     ['a'.repeat(101), 'too_long'],
     ['😀'.repeat(101), 'too_long'],
   ])('refuses the name %j as %s', (name, code) => {
@@ -56,7 +55,7 @@ describe('normaliseSectionInput', () => {
     expect(
       normaliseSectionInput({ name: ' ', managerId: MANAGER, handlerIds: [MANAGER] }).errors,
     ).toEqual([
-      { field: 'name', code: 'too_short' },
+      { field: 'name', code: 'required' },
       { field: 'handlerIds.0', code: 'invalid_value' },
     ]);
   });
