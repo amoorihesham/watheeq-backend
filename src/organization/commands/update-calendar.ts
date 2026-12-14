@@ -13,7 +13,7 @@ import { findWorkingCalendarForUpdate, updateWorkingCalendar } from '../queries.
  * reads the calendar live, so deadlines and the next escalation check move at once (FR-1.6);
  * nothing is notified.
  * Refuses in the order of codebase.md section 5: 403, then the field errors (422), then writes.
- * The calendar row is locked `FOR UPDATE` before its "before" values are read, so two updates at
+ * The calendar row is locked `FOR NO KEY UPDATE` before its "before" values are read, so two updates at
  * once write two events that chain: the second one's before equals the first one's after.
  */
 export async function updateCalendar(

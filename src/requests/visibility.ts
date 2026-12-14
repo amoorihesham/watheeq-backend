@@ -59,6 +59,6 @@ export function findVisibleRequestForUpdate(db: Db, actor: Actor, requestId: str
   return visibleRequests(db, actor)
     .where('requests.id', '=', requestId)
     .selectAll('requests')
-    .forUpdate()
+    .forNoKeyUpdate()
     .executeTakeFirst();
 }

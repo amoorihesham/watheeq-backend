@@ -61,7 +61,7 @@ export async function postMessage(
     // Why the lock: the question's check ("no pause is open") and its write (open one) must not
     // interleave with another question or a court wait on the same request, and an answer's check
     // (the open question, an open request) and its write (end the pause) must not interleave with
-    // a close or a second answer. FOR UPDATE makes them queue, so the second reads what the first
+    // a close or a second answer. FOR NO KEY UPDATE makes them queue, so the second reads what the first
     // left and is refused 409. The partial unique index on open pauses is the backstop if some
     // code path ever forgets this lock.
     const request = await findVisibleRequestForUpdate(tx, actor, requestId);
