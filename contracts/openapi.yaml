@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.2
+  version: 0.17.3
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -3195,7 +3195,7 @@ components:
         The manager may not be in `handlerIds` (422 `invalid_value`).
       required: [name, managerId, handlerIds]
       properties:
-        name: { type: string, minLength: 1, maxLength: 100, pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$' }
+        name: { type: string, minLength: 1, maxLength: 100, pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$' }
         managerId: { $ref: '#/components/schemas/Id' }
         handlerIds:
           type: array

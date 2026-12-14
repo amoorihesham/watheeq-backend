@@ -84,8 +84,7 @@ describe('POST /sections', () => {
     );
 
     expect(empty.statusCode).toBe(422);
-    // The schema's pattern also refuses "", so `invalid_format` comes with `too_short`.
-    expect(empty.json().errors).toContainEqual({ field: 'name', code: 'too_short' });
+    expect(empty.json().errors).toEqual([{ field: 'name', code: 'too_short' }]);
     expect(spaces.statusCode).toBe(422);
     expect(spaces.json().errors).toEqual([{ field: 'name', code: 'required' }]);
     assertMatchesContract('createSection', empty);
