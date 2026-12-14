@@ -3,11 +3,13 @@ import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
+import { notifyUser } from '../../notifications/commands/notify-user.ts';
+import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { canMove, type RequestFacts } from '../core/policies.ts';
+import { approverOf, canMove, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { checkMove } from '../core/stage-rules.ts';
-import { updateRequestStage } from '../queries.ts';
+import { findTenantGcId, updateRequestStage } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 
 export type MoveStageInput = {
@@ -28,6 +30,9 @@ export type MoveStageInput = {
  * (422 for a key that is no stage, 409 for a stage that cannot be reached from here). The state
  * check comes before the policy because a request that is not open is nobody's to move, so the
  * answer does not depend on who asks.
+ *
+ * A move into Approval tells the approver (`approverOf`) in-app and by email, in the same
+ * transaction, once per move, unless the approver is the person who moved it, so a send-back and a second move notify again (Q4).
  *
  * The request, the audit event, and the time all commit together, the time read once after the lock.
  */
@@ -84,5 +89,27 @@ export async function moveRequestStage(
         data: { fromStageKey: request.stage_key, toStageKey: input.toStageKey },
       },
     );
+
+    if (input.toStageKey === 'approval') {
+      const approverId = approverOf(requestPolicy, await findTenantGcId(tx, actor.tenantId, at));
+      // A tenant with no GC and no manager has nobody to tell, and the actor needs no message
+      // about their own move (the GC handling the request); the move stands either way.
+      if (approverId !== null && approverId !== actor.userId) {
+        const write = { db: tx, now: fixedNow(at) };
+        await notifyUser(write, {
+          tenantId: actor.tenantId,
+          userId: approverId,
+          kind: 'approval_requested',
+          requestId: request.id,
+        });
+        await queueEmail(write, {
+          tenantId: actor.tenantId,
+          userId: approverId,
+          template: 'approval_requested',
+          requestId: request.id,
+          linkPath: `/requests/${request.id}`,
+        });
+      }
+    }
   });
 }

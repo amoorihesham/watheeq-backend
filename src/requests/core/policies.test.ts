@@ -4,6 +4,7 @@ import {
   allowedActionsFor,
   allowedCloseOutcomesFor,
   allowedMoveTargetsFor,
+  approverOf,
   canAccept,
   canAnswer,
   canApprove,
@@ -21,6 +22,8 @@ import {
   canSendBack,
   canStartCourtWait,
   canWithdraw,
+  hasApprovalRight,
+  isSelfApproval,
   type PolicyRequest,
   type RequestFacts,
   seesDeadlines,
@@ -358,6 +361,95 @@ describe('work policies', () => {
     },
   );
 
+  // Q2 (a), written by hand: a section manager on a request stamped with their section reads the
+  // internal record and posts internal notes, and does nothing else. `permissions` guard: a
+  // handler holds no `oversight.section`, so the same facts grant them nothing.
+  describe('section manager rights', () => {
+    const ME = 'me';
+    const facts = (over: Partial<RequestFacts>): RequestFacts => ({
+      requesterId: 'someone',
+      sectionManagerId: ME,
+      handlerId: 'sara',
+      state: 'open',
+      stageKey: 'assigned',
+      ...over,
+    });
+    const asRole = (role: Role) => ({
+      tenantId: 't',
+      userId: ME,
+      roles: [role],
+      permissions: permissionsOf([role]),
+    });
+    const full = (r: RequestFacts): PolicyRequest => ({
+      ...r,
+      serviceType: 'contract_review',
+      openPause: null,
+    });
+
+    it('on a request stamped with their section: reads notes and history, posts a note, nothing else', () => {
+      const actor = asRole('section_manager');
+      const r = facts({});
+      expect(canReadInternalNotes(actor, r)).toBe(true);
+      expect(canReadHistory(actor, r)).toBe(true);
+      expect(canPostInternalNote(actor, r)).toBe(true);
+      expect(canPostMessage(actor, r)).toBe(false);
+      expect(canMove(actor, r)).toBe(false);
+      expect(canClose(actor, r)).toBe(false);
+      expect(canAskQuestion(actor, full(r))).toBe(false);
+      expect(canStartCourtWait(actor, { ...full(r), serviceType: 'litigation_case' })).toBe(false);
+      expect(canEndCourtWait(actor, { ...full(r), openPause: { kind: 'court' } })).toBe(false);
+      expect(canWithdraw(actor, r)).toBe(false);
+      expect(allowedActionsFor(actor, full(r))).toEqual(['post_internal_note']);
+    });
+
+    it('posts an internal note while the request waits for triage or is open, not after it ends', () => {
+      const actor = asRole('section_manager');
+      expect(canPostInternalNote(actor, facts({ state: 'waiting_triage' }))).toBe(true);
+      expect(canPostInternalNote(actor, facts({ state: 'closed' }))).toBe(false);
+      expect(canPostInternalNote(actor, facts({ state: 'rejected' }))).toBe(false);
+      expect(canReadInternalNotes(actor, facts({ state: 'closed' }))).toBe(true);
+    });
+
+    it('on a request they filed: reads it as its requester, no notes, no history, no note', () => {
+      const actor = asRole('section_manager');
+      const r = facts({ requesterId: ME });
+      expect(canReadInternalNotes(actor, r)).toBe(false);
+      expect(canReadHistory(actor, r)).toBe(false);
+      expect(canPostInternalNote(actor, r)).toBe(false);
+      expect(canPostMessage(actor, r)).toBe(true);
+      expect(allowedActionsFor(actor, full(r))).toEqual(['withdraw', 'post_message']);
+    });
+
+    it('on another section request: no notes, no note; history only as any legal user', () => {
+      const actor = asRole('section_manager');
+      for (const sectionManagerId of ['someone-else', null]) {
+        const r = facts({ sectionManagerId });
+        expect(canReadInternalNotes(actor, r)).toBe(false);
+        expect(canPostInternalNote(actor, r)).toBe(false);
+        expect(allowedActionsFor(actor, full(r))).toEqual([]);
+      }
+    });
+
+    it('is a relationship plus the permission: a handler named as section manager gets nothing', () => {
+      const actor = asRole('handler');
+      const r = facts({});
+      expect(canReadInternalNotes(actor, r)).toBe(false);
+      expect(canPostInternalNote(actor, r)).toBe(false);
+    });
+
+    it('as the handler of their own section request: the handler rights, unchanged', () => {
+      const actor = asRole('section_manager');
+      const r = facts({ handlerId: ME });
+      expect(allowedActionsFor(actor, full(r))).toEqual([
+        'move',
+        'close',
+        'ask_question',
+        'post_message',
+        'post_internal_note',
+      ]);
+    });
+  });
+
   it('gives a handler who is the requester of a request assigned to someone else no note and no history', () => {
     const roles: Role[] = ['handler'];
     const actor = { tenantId: 't', userId: 'me', roles, permissions: permissionsOf(roles) };
@@ -461,6 +553,92 @@ describe('work policies', () => {
     expect(canMove(actor, own)).toBe(false);
     expect(canMove(actor, { ...own, stageKey: 'in_review' })).toBe(true);
     expect(canApprove(actor, own)).toBe(false);
+  });
+});
+
+describe('section manager approval (FR-5.9 to FR-5.11)', () => {
+  const manager = (roles: Role[] = ['section_manager']) => ({
+    tenantId: 't',
+    userId: 'me',
+    roles,
+    permissions: permissionsOf(roles),
+  });
+  const facts = (over: Partial<RequestFacts>): RequestFacts => ({
+    requesterId: 'sara',
+    handlerId: 'omar',
+    sectionManagerId: 'me',
+    state: 'open',
+    stageKey: 'approval',
+    ...over,
+  });
+
+  it('lets the manager of the request section approve and send back, and offers both', () => {
+    const request = facts({});
+    expect(hasApprovalRight(manager(), request)).toBe(true);
+    expect(isSelfApproval(manager(), request)).toBe(false);
+    expect(canApprove(manager(), request)).toBe(true);
+    expect(canSendBack(manager(), request)).toBe(true);
+    expect(
+      allowedActionsFor(manager(), {
+        ...request,
+        serviceType: 'contract_review',
+        openPause: null,
+      }),
+    ).toEqual(expect.arrayContaining(['approve', 'send_back']));
+  });
+
+  it.each([
+    ['another section (the manager is someone else)', { sectionManagerId: 'lina' }],
+    ['no stamp or a managerless section', { sectionManagerId: null }],
+  ])('gives the manager no right on %s', (_name, over) => {
+    const request = facts(over);
+    expect(hasApprovalRight(manager(), request)).toBe(false);
+    expect(canApprove(manager(), request)).toBe(false);
+    expect(canSendBack(manager(), request)).toBe(false);
+  });
+
+  it('gives no right outside Approval', () => {
+    expect(canApprove(manager(), facts({ stageKey: 'negotiation' }))).toBe(false);
+    expect(canApprove(manager(), facts({ state: 'closed' }))).toBe(false);
+  });
+
+  it.each([
+    ['handles it', { handlerId: 'me' }],
+    ['filed it', { requesterId: 'me' }],
+  ])(
+    'has the right but is a self approval when the manager %s, and never offers it',
+    (_n, over) => {
+      const request = facts(over);
+      expect(hasApprovalRight(manager(), request)).toBe(true);
+      expect(isSelfApproval(manager(), request)).toBe(true);
+      expect(canApprove(manager(), request)).toBe(false);
+      expect(canSendBack(manager(), request)).toBe(false);
+      expect(
+        allowedActionsFor(manager(), {
+          ...request,
+          serviceType: 'contract_review',
+          openPause: null,
+        }),
+      ).not.toEqual(expect.arrayContaining(['approve']));
+    },
+  );
+
+  it('keeps the GC approving any request, their own included, never a self approval', () => {
+    const gc = manager(['gc']);
+    for (const over of [
+      { sectionManagerId: null },
+      { sectionManagerId: 'lina' },
+      { handlerId: 'me' },
+      { requesterId: 'me' },
+    ]) {
+      const request = facts(over);
+      expect(isSelfApproval(gc, request)).toBe(false);
+      expect(canApprove(gc, request)).toBe(true);
+    }
+  });
+
+  it('gives a handler the manager id of a section they do not hold the permission for nothing', () => {
+    expect(hasApprovalRight(manager(['handler']), facts({}))).toBe(false);
   });
 });
 
@@ -848,5 +1026,19 @@ describe('allowedMoveTargetsFor and allowedCloseOutcomesFor', () => {
       expect(allowedMoveTargetsFor(actor, theirs, litigation)).toEqual([]);
       expect(allowedCloseOutcomesFor(actor, theirs, litigation)).toEqual([]);
     }
+  });
+});
+
+describe('approverOf', () => {
+  const GC = 'gc-1';
+  const MANAGER = 'mona';
+  it.each<[string, string | null, string | null, string, string | null, string | null]>([
+    ['the stamped section manager', MANAGER, 'omar', 'sara', GC, MANAGER],
+    ['the GC for a null stamp or a managerless section', null, 'omar', 'sara', GC, GC],
+    ['the GC when the manager handles it', MANAGER, MANAGER, 'sara', GC, GC],
+    ['the GC when the manager filed it', MANAGER, 'omar', MANAGER, GC, GC],
+    ['nobody when there is no manager and no GC', null, 'omar', 'sara', null, null],
+  ])('%s', (_name, sectionManagerId, handlerId, requesterId, gcId, expected) => {
+    expect(approverOf({ sectionManagerId, handlerId, requesterId }, gcId)).toBe(expected);
   });
 });

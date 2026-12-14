@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.17.12
+  version: 0.17.16
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -39,7 +39,6 @@ info:
       `sla_breached` goes to the section manager of the request's stored section, or to the GC when there is none (see `Notification`); the other two go to the GC.
       Arrives in a later version; until then `sla_breached` is always sent to the GC.
       The "approval requested" email (`approval_requested`) links here too: it goes to the approver when a request moves into Approval, in Arabic and English, and names only the reference and the event.
-      Arrives in a later version; until then no `approval_requested` email is sent.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
     - `/team`: the "role granted by another" email (`role_granted_by_other`), sent to the GC in Arabic and English when someone other than the GC gives a person the handler or section manager role (FR-R7); it names only the event.
     - `/requests`: the "work moved to you" email (`work_reassigned_to_gc`), sent to the GC when a handler's open requests move to them; the list shows what moved, and the email names only the event.
@@ -109,7 +108,7 @@ tags:
       - Deleting a section clears the stored section of every request that carried it, open and closed; those requests go to the GC for approval and breach alerts and leave every section figure.
       - A section whose manager lost the `section_manager` role stays with `manager` null: its approvals, approval notices, and breach alerts go to the GC until the GC names a new manager with `updateSection`.
       - The approver of a request in Approval is the manager of its stored section; the GC when the request is an investigation, has no stored section, its section has no manager, or the manager is the request's handler or requester (the cases where the manager's own approval would be `self_approval`).
-      Arrives in a later version; until then the stored section decides only who sees a request: who approves it, who is told it waits for approval, who is alerted at breach, and which section's figures and queues count it still behave as for a request with none.
+      Arrives in a later version; until then the stored section decides who sees a request, who approves it, and who is told it waits for approval, but who is alerted at breach, and which section's figures and queues count it, still behave as for a request with none.
   - name: users
     description: |
       Invitations, roles, deactivation, GC appointment, and the record of changes (J1, J8).
@@ -640,7 +639,6 @@ paths:
         On such a request they read what legal reads: the thread, the internal notes, the history, and the attachments.
         They may post internal notes, and approve or send back while it is in Approval; they may not move stages, write thread messages to the requester, ask questions, or pause the clock, which stay with the assigned handler.
         `allowedActions` lists only what the caller may do.
-        Arrives in a later version; until then a section manager has none of these rights on a request they do not handle.
       responses:
         '200':
           description: The request.
@@ -684,7 +682,6 @@ paths:
         Events are oldest first, ties broken by event ID, and an event's `actor` is a `PersonRef`, as is every person inside its `data` (for example `request.accepted`'s `handler`), so a handler who may not call `GET /users/{id}` still sees who each event names.
         The action codes and the `data` keys of each are listed under `AuditEvent`.
         A section manager reads the history of a request stored with the section they manage, as for `getRequest`.
-        Arrives in a later version; until then a section manager reads the history only of a request assigned to them.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -860,7 +857,7 @@ paths:
         Two moves at once are decided by a lock: one succeeds, and the other sees the new stage and is answered by the same rules.
         A move into Approval sends `approval_requested` in-app and by email to the approver: the manager of the section stored on the request, or the GC when the request is an investigation, has no section, its section has no manager, or the manager is the request's handler or requester.
         One notice per move into Approval: a send-back and a second move notify again.
-        Arrives in a later version; until then a move into Approval notifies nobody.
+        Nobody is told of their own move: when the approver is the person who made it (the GC handling the request), no notice is sent; a tenant with no GC and no manager has no approver, and the move still succeeds.
       requestBody:
         required: true
         content:
@@ -893,7 +890,6 @@ paths:
         A section manager approving a request they handle or filed themselves is 409 `self_approval`, changing nothing; the GC then approves it.
         `allowedActions` lists `approve` only to a caller the server would accept, so a screen follows it and never the role name.
         The right is read when the call arrives: after a manager change has committed, the old manager is refused and the new one allowed.
-        Arrives in a later version; until then only the GC (`request.approve_any`) approves, and `self_approval` is not returned.
         The request closes: `state` `closed`, `stageKey` `closed`, `outcome` `completed`, `closedAt` set, and `clock` null.
         Any open pause ends at that instant, so a closed request has no open pause and `openQuestion` is null.
         The requester gets an email naming only the reference and the event.
@@ -914,7 +910,6 @@ paths:
       summary: Approver returns a request in Approval to the previous stage (FR-5.9)
       description: |
         Needs `request.approve_any`, or `request.approve` as the manager of the section stored on the request, with the stage and refusal rules of `approve`: 404, then 409 `not_in_approval`, then 403, then 409 `self_approval` for a section manager sending back their own or their filed request, then 422 for a reason that is all spaces.
-        Arrives in a later version; until then only the GC (`request.approve_any`) sends back, and `self_approval` is not returned.
         The request returns to the stage listed immediately before Approval in its definition (Negotiation for a contract_review, Requester review for a draft_contract).
         `reason` is required: a missing or all-spaces reason is 422 `validation_failed` with `{ field: reason, code: required }`, an empty string is `too_short`, and over 10000 characters is `too_long`; nothing changes.
         The reason is stored trimmed as an internal note by the approver, created in the same transaction as the stage change, so the thread's rules for internal notes apply.
@@ -1090,7 +1085,6 @@ paths:
         `sendBack` is `{ fromStageKey, toStageKey }` on the internal note that holds a send-back reason, and `null` on every other message.
         The manager of the section stored on the request (see the `legal-team` tag) also receives internal notes, as for `getRequest`; an investigation they neither handle nor filed is 404.
         A section manager who filed the request is its requester and receives no internal notes, whatever their role.
-        Arrives in a later version; until then a section manager receives the messages only of a request assigned to them.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -1118,7 +1112,6 @@ paths:
         Who may write follows the caller's relationship to this request: `thread` is for the requester of the request, its assigned handler, and the GC; `internal_note` is for the assigned handler and the GC only, and the requester of this request is 403 `forbidden` whatever their role.
         A caller who only reads (`request.read_all` alone, the outgoing GC) writes neither and is 403 `forbidden`.
         The manager of the section stored on the request, who is not its handler, may post `internal_note` and nothing else: a `thread` message, a `question`, or an `answer` is 403 `forbidden` for them (see `getRequest`).
-        Arrives in a later version; until then a section manager who is not the handler cannot see the request and gets 404.
         A request that is closed or rejected refuses new messages with 409 `invalid_transition`; while it waits for triage or is open they are accepted.
         `attachmentIds` must be the caller's own unlinked uploads, otherwise 422 with `{ field: attachmentIds.N, code: attachment_not_usable }`; the files then belong to the message.
         `answersMessageId` must be null for `thread` and `internal_note`, otherwise 422 `invalid_value` on that field.
@@ -1236,7 +1229,6 @@ paths:
         It forces a download (`Content-Disposition: attachment` with the original filename) and carries its own permission, so the browser opens it without the session cookie.
         Ask for a link when the user clicks, and never store one.
         404 `not_found` for: a file on a request the caller may not see; a file of an internal note when the caller is not the request's assigned handler, the GC, the manager of the section stored on the request, or a holder of `request.read_all` (the outgoing GC), and always for the requester of this request, whatever their role (a handler who filed a request is its requester); and an upload that is not yet linked to a request or message, for everyone including the uploader.
-        Arrives in a later version; until then a section manager gets a link only for a file on a request assigned to them or filed by them.
       responses:
         '200':
           description: Signed link to the file in storage.
@@ -2255,7 +2247,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed; arrives in a later version), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -2377,7 +2369,6 @@ components:
         `court_resume` is listed for the assigned handler while the request waits on the court.
         `reassign` is listed for a caller with `request.triage` on an `open` request, whoever its handler is, since the GC may move a request between any two handlers.
         A closed request lists no work action.
-        Arrives in a later version; until then `approve` and `send_back` are listed only for a caller with `request.approve_any`, and `post_internal_note` only for the assigned handler and the GC.
       enum:
         - accept
         - reject
@@ -2431,7 +2422,6 @@ components:
       description: |
         `request.approve_any` is the power to approve or send back any request in Approval, including an investigation and the holder's own; only the GC holds it (ADR 0008).
         `request.approve` is the section manager's path, and it applies only to a request stored with the section they manage.
-        Arrives in a later version; until then `request.approve` grants nothing.
       enum:
         - request.submit
         - request.withdraw_own
@@ -3026,8 +3016,7 @@ components:
             `sla_at_risk` goes to the request's assigned handler, in-app only, at 70% of the SLA (`clock.status` becomes `at_risk`); it also goes to a new handler on reassignment past 70% (see `reassignRequest`).
             `sla_breached` goes, in-app and by email, to the manager of the section stored on the request once its `clock.status` is `overdue`; to the GC when the request is an investigation, has no section, its section has no manager, or that manager is the request's handler. The recipient is judged when the level fires, from the handler and the stored section at that moment.
             Arrives in a later version; until then `sla_breached` always goes to the GC.
-            `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`.
-            Arrives in a later version; until then `approval_requested` is never sent.
+            `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`. It is not sent to the person who made the move.
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned.
             Arrives in a later version; until then a change of approver notifies nobody.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.

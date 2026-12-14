@@ -113,6 +113,18 @@ function isAssignedHandler(actor: Actor, request: RequestFacts): boolean {
   return actor.permissions.includes('request.work') && request.handlerId === actor.userId;
 }
 
+/**
+ * The section manager's relationship (Q2 (a)): `oversight.section` (the permission) and being the
+ * current manager of the section stored on this request. It grants reading the internal record and
+ * writing internal notes, never work: moving, thread messages, and pauses stay with the handler.
+ * A request the manager filed is read as its requester, so the requester rule wins where it is asked.
+ */
+function isSectionManagerOf(actor: Actor, request: RequestFacts): boolean {
+  return (
+    actor.permissions.includes('oversight.section') && request.sectionManagerId === actor.userId
+  );
+}
+
 /** The GC's part in a request: triaging holds for every request, whoever handles it. */
 function isTriager(actor: Actor): boolean {
   return actor.permissions.includes('request.triage');
@@ -160,14 +172,53 @@ export function inApproval(request: RequestFacts): boolean {
 }
 
 /**
- * Approve (GC only this phase, Q2): `request.approve_any`, and the request sits in Approval.
- * The handler and requester relationships play no part, so the GC may approve what they handle or
- * filed themselves (the audit event records `selfApproval`, FR-5.11).
+ * The right to approve or send back, before the self-approval rule: `request.approve_any` (the GC,
+ * on any request, an investigation included) or `request.approve` as the current manager of the
+ * section stored on this request (FR-5.9, FR-5.10). The command checks it as the 403.
+ */
+export function hasApprovalRight(actor: Actor, request: RequestFacts): boolean {
+  return (
+    actor.permissions.includes('request.approve_any') ||
+    (actor.permissions.includes('request.approve') && request.sectionManagerId === actor.userId)
+  );
+}
+
+/**
+ * A section manager approving or sending back a request they handle or filed (FR-5.11). The GC is
+ * never one: `request.approve_any` may approve its own, and the audit event records `selfApproval`.
+ * The command answers it 409 `self_approval`, after the 403.
+ */
+export function isSelfApproval(actor: Actor, request: RequestFacts): boolean {
+  return (
+    !actor.permissions.includes('request.approve_any') &&
+    (request.handlerId === actor.userId || request.requesterId === actor.userId)
+  );
+}
+
+/**
+ * Who is told that a request moved into Approval (Q4): the manager of the stamped section, or the
+ * GC when there is none, or when the manager's own approval would be `self_approval` (they handle
+ * or filed it). An investigation, a section-less request, and a managerless section all arrive
+ * here with no `sectionManagerId`. Null only when the tenant has no GC either.
+ */
+export function approverOf(
+  request: Pick<RequestFacts, 'handlerId' | 'requesterId' | 'sectionManagerId'>,
+  gcId: string | null,
+): string | null {
+  const manager = request.sectionManagerId;
+  if (manager === null || manager === request.handlerId || manager === request.requesterId)
+    return gcId;
+  return manager;
+}
+
+/**
+ * Approve: the request sits in Approval, the caller has the right, and it is not a section
+ * manager's own handled or filed request, so a listed `approve` is one the server accepts.
  */
 export const canApprove: FactsPolicy = (actor, request) =>
-  actor.permissions.includes('request.approve_any') && inApproval(request);
+  inApproval(request) && hasApprovalRight(actor, request) && !isSelfApproval(actor, request);
 
-/** Same audience and state as approve this phase. */
+/** Same audience and state as approve. */
 export const canSendBack: FactsPolicy = canApprove;
 
 /** Messages are accepted while waiting for triage and while open, never after close or reject. */
@@ -185,22 +236,25 @@ export const canPostMessage: FactsPolicy = (actor, request) =>
   (isWritingRequester(actor, request) || isAssignedHandler(actor, request) || isTriager(actor));
 
 /**
- * An internal note: the assigned handler or the GC, never the requester of this request, even
- * when their role would otherwise allow it (a handler who filed the request is refused on it).
+ * An internal note: the assigned handler, the GC, or the manager of the request's stored section,
+ * never the requester of this request, even when their role would otherwise allow it (a handler
+ * or section manager who filed the request is refused on it).
  */
 export const canPostInternalNote: FactsPolicy = (actor, request) =>
   acceptsMessages(request) &&
   !isRequesterOf(actor, request) &&
-  (isAssignedHandler(actor, request) || isTriager(actor));
+  (isAssignedHandler(actor, request) || isTriager(actor) || isSectionManagerOf(actor, request));
 
 /**
- * Reading internal notes, in any state: the assigned handler, the GC, or whoever reads every
- * request (the outgoing GC, FR-8.9). The requester of this request never does.
+ * Reading internal notes, in any state: the assigned handler, the GC, the manager of the request's
+ * stored section, or whoever reads every request (the outgoing GC, FR-8.9). The requester of this
+ * request never does.
  */
 export const canReadInternalNotes: FactsPolicy = (actor, request) =>
   !isRequesterOf(actor, request) &&
   (isAssignedHandler(actor, request) ||
     isTriager(actor) ||
+    isSectionManagerOf(actor, request) ||
     actor.permissions.includes('request.read_all'));
 
 /**

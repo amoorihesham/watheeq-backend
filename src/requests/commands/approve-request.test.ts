@@ -1,6 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  type ApprovalFixture,
+  makeApprovalFixture,
+} from '../../../test/support/section-approval.ts';
+import { seedSection } from '../../../test/support/sections.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
@@ -330,5 +335,135 @@ describe('approveRequest', () => {
     expect(await eventsOf(id)).toHaveLength(1);
     expect(await emailsOf(id)).toHaveLength(1);
     expect(await requestRow(id)).toMatchObject({ state: 'closed' });
+  });
+});
+
+describe('approveRequest on the section path (FR-5.9 to FR-5.11)', () => {
+  let s: ApprovalFixture;
+  beforeAll(async () => {
+    s = await makeApprovalFixture(t.deps);
+  });
+
+  const stateOf = async (id: string, f: ApprovalFixture = s) => {
+    const row = await f.requestRow(id);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select(['actor_id', 'action', 'data'])
+      .where('tenant_id', '=', f.tenantId)
+      .where('target_id', '=', id)
+      .orderBy('id')
+      .execute();
+    return { stage: row.stage_key, state: row.state, events };
+  };
+
+  async function refusedWithNoChange(actor: Actor, id: string, f: ApprovalFixture = s) {
+    const before = await stateOf(id, f);
+    const refusal = await approveRequest(t.deps, actor, id).then(
+      () => expect.unreachable('the call went through'),
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(Refusal);
+    expect(await stateOf(id, f)).toEqual(before);
+    return refusal as Refusal;
+  }
+
+  it('lets the manager of the stamped section approve a request, as themselves', async () => {
+    const id = await s.openAt('contract_review', 'approval', s.omar);
+    expect(await s.requestRow(id)).toMatchObject({ handler_id: s.omar.userId });
+
+    await approveRequest(t.deps, s.mona, id);
+
+    const after = await stateOf(id);
+    expect(after).toMatchObject({ state: 'closed' });
+    expect(after.events).toContainEqual(
+      expect.objectContaining({ actor_id: s.mona.userId, action: 'request.approved' }),
+    );
+  });
+
+  it("answers 404 to a manager for another section's request", async () => {
+    const id = await s.openAt('contract_review', 'approval', s.ivan);
+    const refusal = await refusedWithNoChange(s.mona, id);
+    expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+  });
+
+  it('answers 404 to a manager for an investigation of their section and lets the GC through (FR-5.10)', async () => {
+    const id = await s.openAt('investigation', 'approval', s.omar);
+    expect((await s.requestRow(id)).section_id).toBeNull();
+
+    const refusal = await refusedWithNoChange(s.mona, id);
+    expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+
+    await approveRequest(t.deps, s.gc, id);
+    expect(await stateOf(id)).toMatchObject({ state: 'closed' });
+  });
+
+  it('answers 409 self_approval to a manager on a request they handle, and the GC then goes through', async () => {
+    const id = await s.openAt('contract_review', 'approval', s.mona);
+    expect((await s.requestRow(id)).section_id).not.toBeNull();
+
+    const refusal = await refusedWithNoChange(s.mona, id);
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'self_approval' });
+
+    await approveRequest(t.deps, s.gc, id);
+    expect(await stateOf(id)).toMatchObject({ state: 'closed' });
+  });
+
+  it('answers 409 self_approval to a manager on a request they filed, and the GC then goes through', async () => {
+    const id = await s.openAt('contract_review', 'approval', s.omar, s.mona);
+
+    const refusal = await refusedWithNoChange(s.mona, id);
+    expect(refusal).toMatchObject({ kind: 'conflict', code: 'self_approval' });
+
+    await approveRequest(t.deps, s.gc, id);
+    expect(await stateOf(id)).toMatchObject({ state: 'closed' });
+  });
+
+  it('answers 403 before self_approval to a section manager of no section on a request they handle', async () => {
+    const id = await s.openAt('contract_review', 'approval', s.zed);
+    expect((await s.requestRow(id)).section_id).toBeNull();
+
+    const refusal = await refusedWithNoChange(s.zed, id);
+    expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  it('leaves a request with no stamp to the GC: the manager cannot see it, the GC goes through', async () => {
+    const id = await s.openAt('contract_review', 'approval', s.hana);
+    expect((await s.requestRow(id)).section_id).toBeNull();
+
+    const refusal = await refusedWithNoChange(s.mona, id);
+    expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+
+    await approveRequest(t.deps, s.gc, id);
+    expect(await stateOf(id)).toMatchObject({ state: 'closed' });
+  });
+
+  it('leaves a request of a managerless section to the GC', async () => {
+    const empty = await seedSection(t.deps, s.tenantId, 'Empty', {});
+    const id = await s.openAt('contract_review', 'approval', s.hana);
+    await t.deps.db
+      .updateTable('requests')
+      .set({ section_id: empty })
+      .where('tenant_id', '=', s.tenantId)
+      .where('id', '=', id)
+      .execute();
+
+    for (const manager of [s.mona, s.lina]) {
+      const refusal = await refusedWithNoChange(manager, id);
+      expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+    }
+    await approveRequest(t.deps, s.gc, id);
+    expect(await stateOf(id)).toMatchObject({ state: 'closed' });
+  });
+
+  it('refuses the old manager and allows the new one once a manager change has committed', async () => {
+    const local = await makeApprovalFixture(t.deps);
+    const id = await local.openAt('contract_review', 'approval', local.omar);
+    await local.replaceCommercialManager();
+
+    const refusal = await refusedWithNoChange(local.mona, id, local);
+    expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
+
+    await approveRequest(t.deps, local.nadia, id);
+    expect(await stateOf(id, local)).toMatchObject({ state: 'closed' });
   });
 });

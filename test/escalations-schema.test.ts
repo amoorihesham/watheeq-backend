@@ -64,21 +64,23 @@ describe('escalations', () => {
     ).rejects.toThrow(/escalation_level/);
   });
 
-  it.each(['sla_breached', 'sla_breached_escalated', 'notice_breached'] as const)(
-    'accepts the %s email only with a request',
-    async (template) => {
-      const insert = (requestId: string | null) =>
-        insertOutboxEmail(t.deps.db, {
-          tenantId: acme.tenantId,
-          userId: acme.gc.id,
-          template,
-          linkPath: `/requests/${request.id}`,
-          requestId,
-          at: t.deps.now(),
-        });
+  it.each([
+    'sla_breached',
+    'sla_breached_escalated',
+    'notice_breached',
+    'approval_requested',
+  ] as const)('accepts the %s email only with a request', async (template) => {
+    const insert = (requestId: string | null) =>
+      insertOutboxEmail(t.deps.db, {
+        tenantId: acme.tenantId,
+        userId: acme.gc.id,
+        template,
+        linkPath: `/requests/${request.id}`,
+        requestId,
+        at: t.deps.now(),
+      });
 
-      await expect(insert(null)).rejects.toThrow(/outbox_emails_request_matches_template/);
-      await insert(request.id);
-    },
-  );
+    await expect(insert(null)).rejects.toThrow(/outbox_emails_request_matches_template/);
+    await insert(request.id);
+  });
 });
