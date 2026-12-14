@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
@@ -404,5 +405,60 @@ describe('moveRequestStage into Approval in a tenant with no approver', () => {
       .where('template', '=', 'approval_requested')
       .execute();
     expect({ notices, emails }).toEqual({ notices: [], emails: [] });
+  });
+});
+
+describe('moveRequestStage into Approval: one transaction', () => {
+  // Guard: the stage, the notification, and the email are written in one transaction
+  // (move-request-stage.ts). A trigger refuses the email row of this tenant only, after the
+  // stage update and the notification insert have run, so nothing may be left of either.
+  it('leaves the stage, the notification, and the email unchanged when the email write fails', async () => {
+    const own = await makeApprovalFixture(t.deps);
+    const id = await own.openAt('contract_review', 'negotiation', own.omar);
+    await sql`
+      create function fail_approval_email() returns trigger language plpgsql as
+      $$ begin
+        if new.tenant_id::text = ${sql.lit(own.tenantId)} then
+          raise exception 'email refused for the test';
+        end if;
+        return new;
+      end $$
+    `.execute(t.deps.db);
+    await sql`
+      create trigger fail_approval_email before insert on outbox_emails
+      for each row execute function fail_approval_email()
+    `.execute(t.deps.db);
+    try {
+      await expect(
+        moveRequestStage(t.deps, own.omar, id, { toStageKey: 'approval' }),
+      ).rejects.toThrow();
+    } finally {
+      await sql`drop trigger fail_approval_email on outbox_emails`.execute(t.deps.db);
+      await sql`drop function fail_approval_email()`.execute(t.deps.db);
+    }
+
+    expect((await own.requestRow(id)).stage_key).toBe('negotiation');
+    const notices = await t.deps.db
+      .selectFrom('notifications')
+      .select('id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('request_id', '=', id)
+      .where('kind', '=', 'approval_requested')
+      .execute();
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('request_id', '=', id)
+      .where('template', '=', 'approval_requested')
+      .execute();
+    const moved = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('target_id', '=', id)
+      .where('action', '=', 'request.moved')
+      .execute();
+    expect({ notices, emails, moved }).toEqual({ notices: [], emails: [], moved: [] });
   });
 });
