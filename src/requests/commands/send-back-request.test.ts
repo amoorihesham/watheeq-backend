@@ -456,26 +456,26 @@ describe('sendBackRequest on the section path (FR-5.9 to FR-5.11)', () => {
     s = await makeApprovalFixture(t.deps);
   });
 
-  const stateOf = async (id: string) => {
-    const row = await s.requestRow(id);
+  const stateOf = async (id: string, f: ApprovalFixture = s) => {
+    const row = await f.requestRow(id);
     const events = await t.deps.db
       .selectFrom('audit_events')
       .select(['actor_id', 'action', 'data'])
-      .where('tenant_id', '=', s.tenantId)
+      .where('tenant_id', '=', f.tenantId)
       .where('target_id', '=', id)
       .orderBy('id')
       .execute();
     return { stage: row.stage_key, state: row.state, events };
   };
 
-  async function refusedWithNoChange(actor: Actor, id: string) {
-    const before = await stateOf(id);
+  async function refusedWithNoChange(actor: Actor, id: string, f: ApprovalFixture = s) {
+    const before = await stateOf(id, f);
     const refusal = await sendBackRequest(t.deps, actor, id, { reason: 'Cap the liability.' }).then(
       () => expect.unreachable('the call went through'),
       (error: unknown) => error,
     );
     expect(refusal).toBeInstanceOf(Refusal);
-    expect(await stateOf(id)).toEqual(before);
+    expect(await stateOf(id, f)).toEqual(before);
     return refusal as Refusal;
   }
 
@@ -581,15 +581,14 @@ describe('sendBackRequest on the section path (FR-5.9 to FR-5.11)', () => {
   });
 
   it('refuses the old manager and allows the new one once a manager change has committed', async () => {
-    const fresh = await makeApprovalFixture(t.deps);
-    s = fresh;
-    const id = await s.openAt('contract_review', 'approval', s.omar);
-    await s.replaceCommercialManager();
+    const local = await makeApprovalFixture(t.deps);
+    const id = await local.openAt('contract_review', 'approval', local.omar);
+    await local.replaceCommercialManager();
 
-    const refusal = await refusedWithNoChange(s.mona, id);
+    const refusal = await refusedWithNoChange(local.mona, id, local);
     expect(refusal).toMatchObject({ kind: 'not_found', code: 'not_found' });
 
-    await sendBackRequest(t.deps, s.nadia, id, { reason: 'Cap the liability.' });
-    expect(await stateOf(id)).toMatchObject({ state: 'open', stage: 'negotiation' });
+    await sendBackRequest(t.deps, local.nadia, id, { reason: 'Cap the liability.' });
+    expect(await stateOf(id, local)).toMatchObject({ state: 'open', stage: 'negotiation' });
   });
 });
