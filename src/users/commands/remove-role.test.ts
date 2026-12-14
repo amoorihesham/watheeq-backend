@@ -8,6 +8,7 @@ import {
   waitForLockWaiters,
 } from '../../../test/support/lock-waiters.ts';
 import { submitRequest } from '../../../test/support/requests.ts';
+import { makeApprovalFixture } from '../../../test/support/section-approval.ts';
 import { seedSection } from '../../../test/support/sections.ts';
 import { addUser, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -598,5 +599,87 @@ describe('removeRole racing a section command (FOR SHARE on the user, legal-team
     await Promise.all([creating, removing]);
 
     await expectNoMemberWithoutRole(hana.id);
+  });
+});
+
+/**
+ * The approver snapshot of T12b claims Approval requests with SKIP LOCKED, never waiting. These tests hold a
+ * removal at its grant delete (it owns the user row and has not yet reached any request), start
+ * the command that races it, and let the removal go on. Guard: `claimApprovalRequests`
+ * (requests/queries.ts) skips locked rows, and `updateSection` snapshots after its section and user
+ * locks. Waiting for a request in either, the other side holds the request and waits for the user
+ * row, the removal holds the user row and waits for the request: 40P01.
+ */
+describe('removeRole racing the approver snapshot (SKIP LOCKED claim, requests/queries.ts)', () => {
+  async function stalledRemoval(
+    f: Awaited<ReturnType<typeof makeApprovalFixture>>,
+    userId: string,
+    role: 'handler' | 'section_manager',
+  ) {
+    const grantRow = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('role_grants')
+        .select('user_id')
+        .where('user_id', '=', userId)
+        .where('role', '=', role)
+        .forUpdate()
+        .execute(),
+    );
+    const removal = Promise.allSettled([removeRole(t.deps, f.admin, userId, role)]);
+    await waitForLockWaiters(t.deps.db, 1);
+    return async (racing: Promise<PromiseSettledResult<unknown>[]>) => {
+      await blockedOrSettled(t.deps.db, 2, racing);
+      grantRow.release();
+      await grantRow.done;
+      return { removed: (await removal)[0], raced: (await racing)[0] };
+    };
+  }
+
+  const commercialId = async (tenantId: string) =>
+    (
+      await t.deps.db
+        .selectFrom('sections')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .where('name', '=', 'Commercial')
+        .executeTakeFirstOrThrow()
+    ).id;
+
+  it('ends without a deadlock when updateSection races the removal of a handler with a request in Approval', async () => {
+    const f = await makeApprovalFixture(t.deps);
+    await f.openAt('contract_review', 'approval', f.omar);
+    const section = await commercialId(f.tenantId);
+    const finish = await stalledRemoval(f, f.omar.userId, 'handler');
+
+    const { removed, raced } = await finish(
+      Promise.allSettled([
+        updateSection(t.deps, f.gc, section, {
+          name: 'Commercial',
+          managerId: f.mona.userId,
+          handlerIds: [f.omar.userId],
+        }),
+      ]),
+    );
+
+    expect(failureOf(removed)).toBeNull();
+    // The removal went first, so the update names someone who no longer works requests: refused.
+    expect(raced?.status).toBe('rejected');
+    expect((raced as PromiseRejectedResult).reason).toBeInstanceOf(Refusal);
+    expect(await openWorkOf(f.omar.userId)).toEqual([]);
+  });
+
+  it('ends without a deadlock when a reassign to the manager races the removal of that manager', async () => {
+    const f = await makeApprovalFixture(t.deps);
+    const id = await f.openAt('contract_review', 'approval', f.omar);
+    const finish = await stalledRemoval(f, f.mona.userId, 'section_manager');
+
+    const { removed, raced } = await finish(
+      Promise.allSettled([reassignRequest(t.deps, f.gc, id, { handlerId: f.mona.userId })]),
+    );
+
+    expect(failureOf(removed)).toBeNull();
+    expect(raced?.status).toBe('rejected');
+    expect((raced as PromiseRejectedResult).reason).toBeInstanceOf(Refusal);
+    expect(await handlerOf(id)).toBe(f.omar.userId);
   });
 });

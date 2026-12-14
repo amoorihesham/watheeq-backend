@@ -194,7 +194,11 @@ describe('handOverOpenWork', () => {
       const candidates = await listEscalationCandidates(depsAt(DEMO_INSTANT), { error: () => {} });
       const candidate = candidates.find((c) => c.id === id);
       if (!candidate) throw new Error(`Request ${id} is not listed`);
-      const { nextDueAt } = dueEscalations({ ...candidate, now: DEMO_INSTANT });
+      const { nextDueAt } = dueEscalations({
+        ...candidate,
+        sectionManagerId: null,
+        now: DEMO_INSTANT,
+      });
       if (!nextDueAt) throw new Error('no next level');
       return nextDueAt;
     }

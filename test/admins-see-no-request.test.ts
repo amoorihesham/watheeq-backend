@@ -10,7 +10,7 @@ import { rejectRequest } from '../src/requests/commands/reject-request.ts';
 import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { testActor } from './support/actors.ts';
 import { useTestDeps } from './support/deps.ts';
-import { builtOperations } from './support/operations.ts';
+import { requestOperationsBy } from './support/operations.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
@@ -42,6 +42,8 @@ const contract = loadContract();
  * Every tag a built operation can carry, classified: true when its operations read or change a
  * request. A tag missing here throws below, so a request operation under a new tag is never
  * skipped silently; a person decides which side it is on.
+ * `notifications` is false here: an admin holds no request, so no notification about one reaches
+ * them; the section manager's file differs, since a manager's list holds such notices.
  */
 const TAG_TOUCHES_REQUESTS: Record<string, boolean> = {
   requests: true,
@@ -53,38 +55,14 @@ const TAG_TOUCHES_REQUESTS: Record<string, boolean> = {
   me: false,
   'service-types': false,
   attachments: false, // except downloadAttachment, below
-  notifications: false,
+  notifications: false, // an admin holds no request, so no notice about one reaches them
   organization: false,
   'legal-team': false,
   users: false,
   privacy: false,
 };
-/** Operations whose tag says "no" but which reach a request: a request's file. */
-const REQUEST_OPERATIONS_UNDER_OTHER_TAGS = new Set(['downloadAttachment']);
 
-/** The tag of every operation, read from the contract file (the loaded contract keeps none). */
-const tagsOf: Map<string, string[]> = (() => {
-  const doc = parse(readFileSync(new URL('../contracts/openapi.yaml', import.meta.url), 'utf8'));
-  const map = new Map<string, string[]>();
-  for (const item of Object.values<Record<string, { operationId?: string; tags?: string[] }>>(
-    doc.paths,
-  ))
-    for (const op of Object.values(item))
-      if (op && typeof op === 'object' && op.operationId) map.set(op.operationId, op.tags ?? []);
-  return map;
-})();
-
-/** Built operations that read or change a request: by tag, plus the file link of a request. */
-const requestOperations = builtOperations().filter((id) => {
-  const tags = tagsOf.get(id) ?? [];
-  if (tags.length === 0) throw new Error(`${id} has no tag: classify it`);
-  for (const tag of tags)
-    if (!(tag in TAG_TOUCHES_REQUESTS))
-      throw new Error(`${id} has the unclassified tag "${tag}": add it to TAG_TOUCHES_REQUESTS`);
-  return (
-    tags.some((tag) => TAG_TOUCHES_REQUESTS[tag]) || REQUEST_OPERATIONS_UNDER_OTHER_TAGS.has(id)
-  );
-});
+const requestOperations = requestOperationsBy(TAG_TOUCHES_REQUESTS);
 
 /** Operations with no request ID in the path: how each is refused for an admin. */
 const NO_ID_REFUSAL: Record<string, 'queues' | 403> = {

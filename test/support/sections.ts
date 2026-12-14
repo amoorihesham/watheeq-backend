@@ -1,5 +1,9 @@
+import { permissionsOf } from '../../src/core/permissions.ts';
 import type { Deps } from '../../src/deps.ts';
+import { acceptRequest } from '../../src/requests/commands/accept-request.ts';
 import { heldOpen } from './lock-waiters.ts';
+import { submitRequest } from './requests.ts';
+import { addUser, makeTenant } from './tenant.ts';
 
 /**
  * Inserts a section and its members straight into the tables, for tests of code that only reads
@@ -55,4 +59,45 @@ export function deleteSectionHeldOpen(deps: Pick<Deps, 'db'>, tenantId: string, 
       .where('id', '=', id)
       .execute();
   });
+}
+
+/**
+ * Another tenant that holds a section with the same ID as `sectionId` (sections are keyed by
+ * `(tenant_id, id)`), and one open request of that tenant stamped with it. A read of one tenant's
+ * section that forgets the tenant filter finds this request; returns its ID.
+ */
+export async function plantRequestInSameSectionOfAnotherTenant(
+  deps: Pick<Deps, 'db' | 'now'>,
+  sectionId: string,
+) {
+  const stranger = await makeTenant(deps as Deps);
+  const handler = await addUser(deps as Deps, stranger, 'StrangerHandler', 'handler');
+  await deps.db
+    .insertInto('sections')
+    .values({
+      tenant_id: stranger.tenantId,
+      id: sectionId,
+      name: 'Same ID elsewhere',
+      created_at: deps.now(),
+    })
+    .execute();
+  const { id } = await submitRequest(deps, stranger, 'StrangerRequester');
+  await acceptRequest(
+    deps as Deps,
+    {
+      tenantId: stranger.tenantId,
+      userId: stranger.gc.id,
+      roles: ['gc'],
+      permissions: permissionsOf(['gc']),
+    },
+    id,
+    { handlerId: handler.id },
+  );
+  await deps.db
+    .updateTable('requests')
+    .set({ section_id: sectionId })
+    .where('tenant_id', '=', stranger.tenantId)
+    .where('id', '=', id)
+    .execute();
+  return id;
 }

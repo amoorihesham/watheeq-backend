@@ -5,7 +5,7 @@ import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import type { DB } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { approverOf } from '../core/policies.ts';
-import { findTenantGcId, lockApprovalRequests } from '../queries.ts';
+import { claimApprovalRequests, findApprovalRequests, findTenantGcId } from '../queries.ts';
 
 /**
  * The `approval_requested` notice (Q4, Q5): one in-app notification and one email naming only the
@@ -40,17 +40,20 @@ export type ApproverSnapshot = ReadonlyMap<string, string | null>;
 
 type Scope = { sectionId: string } | { requestIds: readonly string[] };
 
-/** The open Approval requests of the scope, locked, and who approves each now. */
+/** The open Approval requests of the scope, and who approves each now. */
 async function readApprovers(
   tx: Transaction<DB>,
   tenantId: string,
   scope: Scope,
   at: Date,
+  claim: boolean,
 ): Promise<Map<string, string | null>> {
   const gcId = await findTenantGcId(tx, tenantId, at);
   const managers = new Map<string | null, string | null>();
   const approvers = new Map<string, string | null>();
-  for (const row of await lockApprovalRequests(tx, tenantId, scope)) {
+  for (const row of await (claim
+    ? claimApprovalRequests(tx, tenantId, scope)
+    : findApprovalRequests(tx, tenantId, scope))) {
     if (!managers.has(row.section_id)) {
       managers.set(row.section_id, await findManagerOfStamp(tx, tenantId, row.section_id));
     }
@@ -71,15 +74,20 @@ async function readApprovers(
 
 /**
  * Step one of a change of approver (Q5 (b)): who approves the requests waiting in Approval that
- * the change may touch, read before it. Locks those requests in ID order, so call it before
- * locking the section row, as `clearStampsOfSection` is called.
+ * the change may touch, read before it, and claimed (`claimApprovalRequests`: never waiting, so a
+ * request held by another command right now is left out and its approver change goes unannounced).
+ * The one lock order of the approver notices: a request command locks its request and then reads
+ * users and sections; a command that starts from a user (`removeRole`) or a section
+ * (`updateSection`, `deleteSection`) never waits for a request it was not handed, so the two never
+ * meet in a circle. `updateSection` calls this after its section and user locks, `removeRole`
+ * after its user lock.
  */
 export function snapshotApprovers(
   tx: Transaction<DB>,
   input: { tenantId: string; at: Date } & Scope,
 ): Promise<ApproverSnapshot> {
   const { tenantId, at, ...scope } = input;
-  return readApprovers(tx, tenantId, scope, at);
+  return readApprovers(tx, tenantId, scope, at, true);
 }
 
 /**
@@ -93,7 +101,7 @@ export async function notifyNewApprovers(
   input: { tenantId: string; actorId: string; at: Date; before: ApproverSnapshot },
 ): Promise<void> {
   const { tenantId, actorId, at, before } = input;
-  const after = await readApprovers(tx, tenantId, { requestIds: [...before.keys()] }, at);
+  const after = await readApprovers(tx, tenantId, { requestIds: [...before.keys()] }, at, false);
   for (const [requestId, approverId] of after) {
     if (approverId === before.get(requestId)) continue;
     await tellApprover(tx, { tenantId, actorId, approverId, requestId, at });

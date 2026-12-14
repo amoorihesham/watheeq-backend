@@ -24,10 +24,11 @@ export type LiveOpenRequest = {
 export type LiveTriageRequest = { id: string; status: ClockStatus | null };
 
 /**
- * The requests the caller may see that are still live, each with its clock status derived by
- * `clockStatusOf`, the same function `GET /requests` filters the `at_risk`, `overdue`, and
- * `triage` lists with. The figures of `GET /oversight` count this set, so a figure and the list
- * behind it read the same rows through the same visibility builder and cannot drift.
+ * The requests of the caller's oversight scope that are still live (the visibility builder, or the
+ * section set for a section manager), each with its clock status derived by `clockStatusOf`, the
+ * same function `GET /requests` filters the `at_risk`, `overdue`, and `triage` lists with. The
+ * figures of `GET /oversight` count this set, so a figure and the list behind it read the same
+ * rows through the same base query and cannot drift.
  *
  * `inSection` reads the section set instead (the caller manages a section, `findSectionScope`);
  * a request waiting for triage is never stamped, so `triage` is then empty.

@@ -68,7 +68,12 @@ async function candidateAt(id: string, at: Date) {
  */
 async function nextDueAt(id: string, at: Date) {
   const candidate = await candidateAt(id, at);
-  const { nextDueAt } = dueEscalations({ ...candidate, gcId: acme.gc.id, now: at });
+  const { nextDueAt } = dueEscalations({
+    ...candidate,
+    gcId: acme.gc.id,
+    sectionManagerId: null,
+    now: at,
+  });
   if (!nextDueAt) throw new Error(`Request ${id} has no next level`);
   return nextDueAt;
 }
@@ -603,12 +608,11 @@ describe('fireEscalations by stamped section (FR-6.2, FR-6.8)', () => {
     });
   });
 
-  it('reads the manager as it is when the level fires, not as listed', async () => {
+  it('reads the manager as it is when the level fires, after the listing', async () => {
     const id = await f.openAt('contract_review', 'negotiation', f.ivan);
     const at = shift(DEMO_INSTANT, 90 * 24 * 60);
     const listed = (await listEscalationCandidates(depsAt(at), noLog)).find((c) => c.id === id);
     if (!listed) throw new Error('not listed');
-    expect(listed.sectionManagerId).toBe(f.lina.userId);
     await t.deps.db
       .updateTable('section_members')
       .set({ user_id: f.nadia.userId })

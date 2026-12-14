@@ -22,8 +22,8 @@ export function findSectionScope(db: Db, actor: Actor): Promise<string | null> {
  * later brings none. An investigation is never stamped (database check), so none is in it, and
  * a request waiting for triage is never stamped either.
  *
- * The base query of every section figure queue and, in T15, every section figure, so a figure
- * and the list behind it count the same rows. The caller adds its own select and filters.
+ * The base query of every section figure queue and every section figure (`scopedRequests`), so a
+ * figure and the list behind it count the same rows. The caller adds its own select and filters.
  */
 export function sectionSetRequests(db: Db, actor: Actor) {
   return db

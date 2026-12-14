@@ -47,17 +47,19 @@ export async function updateSection(
 
   await db.transaction().execute(async (tx) => {
     const at = now();
-    // Requests first, then the section, the order every request command keeps (see `deleteSection`).
-    const approversBefore = await snapshotApprovers(tx, {
-      tenantId: actor.tenantId,
-      at,
-      sectionId: id,
-    });
     const section = await lockSectionForUpdate(tx, actor.tenantId, id);
     if (!section) throw new Refusal('not_found', 'not_found');
     const people = [...new Set([body.managerId, ...body.handlerIds])].sort();
     const candidates = await lockSectionCandidates(tx, actor.tenantId, people, at);
     const before = await findMemberIds(tx, actor.tenantId, id);
+    // After the section and the users are held, so the manager read here is the one the update
+    // replaces. The snapshot never waits for a request while this
+    // transaction holds a user (see `snapshotApprovers`).
+    const approversBefore = await snapshotApprovers(tx, {
+      tenantId: actor.tenantId,
+      at,
+      sectionId: id,
+    });
 
     if (checked.input && (await nameTakenElsewhere(tx, actor.tenantId, checked.input.name, id))) {
       throw new Refusal('conflict', 'section_name_taken');

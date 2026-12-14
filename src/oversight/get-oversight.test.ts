@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
-import { seedSection } from '../../test/support/sections.ts';
+import {
+  plantRequestInSameSectionOfAnotherTenant,
+  seedSection,
+} from '../../test/support/sections.ts';
 import { addUser, makeTenant } from '../../test/support/tenant.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
@@ -366,5 +369,45 @@ describe('getOversight for a section manager (T15)', () => {
     await expect(
       getOversight(f.deps, actorOf(f.tenant.tenantId, loose.id, 'section_manager')),
     ).rejects.toMatchObject({ kind: 'forbidden', code: 'forbidden' });
+  });
+
+  // Guard: the `requests.tenant_id` filter of `sectionSetRequests` (section-set.ts); every figure
+  // starts from it. Another tenant holds a section with the same ID and a request stamped with it.
+  it("counts nothing of another tenant's request stamped with a section of the same ID", async () => {
+    const f = await plantSections();
+    const before = await getOversight(f.deps, f.managerA);
+    await plantRequestInSameSectionOfAnotherTenant(t.deps, f.a);
+
+    const after = await getOversight(f.deps, f.managerA);
+
+    expect(after).toEqual(before);
+    expect(after.counts.open).toBe(3);
+    expect(after.workload.map((row) => row.handler.id)).toEqual([f.hana.id]);
+  });
+
+  // Guards in `findSectionScope` (requests/section-set.ts), reached through getOversight: the
+  // section permission, then the tenant permission. A manager row alone gives no section view.
+  it('refuses a holder of a manager row who lacks oversight.section', async () => {
+    const f = await plantSections();
+    const demoted = { ...f.managerA, permissions: permissionsOf(['handler']) };
+
+    await expect(getOversight(f.deps, demoted)).rejects.toMatchObject({
+      kind: 'forbidden',
+      code: 'forbidden',
+    });
+  });
+
+  it('keeps the tenant scope for a caller with oversight.tenant who also holds a manager row', async () => {
+    const f = await plantSections();
+    const both = {
+      ...f.managerA,
+      roles: ['gc', 'section_manager'] as Actor['roles'],
+      permissions: permissionsOf(['gc', 'section_manager']),
+    };
+
+    const view = await getOversight(f.deps, both);
+
+    expect(view).toMatchObject({ scope: 'tenant', sectionId: null });
+    expect(view.counts.open).toBe(5);
   });
 });

@@ -1,12 +1,14 @@
 import type { Transaction } from 'kysely';
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Deps } from '../../deps.ts';
+import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import type { DB } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { hasReached } from '../core/escalation-rule.ts';
+import { approverOf } from '../core/policies.ts';
 import {
   findPausesByRequest,
   findTenantGcId,
@@ -14,6 +16,7 @@ import {
   lockOpenRequestsOfHandler,
   updateRequestHandler,
 } from '../queries.ts';
+import { tellApprover } from './notify-approver.ts';
 
 /**
  * Moves every open request of `userId` to the tenant's GC, because the user can no longer work
@@ -35,7 +38,8 @@ import {
  *
  * Reassign's 70% rule applies per request: past 70% the GC gets one in-app `sla_at_risk` for it,
  * and the receipt row is written with ON CONFLICT DO NOTHING so the sweep never refires the
- * level. The GC gets one `work_reassigned_to_gc` in-app and by email for the whole move, and
+ * level. A request in Approval that waited for the section's manager tells the GC once
+ * (`approval_requested`, Q5 (b)), unless the GC is `actorId`. The GC gets one `work_reassigned_to_gc` in-app and by email for the whole move, and
  * none when nothing moved. Returns how many requests moved.
  */
 export async function handOverOpenWork(
@@ -62,6 +66,23 @@ export async function handOverOpenWork(
   const stamped = { db, now: fixedNow(at) };
 
   for (const request of requests) {
+    // A request in Approval whose approver was the section's manager now waits for the GC, who is
+    // told once (Q5 (b)); the old manager gets nothing. Read before the stamp is cleared, from the
+    // rows this handover has locked, so the approver is the one the request had when it was moved.
+    // After the move the approver is always the GC: no stamp, and the GC handles it.
+    if (request.stage_key === 'approval') {
+      const approverBefore = approverOf(
+        {
+          handlerId: userId,
+          requesterId: request.requester_id,
+          sectionManagerId: await findManagerOfStamp(db, tenantId, request.section_id),
+        },
+        gcId,
+      );
+      if (approverBefore !== gcId) {
+        await tellApprover(db, { tenantId, actorId, approverId: gcId, requestId: request.id, at });
+      }
+    }
     // The GC is never in a section, so the stamp is cleared (Q3).
     await updateRequestHandler(db, tenantId, request.id, gcId, null);
     await recordAuditEvent(stamped, {

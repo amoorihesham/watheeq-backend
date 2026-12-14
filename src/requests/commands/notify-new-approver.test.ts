@@ -156,6 +156,25 @@ describe('removeRole tells the GC when a manager is removed', () => {
   });
 });
 
+describe('removeRole hands the work of a handler to the GC and tells them', () => {
+  it('tells the GC once about the request in Approval of a member who loses handler, and the manager nothing', async () => {
+    const waiting = await f.openAt('contract_review', 'approval', f.omar);
+    const working = await f.openAt('contract_review', 'negotiation', f.omar);
+
+    await removeRole(t.deps, f.admin, f.omar.userId, 'handler');
+
+    await expectTold([waiting, working], f.gc.userId, [waiting]);
+  });
+
+  it('tells nobody when the GC removes the role themselves, as the GC is the actor', async () => {
+    const waiting = await f.openAt('contract_review', 'approval', f.omar);
+
+    await removeRole(t.deps, f.gc, f.omar.userId, 'handler');
+
+    expect(await told([waiting])).toMatchObject({ notices: [], emails: [] });
+  });
+});
+
 describe('reassignRequest tells the new approver', () => {
   it('tells the other section manager once per request in Approval, and the old one nothing', async () => {
     const r = await twoInApprovalOneNot();

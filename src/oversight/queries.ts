@@ -14,10 +14,10 @@ export type Bucket = 'week' | 'month';
 export type PeriodQuery = { tenantId: string; from: string; to: string };
 
 /**
- * The requests the actor may see, with the columns the period figures read, as a subquery named
- * `requests`: every period query starts here (design.md, codebase.md section 4), so a narrower
- * scope such as a section inherits the visibility rules without touching these queries.
- * `inSection` swaps the visibility builder for the section set, the same rows the section queues list.
+ * The requests of the actor's oversight scope, with the columns the period figures read, as a
+ * subquery named `requests`: every period query starts here (design.md, codebase.md section 4).
+ * The scope is the visibility builder, or, with `inSection`, the section set, the same rows the
+ * section queues list (`scopedRequests`).
  */
 const visibleSet = (db: Db, actor: Actor, inSection: boolean) =>
   sql`(${scopedRequests(db, actor, inSection).select([
