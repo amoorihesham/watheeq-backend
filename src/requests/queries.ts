@@ -870,7 +870,9 @@ export async function findTenantGcId(db: Db, tenantId: string, now: Date) {
 /**
  * Clears the stamp of every request that carries this section, open and closed alike, locking
  * them in ID order first so two clearers (and the handover, which also locks in ID order) never
- * wait on each other in a circle.
+ * wait on each other in a circle. A caller that also deletes membership rows (`deleteSection`,
+ * `appointGc`) calls a clearer before it touches them, so request locks come before membership
+ * locks everywhere.
  */
 export async function clearSectionStampsOf(db: Db, tenantId: string, sectionId: string) {
   if (!db.isTransaction) throw new Error('clearSectionStampsOf needs a transaction');
