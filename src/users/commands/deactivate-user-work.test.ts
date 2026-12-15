@@ -181,8 +181,9 @@ describe('deactivateUser racing a reassign to the user (requests are claimed aft
     const carol = await addUser(t.deps, tn, 'Carol', 'handler');
     const hers = await openFor(tn, hana.id);
     const moving = await openFor(tn, carol.id);
-    // A reassign of Carol's request to Hana, as it runs: the request, then Hana's row `FOR SHARE`
-    // (eligibility), then the new handler, uncommitted.
+    // A stand-in for a reassign of Carol's request to Hana, copying the lock order of
+    // `reassign-request.ts`: the request, then Hana's row `FOR SHARE` (eligibility), then the new
+    // handler, uncommitted. It does not call that command, so a change to its order is not seen here.
     const reassign = await heldOpen(t.deps.db, async (tx) => {
       await tx
         .selectFrom('requests')
@@ -211,7 +212,7 @@ describe('deactivateUser racing a reassign to the user (requests are claimed aft
     expect((await requestRow(moving)).handler_id).toBe(tn.gc.id);
   });
 
-  it('ends without 40P01 and without work left when the GC reassigns to her at the same time', async () => {
+  it('smoke: ends without 40P01 and without work left when the GC reassigns to her at the same time (free-running, cannot fail for a missing lock; the held-open test above is the proof)', async () => {
     const tn = await makeTenantWithoutSection(t.deps);
     const hana = await addUser(t.deps, tn, 'Hana', 'handler');
     const carol = await addUser(t.deps, tn, 'Carol', 'handler');
