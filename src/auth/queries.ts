@@ -567,7 +567,20 @@ export async function deleteLoginFailuresOfEmailBefore(db: Db, email: string, be
  * their IP's count. The lowercase email is the key, as login stores it.
  */
 export async function deleteLoginFailuresOfEmail(db: Db, email: string) {
-  await db.deleteFrom('login_failures').where('email', '=', email).execute();
+  // SKIP LOCKED: a deactivation calls this holding the user row, while a prune that already holds
+  // an old row for the email may be heading for that user row; waiting on the row would close the
+  // circle. A skipped row is one the prune or another delete is removing.
+  await db
+    .deleteFrom('login_failures')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('login_failures')
+        .select('id')
+        .where('email', '=', email)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
 }
 
 /** Sets a user's own name and language; touches only that tenant's row for that user. */
@@ -900,7 +913,22 @@ export async function deletePasswordResetOf(db: Db, tenantId: string, userId: st
     .execute();
 }
 
-/** Deletes the resend counts typed with this email (the lowercase email is the key). */
+/**
+ * Deletes the resend counts typed with this email (the lowercase email is the key).
+ * SKIP LOCKED: a deactivation calls this holding the user row, while a resend call's prune that
+ * already holds an old row for the email is heading for that user row; waiting on the row would
+ * close the circle (40P01). A skipped row is one that prune is already deleting.
+ */
 export async function deleteResendsOfEmail(db: Db, email: string) {
-  await db.deleteFrom('verification_resends').where('email', '=', email).execute();
+  await db
+    .deleteFrom('verification_resends')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('verification_resends')
+        .select('id')
+        .where('email', '=', email)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
 }

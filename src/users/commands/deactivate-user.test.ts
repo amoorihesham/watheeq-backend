@@ -20,7 +20,11 @@ import {
   activatePendingUser,
   completeInvitedUser,
   deleteInvitationOf,
+  insertLoginFailure,
+  insertResend,
   lockUserStatus,
+  recentLoginFailures,
+  recentResendsOf,
   refreshPendingProfile,
   replaceEmailVerification,
   replaceInvitation,
@@ -1081,6 +1085,61 @@ describe('deactivateUser', () => {
         status: 'pending_verification',
         name: 'Khalid New',
       });
+    });
+
+    it('a clearing never waits on the old rows of its email a prune holds, so the prune then locking the user row is no circle (auth/queries.ts deleteResendsOfEmail, deleteLoginFailuresOfEmail SKIP LOCKED)', async () => {
+      const noura = await pending();
+      const now = t.deps.now().getTime();
+      const hourAgo = new Date(now - 60 * 60_000);
+      const old = new Date(hourAgo.getTime() - 1);
+      await insertResend(t.deps.db, noura.email, old);
+      await insertResend(t.deps.db, noura.email, t.deps.now());
+      await insertLoginFailure(t.deps.db, noura.email, '10.0.0.8', old);
+      await insertLoginFailure(t.deps.db, noura.email, '10.0.0.8', t.deps.now());
+
+      // What a resend call does: prune old rows (holding the ones for this email), then lock the user.
+      let pruned!: () => void;
+      let go!: () => void;
+      const prunedSignal = new Promise<void>((resolve) => (pruned = resolve));
+      const gate = new Promise<void>((resolve) => (go = resolve));
+      const prune = t.deps.db.transaction().execute(async (tx) => {
+        await recentResendsOf(tx, `other-${randomUUID()}@${tn.domain}`, hourAgo);
+        await recentLoginFailures(tx, `other-${randomUUID()}@${tn.domain}`, '10.0.0.7', hourAgo);
+        pruned();
+        await gate;
+        await lockUserStatus(tx, tn.tenantId, noura.id);
+      });
+      await Promise.race([prunedSignal, prune]);
+
+      const clearing = deactivateUser(t.deps, itAdminOf(tn), noura.id);
+      let where: 'blocked' | 'settled';
+      try {
+        where = await blockedOrSettled(
+          t.deps.db,
+          1,
+          clearing.catch(() => null),
+        );
+      } finally {
+        go();
+      }
+      const results = await Promise.allSettled([prune, clearing]);
+
+      expect(where).toBe('settled');
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect(
+        await t.deps.db
+          .selectFrom('verification_resends')
+          .select('id')
+          .where('email', '=', noura.email)
+          .execute(),
+      ).toEqual([]);
+      expect(
+        await t.deps.db
+          .selectFrom('login_failures')
+          .select('id')
+          .where('email', '=', noura.email)
+          .execute(),
+      ).toEqual([]);
     });
   });
 });

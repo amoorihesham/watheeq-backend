@@ -43,6 +43,16 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: 'src/auth/queries.ts',
+    fragment: 'export async function deleteLoginFailuresOfEmail(',
+    reason: 'SKIP LOCKED clean-up of rate-limit rows',
+  },
+  {
+    file: 'src/auth/queries.ts',
+    fragment: 'export async function deleteResendsOfEmail',
+    reason: 'SKIP LOCKED clean-up of rate-limit rows',
+  },
+  {
+    file: 'src/auth/queries.ts',
     fragment: "deleteFrom('sessions')",
     reason: 'SKIP LOCKED clean-up of expired sessions',
   },
