@@ -1982,7 +1982,8 @@ paths:
         A deactivated requester's open requests stay open and keep their requester (FR-8.8); the GC may then use `changeRequester`.
         A user who never finished sign-up (`prepared`, `invited`, or `pending_verification`) is handled differently, because they have no password and no work: their personal data is cleared as erasure (FR-8.13) clears it.
         The row stays, and their name, email, and password are cleared; they become `deactivated` with `erased: true`; their roles, invitations, verification and reset links, pending emails, and notifications are deleted, and so are the rate-limit rows that hold their email (`verification_resends`, `login_failures`) and any lookup counts keyed to them.
-        Every `PersonRef` to them, including on requests logged for them, then shows `erased: true` with a null name, and the address is free: the only way back is a new invitation (`inviteUser`, or logging a request for the address), and `reactivateUser` is 409 `invalid_transition`.
+        Every `PersonRef` to them, including on requests logged for them, then shows `erased: true` with a null name, and the address is free.
+        The address may come back by a new invitation (`inviteUser`), by logging a request for it, or by the person signing up again on a registered domain, each as a new account; `reactivateUser` is 409 `invalid_transition`.
         This is not an erasure decision: it needs no entry in `listErasureRequests`, and the IT-Admin or Tenant-Admin does it by deactivating.
         Writes `user.deactivated` to the record of changes; the person in the event may be erased by it.
       responses:
@@ -2013,7 +2014,7 @@ paths:
         Needs `users.status` (IT-Admin, Tenant-Admin); refusals come in the order 403, 404, then 409, as for `deactivateUser`.
         The user's status becomes `active` and `deactivatedAt` is null again; their roles come back as they were, but not their section and not their work: the GC adds them to a section and reassigns requests again.
         Reactivating a user who is not deactivated is 200 with the user unchanged, and writes no event.
-        409 `invalid_transition` for an erased user (FR-8.13), which includes a user cleared when they were deactivated before finishing sign-up (see `deactivateUser`); the only way back for them is a new invitation.
+        409 `invalid_transition` for an erased user (FR-8.13), which includes a user cleared when they were deactivated before finishing sign-up (see `deactivateUser`); they come back only as a new account (invitation, logging a request for the address, or signing up again on a registered domain).
         Writes `user.reactivated` to the record of changes, so the record shows who restored the access (FR-8.6).
       responses:
         '200':
@@ -2128,8 +2129,9 @@ paths:
         Appointing the current GC is 409 `gc_already_appointed`, which means "this user is already the GC".
         Arrives in a later version; until then `gc_already_appointed` means a GC exists, whoever is appointed.
         Appointing the outgoing GC back is allowed and removes their `outgoing_gc`, when another Tenant-Admin does it.
-        The outgoing GC naming herself is 403 while her `outgoing_gc` grant is live (before `ends_at`): she may not put herself back in charge, though she keeps `roles.manage_admin` if she is a Tenant-Admin.
-        Refusals come in this order: 403 without `roles.manage_admin`, then 403 for the outgoing GC naming herself, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
+        While the caller's own `outgoing_gc` grant is live (before `ends_at`), any `appointGc` she calls is 403, whoever it names (herself or a third person): she may not choose her successor, though she keeps `roles.manage_admin` if she is a Tenant-Admin.
+        Other Tenant-Admins may still appoint, including naming her back; the tenant holds at most one active GC and one outgoing GC.
+        Refusals come in this order: 403 without `roles.manage_admin`, then 403 for the caller being the outgoing GC, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
         Two appointments at once give one GC and at most one outgoing GC: the later one waits and is judged against the first.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
         The old GC gets one `gc_replaced` notification, in-app and by email (FR-8.11).

@@ -23,6 +23,7 @@ Scope A, and who A.
 - The body of every message the person wrote is set to null (migration 0017 allows it), and the name of every file attached to their messages becomes the fixed text `deleted`.
 - Request subjects and descriptions, and the stored files, stay: FR-8.13 calls requests company records, and a closed contract is the company's.
 - A second path clears a person's data: deactivating someone who never finished sign-up, by an IT-Admin or Tenant-Admin, with no erasure decision row; it clears the same personal data, including the rate-limit rows that hold their email.
+  The cleared address is free: it may come back as a new account by a new invitation, by a request logged for it, or by signing up again on a registered domain (the company's domain list is the control, no list of refused addresses).
 - A person who is `active` is 409 `user_active`.
   Deactivation hands their open work to the GC, and erasure cannot be undone, so it never is the step that also ends someone's job.
 

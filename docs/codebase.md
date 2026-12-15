@@ -124,7 +124,7 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
   Why: the caller already reads the stage through `GET /requests/{id}`, so answering 403 first hides nothing, and one order lets the client handle refusals in one place.
 - The exception to "404 first": `grantRole`, `removeRole`, `inviteUser`, and `appointGc` answer 403 first.
   Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
-  `appointGc` has a second 403, the outgoing GC naming herself; it comes right after the permission check, because it needs only the caller and the body, so it too reveals nothing.
+  `appointGc` has a second 403, the caller being the outgoing GC (whoever she names); it comes right after the permission check, because it needs only the caller, so it too reveals nothing.
   Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
 - `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
   Why: the permission (`privacy.erasure`, `users.status`) does not depend on the body or on the subject's state, so a 403 first reveals nothing; and `decideErasureRequest` judges the user's state (409) before the body (422), as every command does.

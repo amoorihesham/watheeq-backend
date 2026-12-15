@@ -380,7 +380,7 @@ Accepted risk (phase 2 retro): the status, body, headers, and hourly limit are i
 *Check:* both attempts are refused with a message to appoint a replacement first.
 
 **FR-8.6.** The system must let the IT-Admin and the Tenant-Admin reactivate a user, and must record it.
-A user cleared at deactivation because they never finished sign-up cannot be reactivated; they need a new invitation.
+A user cleared at deactivation because they never finished sign-up cannot be reactivated; the address may come back as a new account by a new invitation, by a request logged for it, or by signing up again on a registered domain.
 *Check:* a reactivated user can log in, and the record shows who reactivated them.
 
 **FR-8.7.** The system must move a deactivated handler's open requests to the GC as temporary owner, keep their SLA running, and alert the GC in-app and by email to reassign them.
