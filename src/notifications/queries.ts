@@ -229,3 +229,22 @@ export async function markRead(
     .executeTakeFirst();
   return result.numUpdatedRows > 0n;
 }
+
+/**
+ * Deletes the person's emails still waiting to be sent, and every in-app notification they have.
+ * A sent email stays: it holds a user ID and no address or text (migration 0002), like the record
+ * of changes.
+ */
+export async function deleteNoticesOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('outbox_emails')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('status', '=', 'pending')
+    .execute();
+  await db
+    .deleteFrom('notifications')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}

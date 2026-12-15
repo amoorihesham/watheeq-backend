@@ -64,3 +64,11 @@ export function alertsGc(roles: readonly Role[]): boolean {
 export function canAppointGc(permissions: readonly Permission[]): boolean {
   return permissions.includes('roles.manage_admin');
 }
+
+/**
+ * May the holder of these permissions deactivate or reactivate a user? Only `users.status`
+ * (IT-Admin, Tenant-Admin); it does not depend on which user, so it is judged before any read.
+ */
+export function canChangeUserStatus(permissions: readonly Permission[]): boolean {
+  return permissions.includes('users.status');
+}

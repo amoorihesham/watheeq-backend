@@ -1360,6 +1360,25 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(mine.status).toBe(200);
   },
 
+  async deactivateUser() {
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirs = await call('POST', `/users/${b.handlerOne.id}/deactivate`, { cookie });
+
+    // Another tenant's user is 404, and nothing of theirs changes.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const row = await userRow(b.handlerOne.id);
+    expect(row).toMatchObject({ tenant_id: b.tenantId, status: 'active' });
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'user.deactivated')
+      .execute();
+    expect(events).toEqual([]);
+  },
+
   async appointGc() {
     const cookie = await sessionOf(a.tenantAdmin);
 

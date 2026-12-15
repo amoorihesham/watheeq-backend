@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.0
+  version: 0.18.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1967,7 +1967,6 @@ paths:
     post:
       tags: [users]
       operationId: deactivateUser
-      x-status: planned
       summary: End a user's access immediately; a handler's open work moves to the GC (FR-8.4, FR-8.5, FR-8.7)
       description: |
         Needs `users.status` (IT-Admin, Tenant-Admin).
@@ -1978,6 +1977,7 @@ paths:
         In one step: the user's status becomes `deactivated` and `deactivatedAt` is set, every session of the user ends (their next call is 401), and their open invitations and password reset links stop working.
         A user who handles open requests has them moved to the GC with the SLA still running, recorded as `request.reassigned`, with one `work_reassigned_to_gc` notification in-app and by email, and `sla_at_risk` for those past 70%, exactly as `removeRole` does when a user can no longer work requests.
         The user leaves their section, and a section they managed is left without a manager, with the `approval_requested` notices `removeRole` sends; their stored section on moved requests is cleared.
+        Arrives in a later version; until then deactivating a user who finished sign-up does not move their open requests, does not take them out of their section, and does not delete their open invitations and password reset links (a reset link already cannot set a password for a deactivated user).
         Their roles are kept, so reactivation gives back the same access; they cannot sign in meanwhile, and emails to them stop (no email is sent to a deactivated user).
         A deactivated requester's open requests stay open and keep their requester (FR-8.8); the GC may then use `changeRequester`.
         A user who never finished sign-up (`prepared`, `invited`, or `pending_verification`) is handled differently, because they have no password and no work: their personal data is cleared as erasure (FR-8.13) clears it.

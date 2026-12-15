@@ -24,6 +24,7 @@ const PERSON_KEYS: PersonKeys = {
   'role.granted': { userId: 'user' },
   'role.removed': { userId: 'user' },
   'gc.appointed': { userId: 'user' },
+  'user.deactivated': { userId: 'user' },
   'section.created': SECTION_PEOPLE,
   'section.deleted': SECTION_PEOPLE,
   'section.updated': {

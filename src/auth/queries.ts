@@ -257,21 +257,24 @@ export async function findPendingUserByEmail(db: Db, email: string) {
 
 /**
  * A second sign-up on a pending address replaces the name and language, so the person who proves
- * the inbox is the one whose details the account carries. Touches only an account still pending.
+ * the inbox is the one whose details the account carries. Touches only an account still pending;
+ * false when it is not any more (verified, or cleared by a deactivation, while the call waited
+ * for the row), so the caller sends nothing to an account that is gone.
  */
 export async function refreshPendingProfile(
   db: Db,
   tenantId: string,
   userId: string,
   profile: { name: string; locale: Locale },
-) {
-  await db
+): Promise<boolean> {
+  const result = await db
     .updateTable('users')
     .set({ name: profile.name, locale: profile.locale })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
     .where('status', '=', 'pending_verification')
-    .execute();
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
 }
 
 /** Names the per-email resend lock among the app's advisory locks (migrations 7_291_001, sweep 7_291_002). */
@@ -820,4 +823,70 @@ export async function turnUnfinishedIntoPending(
     .where('status', 'in', ['prepared', 'invited'])
     .executeTakeFirst();
   return result.numUpdatedRows === 1n;
+}
+
+/**
+ * Locks one user row `FOR NO KEY UPDATE` and returns its status; none for an unknown ID. Every
+ * command that turns a link into a change on the account (accept, verify, sign-up on an
+ * unfinished address) takes this before it touches the link's row, so they queue in the order
+ * deactivation takes them in: the user row, then the links. The other order meets a deactivation
+ * in a circle (40P01).
+ */
+export async function lockUserStatus(db: Db, tenantId: string, userId: string) {
+  const row = await db
+    .selectFrom('users')
+    .select('status')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+  return row?.status ?? null;
+}
+
+/**
+ * Whose live invitation a token is, without using it up or locking it: the caller locks the user
+ * first and takes the invitation after. System-wide: the token hash identifies the tenant.
+ */
+export async function findInvitationOwner(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('invitations')
+    .select(['tenant_id', 'user_id'])
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/** Whose live verification a token is, without using it up or locking it; see `findInvitationOwner`. */
+export async function findEmailVerificationOwner(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('email_verifications')
+    .select(['tenant_id', 'user_id'])
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/** Deletes the user's verification link, if any. */
+export async function deleteEmailVerificationOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('email_verifications')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/** Deletes the user's password reset link, if any. */
+export async function deletePasswordResetOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('password_resets')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/** Deletes the resend counts typed with this email (the lowercase email is the key). */
+export async function deleteResendsOfEmail(db: Db, email: string) {
+  await db.deleteFrom('verification_resends').where('email', '=', email).execute();
 }

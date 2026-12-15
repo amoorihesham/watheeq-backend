@@ -174,6 +174,8 @@ Why this shape: the transaction boundary is the action, and it is written where 
   `createRequest` keeps its early pool read for the refusal order (403, then `tenant_not_ready`, then 422) and re-checks inside its transaction, after its user reads and just before `insertRequest`, by reading the live `gc` grant row `FOR KEY SHARE`; no grant is 409 `tenant_not_ready` and nothing is written.
   Why: users then the GC grant is the handover's own order, so the two never wait in a circle; taking the grant first would deadlock with a log-and-accept naming the old GC as handler.
 - Deactivation and erasure lock the user row only, and wait on requests only through `handOverOpenWork`.
+  A call that turns a link into a change on an account (`acceptInvite`, `verifyEmail`, sign-up on an unfinished address) locks the user row before it takes its link, the order deactivation takes them in; the other order meets it in a circle.
+  An active user's tenant-admin guard counts only active admins, in a second statement after the grant locks.
   `deleteRequest` locks the request `FOR UPDATE` (it removes the row), then deletes children; `changeRequester` locks the request `FOR NO KEY UPDATE`, then the new requester's user row `FOR SHARE`, the request-first order.
 - One GC read: `findTenantGcId` and `lockLiveGcGrant` live in `users/tenant-gc.ts`, a public read file of `users`, so the outgoing-GC rule is one query and every caller imports it.
 - A row lock taken through a `WHERE` on a column that changes (`stage_key = 'approval'`) does not wait for a row about to match: Postgres checks the row's visible version and skips it, so such a lock cannot guard against a concurrent move into the set.
