@@ -7,6 +7,7 @@ import {
   findPendingUserByEmail,
   insertResend,
   lockResendsOf,
+  lockUserStatus,
   recentResendsOf,
   replaceEmailVerification,
 } from '../queries.ts';
@@ -61,6 +62,11 @@ export async function resendVerification(
     // registered domain.
     const pending = await findPendingUserByEmail(tx, email);
     if (!pending) return;
+    // The user row first, then the link, the order deactivation takes them in; judged again under
+    // the lock, so a clearing that this call waited for leaves no link and no email.
+    if ((await lockUserStatus(tx, pending.tenantId, pending.userId)) !== 'pending_verification') {
+      return;
+    }
     await replaceEmailVerification(tx, {
       ...pending,
       tokenHash: hash,

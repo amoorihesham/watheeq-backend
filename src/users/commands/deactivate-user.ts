@@ -1,8 +1,13 @@
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
+import { deleteOpenLinks } from '../../auth/commands/delete-open-links.ts';
 import { endSessions } from '../../auth/commands/end-sessions.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { leaveSection } from '../../legal-team/commands/change-membership.ts';
+import { findManagedSectionId } from '../../legal-team/section-membership.ts';
+import { handOverOpenWork } from '../../requests/commands/hand-over-open-work.ts';
+import { notifyNewApprovers, snapshotApprovers } from '../../requests/commands/notify-approver.ts';
 import { canChangeUserStatus } from '../core/policies.ts';
 import {
   findTenantGcId,
@@ -27,13 +32,16 @@ import { clearPersonalData } from './clear-personal-data.ts';
  * session deleted, keeping roles so a reactivation gives back the same access.
  * `user.deactivated` closes the transaction.
  *
- * Not built here (T3): the work handover, the section step, and the invitations and reset links
- * of a finished user.
+ * A finished user also loses their open work to the GC (`handOverOpenWork`), their section
+ * place (a managed section becomes managerless, with the approval notices `removeRole` sends),
+ * and any invitation or reset link.
  *
  * Lock order: the user row first, as every command that starts from a user does, and so the
- * calls that turn a link into a change on the account (accept, verify, sign-up) take it before
- * their link; then, for a Tenant-Admin, every admin grant, the guard `removeRole` uses. The GC
- * needs no second lock: `appointGc` and `grantRole` hold the same user row.
+ * calls that turn a link into a change on the account (accept, verify, sign-up, reset, resend)
+ * take it before their link; then, for a Tenant-Admin, every admin grant, the guard `removeRole`
+ * uses; the requests only last, through the handover (a reassign holds a request and waits for
+ * this row, so claiming requests first would meet it in a circle). The GC needs no second lock:
+ * `appointGc` and `grantRole` hold the same user row.
  */
 export async function deactivateUser(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -70,8 +78,32 @@ export async function deactivateUser(
           throw new Refusal('conflict', 'is_last_tenant_admin');
         }
       }
+      // A manager's section loses its manager, so requests waiting in Approval for them move to
+      // the GC and the GC is told once each (Q5 (b)): read who approves before, compare after.
+      // The snapshot claims requests with SKIP LOCKED and never waits for one (this transaction
+      // holds the user row; see codebase.md section 7).
+      const managedSectionId = await findManagedSectionId(tx, actor.tenantId, userId);
+      const approversBefore = managedSectionId
+        ? await snapshotApprovers(tx, { tenantId: actor.tenantId, at, sectionId: managedSectionId })
+        : null;
+      // Status first: a reassign that waits for this row then sees a user who cannot work.
       await markUserDeactivated(tx, actor.tenantId, userId, at);
       await endSessions({ db: tx }, { tenantId: actor.tenantId, userId });
+      await deleteOpenLinks({ db: tx }, { tenantId: actor.tenantId, userId });
+      // Only now the requests, the one allowed wait on a user's own requests, in ID order.
+      await handOverOpenWork(
+        { db: tx, now },
+        { tenantId: actor.tenantId, actorId: actor.userId, userId },
+      );
+      await leaveSection(tx, actor.tenantId, userId);
+      if (approversBefore) {
+        await notifyNewApprovers(tx, {
+          tenantId: actor.tenantId,
+          actorId: actor.userId,
+          at,
+          before: approversBefore,
+        });
+      }
     }
 
     await recordAuditEvent(
