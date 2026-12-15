@@ -29,11 +29,26 @@ export async function takeResendSlot(
   email: string,
   at: Date,
 ): Promise<{ taken: true } | { taken: false; retryAfterSeconds: number }> {
+  const slot = await checkResendSlot(tx, email, at);
+  if (slot.taken) await insertResend(tx, email, at);
+  return slot;
+}
+
+/**
+ * The first half of `takeResendSlot`: takes the email's lock and says whether a slot is free,
+ * without spending it; the caller spends it with `insertResend` under the same lock. For a call
+ * that must lock the user row and judge the account between the two, so a slot is never spent on
+ * an account that is gone. The email's lock is still taken before the user row, as in resend.
+ */
+export async function checkResendSlot(
+  tx: Db,
+  email: string,
+  at: Date,
+): Promise<{ taken: true } | { taken: false; retryAfterSeconds: number }> {
   await lockResendsOf(tx, email);
   const recent = await recentResendsOf(tx, email, new Date(at.getTime() - RESEND_WINDOW_MS));
   const retryAfterSeconds = secondsUntilFree(recent, RESEND_LIMIT, RESEND_WINDOW_MS, at);
   if (retryAfterSeconds !== null) return { taken: false, retryAfterSeconds };
-  await insertResend(tx, email, at);
   return { taken: true };
 }
 

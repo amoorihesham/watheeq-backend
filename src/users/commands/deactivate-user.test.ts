@@ -19,6 +19,7 @@ import { verifyEmail } from '../../auth/commands/verify-email.ts';
 import {
   activatePendingUser,
   completeInvitedUser,
+  deleteEmailVerificationOf,
   deleteInvitationOf,
   insertLoginFailure,
   insertResend,
@@ -37,6 +38,7 @@ import { Refusal } from '../../core/refusal.ts';
 import { createRequest } from '../../requests/commands/create-request.ts';
 import { getRequestDetail } from '../../requests/request-detail.ts';
 import {
+  clearUserRow,
   findTenantGcId,
   insertGcGrant,
   lockTenantAdminGrants,
@@ -984,6 +986,55 @@ describe('deactivateUser', () => {
         status: 'pending_verification',
         name: 'Khalid New',
       });
+    });
+
+    it('a sign-up on a pending address spends no resend slot on a row cleared while it waited (signup.ts lockUserStatus before insertResend)', async () => {
+      const noura = await pending();
+      // The clearing holds the row, and clears it only after the sign-up has read the pending
+      // account and queued behind the lock (changing the email earlier would stop the sign-up at
+      // its insert, before it reads the account).
+      let locked!: () => void;
+      let go!: () => void;
+      const lockedSignal = new Promise<void>((resolve) => (locked = resolve));
+      const gate = new Promise<void>((resolve) => (go = resolve));
+      const clearing = t.deps.db.transaction().execute(async (tx) => {
+        await lockUserStatus(tx, tn.tenantId, noura.id);
+        locked();
+        await gate;
+        await deleteEmailVerificationOf(tx, tn.tenantId, noura.id);
+        await clearUserRow(tx, tn.tenantId, noura.id, t.deps.now());
+      });
+      await Promise.race([lockedSignal, clearing]);
+      const racing = signup(t.deps, { email: noura.email, name: 'Noura New', locale: 'en' });
+      let where: 'blocked' | 'settled';
+      try {
+        where = await blockedOrSettled(
+          t.deps.db,
+          1,
+          racing.catch(() => null),
+        );
+      } finally {
+        go();
+      }
+      await clearing;
+      await racing;
+
+      expect(where).toBe('blocked');
+      // The address was freed, so the retry made a new account; the slot of the first try is not spent.
+      expect(
+        await t.deps.db
+          .selectFrom('verification_resends')
+          .select('id')
+          .where('email', '=', noura.email)
+          .execute(),
+      ).toEqual([]);
+      expect(
+        await t.deps.db
+          .selectFrom('users')
+          .select('status')
+          .where('email', '=', noura.email)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: 'pending_verification' });
     });
 
     /**

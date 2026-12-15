@@ -9,6 +9,7 @@ import {
   findTenantIdByDomain,
   findUserByEmail,
   insertEmailVerification,
+  insertResend,
   insertPendingRequester,
   lockUserStatus,
   refreshPendingProfile,
@@ -16,7 +17,7 @@ import {
   turnUnfinishedIntoPending,
 } from '../queries.ts';
 import { newToken, VERIFICATION_LIFETIME_MS } from '../verification-token.ts';
-import { takeResendSlot } from './resend-verification.ts';
+import { checkResendSlot, takeResendSlot } from './resend-verification.ts';
 
 export type SignupInput = { email: string; name: string; locale: Locale };
 
@@ -135,10 +136,17 @@ async function signupOnce(
 
   const pending = await findPendingUserByEmail(tx, email);
   if (pending) {
-    const slot = await takeResendSlot(tx, email, at);
+    // The email's count lock first (as resend does), then the user row, the order deactivation
+    // takes it in; the slot is spent only once the account is judged still waiting, so a row
+    // cleared or verified while this call waited costs the address no slot.
+    const slot = await checkResendSlot(tx, email, at);
     if (!slot.taken) return 'done'; // past the limit: skip the email, the reply stays 202
-    if (!(await refreshPendingProfile(tx, pending.tenantId, pending.userId, profile))) {
+    if ((await lockUserStatus(tx, pending.tenantId, pending.userId)) !== 'pending_verification') {
       return 'again'; // verified or cleared while this call waited for the row
+    }
+    await insertResend(tx, email, at);
+    if (!(await refreshPendingProfile(tx, pending.tenantId, pending.userId, profile))) {
+      throw new Error(`signup: ${pending.userId} changed under its own lock`);
     }
     await replaceEmailVerification(tx, { ...pending, tokenHash: hash, expiresAt, at });
     await queueEmail(
