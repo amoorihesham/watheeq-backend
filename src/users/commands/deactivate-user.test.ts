@@ -1041,7 +1041,10 @@ describe('deactivateUser', () => {
      * Fails with Postgres's "could not obtain lock" when the row is held by someone, without
      * waiting: proves a call queued on the user row has touched none of its links yet.
      */
-    const probeFree = (table: 'invitations' | 'email_verifications', userId: string) =>
+    const probeFree = (
+      table: 'invitations' | 'email_verifications' | 'password_resets',
+      userId: string,
+    ) =>
       t.deps.db
         .transaction()
         .execute((tx) =>
