@@ -667,7 +667,7 @@ paths:
       description: |
         Needs `request.delete` (the GC only).
         Refusals come in the order 404 (the caller cannot see it), 409 `invalid_transition` for a request that is waiting for triage or open, then 403.
-        The 409 comes before the 403 because only a `closed` or `rejected` request is deleted, and a request is never deleted automatically (FR-8.12).
+        The 409 is the request's state alone, judged before the permission, as every command does; only a `closed` or `rejected` request is deleted, and never automatically (FR-8.12).
         The request and everything that points at it are removed in one step: its messages and their attachment rows, its pauses, its escalations, and its notifications.
         The stored files are not deleted in the same step: their rows are unlinked, and the background clean-up of unlinked uploads removes the files on its next pass, so a file can exist in storage for a few minutes after the answer.
         What the record keeps: the request's earlier audit events stay stored but are listed nowhere (IDs and codes only, ADR 0005), and one new event, `request.deleted`, says who deleted which reference when (FR-8.12a); it holds no subject, description, or message text.
@@ -1981,7 +1981,7 @@ paths:
         Their roles are kept, so reactivation gives back the same access; they cannot sign in meanwhile, and emails to them stop (no email is sent to a deactivated user).
         A deactivated requester's open requests stay open and keep their requester (FR-8.8); the GC may then use `changeRequester`.
         A user who never finished sign-up (`prepared`, `invited`, or `pending_verification`) is handled differently, because they have no password and no work: their personal data is cleared as erasure (FR-8.13) clears it.
-        The row stays, and their name, email, and password are cleared; they become `deactivated` with `erased: true`; their roles, invitations, verification and reset links, pending emails, and notifications are deleted, and so are the rate-limit rows that hold their email (`verification_resends`, `login_failures`) and any lookup counts keyed to them.
+        The row stays, and their name, email, and password are cleared; they become `deactivated` with `erased: true`; their roles, invitations, verification and reset links, pending emails, and notifications are deleted, and so are the rate-limit rows that hold their email (the counts of sign-in failures and verification resends for their email) and any lookup counts keyed to them.
         Every `PersonRef` to them, including on requests logged for them, then shows `erased: true` with a null name, and the address is free.
         The address may come back by a new invitation (`inviteUser`), by logging a request for it, or by the person signing up again on a registered domain, each as a new account; `reactivateUser` is 409 `invalid_transition`.
         This is not an erasure decision: it needs no entry in `listErasureRequests`, and the IT-Admin or Tenant-Admin does it by deactivating.
@@ -2121,18 +2121,19 @@ paths:
         Needs `roles.manage_admin` (Tenant-Admin).
         With no GC in the tenant the appointee becomes its first GC.
         With a GC in place it is the handover, in one step: the new user becomes GC, and the old GC becomes the outgoing GC (FR-8.9), who reads every request for one calendar month and changes nothing except as requester on requests she filed.
+        Arrives in a later version; until then `gc_already_appointed` means a GC exists, whoever is appointed.
         The old GC loses `gc`, `handler`, and `section_manager` and gets `outgoing_gc` with `endsAt` one calendar month later; `tenant_admin`, `it_admin`, and `requester` stay, so an outgoing GC who is also Tenant-Admin may still change settings and roles.
-        Their permissions change at their next call: `GET /me` then lists `request.read_all`, and no longer lists what `gc`, `handler`, and `section_manager` gave: `request.log_on_behalf`, `request.work`, `request.approve`, `request.approve_any`, `request.triage`, `request.delete`, `oversight.section`, `oversight.tenant`, and `privacy.erasure`; `team.manage` and `audit.read` also go, because she keeps them only through `tenant_admin`.
+        Their permissions change at their next call: `GET /me` then lists `request.read_all`, and no longer lists what `gc`, `handler`, and `section_manager` gave: `request.log_on_behalf`, `request.work`, `request.approve`, `request.approve_any`, `request.triage`, `request.delete`, `oversight.section`, `oversight.tenant`, and `privacy.erasure`; `team.manage` and `audit.read` go unless she holds `tenant_admin`; `request.submit` and `request.withdraw_own` go unless she holds `requester`.
         She keeps `request.submit` and `request.withdraw_own` if she holds `requester`, and what `tenant_admin` and `it_admin` give her if she holds them (`team.manage`, `audit.read`, `org.manage`, `users.status`, `roles.manage_admin`), so a client must not cache her permissions.
         The old GC's open requests move to the new GC with their SLA unchanged, as in `deactivateUser`, and requests waiting for triage, a breach escalation, and an approval of an investigation go to the new GC from that moment (FR-8.9).
         A tenant has at most one outgoing GC: a second handover removes the earlier outgoing GC at once, expired or not.
         Appointing the current GC is 409 `gc_already_appointed`, which means "this user is already the GC".
-        Arrives in a later version; until then `gc_already_appointed` means a GC exists, whoever is appointed.
         Appointing the outgoing GC back is allowed and removes their `outgoing_gc`, when another Tenant-Admin does it.
         While the caller's own `outgoing_gc` grant is live (before `ends_at`), any `appointGc` she calls is 403, whoever it names (herself or a third person): she may not choose her successor, though she keeps `roles.manage_admin` if she is a Tenant-Admin.
         Other Tenant-Admins may still appoint, including naming her back; the tenant holds at most one active GC and one outgoing GC.
         Refusals come in this order: 403 without `roles.manage_admin`, then 403 for the caller being the outgoing GC, then 404 for a user the caller cannot see (another tenant's, or unknown), then 409 `gc_already_appointed`, then 409 `user_not_active` (the appointee must be an `active` user of the tenant).
         Two appointments at once give one GC and at most one outgoing GC: the later one waits and is judged against the first.
+        A concurrent `appointGc` is judged again on the caller's own `outgoing_gc` grant after it waits for the locks, so a GC whose handover commits first is then refused 403.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
         The old GC gets one `gc_replaced` notification, in-app and by email (FR-8.11).
         Arrives in a later version; until then no one is told of a replaced GC, because no GC is replaced.
@@ -2161,7 +2162,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The user is already the GC, or is not active. Codes: `gc_already_appointed`, `user_not_active`.'
+          description: 'The user is already the GC, or is not active. Codes: `gc_already_appointed`, `user_not_active`. Until the handover arrives, `gc_already_appointed` means a GC exists.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -2685,6 +2686,10 @@ components:
             name: { type: string }
         roles:
           type: array
+          description: |
+            The user's active roles.
+            `outgoing_gc` is listed only while her month runs (before `ends_at`).
+            While `outgoing_gc` is present the client hides the GC appointment action, because every `appointGc` she calls is 403.
           items: { $ref: '#/components/schemas/Role' }
         permissions:
           type: array
