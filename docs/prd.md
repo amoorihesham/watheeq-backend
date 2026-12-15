@@ -380,6 +380,7 @@ Accepted risk (phase 2 retro): the status, body, headers, and hourly limit are i
 *Check:* both attempts are refused with a message to appoint a replacement first.
 
 **FR-8.6.** The system must let the IT-Admin and the Tenant-Admin reactivate a user, and must record it.
+A user cleared at deactivation because they never finished sign-up cannot be reactivated; they need a new invitation.
 *Check:* a reactivated user can log in, and the record shows who reactivated them.
 
 **FR-8.7.** The system must move a deactivated handler's open requests to the GC as temporary owner, keep their SLA running, and alert the GC in-app and by email to reassign them.
@@ -388,8 +389,8 @@ Accepted risk (phase 2 retro): the status, body, headers, and hourly limit are i
 **FR-8.8.** The system must keep a departed requester's requests open, and let the GC change the requester on record to another employee, recording the change and emailing the new requester.
 *Check:* after the change, the new requester sees the request and the record shows both requesters.
 
-**FR-8.9.** The system must, when a new GC is appointed, give them the GC role at once and make the previous GC the outgoing GC with read-only access to all requests for one month.
-*Check:* triage, approvals, and escalations go to the new GC from appointment, and the outgoing GC can read but not change anything.
+**FR-8.9.** The system must, when a new GC is appointed, give them the GC role at once and make the previous GC the outgoing GC with read-only access to all requests for one month, changing nothing except as requester on requests she filed.
+*Check:* triage, approvals, and escalations go to the new GC from appointment, and the outgoing GC can read everything but change nothing except as requester on requests she filed.
 
 **FR-8.10.** The system must end the outgoing GC's access automatically after one month, and let the Tenant-Admin end it earlier.
 *Check:* access ends on the date, or when the Tenant-Admin ends it.
@@ -413,6 +414,7 @@ Accepted risk (phase 2 retro): the status, body, headers, and hourly limit are i
 Scope: the person's name, email, and password; the text of the messages they wrote; and the names of the files they attached to messages are removed.
 A request's subject and description, and the attached files, stay as company records, and a name someone else wrote in their own text stays too.
 The person must not be an active user: an admin deactivates them first.
+A second path clears the same data: an IT-Admin or Tenant-Admin deactivating a user who never finished sign-up, with no erasure decision.
 *Check:* after deletion, no trace of the person's name or email remains, and their requests still exist.
 
 **FR-8.14.** The system must let the GC refuse a deletion request when the person's data is part of an open investigation or litigation, with a recorded reason.

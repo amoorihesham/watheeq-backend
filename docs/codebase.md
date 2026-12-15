@@ -125,9 +125,9 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
 - The exception to "404 first": `grantRole`, `removeRole`, `inviteUser`, and `appointGc` answer 403 first.
   Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
   `appointGc` has a second 403, the outgoing GC naming herself; it comes right after the permission check, because it needs only the caller and the body, so it too reveals nothing.
-  `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
-  Why: the permission (`privacy.erasure`, `users.status`) does not depend on the body or on the subject's state, so a 403 first reveals nothing; and `decideErasureRequest` judges the user's state (409) before the body (422), as every command does.
   Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
+- `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
+  Why: the permission (`privacy.erasure`, `users.status`) does not depend on the body or on the subject's state, so a 403 first reveals nothing; and `decideErasureRequest` judges the user's state (409) before the body (422), as every command does.
 - A body the server cannot read (malformed JSON, wrong content type) is also 400, with the code `bad_request`; Fastify raises it before our code runs, and the error handler answers it from the same table.
 - Anything else thrown is a defect: the reply is `500 internal_error` with no detail, and the log holds the stack.
 - A database rule that backs a lock is never mapped to a refusal: when a command forgets its row lock and the partial unique index refuses the second open pause, the unique violation (`23505`) answers 500, not 409 `already_paused`.

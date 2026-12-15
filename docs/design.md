@@ -74,13 +74,13 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
   Deleting a section clears the stored section of every request that carried it, open and closed.
   Those three are the only places a stored section is removed, and each locks its requests before any membership row.
 - A GC handover (appointing a new GC while one exists) makes the old GC the one outgoing GC of the tenant: they lose `gc`, `handler`, and `section_manager`, keep `tenant_admin`, `it_admin`, and `requester`, and hold `outgoing_gc` until `ends_at`, one calendar month later.
-  The outgoing GC cannot appoint herself back (403); another Tenant-Admin can.
+  The outgoing GC cannot appoint herself back (403) while her `outgoing_gc` grant is live (before `ends_at`); another Tenant-Admin can.
   A second handover deletes the earlier outgoing GC grant, so `endOutgoingGc` (which has no body) always means one person.
 - Erasure (FR-8.13) keeps the user row and clears what is personal: name, email, password, every role grant, sessions, invitations, reset and verification links, pending emails, notifications, lookup counts, the rate-limit rows holding the email, the text of the person's own messages (body set to null), and the file names on their messages (replaced by a fixed `deleted`).
   Requests, their subject and description, and the attached files stay as company records (ADR 0013).
   A person can be erased only when they are not `active` (ADR 0013), so a leaver is deactivated first and their work has already moved.
   A decision, to carry out or to refuse, is stored in `ErasureDecision`; a refusal keeps the GC's reason, and the record of changes holds only the code.
-- Deactivating a user who never finished sign-up (`prepared`, `invited`, `pending_verification`) clears their personal data the same way: the row stays, name, email, and password are cleared, `erased_at` is set, status is `deactivated`, and roles, invitations, verification and reset links, pending emails, and notifications are deleted.
+- Deactivating a user who never finished sign-up (`prepared`, `invited`, `pending_verification`) clears their personal data the same way: the row stays, name, email, and password are cleared, `erased_at` is set, status is `deactivated`, and roles, invitations, verification and reset links, pending emails, notifications, lookup counts, and the rate-limit rows holding the email are deleted.
   It writes no `ErasureDecision` row; an IT-Admin or Tenant-Admin does it.
   Every link to the row still holds and shows `erased: true`, the address is free, and the only way back is a new invitation, so reactivating them is 409 `invalid_transition`.
   A user who finished sign-up is deactivated without clearing and can be reactivated.
