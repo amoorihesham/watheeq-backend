@@ -38,8 +38,10 @@ export type SignupInput = { email: string; name: string; locale: Locale };
  *   its roles;
  * - an address still waiting gets a fresh link that kills the old one, and the name and language
  *   of this call; it counts in the resend limit, and past the limit no email is sent;
- * - an active or deactivated account gets a "you already have an account" email; it counts in the
- *   same limit, so sign-up cannot be used to flood the owner's inbox.
+ * - an active account gets a "you already have an account" email; it counts in the same limit,
+ *   so sign-up cannot be used to flood the owner's inbox;
+ * - a deactivated account gets no email, but the call counts in the same limit, so the answer
+ *   and the limit look the same as for an active one.
  */
 export async function signup(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -160,6 +162,9 @@ async function signupOnce(
   if (!existing) return 'again'; // the holder was cleared since the insert met it
   const slot = await takeResendSlot(tx, email, at);
   if (!slot.taken) return 'done'; // past the limit: skip the email, the reply stays 202
+  // A deactivated account is emailed nothing (FR-8.4), but the slot above is spent all the same,
+  // so the limit and the reply look the same as for an active account.
+  if (existing.status === 'deactivated') return 'done';
   await queueEmail(
     { db: tx, now },
     { ...existing, template: 'account_exists', linkPath: '/login' },
