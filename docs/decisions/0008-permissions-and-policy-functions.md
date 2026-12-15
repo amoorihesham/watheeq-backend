@@ -27,7 +27,8 @@ A.
 | `request.work` (move, pause, ask, internal notes, close) | handler, section_manager, gc |
 | `request.approve` | section_manager, gc |
 | `request.approve_any` (approve or send back any request in Approval, an investigation, or one's own) | gc |
-| `request.triage` (accept, reject, edit, reassign, change requester, delete, log investigations) | gc |
+| `request.triage` (accept, reject, edit, reassign, change requester, log investigations) | gc |
+| `request.delete` | gc |
 | `request.read_all` | gc, outgoing_gc |
 | `oversight.section` | section_manager |
 | `oversight.tenant` | gc |

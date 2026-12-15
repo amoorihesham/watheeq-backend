@@ -8,7 +8,8 @@ ADR 0005 promised that erasure clears the user row and "the text they authored",
 Data erased under one rule cannot be brought back if the rule narrows later, so the scope is recorded here.
 
 ## Options for what is erased
-- A. The user row (name, email, password), the text of the messages the person wrote, and the file names on their messages. Request subjects, descriptions, and files stay.
+- A. The user row (name, email, password), the text of the messages the person wrote, and the file names on their messages.
+  Request subjects, descriptions, and files stay.
 - B. A, and also the subject, description, and urgent reason of every request the person filed.
 - C. B, and also the files the person uploaded.
 

@@ -124,6 +124,8 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
   Why: the caller already reads the stage through `GET /requests/{id}`, so answering 403 first hides nothing, and one order lets the client handle refusals in one place.
 - The exception to "404 first": `grantRole`, `removeRole`, `inviteUser`, and `appointGc` answer 403 first.
   Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
+  `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
+  Why: the permission (`privacy.erasure`, `users.status`) does not depend on the body or on the subject's state, so a 403 first reveals nothing; and `decideErasureRequest` judges the user's state (409) before the body (422), as every command does.
   Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
 - A body the server cannot read (malformed JSON, wrong content type) is also 400, with the code `bad_request`; Fastify raises it before our code runs, and the error handler answers it from the same table.
 - Anything else thrown is a defect: the reply is `500 internal_error` with no detail, and the log holds the stack.
