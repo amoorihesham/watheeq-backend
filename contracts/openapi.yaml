@@ -1978,7 +1978,11 @@ paths:
         The user leaves their section, and a section they managed is left without a manager, with the `approval_requested` notices `removeRole` sends; their stored section on moved requests is cleared.
         Their roles are kept, so reactivation gives back the same access; they cannot sign in meanwhile, and emails to them stop (no email is sent to a deactivated user).
         A deactivated requester's open requests stay open and keep their requester (FR-8.8); the GC may then use `changeRequester`.
-        Writes `user.deactivated` to the record of changes.
+        A user who never finished sign-up (`prepared`, `invited`, or `pending_verification`) is handled differently, because they have no password and no work: their personal data is cleared as erasure (FR-8.13) clears it.
+        The row stays, and their name, email, and password are cleared; they become `deactivated` with `erased: true`; their roles, invitations, verification and reset links, pending emails, and notifications are deleted.
+        Every `PersonRef` to them, including on requests logged for them, then shows `erased: true` with a null name, and the address is free: the only way back is a new invitation (`inviteUser`, or logging a request for the address), and `reactivateUser` is 409 `invalid_transition`.
+        This is not an erasure decision: it needs no entry in `listErasureRequests`, and the IT-Admin or Tenant-Admin does it by deactivating.
+        Writes `user.deactivated` to the record of changes; the person in the event may be erased by it.
       responses:
         '200':
           description: Deactivated.
@@ -2007,7 +2011,7 @@ paths:
         Needs `users.status` (IT-Admin, Tenant-Admin); refusals come in the order 404, 403, then 409, as for `deactivateUser`.
         The user's status becomes `active` and `deactivatedAt` is null again; their roles come back as they were, but not their section and not their work: the GC adds them to a section and reassigns requests again.
         Reactivating a user who is not deactivated is 200 with the user unchanged, and writes no event.
-        409 `invalid_transition` for an erased user (FR-8.13), and for a user who never finished sign-up and so has no password.
+        409 `invalid_transition` for an erased user (FR-8.13), which includes a user cleared when they were deactivated before finishing sign-up (see `deactivateUser`); the only way back for them is a new invitation.
         Writes `user.reactivated` to the record of changes, so the record shows who restored the access (FR-8.6).
       responses:
         '200':
@@ -2643,7 +2647,7 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: [string, 'null'], description: Null when erased. }
-        erased: { type: boolean, description: 'True after a deletion request was carried out; show a translated "deleted user".' }
+        erased: { type: boolean, description: 'True after a deletion request was carried out, or after a user who never finished sign-up was deactivated; show a translated "deleted user".' }
     RequesterLookup:
       type: object
       required: [account, canBeLogged]
@@ -2699,7 +2703,7 @@ components:
           items: { $ref: '#/components/schemas/RoleGrant' }
         sectionId: { type: [string, 'null'], format: uuid, description: 'The section the person manages or belongs to now (membership, not the section stored on a request).' }
         outsideDomains: { type: boolean, description: An IT-Admin exception (FR-2.2). }
-        erased: { type: boolean }
+        erased: { type: boolean, description: 'True after erasure, or after deactivation of a user who never finished sign-up; `name` and `email` are then null and the user cannot be reactivated.' }
         createdAt: { type: string, format: date-time }
         deactivatedAt: { type: [string, 'null'], format: date-time }
     RoleGrant:
@@ -3327,7 +3331,7 @@ components:
         - `role.removed`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user did not hold the role. The `request.reassigned` events of a handover are request events, read through `GET /requests/{id}/history`.
         - `gc.appointed`: `user` (a `PersonRef`, the new GC), `previousGc` (a `PersonRef`, the GC replaced, null for a first appointment). `targetType` `user`, `targetId` the new GC's ID. Written instead of `role.granted`. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a00a, name: Khalid Al-Mutairi, erased: false }, previousGc: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Fahad, erased: false } }`. Arrives in a later version; until then the event has no `previousGc` key.
         - `gc.outgoing_ended`: `user` (a `PersonRef`, the outgoing GC). `targetType` `user`, `targetId` the user's ID. Written by `POST /outgoing-gc/end`, never by the end of the month. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Fahad, erased: false } }`.
-        - `user.deactivated`, `user.reactivated`: `user` (a `PersonRef`); the actor is who did it. `targetType` `user`, `targetId` the user's ID. Not written when nothing changed. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false } }`. A deactivation's `request.reassigned` events are request events.
+        - `user.deactivated`, `user.reactivated`: `user` (a `PersonRef`); the actor is who did it. `targetType` `user`, `targetId` the user's ID. The subject may be erased by the deactivation itself, when they never finished sign-up: `erased: true` and a null name. Not written when nothing changed. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false } }`. A deactivation's `request.reassigned` events are request events.
         - `request.deleted`: `reference`, `serviceType`; never the subject or any text. `targetType` `deleted_request`, `targetId` the deleted request's ID, which no longer points at a row; it is listed by `GET /audit-events`. Example `data`: `{ reference: 2026-0042, serviceType: contract_review }`.
         - `privacy.erasure_carried_out`, `privacy.erasure_refused`: `user` (a `PersonRef`, the person; `erased: true` after a carry out). `targetType` `erasure`, `targetId` the ID of the decision in `listErasureRequests`. The reason of a refusal is never in the event. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a009, name: null, erased: true } }`.
         - `section.created`, `section.deleted`: `name`, `manager` (a `PersonRef`, null when the section had no manager), `handlers` (an array of `PersonRef`). `targetType` `section`, `targetId` the section's ID, which no longer points at a row after `section.deleted`.

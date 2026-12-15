@@ -22,6 +22,7 @@ Scope A, and who A.
 - Erasure clears the user row, sets `erased_at`, deletes the person's role grants, sessions, invitations, reset and verification links, pending emails, notifications, and lookup counts, and deletes the rate-limit rows that hold their email.
 - The body of every message the person wrote is set to null (migration 0017 allows it), and the name of every file attached to their messages becomes the fixed text `deleted`.
 - Request subjects and descriptions, and the stored files, stay: FR-8.13 calls requests company records, and a closed contract is the company's.
+- A second path clears a person's data: deactivating someone who never finished sign-up, by an IT-Admin or Tenant-Admin, with no erasure decision row.
 - A person who is `active` is 409 `user_active`.
   Deactivation hands their open work to the GC, and erasure cannot be undone, so it never is the step that also ends someone's job.
 

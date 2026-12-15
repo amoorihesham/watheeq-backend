@@ -80,6 +80,10 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
   Requests, their subject and description, and the attached files stay as company records (ADR 0013).
   A person can be erased only when they are not `active` (ADR 0013), so a leaver is deactivated first and their work has already moved.
   A decision, to carry out or to refuse, is stored in `ErasureDecision`; a refusal keeps the GC's reason, and the record of changes holds only the code.
+- Deactivating a user who never finished sign-up (`prepared`, `invited`, `pending_verification`) clears their personal data the same way: the row stays, name, email, and password are cleared, `erased_at` is set, status is `deactivated`, and roles, invitations, verification and reset links, pending emails, and notifications are deleted.
+  It writes no `ErasureDecision` row; an IT-Admin or Tenant-Admin does it.
+  Every link to the row still holds and shows `erased: true`, the address is free, and the only way back is a new invitation, so reactivating them is 409 `invalid_transition`.
+  A user who finished sign-up is deactivated without clearing and can be reactivated.
 - Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
 - One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
 - A prepared account (made when a handler logs a request for a new address) holds at most one live invite: `Invitation` is keyed by user, like the email verification, a newer logging replaces it, and accepting deletes it (phase 5).
