@@ -209,6 +209,20 @@ export async function isPasswordResetLive(db: Db, tokenHash: Buffer, now: Date) 
 }
 
 /**
+ * Whose live reset a token is, without using it up or locking it: the caller locks the user
+ * first and takes the reset after. System-wide: the token hash identifies the tenant.
+ */
+export async function findPasswordResetOwner(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('password_resets')
+    .select(['tenant_id', 'user_id'])
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
+}
+
+/**
  * Deletes the reset a token belongs to, if it has not expired, and says whose it was.
  * System-wide: the token is what identifies the tenant. As for verification, deleting in the
  * statement that finds it is what makes the link work once.

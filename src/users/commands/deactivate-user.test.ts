@@ -1040,6 +1040,27 @@ describe('deactivateUser', () => {
       expect((await userRow(noura.id)).status).toBe('active');
     });
 
+    it('confirmPasswordReset queues on the user row before it touches its reset link (confirm-password-reset.ts lockUserStatus)', async () => {
+      const dana = await addUser(t.deps, tn, `Dana${randomUUID().slice(0, 6)}`, 'requester');
+      await requestPasswordReset(t.deps, { email: dana.email });
+      const token = await linkTokenOf(dana.id, '/reset-password');
+      const held = await heldOpen(t.deps.db, (tx) => lockUserStatus(tx, tn.tenantId, dana.id));
+      const racing = confirmPasswordReset(t.deps, { token, password: 'another-long-password-9' });
+      const where = await blockedOrSettled(
+        t.deps.db,
+        1,
+        racing.catch(() => null),
+      );
+
+      await probeFree('password_resets', dana.id);
+      held.release();
+      await held.done;
+      await racing;
+
+      expect(where).toBe('blocked');
+      expect((await userRow(dana.id)).password_hash).not.toBeNull();
+    });
+
     it('sign-up on a prepared row queues on the user row before it touches its invitation (signup.ts lockUserStatus)', async () => {
       const khalid = await prepared();
       const held = await heldOpen(t.deps.db, (tx) => lockUserStatus(tx, tn.tenantId, khalid.id));
