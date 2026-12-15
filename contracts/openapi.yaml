@@ -2176,6 +2176,7 @@ paths:
       summary: Tenant-Admin ends the outgoing GC's read-only access early (FR-8.10)
       description: |
         Needs `roles.manage_admin` (Tenant-Admin).
+        403 when the caller is the outgoing GC herself (her `outgoing_gc` grant is live), right after the permission check: she may not end her own month, though she keeps `roles.manage_admin` if she is a Tenant-Admin; another holder of `roles.manage_admin` may end it.
         The tenant has at most one outgoing GC, so the call has no body.
         It deletes the `outgoing_gc` grant: the person's next read of a request is 404, and the access also ends by itself at `endsAt` with no event (expiry is derived from `endsAt` on every use).
         409 `invalid_transition` when the tenant has no outgoing GC whose month is still running.
@@ -2689,7 +2690,7 @@ components:
           description: |
             The user's active roles.
             `outgoing_gc` is listed only while her month runs (before `ends_at`).
-            While `outgoing_gc` is present the client hides the GC appointment action, because every `appointGc` she calls is 403.
+            While `outgoing_gc` is present the client hides both the GC appointment action and the end-outgoing-GC action, because every `appointGc` and `endOutgoingGc` she calls is 403.
           items: { $ref: '#/components/schemas/Role' }
         permissions:
           type: array
