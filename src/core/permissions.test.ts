@@ -22,6 +22,7 @@ const ADR_0008: Record<Permission, Role[]> = {
   'request.approve_any': ['gc'],
   'request.triage': ['gc'],
   'request.read_all': ['gc', 'outgoing_gc'],
+  'request.delete': ['gc'],
   'oversight.section': ['section_manager'],
   'oversight.tenant': ['gc'],
   'team.manage': ['gc', 'tenant_admin'],

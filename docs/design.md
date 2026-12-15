@@ -43,7 +43,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         ├── WorkingCalendar ─< CalendarDay   (holiday | ramadan hours, by date range)
         ├─< SlaPolicy                (service_type × priority: sla_days, notice_hours)
         ├─< Section ─< SectionMember → User   (one row per person, so at most one section, FR-1.9; one manager per section at most, none after the manager loses the role)
-        ├─< User ──< RoleGrant      (role, granted_by, ends_at for outgoing GC)
+        ├─< User ──< RoleGrant      (role, granted_by, ends_at for outgoing GC; at most one outgoing_gc grant per tenant)
         │
         ├─< Request ──── requester → User
         │     │    ──── handler   → User?        (null until accepted)
@@ -60,6 +60,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         ├─< Invitation               (one live invite per prepared or invited User: token hash, expires_at)
         ├─< Notification             (in-app, per user)
         ├─< OutboxEmail              (template, recipient id, status, attempts)
+        ├─< ErasureDecision          (subject user, carry_out | refuse, reason for a refusal, decided_by, decided_at)
         └─< AuditEvent               (actor id, action, target id, at; append-only)
 ```
 
@@ -72,6 +73,19 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
   The GC is never in a section: appointing a member as GC removes their membership and clears the stored section of their open requests, and the handover of a leaver's work to the GC clears it too.
   Deleting a section clears the stored section of every request that carried it, open and closed.
   Those three are the only places a stored section is removed, and each locks its requests before any membership row.
+- A GC handover (appointing a new GC while one exists) makes the old GC the one outgoing GC of the tenant: they lose `gc`, `handler`, and `section_manager`, keep `tenant_admin`, `it_admin`, and `requester`, and hold `outgoing_gc` until `ends_at`, one calendar month later.
+  While her `outgoing_gc` grant is live (before `ends_at`), the outgoing GC cannot appoint anyone as GC (403), herself or a third person; another Tenant-Admin can, including naming her back.
+  She cannot end her own month with `endOutgoingGc` either (403); another holder of `roles.manage_admin` can.
+  A second handover deletes the earlier outgoing GC grant, so `endOutgoingGc` (which has no body) always means one person.
+- Erasure (FR-8.13) keeps the user row and clears what is personal: name, email, password, every role grant, sessions, invitations, reset and verification links, pending emails, notifications, lookup counts, the rate-limit rows holding the email, the text of the person's own messages (body set to null), and the file names on their messages (replaced by a fixed `deleted`).
+  Requests, their subject and description, and the attached files stay as company records (ADR 0013).
+  A person can be erased only when they are not `active` (ADR 0013), so a leaver is deactivated first and their work has already moved.
+  A decision, to carry out or to refuse, is stored in `ErasureDecision`; a refusal keeps the GC's reason, and the record of changes holds only the code.
+- Deactivating a user who never finished sign-up (`prepared`, `invited`, `pending_verification`) clears their personal data the same way: the row stays, name, email, and password are cleared, `erased_at` is set, status is `deactivated`, and roles, invitations, verification and reset links, pending emails, notifications, lookup counts, and the rate-limit rows holding the email are deleted.
+  It writes no `ErasureDecision` row; an IT-Admin or Tenant-Admin does it.
+  Every link to the row still holds and shows `erased: true`, and the address is free.
+  The address may come back by a new invitation, by logging a request for it, or by the person signing up again on a registered domain, each as a new account, so reactivating them is 409 `invalid_transition`.
+  A user who finished sign-up is deactivated without clearing and can be reactivated.
 - Derived, never stored: deadlines, at-risk and overdue flags, oversight counts, and permissions (a fixed role-to-permission map in code, FR-R2).
 - One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
 - A prepared account (made when a handler logs a request for a new address) holds at most one live invite: `Invitation` is keyed by user, like the email verification, a newer logging replaces it, and accepting deletes it (phase 5).
@@ -89,7 +103,7 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 - A resource the caller may not see is `404`, so an investigation's existence never leaks; `403` means visible but not allowed; `409` means a state rule was broken.
 - Each request response carries `allowedActions`, computed by the server, so stage and permission rules live only here.
 - `clock` is derived on every read and is `null` for requesters.
-- The tenant export at subscription end (FR-8.12b) is an operator action and is not in the tenant contract.
+- The tenant export at subscription end (FR-8.12b) and tenant deletion (FR-8.12c) are operator actions and are not in the tenant contract; they are built with the operator API (roadmap, after phase 9).
 
 ## 5. Cross-cutting
 
@@ -103,6 +117,7 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 - **Background loop**: every 60 seconds, holding a Postgres advisory lock so only one loop runs at a time.
   Each pass fires escalations (unique per request and level, one transaction per request, each tenant's calendar and GC read once), sends outbox emails (growing retry delays, failed after 8 attempts), and cleans expired sessions, login counters, and unlinked uploads.
 - **Expiry is derived, not scheduled**: time-bound access (outgoing GC, sessions) is checked against `ends_at` and the current time on every use.
+- **Backups keep erased data**: an erasure clears the live database at once, but backups made before it hold the data until they expire after 25 days (ADR 0001); the contract says so and the operator runbook names it.
 - **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
 - **Attachments**: at most 25 MiB (26,214,400 bytes); PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
   No virus scanning yet; add a self-hosted scanner when a customer security review asks for it.
