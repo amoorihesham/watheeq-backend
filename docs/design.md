@@ -74,6 +74,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
   Deleting a section clears the stored section of every request that carried it, open and closed.
   Those three are the only places a stored section is removed, and each locks its requests before any membership row.
 - A GC handover (appointing a new GC while one exists) makes the old GC the one outgoing GC of the tenant: they lose `gc`, `handler`, and `section_manager`, keep `tenant_admin`, `it_admin`, and `requester`, and hold `outgoing_gc` until `ends_at`, one calendar month later.
+  The outgoing GC cannot appoint herself back (403); another Tenant-Admin can.
   A second handover deletes the earlier outgoing GC grant, so `endOutgoingGc` (which has no body) always means one person.
 - Erasure (FR-8.13) keeps the user row and clears what is personal: name, email, password, every role grant, sessions, invitations, reset and verification links, pending emails, notifications, lookup counts, the rate-limit rows holding the email, the text of the person's own messages (body set to null), and the file names on their messages (replaced by a fixed `deleted`).
   Requests, their subject and description, and the attached files stay as company records (ADR 0013).
