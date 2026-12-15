@@ -410,6 +410,9 @@ Accepted risk (phase 2 retro): the status, body, headers, and hourly limit are i
 *Check:* 30 days after the end date, no data of the tenant exists anywhere, including backups.
 
 **FR-8.13.** The system must let the GC carry out a person's deletion request by replacing their personal data (name, email, and their own text) with "deleted user" everywhere, including the record of changes, while keeping the requests as company records.
+Scope: the person's name, email, and password; the text of the messages they wrote; and the names of the files they attached to messages are removed.
+A request's subject and description, and the attached files, stay as company records, and a name someone else wrote in their own text stays too.
+The person must not be an active user: an admin deactivates them first.
 *Check:* after deletion, no trace of the person's name or email remains, and their requests still exist.
 
 **FR-8.14.** The system must let the GC refuse a deletion request when the person's data is part of an open investigation or litigation, with a recorded reason.

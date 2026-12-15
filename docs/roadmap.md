@@ -216,7 +216,7 @@ J8 steps 2 to 6.
 Phase 7 built `POST /gc-appointment` for a tenant's first GC only; while a GC exists it answers 409 `gc_already_appointed`, which phase 9 replaces with the handover to an outgoing GC.
 `/erasure-requests`.
 `DELETE /requests/{id}`.
-The tenant export and deletion at subscription end are operator actions, outside the contract (design.md section 4).
+The tenant export and deletion at subscription end (FR-8.12b, FR-8.12c) are not built in this phase; they move to the operator API item below (design.md section 4).
 
 **Built earlier, reused here (phase 7 retro).**
 - Deactivation moves a handler's open work by calling `handOverOpenWork` (`src/requests/commands/hand-over-open-work.ts`), which `removeRole` already uses.
@@ -231,7 +231,21 @@ The tenant export and deletion at subscription end are operator actions, outside
 **Exit criteria.**
 - Demo: deactivating a handler logs out their open session and their two open requests appear under the GC with the GC alerted.
 - Demo: after an erasure, searching the database dump for the person's name and email returns nothing, and their requests still exist.
-- Rules: deactivating the active GC or last Tenant-Admin is refused; the outgoing GC is refused every command; the export of a seeded tenant contains every request with its history.
+- Rules: deactivating the active GC or last Tenant-Admin is refused; the outgoing GC is refused every command.
+
+### Operator API (after phase 9, not yet planned)
+
+**Goal.**
+The operator does tenant-level work through an API with its own sign-in instead of one-off scripts.
+
+**Moved here from phase 9 (decision Q5 and Q5b, 2026-12-15).**
+- FR-8.12b: the tenant export at subscription end, with every request, thread, attachment, and the record of changes.
+- FR-8.12c: tenant deletion within 30 days of the end, including stored files and backups.
+- Exit criterion carried from phase 9: the export of a seeded tenant contains every request with its history.
+- Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` needs an operator path (migration 0001 says it is added when deletion is built).
+
+**Trigger to plan it.**
+Planning the operator API, or a pilot contract that asks to see deletion working before signing.
 
 ## 4. Dependencies between phases
 

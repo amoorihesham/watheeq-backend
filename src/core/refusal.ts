@@ -22,6 +22,7 @@ export const PROBLEM_CODES = [
   'section_name_taken',
   'is_active_gc',
   'is_last_tenant_admin',
+  'user_active',
   'gc_already_appointed',
   'user_not_active',
   'tenant_not_ready',

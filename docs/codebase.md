@@ -88,7 +88,7 @@ Why: `platform` holds plumbing and `core` holds rules shared by two or more feat
 - No `utils`, `helpers`, `common`, or `shared`; a file or folder is named for what it does.
   Why: a name that admits anything ends up holding everything.
 - A rule starts in its feature's `core/` and moves to `src/core/` when a second feature needs it.
-- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`, `section-membership.ts`); `queries.ts` and `routes.ts` are private.
+- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`, `section-membership.ts`, `users/tenant-gc.ts`); `queries.ts` and `routes.ts` are private.
 - Only the owning feature writes its tables; any feature may read through the visibility builder.
 - `auth` writes a new account and everything made with it (the user row, its invitation, the roles given in that step, as in `createInvitedAccount`); `users` writes every later role change (grant, remove, appoint).
   Why: the account must be created whole in one transaction, and the permission rules for changing roles live in one place.
@@ -167,6 +167,12 @@ Why this shape: the transaction boundary is the action, and it is written where 
   A command that starts from a user or a section (`removeRole`, `updateSection`, `deleteSection`) never waits for a request: it claims requests with `FOR NO KEY UPDATE SKIP LOCKED` and accepts missing the ones another command holds.
   The one exception is the handover (`handOverOpenWork`), which waits only for the user's own open requests, in ID order.
   Why: phase 8's approver snapshot locked requests after a user row and deadlocked with a reassignment holding the request (slice D1 review).
+- The GC handover (`appointGc` while a GC exists) locks user rows first, in ID order (the appointee and the current GC), then the GC grant rows, then hands over the old GC's open requests (the one allowed wait on a user's own requests, in ID order), then claims inherited approvals with `FOR NO KEY UPDATE SKIP LOCKED`.
+  `createRequest` keeps its early pool read for the refusal order (403, then `tenant_not_ready`, then 422) and re-checks inside its transaction, after its user reads and just before `insertRequest`, by reading the live `gc` grant row `FOR KEY SHARE`; no grant is 409 `tenant_not_ready` and nothing is written.
+  Why: users then the GC grant is the handover's own order, so the two never wait in a circle; taking the grant first would deadlock with a log-and-accept naming the old GC as handler.
+- Deactivation and erasure lock the user row only, and wait on requests only through `handOverOpenWork`.
+  `deleteRequest` locks the request `FOR UPDATE` (it removes the row), then deletes children; `changeRequester` locks the request `FOR NO KEY UPDATE`, then the new requester's user row `FOR SHARE`, the request-first order.
+- One GC read: `findTenantGcId` and `lockLiveGcGrant` live in `users/tenant-gc.ts`, a public read file of `users`, so the outgoing-GC rule is one query and every caller imports it.
 - A row lock taken through a `WHERE` on a column that changes (`stage_key = 'approval'`) does not wait for a row about to match: Postgres checks the row's visible version and skips it, so such a lock cannot guard against a concurrent move into the set.
 - A clean-up of rows shared by unrelated callers (old rate-limit counts) deletes with `FOR UPDATE SKIP LOCKED`, so a caller never waits on rows another caller is already removing, and its own count filters by time instead of trusting the clean-up.
 - Every query function takes `tenantId` as a required parameter; request reads go through `requests/visibility.ts`; composite foreign keys refuse cross-tenant links.
