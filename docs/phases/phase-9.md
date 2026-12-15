@@ -291,6 +291,22 @@ Fourth place: the profile's shared tenant; a frontend test that deactivates or a
 - Paging for `listErasureRequests`: trigger, a tenant passes 200 erasure decisions.
 - Inherited approval notices missed by `SKIP LOCKED` (phase 8 D-a, now also in T11): trigger, a user reports a missing approval notice after a GC change.
 
+## Mutation checks
+
+Each line: the guard removed or changed, and the test that went red (all in `src/`, run 2026-12-15 against the slice B review fixes; each mutation was restored).
+A race test that fails leaves its held transaction waiting, which can also turn a later test of the same file red (the clearing-versus-prune test did after the first three lines); only the named test is the proof.
+
+- T2/T3, `acceptInvite`: dropped `lockUserStatus` in `accept-invite.ts`; red: `deactivate-user.test.ts` "acceptInvite queues on the user row before it touches its invitation".
+- T2/T3, `verifyEmail`: dropped `lockUserStatus` in `verify-email.ts`; red: `deactivate-user.test.ts` "verifyEmail queues on the user row before it touches its verification".
+- T2/T3, `signup` prepared path: status read without the lock in `signup.ts`; red: `deactivate-user.test.ts` "sign-up on a prepared row queues on the user row before it touches its invitation", and `signup-prepared.test.ts` "after an accept-invite committed first, treats the address as an existing account".
+- T2/T3, `signup` pending path: dropped `lockUserStatus` in `signup.ts`; red: `deactivate-user.test.ts` "a sign-up on a pending address spends no resend slot on a row cleared while it waited".
+- T2/T3, `requestPasswordReset`: status read without the lock in `request-password-reset.ts`; red: `deactivate-user-work.test.ts` "requestPasswordReset leaves no reset link for a user deactivated meanwhile".
+- T2/T3, `resendVerification`: dropped `lockUserStatus` in `resend-verification.ts`; red: `deactivate-user-work.test.ts` "resendVerification leaves no link and no email for a pending user cleared meanwhile".
+- T2, `deactivateUser`: replaced `lockTenantAdminGrants` with an unlocked read in `deactivate-user.ts` only; red: `deactivate-user.test.ts` "two Tenant-Admins deactivating each other at once end with one active", "two real deactivations at once leave exactly one active Tenant-Admin", and "deactivate racing removeRole of the other Tenant-Admin ends with one active admin".
+- T2, `removeRole`: rule back to counting all admin grants (`admins.length === 1 && admins[0] === userId`) in `remove-role.ts`; red: `deactivate-user.test.ts` "removeRole of an admin racing the other admin deactivated leaves one active admin".
+- T2, `createRequest` lookup: dropped `.forShare()` in `findTenantUserByEmail` (`requests/queries.ts`); red: `deactivate-user.test.ts` "a createRequest behind a clearing finds the address free and invites a new account, not the cleared one".
+- T3, `deactivateUser`: moved `handOverOpenWork` above the user lock in `deactivate-user.ts`; red: `deactivate-user-work.test.ts` "lists the request that landed on her while the deactivation waited for her row"; the free-running smoke test in the same file went red in that run too, but it is not the proof.
+
 ## Notes for the retro
 
 - 2026-12-15: one `pnpm check` run during T1 failed 1 test of 3839 on a docs-and-contract-only diff; the next two runs passed. The test was not captured. Next time a run fails, record the test name before rerunning; trigger to hunt it: a second unexplained failure.
