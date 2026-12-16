@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import {
@@ -12,6 +13,7 @@ import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { appointGc } from '../../users/commands/appoint-gc.ts';
 import { removeRole } from '../../users/commands/remove-role.ts';
 import { getRequestDetail } from '../request-detail.ts';
 import { acceptRequest } from './accept-request.ts';
@@ -410,51 +412,42 @@ describe('createRequest with acceptNow, the section stamp (Q3)', () => {
 });
 
 describe('createRequest with acceptNow racing the GC handover', () => {
-  // T10's handover must keep this order: user rows first (FOR NO KEY UPDATE, in ID order), then the
-  // GC grant, then the old GC's requests. The test plays those steps by hand in one transaction.
-  it('a log-and-accept naming the old GC as handler ends without 40P01 when the handover locks users, then the grant (T10 must keep this order)', async () => {
+  // The real `appointGc`, held after it locked the user rows (the old GC's and the appointee's, in
+  // ID order) and before it takes the grant: the appointee's row is held by another transaction,
+  // so it waits there. The log-and-accept names the old GC as handler, so it waits on the old GC's
+  // row. When the hold ends, the handover takes the grant `FOR UPDATE`; a createRequest that had
+  // taken its grant lock before reading the handler would hold the share and wait on the row the
+  // handover holds, a circle ending in 40P01.
+  it('a log-and-accept naming the old GC as handler ends without 40P01 while a real handover runs (users, then the grant)', async () => {
     const tenant = await makeTenant(t.deps, { domain: `handover-race-${randomUUID()}.sa` });
     const requester = await addRequester(t.deps, tenant, 'Layan');
     const logger = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['gc']);
+    const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
     const oldGc = tenant.gc.id;
-    const newGc = tenant.handlerOne.id;
-    const [first, second] = [oldGc, newGc].sort();
+    const newGc = await addRequester(t.deps, tenant, 'Khalid3');
+    expect(oldGc < newGc.id).toBe(true);
 
-    let proceed!: () => void;
-    const gate = new Promise<void>((resolve) => (proceed = resolve));
-    let locked!: () => void;
-    const usersLocked = new Promise<void>((resolve) => (locked = resolve));
-    const handover = t.deps.db.transaction().execute(async (tx) => {
-      for (const id of [first, second]) {
-        await tx
-          .selectFrom('users')
-          .select('id')
-          .where('id', '=', id as string)
-          .forNoKeyUpdate()
-          .execute();
-      }
-      locked();
-      await gate;
-      await tx
-        .deleteFrom('role_grants')
-        .where('tenant_id', '=', tenant.tenantId)
-        .where('user_id', '=', oldGc)
-        .where('role', '=', 'gc')
-        .execute();
-    });
-    await usersLocked;
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from users where id = ${newGc.id} for no key update`.execute(tx),
+    );
+    const handover = appointGc(t.deps, admin, newGc.id).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await waitForLockWaiters(t.deps.db, 1);
 
     const logging = createRequest(t.deps, logger, logAndAccept(requester.email, oldGc)).then(
       () => 'accepted' as const,
       (error: unknown) => error,
     );
     // The logging waits on the old GC's user row (the eligibility read), not yet holding the grant.
-    expect(await blockedOrSettled(t.deps.db, 1, logging)).toBe('blocked');
-    proceed();
-    await handover;
+    expect(await blockedOrSettled(t.deps.db, 2, logging)).toBe('blocked');
+    holder.release();
+    await holder.done;
 
     // A deadlock would abort one side with 40P01 (a lock wait that never ends fails the test).
     const outcome = await logging;
+    expect(await handover).toBeNull();
     expect(outcome).not.toMatchObject({ code: '40P01' });
     expect(outcome).toBeInstanceOf(Refusal);
   });
