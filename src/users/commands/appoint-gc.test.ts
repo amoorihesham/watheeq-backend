@@ -749,6 +749,59 @@ describe('appointGc handover', () => {
     );
   });
 
+  // Guard: the approver re-read after the claim in `tellInheritedApprovals`. The list of inherited
+  // approvals is read before the grants change; an earlier outgoing GC's grant row is held, so the
+  // handover stops after that read, and a section gaining a manager commits in the gap.
+  it('tells Khalid nothing of an approval whose section gained a manager after the list was read', async () => {
+    const { tn, huda, khalid } = await hudaTenant();
+    const gc = testActor(tn.tenantId, huda.id, ['gc']);
+    const zed = await addUser(t.deps, tn, 'Zed', 'requester');
+    expect(huda.id < zed.id).toBe(true);
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tn.tenantId,
+        user_id: zed.id,
+        role: 'outgoing_gc',
+        granted_at: DEMO_INSTANT,
+        ends_at: MONTH_LATER,
+      })
+      .execute();
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    const section = await seedSection(t.deps, tn.tenantId, 'Gains a manager', {
+      handlerIds: [tn.handlerOne.id],
+    });
+    const id = (await submitRequest(t.deps, tn, 'InheritGained')).id;
+    await acceptRequest(t.deps, gc, id, { handlerId: tn.handlerOne.id });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('tenant_id', '=', tn.tenantId)
+      .where('id', '=', id)
+      .execute();
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from role_grants where user_id = ${zed.id} and role = 'outgoing_gc' for update`.execute(
+        tx,
+      ),
+    );
+    const appointing = Promise.allSettled([appointGc(t.deps, adminOf(tn), khalid.id)]);
+    await waitForLockWaiters(t.deps.db, 1);
+
+    await updateSection(t.deps, adminOf(tn), section, {
+      name: 'Gains a manager',
+      managerId: mona.id,
+      handlerIds: [tn.handlerOne.id],
+    });
+    holder.release();
+    await holder.done;
+    expect((await appointing)[0]?.status).toBe('fulfilled');
+
+    expect(await noticesOf(tn, khalid.id, 'approval_inherited')).toEqual([]);
+    expect((await noticesOf(tn, mona.id, 'approval_requested')).map((n) => n.request_id)).toEqual([
+      id,
+    ]);
+  });
+
   it('sends triage alerts and breach escalations to Khalid from the moment of appointment (FR-8.9)', async () => {
     const { tn, huda, khalid } = await hudaTenant();
     const gc = testActor(tn.tenantId, huda.id, ['gc']);

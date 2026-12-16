@@ -129,9 +129,11 @@ export async function findApprovalsOfGc(
 
 /**
  * Step two, after the handover: tells `newGcId` once per request of the list that is still in
- * Approval, in-app and by email, with `approval_inherited` (naming no one). The requests are
- * claimed like `snapshotApprovers` claims them (`SKIP LOCKED`, never waiting), so one another
- * command holds at this instant is not told of; this transaction's own locks do not skip.
+ * Approval and whose approver is now `newGcId`, in-app and by email, with `approval_inherited`
+ * (naming no one). The requests are claimed like `snapshotApprovers` claims them (`SKIP LOCKED`,
+ * never waiting), so one another command holds at this instant is not told of; this
+ * transaction's own locks do not skip. The approver is read after the claim, from the claimed
+ * rows, so a section that gained a manager since the list was read tells the new GC nothing.
  */
 export async function tellInheritedApprovals(
   tx: Transaction<DB>,
@@ -140,7 +142,9 @@ export async function tellInheritedApprovals(
   const { tenantId, newGcId, requestIds, at } = input;
   if (requestIds.length === 0) return;
   const write = { db: tx, now: fixedNow(at) };
-  for (const { id } of await claimApprovalRequests(tx, tenantId, { requestIds })) {
+  const approvers = await readApprovers(tx, tenantId, { requestIds }, newGcId, true);
+  for (const [id, approverId] of approvers) {
+    if (approverId !== newGcId) continue;
     await notifyUser(write, {
       tenantId,
       userId: newGcId,
