@@ -82,6 +82,11 @@ const ALLOWED: Allowed[] = [
     reason: 'role_grants is referenced by no foreign key',
   },
   {
+    file: 'src/users/queries.ts',
+    fragment: 'export async function lockGcGrants',
+    reason: 'role_grants is referenced by no foreign key',
+  },
+  {
     file: 'src/legal-team/queries.ts',
     fragment: 'export function lockSectionForDelete',
     reason: 'the write removes the row, which changes its key',

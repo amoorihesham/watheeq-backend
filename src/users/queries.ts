@@ -187,6 +187,54 @@ export async function insertGcGrant(
 }
 
 /**
+ * Locks the tenant's `gc` and `outgoing_gc` grant rows `FOR UPDATE`, in user order. The handover
+ * takes it after the user rows and before it deletes any of them, so a reader of the GC grant
+ * (`lockLiveGcGrant`) never sees the old GC's grant gone while the handover still waits for a
+ * lock; `role_grants` is referenced by no foreign key, so the strong lock blocks no insert.
+ */
+export async function lockGcGrants(db: Db, tenantId: string): Promise<void> {
+  await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', 'in', ['gc', 'outgoing_gc'])
+    .orderBy('user_id')
+    .orderBy('role')
+    .forUpdate()
+    .execute();
+}
+
+/** Deletes every `outgoing_gc` grant of the tenant, expired or not: a tenant has at most one. */
+export async function deleteOutgoingGcGrants(db: Db, tenantId: string): Promise<void> {
+  await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'outgoing_gc')
+    .execute();
+}
+
+/**
+ * Gives the replaced GC their `outgoing_gc` grant, which ends one calendar month after `at`
+ * (Postgres `interval '1 month'`, so 31 January gives the last day of February).
+ */
+export async function insertOutgoingGcGrant(
+  db: Db,
+  grant: { tenantId: string; userId: string; grantedBy: string; at: Date },
+): Promise<void> {
+  await db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: grant.tenantId,
+      user_id: grant.userId,
+      role: 'outgoing_gc',
+      granted_by: grant.grantedBy,
+      granted_at: grant.at,
+      ends_at: sql<Date>`${grant.at}::timestamptz + interval '1 month'`,
+    })
+    .execute();
+}
+
+/**
  * Takes the role away from the user. True when they held it, false when they did not, so a
  * second click changes nothing and the caller writes no event.
  */

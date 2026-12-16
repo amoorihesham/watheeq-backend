@@ -154,7 +154,7 @@ describe('listAuditEvents', () => {
       'user.invited': ['user', 'roles', 'outsideDomains'],
       'role.granted': ['user', 'role'],
       'role.removed': ['user', 'role'],
-      'gc.appointed': ['user'],
+      'gc.appointed': ['user', 'previousGc'],
     };
 
     for (const [action, keys] of Object.entries(expected)) {
@@ -175,7 +175,7 @@ describe('listAuditEvents', () => {
       targetId: requester.id,
       data: { user: ref(requester), role: 'handler' },
     });
-    expect(by('gc.appointed')?.data).toEqual({ user: handlerRef });
+    expect(by('gc.appointed')?.data).toEqual({ user: handlerRef, previousGc: null });
     expect(by('user.invited')).toMatchObject({
       targetId: invited,
       data: {

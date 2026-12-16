@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.4
+  version: 0.18.5
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2119,7 +2119,6 @@ paths:
         Needs `roles.manage_admin` (Tenant-Admin).
         With no GC in the tenant the appointee becomes its first GC.
         With a GC in place it is the handover, in one step: the new user becomes GC, and the old GC becomes the outgoing GC (FR-8.9), who reads every request for one calendar month and changes nothing except as requester on requests she filed.
-        Arrives in a later version; until then `gc_already_appointed` means a GC exists, whoever is appointed.
         The old GC loses `gc`, `handler`, and `section_manager` and gets `outgoing_gc` with `endsAt` one calendar month later; `tenant_admin`, `it_admin`, and `requester` stay, so an outgoing GC who is also Tenant-Admin may still change settings and roles.
         Their permissions change at their next call: `GET /me` then lists `request.read_all`, and no longer lists what `gc`, `handler`, and `section_manager` gave: `request.log_on_behalf`, `request.work`, `request.approve`, `request.approve_any`, `request.triage`, `request.delete`, `oversight.section`, `oversight.tenant`, and `privacy.erasure`; `team.manage` and `audit.read` go unless she holds `tenant_admin`; `request.submit` and `request.withdraw_own` go unless she holds `requester`.
         She keeps `request.submit` and `request.withdraw_own` if she holds `requester`, and what `tenant_admin` and `it_admin` give her if she holds them (`team.manage`, `audit.read`, `org.manage`, `users.status`, `roles.manage_admin`), so a client must not cache her permissions.
@@ -2134,10 +2133,9 @@ paths:
         A concurrent `appointGc` is judged again on the caller's own `outgoing_gc` grant after it waits for the locks, so a GC whose handover commits first is then refused 403.
         The GC is never in a section: appointing a section member removes their membership in the same step (a section they managed is left without a manager, as when `removeRole` takes `section_manager`), and their open requests are handled like any GC's, with no stored section.
         The old GC gets one `gc_replaced` notification, in-app and by email (FR-8.11).
-        Arrives in a later version; until then no one is told of a replaced GC, because no GC is replaced.
         The new GC gets one `approval_inherited` notification, in-app and by email, for each request waiting in Approval whose approver was the old GC and is now them, naming nobody (see `Notification`); never a second one for a request the work handover already told them of with `approval_requested`.
         A request that another command holds at that instant is not told of (a rare miss; the new GC finds it in their queues).
-        Arrives in a later version; until then appointing a first GC sends no `approval_requested` and no `approval_inherited`, and the new GC finds approvals in their queues.
+        Arrives in a later version; until then the handover sends no `approval_requested` and no `approval_inherited` for them, and the new GC finds approvals in their queues.
         Writes `gc.appointed` to the record of changes, with `previousGc` the old GC, and no `role.granted`; the handover's `request.reassigned` events are request events.
       requestBody:
         required: true
@@ -2160,7 +2158,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The user is already the GC, or is not active. Codes: `gc_already_appointed`, `user_not_active`. Until the handover arrives, `gc_already_appointed` means a GC exists.'
+          description: 'The user is already the GC, or is not active. Codes: `gc_already_appointed`, `user_not_active`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -3122,7 +3120,7 @@ components:
             `approval_requested` goes, in-app and by email, to the approver when a request moves into Approval: the manager of the section stored on the request, or the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed. The email links to `/requests/{id}`. It is not sent to the person who made the move.
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned. It is not sent to the person who made the change.
             Appointing a new GC (`appointGc`) sends no `approval_requested` for the approvals the new GC inherits; it sends `approval_inherited` instead.
-            `gc_replaced` goes to the former GC, in-app and by email, when `appointGc` replaces them (FR-8.11); `requestId` and `reference` are null. Arrives in a later version; until then it is never sent.
+            `gc_replaced` goes to the former GC, in-app and by email, when `appointGc` replaces them (FR-8.11); `requestId` and `reference` are null.
             `approval_inherited` goes to a new GC, in-app and by email, once per request waiting in Approval whose approver was the GC they replaced; it says "You inherited this approval from the previous GC", naming no person, and is not a fresh request for approval, so show it differently from `approval_requested`. It carries `requestId` and `reference`. Arrives in a later version; until then it is never sent.
             `requester_changed` goes to the new requester of a request, in-app and by email, when the GC moves the request to them (`changeRequester`); it carries `requestId` and `reference`, and it is not sent to the old requester.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.
@@ -3334,7 +3332,7 @@ components:
         - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID.
         - `role.granted`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user already held the role.
         - `role.removed`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user did not hold the role. The `request.reassigned` events of a handover are request events, read through `GET /requests/{id}/history`.
-        - `gc.appointed`: `user` (a `PersonRef`, the new GC), `previousGc` (a `PersonRef`, the GC replaced, null for a first appointment). `targetType` `user`, `targetId` the new GC's ID. Written instead of `role.granted`. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a00a, name: Khalid Al-Mutairi, erased: false }, previousGc: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false } }`. Arrives in a later version; until then the event has no `previousGc` key.
+        - `gc.appointed`: `user` (a `PersonRef`, the new GC), `previousGc` (a `PersonRef`, the GC replaced, null for a first appointment). `targetType` `user`, `targetId` the new GC's ID. Written instead of `role.granted`. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a00a, name: Khalid Al-Mutairi, erased: false }, previousGc: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false } }`.
         - `gc.outgoing_ended`: `user` (a `PersonRef`, the outgoing GC). `targetType` `user`, `targetId` the user's ID. Written by `POST /outgoing-gc/end`, never by the end of the month. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false } }`.
         - `user.deactivated`, `user.reactivated`: `user` (a `PersonRef`); the actor is who did it. `targetType` `user`, `targetId` the user's ID. The subject may be erased by the deactivation itself, when they never finished sign-up: `erased: true` and a null name. Not written when nothing changed. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false } }`. A deactivation's `request.reassigned` events are request events.
         - `request.deleted`: `reference`, `serviceType`; never the subject or any text. `targetType` `deleted_request`, `targetId` the deleted request's ID, which no longer points at a row; it is listed by `GET /audit-events`. Example `data`: `{ reference: 2026-0042, serviceType: contract_review }`.
