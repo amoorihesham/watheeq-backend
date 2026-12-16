@@ -367,7 +367,10 @@ export function lockOpenRequestsOfHandler(db: Db, tenantId: string, userId: stri
     .execute();
 }
 
-type ApprovalScope = { sectionId: string } | { requestIds: readonly string[] };
+type ApprovalScope =
+  | { sectionId: string }
+  | { requestIds: readonly string[] }
+  | { allInTenant: true };
 
 function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
   const query = db
@@ -376,6 +379,7 @@ function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
     .where('tenant_id', '=', tenantId)
     .where('state', '=', 'open')
     .where('stage_key', '=', 'approval');
+  if ('allInTenant' in scope) return query.orderBy('id');
   const scoped =
     'sectionId' in scope
       ? query.where('section_id', '=', scope.sectionId)
@@ -384,8 +388,9 @@ function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
 }
 
 /**
- * The open requests sitting in Approval for one section's stamp or a list of request IDs, in ID
- * order, with the handler, requester, and stamp that decide each one's approver. A plain read.
+ * The open requests sitting in Approval for one section's stamp, a list of request IDs, or the
+ * whole tenant, in ID order, with the handler, requester, and stamp that decide each one's
+ * approver. A plain read.
  */
 export function findApprovalRequests(db: Db, tenantId: string, scope: ApprovalScope) {
   return approvalRequestsOf(db, tenantId, scope).execute();

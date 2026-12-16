@@ -16,6 +16,7 @@ import { createSection } from '../../legal-team/commands/create-section.ts';
 import { deleteSection } from '../../legal-team/commands/delete-section.ts';
 import { updateSection } from '../../legal-team/commands/update-section.ts';
 import { insertSectionIfFree } from '../../legal-team/queries.ts';
+import { renderEmail } from '../../notifications/core/email-templates.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { acceptRequest } from '../../requests/commands/accept-request.ts';
 import {
@@ -614,14 +615,138 @@ describe('appointGc handover', () => {
     ]);
     expect(await noticesOf(tn, khalid.id, 'gc_replaced')).toEqual([]);
     expect(await noticesOf(tn, khalid.id, 'work_reassigned_to_gc')).toHaveLength(1);
-    // Seam for the inherited approvals: this task sends neither kind, for Khalid or anyone.
+    // Her own request in Approval is the one inherited approval: Khalid gets `approval_inherited`
+    // for it, never `approval_requested`, and nobody else is told of an approval.
     const approvalNotices = await t.deps.db
       .selectFrom('notifications')
-      .select('kind')
+      .select(['kind', 'user_id', 'request_id'])
       .where('tenant_id', '=', tn.tenantId)
       .where('kind', 'in', ['approval_requested', 'approval_inherited'])
       .execute();
-    expect(approvalNotices).toEqual([]);
+    expect(approvalNotices).toEqual([
+      { kind: 'approval_inherited', user_id: khalid.id, request_id: mine },
+    ]);
+  });
+
+  it('tells Khalid once per approval he inherits, in-app and by email, naming no one (Q3, Q6)', async () => {
+    const { tn, huda, khalid } = await hudaTenant();
+    const gc = testActor(tn.tenantId, huda.id, ['gc']);
+    // Two approvals Huda is told of as GC (no section): one she handles, one Omar handles.
+    const mine = (await submitRequest(t.deps, tn, 'InheritMine')).id;
+    const omars = (await submitRequest(t.deps, tn, 'InheritOmar')).id;
+    const hanas = (await submitRequest(t.deps, tn, 'InheritHana')).id;
+    // One that waits for a section manager, not for her; one outside Approval.
+    const managed = (await submitRequest(t.deps, tn, 'InheritManaged')).id;
+    const elsewhere = (await submitRequest(t.deps, tn, 'InheritOpen')).id;
+    const mona = await addUser(t.deps, tn, 'Mona', 'section_manager');
+    await seedSection(t.deps, tn.tenantId, 'Commercial', {
+      managerId: mona.id,
+      handlerIds: [tn.handlerTwo.id],
+    });
+    await acceptRequest(t.deps, gc, mine, { handlerId: huda.id });
+    await acceptRequest(t.deps, gc, omars, { handlerId: tn.handlerOne.id });
+    await acceptRequest(t.deps, gc, hanas, { handlerId: tn.handlerOne.id });
+    await acceptRequest(t.deps, gc, managed, { handlerId: tn.handlerTwo.id });
+    await acceptRequest(t.deps, gc, elsewhere, { handlerId: tn.handlerOne.id });
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('tenant_id', '=', tn.tenantId)
+      .where('id', 'in', [mine, omars, hanas, managed])
+      .execute();
+
+    await appointGc(t.deps, adminOf(tn), khalid.id);
+
+    const inherited = [mine, omars, hanas].sort();
+    const notices = await t.deps.db
+      .selectFrom('notifications')
+      .select(['kind', 'user_id', 'request_id'])
+      .where('tenant_id', '=', tn.tenantId)
+      .where('kind', 'in', ['approval_requested', 'approval_inherited'])
+      .orderBy('request_id')
+      .execute();
+    expect(notices).toEqual([
+      ...inherited.map((id) => ({
+        kind: 'approval_inherited',
+        user_id: khalid.id,
+        request_id: id,
+      })),
+    ]);
+    const emails = await t.deps.db
+      .selectFrom('outbox_emails')
+      .innerJoin('requests', 'requests.id', 'outbox_emails.request_id')
+      .select([
+        'outbox_emails.user_id',
+        'outbox_emails.template',
+        'outbox_emails.request_id',
+        'outbox_emails.link_path',
+        'requests.reference',
+      ])
+      .where('outbox_emails.tenant_id', '=', tn.tenantId)
+      .where('outbox_emails.template', 'in', ['approval_requested', 'approval_inherited'])
+      .orderBy('outbox_emails.request_id')
+      .execute();
+    expect(emails.map(({ reference: _, ...email }) => email)).toEqual(
+      inherited.map((id) => ({
+        user_id: khalid.id,
+        template: 'approval_inherited',
+        request_id: id,
+        link_path: `/requests/${id}`,
+      })),
+    );
+    // The outbox stores IDs, so the body is the template and the reference; none names a person.
+    for (const { reference } of emails) {
+      if (reference === null) throw new Error('A submitted request has a reference');
+      for (const locale of ['en', 'ar'] as const) {
+        const { subject, text } = renderEmail(locale, {
+          template: 'approval_inherited',
+          link: 'https://app.example/requests/x',
+          reference,
+        });
+        expect(`${subject}\n${text}`).not.toMatch(/Huda|Khalid|Mona|Omar/);
+      }
+    }
+    // Huda is told nothing new about approvals, and nothing about the other two requests.
+    expect(
+      await t.deps.db
+        .selectFrom('notifications')
+        .select('kind')
+        .where('tenant_id', '=', tn.tenantId)
+        .where('user_id', '=', huda.id)
+        .where('kind', 'in', ['approval_requested', 'approval_inherited'])
+        .execute(),
+    ).toEqual([]);
+  });
+
+  it('leaves an approval another command holds unannounced instead of waiting for it (SKIP LOCKED)', async () => {
+    const { tn, huda, khalid } = await hudaTenant();
+    const gc = testActor(tn.tenantId, huda.id, ['gc']);
+    const held = (await submitRequest(t.deps, tn, 'InheritHeld')).id;
+    const free = (await submitRequest(t.deps, tn, 'InheritFree')).id;
+    for (const id of [held, free]) {
+      await acceptRequest(t.deps, gc, id, { handlerId: tn.handlerOne.id });
+      await t.deps.db
+        .updateTable('requests')
+        .set({ stage_key: 'approval' })
+        .where('tenant_id', '=', tn.tenantId)
+        .where('id', '=', id)
+        .execute();
+    }
+    // Another command holds the request, as a reassign or a stage move would.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from requests where id = ${held} for update`.execute(tx),
+    );
+
+    const run = appointGc(t.deps, adminOf(tn), khalid.id);
+    const outcome = await blockedOrSettled(t.deps.db, 1, run);
+    holder.release();
+    await holder.done;
+    await run;
+
+    expect(outcome).toBe('settled');
+    expect((await noticesOf(tn, khalid.id, 'approval_inherited')).map((n) => n.request_id)).toEqual(
+      [free],
+    );
   });
 
   it('sends triage alerts and breach escalations to Khalid from the moment of appointment (FR-8.9)', async () => {

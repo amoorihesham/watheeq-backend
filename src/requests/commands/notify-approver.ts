@@ -40,16 +40,16 @@ export async function tellApprover(
 export type ApproverSnapshot = ReadonlyMap<string, string | null>;
 
 type Scope = { sectionId: string } | { requestIds: readonly string[] };
+type WholeTenant = { allInTenant: true };
 
 /** The open Approval requests of the scope, and who approves each now. */
 async function readApprovers(
   tx: Transaction<DB>,
   tenantId: string,
-  scope: Scope,
-  at: Date,
+  scope: Scope | WholeTenant,
+  gcId: string | null,
   claim: boolean,
 ): Promise<Map<string, string | null>> {
-  const gcId = await findTenantGcId(tx, tenantId, at);
   const managers = new Map<string | null, string | null>();
   const approvers = new Map<string, string | null>();
   for (const row of await (claim
@@ -83,12 +83,12 @@ async function readApprovers(
  * meet in a circle. `updateSection` calls this after its section and user locks, `removeRole`
  * after its user lock.
  */
-export function snapshotApprovers(
+export async function snapshotApprovers(
   tx: Transaction<DB>,
   input: { tenantId: string; at: Date } & Scope,
 ): Promise<ApproverSnapshot> {
   const { tenantId, at, ...scope } = input;
-  return readApprovers(tx, tenantId, scope, at, true);
+  return readApprovers(tx, tenantId, scope, await findTenantGcId(tx, tenantId, at), true);
 }
 
 /**
@@ -102,9 +102,57 @@ export async function notifyNewApprovers(
   input: { tenantId: string; actorId: string; at: Date; before: ApproverSnapshot },
 ): Promise<void> {
   const { tenantId, actorId, at, before } = input;
-  const after = await readApprovers(tx, tenantId, { requestIds: [...before.keys()] }, at, false);
+  const gcId = await findTenantGcId(tx, tenantId, at);
+  const after = await readApprovers(tx, tenantId, { requestIds: [...before.keys()] }, gcId, false);
   for (const [requestId, approverId] of after) {
     if (approverId === before.get(requestId)) continue;
     await tellApprover(tx, { tenantId, actorId, approverId, requestId, at });
+  }
+}
+
+/**
+ * Step one of the GC handover's inherited approvals (Q3): the IDs of the open Approval requests
+ * whose approver is `gcId` right now, the GC about to be replaced. A plain read, taking no row
+ * lock, so it may run before the handover's waits; it must run before the grants change and
+ * before `handOverOpenWork`, which clears the stamps and handlers it judges by. A request the
+ * handover tells the new GC of with `approval_requested` (its approver was a section manager)
+ * is not in the list, so no request is told of twice.
+ */
+export async function findApprovalsOfGc(
+  tx: Transaction<DB>,
+  input: { tenantId: string; gcId: string },
+): Promise<string[]> {
+  const { tenantId, gcId } = input;
+  const approvers = await readApprovers(tx, tenantId, { allInTenant: true }, gcId, false);
+  return [...approvers].filter(([, approverId]) => approverId === gcId).map(([id]) => id);
+}
+
+/**
+ * Step two, after the handover: tells `newGcId` once per request of the list that is still in
+ * Approval, in-app and by email, with `approval_inherited` (naming no one). The requests are
+ * claimed like `snapshotApprovers` claims them (`SKIP LOCKED`, never waiting), so one another
+ * command holds at this instant is not told of; this transaction's own locks do not skip.
+ */
+export async function tellInheritedApprovals(
+  tx: Transaction<DB>,
+  input: { tenantId: string; newGcId: string; requestIds: readonly string[]; at: Date },
+): Promise<void> {
+  const { tenantId, newGcId, requestIds, at } = input;
+  if (requestIds.length === 0) return;
+  const write = { db: tx, now: fixedNow(at) };
+  for (const { id } of await claimApprovalRequests(tx, tenantId, { requestIds })) {
+    await notifyUser(write, {
+      tenantId,
+      userId: newGcId,
+      kind: 'approval_inherited',
+      requestId: id,
+    });
+    await queueEmail(write, {
+      tenantId,
+      userId: newGcId,
+      template: 'approval_inherited',
+      requestId: id,
+      linkPath: `/requests/${id}`,
+    });
   }
 }

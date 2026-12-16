@@ -10,6 +10,10 @@ import type { DB } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { clearStampsOfOpenWork } from '../../requests/commands/clear-section-stamps.ts';
 import { handOverOpenWork } from '../../requests/commands/hand-over-open-work.ts';
+import {
+  findApprovalsOfGc,
+  tellInheritedApprovals,
+} from '../../requests/commands/notify-approver.ts';
 import { canAppointGc } from '../core/policies.ts';
 import {
   deleteOutgoingGcGrants,
@@ -44,9 +48,11 @@ import { findTenantGcId } from '../tenant-gc.ts';
  * is read only after the user locks, so a handover that made her the outgoing GC while she
  * waited refuses her 403. The retry is a returned value, not a caught error: nothing was written.
  *
- * `approval_inherited` notices for approvals the new GC inherits (Q3) are a later task's step,
- * taken right after the handover below; this handover sends no `approval_requested` for them,
- * because the old GC's own requests carry no section stamp and so already had the GC as approver.
+ * The new GC gets one `approval_inherited` (in-app and by email, naming no one) per open request
+ * in Approval whose approver was the old GC (Q3): the list is read before the grants change, and
+ * the requests are claimed `SKIP LOCKED` after the handover. A request whose approver was a
+ * section manager is told by the handover as `approval_requested` and is not on the list, so none
+ * is told twice. No `approval_requested` goes out for an inherited approval.
  */
 export async function appointGc(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -89,6 +95,10 @@ async function appointOnce(
     throw new Refusal('conflict', 'user_not_active');
   }
 
+  // Who approves what is judged while the old GC still has the grant and the requests: after
+  // the grants change and the handover, a request they handled looks like one that was always
+  // the new GC's. A plain read, so it waits for nothing.
+  const inherited = gcId === null ? [] : await findApprovalsOfGc(tx, { tenantId, gcId });
   if (gcId !== null) {
     // The grant rows before any deletion, so a reader of the GC grant waits for the whole step.
     await lockGcGrants(tx, tenantId);
@@ -107,8 +117,8 @@ async function appointOnce(
 
   if (gcId !== null) {
     await handOverOpenWork({ db: tx, now }, { tenantId, actorId: actor.userId, userId: gcId });
-    // Seam for the inherited approvals (Q3): the snapshot of approvers taken before the grants
-    // change and `approval_inherited` for the new GC go here.
+    // The claim comes last, after the grant and every wait of the handover (codebase.md section 7).
+    await tellInheritedApprovals(tx, { tenantId, newGcId: userId, requestIds: inherited, at });
     const told = { db: tx, now: fixedNow(at) };
     await notifyUser(told, { tenantId, userId: gcId, kind: 'gc_replaced', requestId: null });
     await queueEmail(told, {
