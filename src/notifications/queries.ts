@@ -77,6 +77,8 @@ export type PendingEmail = {
   status: OutboxStatus;
   /** Null once the person is erased. */
   recipient: { email: string; locale: Locale } | null;
+  /** True while the person is deactivated: no email goes to them (FR-8.6). */
+  recipientDeactivated: boolean;
 };
 
 export async function findEmail(
@@ -100,6 +102,7 @@ export async function findEmail(
       'r.reference',
       'u.email',
       'u.locale',
+      'u.status as user_status',
     ])
     .where('e.tenant_id', '=', tenantId)
     .where('e.id', '=', id)
@@ -112,6 +115,7 @@ export async function findEmail(
     attempts: row.attempts,
     status: row.status,
     recipient: row.email === null ? null : { email: row.email, locale: row.locale },
+    recipientDeactivated: row.user_status === 'deactivated',
   };
 }
 

@@ -211,6 +211,33 @@ describe('login: lockout (T14)', () => {
     expect((await rows()).map((r) => r.id)).toEqual([inFlight]);
   });
 
+  it('starts no session when a deactivation commits during the password check (insertSession status condition)', async () => {
+    // Same slow hash as above: the password check must outlast the update below.
+    const { id, email } = await addUser(t.deps, tenant, `race-${randomUUID()}`, 'handler');
+    await t.deps.db
+      .updateTable('users')
+      .set({ password_hash: await hashPassword(PASSWORD, PRODUCTION_PASSWORD_LOG2_N) })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', id)
+      .execute();
+    const rows = () =>
+      t.deps.db.selectFrom('login_failures').select('id').where('email', '=', email).execute();
+
+    const racing = attempt(email, PASSWORD, ipOf());
+    const outcome = expect(racing).rejects.toMatchObject(invalidCredentials);
+    // The reserved row exists once the login has read nothing yet and is about to hash.
+    while ((await rows()).length === 0) await new Promise((r) => setTimeout(r, 1));
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', id)
+      .execute();
+    await outcome;
+
+    expect(await sessionsOf(id)).toHaveLength(0);
+  });
+
   it('counts failures for different emails against one IP, and stops at 30', {
     timeout: 30_000,
   }, async () => {
