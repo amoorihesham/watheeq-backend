@@ -104,6 +104,18 @@ describe('listUsers', () => {
     expect(page.items.map((item) => item.id)).toEqual([other.gc.id, other.handlerOne.id]);
   });
 
+  it('shows deactivatedAt on a deactivated user, and keeps them out of assignable=true', async () => {
+    const all = (await listUsers(t.deps, gc, {})).items;
+    const assignable = (await listUsers(t.deps, gc, { assignable: true })).items;
+
+    expect(all.find((item) => item.id === ids.gone)).toMatchObject({
+      status: 'deactivated',
+      deactivatedAt: DEMO_INSTANT.toISOString(),
+    });
+    expect(all.find((item) => item.id === ids.sara)?.deactivatedAt).toBeNull();
+    expect(assignable.map((item) => item.id)).not.toContain(ids.gone);
+  });
+
   it('with assignable=false lists everyone else, including the deactivated handler', async () => {
     expect(await namesOf({ assignable: false })).toEqual([
       'Acme Admin',

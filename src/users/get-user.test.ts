@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { seedSection } from '../../test/support/sections.ts';
-import { addRequester, makeTenantWithoutSection } from '../../test/support/tenant.ts';
+import { addRequester, addUser, makeTenantWithoutSection } from '../../test/support/tenant.ts';
 import { getUser } from './get-user.ts';
 
 const t = useTestDeps();
@@ -44,6 +44,22 @@ describe('getUser', () => {
 
     expect((await getUser(t.deps, actor, tenant.handlerOne.id)).sectionId).toBe(sectionId);
     expect((await getUser(t.deps, actor, sara.id)).sectionId).toBeNull();
+  });
+
+  it('shows deactivatedAt on a deactivated user, and null on an active one', async () => {
+    const actor = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
+    const gone = await addUser(t.deps, tenant, 'Deactivated', 'handler');
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('id', '=', gone.id)
+      .execute();
+
+    expect(await getUser(t.deps, actor, gone.id)).toMatchObject({
+      status: 'deactivated',
+      deactivatedAt: DEMO_INSTANT.toISOString(),
+    });
+    expect((await getUser(t.deps, actor, sara.id)).deactivatedAt).toBeNull();
   });
 
   it('gives 404 to a handler', async () => {
