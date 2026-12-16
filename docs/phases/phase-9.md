@@ -102,6 +102,10 @@ Each one shapes the system; the owner writes the resolution under each.
   Scenario: Huda, outgoing GC and Tenant-Admin, calls `endOutgoingGc` on herself, then `appointGc`, which Q10 no longer refuses.
   (a) `endOutgoingGc` called by the outgoing GC is 403; another Tenant-Admin may end it; (b) key the `appointGc` refusal to "replaced as GC less than a month ago".
   Resolution (2026-12-15): (a). The live grant stays the one thing that decides; the outgoing GC changes nothing about GC appointments.
+- **Q12. Whether a reactivated user gets the emails queued while they were deactivated (raised in T4, gate 2 of slice B2).**
+  Scenario: Sara is deactivated Monday, a "request assigned to you" email is queued for her Tuesday, and she is reactivated Wednesday.
+  (a) Never: the email stays failed as `recipient_deactivated`; (b) resend failed rows on reactivation.
+  Resolution (2026-12-16): (a). Old emails about work that already moved to the GC would confuse more than help; a "while you were away" digest would be a new feature, not a resend.
 
 ## Defaults taken in this plan (override any of them)
 
