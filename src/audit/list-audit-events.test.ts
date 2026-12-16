@@ -282,6 +282,37 @@ describe('listAuditEvents', () => {
   });
 });
 
+describe('listAuditEvents of an old gc.appointed', () => {
+  it('reads a gc.appointed stored before previousGcId existed as previousGc null', async () => {
+    const own = await makeTenantWithoutSection(t.deps);
+    await t.deps.db.transaction().execute((tx) =>
+      recordAuditEvent(
+        { db: tx, now: t.deps.now },
+        {
+          tenantId: own.tenantId,
+          actorId: own.tenantAdmin.id,
+          action: 'gc.appointed',
+          targetType: 'user',
+          targetId: own.handlerOne.id,
+          data: { userId: own.handlerOne.id },
+        },
+      ),
+    );
+
+    const stored = await t.deps.db
+      .selectFrom('users')
+      .select('name')
+      .where('id', '=', own.handlerOne.id)
+      .executeTakeFirstOrThrow();
+    const { items } = await listAuditEvents(t.deps, adminOf(own), { limit: 100 });
+
+    expect(items.find((event) => event.action === 'gc.appointed')?.data).toEqual({
+      user: { id: own.handlerOne.id, name: stored.name, erased: false },
+      previousGc: null,
+    });
+  });
+});
+
 describe('listAuditEvents of section changes', () => {
   it('shows a section manager and handlers as people, a missing manager as null, and erased people as erased', async () => {
     const tenant = await makeTenantWithoutSection(t.deps);
