@@ -23,7 +23,11 @@ const PERSON_KEYS: PersonKeys = {
   'user.invited': { userId: 'user' },
   'role.granted': { userId: 'user' },
   'role.removed': { userId: 'user' },
-  'gc.appointed': { userId: 'user', previousGcId: { shown: 'previousGc', shape: 'nullable' } },
+  'gc.appointed': {
+    userId: 'user',
+    previousGcId: { shown: 'previousGc', shape: 'nullable', optional: true },
+  },
+  'gc.outgoing_ended': { userId: 'user' },
   'user.deactivated': { userId: 'user' },
   'user.reactivated': { userId: 'user' },
   'section.created': SECTION_PEOPLE,
