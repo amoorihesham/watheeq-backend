@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.7
+  version: 0.18.8
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2165,7 +2165,6 @@ paths:
     post:
       tags: [users]
       operationId: endOutgoingGc
-      x-status: planned
       summary: Tenant-Admin ends the outgoing GC's read-only access early (FR-8.10)
       description: |
         Needs `roles.manage_admin` (Tenant-Admin).

@@ -214,6 +214,25 @@ export async function deleteOutgoingGcGrants(db: Db, tenantId: string): Promise<
 }
 
 /**
+ * Deletes the tenant's live `outgoing_gc` grant and returns its user, or null when none is live
+ * (an expired one is left; it already reads nothing).
+ */
+export async function deleteLiveOutgoingGcGrant(
+  db: Db,
+  tenantId: string,
+  now: Date,
+): Promise<string | null> {
+  const row = await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'outgoing_gc')
+    .where('ends_at', '>', now)
+    .returning('user_id')
+    .executeTakeFirst();
+  return row?.user_id ?? null;
+}
+
+/**
  * Gives the replaced GC their `outgoing_gc` grant, which ends one calendar month after `at`
  * (Postgres `interval '1 month'`, so 31 January gives the last day of February).
  */

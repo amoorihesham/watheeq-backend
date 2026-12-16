@@ -5,7 +5,9 @@ import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import { appointGc } from '../users/commands/appoint-gc.ts';
 import { deactivateUser } from '../users/commands/deactivate-user.ts';
+import { endOutgoingGc } from '../users/commands/end-outgoing-gc.ts';
 import { reactivateUser } from '../users/commands/reactivate-user.ts';
 
 const t = useTestDeps();
@@ -108,6 +110,30 @@ describe('GET /audit-events', () => {
     for (const event of await shown()) {
       expect(event.data).toEqual({ user: { id: sara.id, name: null, erased: true } });
     }
+  });
+
+  it('shows the outgoing GC of gc.outgoing_ended as { user: PersonRef } and nothing else', async () => {
+    const own = await makeTenant(t.deps, { domain: `audit-outgoing-${randomUUID()}.sa` });
+    const khalid = await addUser(t.deps, own, 'Khalid', 'requester');
+    const admin = testActor(own.tenantId, own.tenantAdmin.id, ['tenant_admin']);
+    await appointGc(t.deps, admin, khalid.id);
+    await endOutgoingGc(t.deps, admin);
+    const stored = await t.deps.db
+      .selectFrom('users')
+      .select('name')
+      .where('id', '=', own.gc.id)
+      .executeTakeFirstOrThrow();
+
+    const res = await get('/audit-events', own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('listAuditEvents', res);
+    const ended = (
+      res.json().items as { action: string; data: unknown; targetId: string }[]
+    ).filter((event) => event.action === 'gc.outgoing_ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.targetId).toBe(own.gc.id);
+    expect(ended[0]?.data).toEqual({ user: { id: own.gc.id, name: stored.name, erased: false } });
   });
 
   it('refuses a handler and an IT-Admin with 403, and no session with 401', async () => {

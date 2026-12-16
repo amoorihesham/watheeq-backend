@@ -88,6 +88,9 @@ const TARGET: Record<string, 'triage' | 'open' | 'approval' | 'court' | 'waiting
 const NO_ID_REFUSED: Record<string, string> = {
   lookupRequester: '/requesters/lookup?email=a@b.sa',
   getOversight: '/oversight',
+  // Built in T13: 403 for her whether or not she holds `roles.manage_admin` (Q11), and the call
+  // is made so a later change that lets her end her own month turns this test red.
+  endOutgoingGc: '/outgoing-gc/end',
 };
 
 /** Not called, each with the reason it is no read or command on a request. */
@@ -139,7 +142,6 @@ const OUT_OF_SCOPE: Record<string, string> = {
       'grantRole',
       'removeRole',
       'appointGc',
-      'endOutgoingGc',
       'listAuditEvents',
       'listErasureRequests',
       'decideErasureRequest',

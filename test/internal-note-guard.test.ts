@@ -1096,6 +1096,8 @@ describe('internal note guard', () => {
       'reactivateUser',
       // Appoints the first GC and replies with the new GC's `User`; the data is not about a request.
       'appointGc',
+      // Ends the outgoing GC's access and replies 204 with no body, so no note can be in it.
+      'endOutgoingGc',
       // Lists tenant-level events only (never a request's), so no request note can be in it.
       'listAuditEvents',
       // A new request has no note yet, so its reply cannot hold one.

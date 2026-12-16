@@ -5,6 +5,7 @@ import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { appointGc } from './commands/appoint-gc.ts';
 import { deactivateUser } from './commands/deactivate-user.ts';
+import { endOutgoingGc } from './commands/end-outgoing-gc.ts';
 import { grantRole } from './commands/grant-role.ts';
 import { type InviteUserInput, inviteUser } from './commands/invite-user.ts';
 import { reactivateUser } from './commands/reactivate-user.ts';
@@ -42,6 +43,10 @@ export function registerUsersRoutes(app: FastifyInstance, deps: Deps) {
     const { userId } = request.body as { userId: string };
     await appointGc(deps, actor, userId);
     return readUser(deps, actor.tenantId, userId);
+  });
+  registerOperation(app, 'endOutgoingGc', async (request, reply) => {
+    await endOutgoingGc(deps, actorOf(request));
+    return reply.code(204).send();
   });
   registerOperation(app, 'deactivateUser', async (request) => {
     const actor = actorOf(request);
