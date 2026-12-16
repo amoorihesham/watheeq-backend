@@ -1,6 +1,6 @@
 # 0001 - Saudi residency through portable infrastructure and short backups
 
-Status: accepted, 2026-11-04
+Status: accepted, 2026-11-04; amended 2026-12-15
 
 ## Context
 All data, including backups and attachments, must stay in Saudi Arabia (NFR-1).
@@ -27,3 +27,8 @@ A database backup is one snapshot of all tenants, so one tenant cannot be remove
 - Local development mirrors production: local Postgres, a local S3-compatible store, a local mail catcher.
 - Revisit backup retention if a customer contract demands longer recovery, using crypto-shredding at that point.
 - Revisit external observability when the team cannot diagnose failures from host logs; the service must then run in Saudi Arabia.
+
+## Amendment, 2026-12-15
+A tenant now stays read-only for 28 days after its end and is deleted on day 29 (operator-prd.md D4b), so backups made during those days outlive day 30.
+The promise in FR-8.12c changed instead of the retention: live data is gone within 30 days, and backups holding it expire within 25 days after that (operator-prd.md D11).
+Backup retention stays at most 25 days; crypto-shredding is still the path if a customer refuses any backup retention past day 30.
