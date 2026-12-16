@@ -233,7 +233,8 @@ Each slice is one branch and one PR into `dev`, reviewed as a whole.
 | Slice | Branch | Tasks | Ends in | Changed files (estimate) | Contract change |
 |---|---|---|---|---|---|
 | A. Contract | `feat/phase-9` | T1 | Contract v0.18.0, docs, ADR 0013, this plan, the handoff | 7 | 0.18.0 minor: lifecycle and privacy operations specified; not breaking |
-| B. Deactivation | `feat/phase-9b-deactivation` | T2 to T6 | IT-Admin deactivates and reactivates; work lands with the GC | 24 | `deactivateUser`, `reactivateUser` lose `x-status: planned`, one patch each |
+| B1. Deactivate | `feat/phase-9b1-deactivate` | T2, T3 | IT-Admin deactivates a user; work lands with the GC | 34 | `deactivateUser` loses `x-status: planned`, 0.18.0 to 0.18.3 |
+| B2. Reactivate and close gaps | `feat/phase-9b2-reactivate` | T4 to T6 | Login and email skip deactivated users; IT-Admin reactivates | about 12 | `reactivateUser` loses `x-status: planned`, one patch |
 | C. GC handover | `feat/phase-9c-handover` | T7 to T13 | A new GC takes over; the outgoing GC reads for a month | 35 | `endOutgoingGc` live, `appointGc` markers removed, one patch each |
 | D. Request records | `feat/phase-9d-requests` | T14, T15 | The GC changes a requester and deletes a closed request | 22 | `changeRequester`, `deleteRequest` live, one patch each |
 | E. Erasure | `feat/phase-9e-erasure` | T16 to T18 | The GC refuses or carries out an erasure, proven across every column | 18 | `listErasureRequests`, `decideErasureRequest` live, one patch each |
@@ -241,6 +242,7 @@ Each slice is one branch and one PR into `dev`, reviewed as a whole.
 
 - Slice A carries this plan, so the plan, contract, and doc changes merge together.
 - B, D, and E each branch from A and need nothing from each other except T17 needing T3 (E after B); C after B, since the handover and deactivation share the GC guard; F last.
+- Slice B split in two on 2026-12-16: T2 and T3 grew to 34 files with the lock fixes their review found (every call that locks the user before its link), past the 24 planned for all of B. B2 branches from B1.
 - Counts exclude `src/platform/db/schema.ts` and the lockfile.
 - T7 counts its callers: five files in `requests`, three in `users`, their tests where an import changes; it is why C is the largest slice.
 - If C passes 40, T7 moves to the start of B (B then about 36).
