@@ -1379,6 +1379,23 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(events).toEqual([]);
   },
 
+  async reactivateUser() {
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirs = await call('POST', `/users/${b.handlerOne.id}/reactivate`, { cookie });
+
+    // Another tenant's user is 404, and nothing is written for them.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('target_id', '=', b.handlerOne.id)
+      .where('action', '=', 'user.reactivated')
+      .execute();
+    expect(events).toEqual([]);
+  },
+
   async appointGc() {
     const cookie = await sessionOf(a.tenantAdmin);
 

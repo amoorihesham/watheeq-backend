@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.3
+  version: 0.18.4
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2007,7 +2007,6 @@ paths:
     post:
       tags: [users]
       operationId: reactivateUser
-      x-status: planned
       summary: Restore a deactivated user's access (FR-8.6)
       description: |
         Needs `users.status` (IT-Admin, Tenant-Admin); refusals come in the order 403, 404, then 409, as for `deactivateUser`.

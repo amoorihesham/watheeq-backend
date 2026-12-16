@@ -574,3 +574,83 @@ describe('POST /users/{id}/deactivate', () => {
     expect((await deactivate(requester.id, null)).statusCode).toBe(401);
   });
 });
+
+describe('POST /users/{id}/reactivate', () => {
+  const reactivate = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/users/${id}/reactivate`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the active user, and the user can sign in again', async () => {
+    const person = await addUser(t.deps, tenant, `R${randomUUID().slice(0, 8)}`, 'handler');
+    await app.inject({
+      method: 'POST',
+      url: `/users/${person.id}/deactivate`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        cookie: await cookieFor(tenant.itAdmin.email),
+      },
+    });
+
+    const res = await reactivate(person.id, tenant.itAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: person.id, status: 'active', deactivatedAt: null });
+    assertMatchesContract('reactivateUser', res);
+    const me = await app.inject({
+      method: 'GET',
+      url: '/me',
+      headers: { cookie: await cookieFor(person.email) },
+    });
+    expect(me.statusCode).toBe(200);
+  });
+
+  it('answers 200 with the user unchanged when not deactivated', async () => {
+    const person = await addUser(t.deps, tenant, `R${randomUUID().slice(0, 8)}`, 'handler');
+
+    const res = await reactivate(person.id, tenant.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe('active');
+    assertMatchesContract('reactivateUser', res);
+  });
+
+  it('answers 403 for a handler, 404 for an unknown user', async () => {
+    const asHandler = await reactivate(requester.id, tenant.handlerOne.email);
+    const unknown = await reactivate(randomUUID(), tenant.itAdmin.email);
+
+    expect([asHandler.statusCode, unknown.statusCode]).toEqual([403, 404]);
+    assertMatchesContract('reactivateUser', asHandler);
+    assertMatchesContract('reactivateUser', unknown);
+  });
+
+  it('answers 409 invalid_transition for an erased user', async () => {
+    const person = await addUser(t.deps, tenant, `R${randomUUID().slice(0, 8)}`, 'handler');
+    await t.deps.db
+      .updateTable('users')
+      .set({
+        status: 'deactivated',
+        deactivated_at: t.deps.now(),
+        name: null,
+        email: null,
+        password_hash: null,
+        erased_at: t.deps.now(),
+      })
+      .where('id', '=', person.id)
+      .execute();
+
+    const res = await reactivate(person.id, tenant.itAdmin.email);
+
+    expect([res.statusCode, res.json().code]).toEqual([409, 'invalid_transition']);
+    assertMatchesContract('reactivateUser', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    expect((await reactivate(requester.id, null)).statusCode).toBe(401);
+  });
+});

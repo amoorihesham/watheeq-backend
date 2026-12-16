@@ -321,6 +321,16 @@ export async function markUserDeactivated(db: Db, tenantId: string, userId: stri
     .execute();
 }
 
+/** Gives a deactivated user their access back: `active`, with no `deactivated_at`. */
+export async function markUserActive(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('users')
+    .set({ status: 'active', deactivated_at: null })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .execute();
+}
+
 /**
  * Clears the person from the row, as erasure does (FR-8.13, migration 0001): name, email, and
  * password gone, `erased_at` set, and the status `deactivated` with its instant if it was not yet.
