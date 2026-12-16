@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.6
+  version: 0.18.7
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -440,8 +440,7 @@ paths:
         `at_risk` and `overdue` are exclusive, as `clock.status` is: a request is in at most one of them, and one that is `overdue` is not also `at_risk`.
         A paused request is classified by the counted time it had used when the pause began, so a paused request is in `open`, in its pause queue, and in `at_risk` or `overdue` when its `clock.status` says so.
         A request that was already `overdue` when its pause opened keeps `clock.status` `overdue` (with `clock.deadlineAt` null, as for every paused request), stays in `overdue`, and is also in `paused_requester` or `paused_court`.
-        The outgoing GC (`request.read_all`, until their `endsAt`) reads the whole tenant through every queue, as the GC does, and after `endsAt` every queue is empty for them.
-        Arrives in a later version; until then no user is an outgoing GC.
+        The outgoing GC (`request.read_all`, until their `endsAt`) reads the whole tenant through every queue, as the GC does; after `endsAt` (or after `endOutgoingGc`) they are a requester again: every queue but `mine` is 403 and `mine` lists only the requests they filed.
         Each queue is visible to a legal caller only through the visibility rules, so the GC reads the whole tenant and a handler reads only what is assigned to them; the others (`mine`, `assigned_to_me`, `rejected`, and `closed` for every caller whose scope is not a section) are unchanged.
         `handlerId` narrows any of them to one handler, which is how a workload row opens its list.
         For a caller whose `GET /oversight` scope is `section` (a section manager who manages a section), the figure queues `triage`, `open`, `at_risk`, `overdue`, `paused_requester`, `paused_court`, and `closed` hold exactly the requests stored with their section, which is what their figures count; `triage` is then always empty, since a request waiting for triage has no section.
@@ -642,7 +641,6 @@ paths:
         They may post internal notes, and approve or send back while it is in Approval; they may not move stages, write thread messages to the requester, ask questions, or pause the clock, which stay with the assigned handler.
         `allowedActions` lists only what the caller may do.
         The outgoing GC (`request.read_all`, until their `endsAt`) reads every request of the tenant, investigations included, with the thread, internal notes, history, and attachments; every command on a request they did not file is 403 and its `allowedActions` is empty (on a request they filed themselves they act as its requester), and from `endsAt` (or after `endOutgoingGc`) the request is 404 for them like any request they may not see.
-        Arrives in a later version; until then no user is an outgoing GC.
       responses:
         '200':
           description: The request.
