@@ -292,6 +292,7 @@ Fourth place: the profile's shared tenant; a frontend test that deactivates or a
 - Tenant export and deletion (Q5, Q5b, deferred 2026-12-15): built as part of the operator API; trigger, planning the operator API, or a pilot contract asking to see deletion working.
 - Paging for `listErasureRequests`: trigger, a tenant passes 200 erasure decisions.
 - Inherited approval notices missed by `SKIP LOCKED` (phase 8 D-a, now also in T11): trigger, a user reports a missing approval notice after a GC change.
+- The sweep reads the recipient's status without a lock and sends afterwards, so a deactivation committing in between lets one email through (the same window already exists for erased): trigger, a customer reports an email received after deactivation, or the sweep moves to sending in parallel.
 
 ## Mutation checks
 
@@ -309,7 +310,8 @@ A race test that fails leaves its held transaction waiting, which can also turn 
 - T5, `reactivateUser`: read the user row without `lockUserForStatusChange` in `reactivate-user.ts`; red: `reactivate-user.test.ts` "a reactivation that waited for an erasure finds the user erased and refuses".
 - T2, `createRequest` lookup: dropped `.forShare()` in `findTenantUserByEmail` (`requests/queries.ts`); red: `deactivate-user.test.ts` "a createRequest behind a clearing finds the address free and invites a new account, not the cleared one".
 - T3, `deactivateUser`: moved `handOverOpenWork` above the user lock in `deactivate-user.ts`; red: `deactivate-user-work.test.ts` "lists the request that landed on her while the deactivation waited for her row"; the free-running smoke test in the same file went red in that run too, but it is not the proof.
-- T4, `login` session write: dropped the `status = 'active'` condition in `insertSession` (`auth/queries.ts`); red: `login.test.ts` "starts no session when a deactivation commits during the password check" (run 2026-12-16, restored).
+- T4, `login` session write: dropped the `status = 'active'` condition in `insertSession` (`auth/queries.ts`); red on 5 of 5 runs: `login.test.ts` "starts no session when a deactivation commits during the password check" (run 2026-12-16, restored). The test holds an uncommitted deactivation open, so the login's plain read sees `active` and `insertSession` (FOR SHARE) must wait on the row; it asserts the login is blocked, then refused after the commit. It needs no slow hash, because the held row, not timing, orders the two sides.
+- T4, sweep: dropped the `recipientDeactivated` branch in `send-outbox-email.ts`; red: `send-due-emails.test.ts` "leaves a pending email to a deactivated user unsent, and still sends the active user their own" (run 2026-12-16, restored).
 
 ## Notes for the retro
 
