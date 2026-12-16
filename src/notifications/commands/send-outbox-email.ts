@@ -26,6 +26,13 @@ export async function sendOutboxEmail(
     return 'failed';
   }
 
+  if (email.recipientDeactivated) {
+    // Deactivated since the email was queued: nothing is sent to them. Failed is final, so the
+    // sweep stops picking the row up; reactivation does not bring the old email back.
+    await markFailed(db, tenantId, id, email.attempts, 'recipient_deactivated');
+    return 'failed';
+  }
+
   const link = new URL(email.linkPath, config.APP_BASE_URL).toString();
   const content = renderEmail(
     email.recipient.locale,

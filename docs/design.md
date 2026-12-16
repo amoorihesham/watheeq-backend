@@ -115,7 +115,7 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 - **Authorization** (ADR 0008): a fixed role-to-permission map plus one policy function per action that checks the permission, then the caller's relationship to the record; the same functions produce `allowedActions`.
 - **Validation** (ADR 0009): input is validated against `openapi.yaml` at runtime and responses against it in tests; business rules return their own `409` or `422` codes.
 - **Background loop**: every 60 seconds, holding a Postgres advisory lock so only one loop runs at a time.
-  Each pass fires escalations (unique per request and level, one transaction per request, each tenant's calendar and GC read once), sends outbox emails (growing retry delays, failed after 8 attempts), and cleans expired sessions, login counters, and unlinked uploads.
+  Each pass fires escalations (unique per request and level, one transaction per request, each tenant's calendar and GC read once), sends outbox emails (growing retry delays, failed after 8 attempts; an email to an erased or a deactivated recipient fails at once and for good as `recipient_erased` or `recipient_deactivated`, and reactivating the user does not resend it), and cleans expired sessions, login counters, and unlinked uploads.
 - **Expiry is derived, not scheduled**: time-bound access (outgoing GC, sessions) is checked against `ends_at` and the current time on every use.
 - **Backups keep erased data**: an erasure clears the live database at once, but backups made before it hold the data until they expire after 25 days (ADR 0001); the contract says so and the operator runbook names it.
 - **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
