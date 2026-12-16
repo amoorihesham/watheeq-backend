@@ -5,7 +5,8 @@ export type AccountTemplate =
   | 'reset_password'
   | 'user_invited'
   | 'role_granted_by_other'
-  | 'work_reassigned_to_gc';
+  | 'work_reassigned_to_gc'
+  | 'gc_replaced';
 /** Emails about one request: they carry its reference and a link to it. */
 export type RequestTemplate =
   | 'request_accepted'
@@ -16,7 +17,8 @@ export type RequestTemplate =
   | 'sla_breached'
   | 'sla_breached_escalated'
   | 'notice_breached'
-  | 'approval_requested';
+  | 'approval_requested'
+  | 'approval_inherited';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
@@ -30,6 +32,7 @@ export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'sla_breached_escalated',
   'notice_breached',
   'approval_requested',
+  'approval_inherited',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -111,6 +114,16 @@ const ACCOUNT_TEMPLATES: Record<AccountTemplate, ByLocale<(link: string) => Emai
     ar: (link) => ({
       subject: 'سُلّمت إليك طلبات - وثيق',
       text: `سُلّمت إليك طلبات مفتوحة لأن المسؤول عنها لم يعد يستطيع العمل على الطلبات. راجعها من هنا:\n${link}`,
+    }),
+  },
+  gc_replaced: {
+    en: (link) => ({
+      subject: 'You are no longer the General Counsel - Watheeq',
+      text: `Another person was appointed General Counsel. For a limited time you can still read the requests of your organization, but you can no longer act on them. See them here:\n${link}`,
+    }),
+    ar: (link) => ({
+      subject: 'لم تعد المستشار القانوني العام - وثيق',
+      text: `عُيّن شخص آخر مستشارًا قانونيًا عامًا. يمكنك لفترة محدودة الاطلاع على طلبات مؤسستك، لكن لم يعد بإمكانك العمل عليها. اطّلع عليها من هنا:\n${link}`,
     }),
   },
 };
@@ -215,6 +228,16 @@ const REQUEST_TEMPLATE_TEXTS: Record<
     ar: (link, reference) => ({
       subject: `الطلب ${reference} بانتظار اعتمادك - وثيق`,
       text: `انتقل الطلب رقم ${reference} إلى مرحلة الاعتماد وينتظر قرارك. راجعه من هنا:\n${link}`,
+    }),
+  },
+  approval_inherited: {
+    en: (link, reference) => ({
+      subject: `You inherited the approval of request ${reference} - Watheeq`,
+      text: `You inherited this approval from the previous GC. Request ${reference} is in Approval and waits for your decision. Review it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `آل إليك اعتماد الطلب ${reference} - وثيق`,
+      text: `آل إليك هذا الاعتماد من المستشار القانوني العام السابق. الطلب رقم ${reference} في مرحلة الاعتماد وينتظر قرارك. راجعه من هنا:\n${link}`,
     }),
   },
 };

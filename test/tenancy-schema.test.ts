@@ -128,6 +128,40 @@ describe('composite foreign keys', () => {
   });
 });
 
+describe('one outgoing GC per tenant', () => {
+  const outgoing = (tenantId: string, userId: string) =>
+    t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tenantId,
+        user_id: userId,
+        role: 'outgoing_gc',
+        granted_at: at,
+        ends_at: new Date(at.getTime() + 30 * 24 * 3600 * 1000),
+      })
+      .execute();
+
+  it('refuses a second outgoing GC grant in one tenant', async () => {
+    const second = await t.deps.db
+      .insertInto('users')
+      .values({
+        tenant_id: acme.tenantId,
+        email: 'later@acme.sa',
+        name: 'Later',
+        status: 'active',
+        created_at: at,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await outgoing(acme.tenantId, acme.userId);
+    await expect(outgoing(acme.tenantId, second.id)).rejects.toMatchObject(UNIQUE_VIOLATION);
+  });
+
+  it('allows one outgoing GC grant in each of two tenants', async () => {
+    await outgoing(globex.tenantId, globex.userId);
+  });
+});
+
 describe('system-wide uniqueness', () => {
   it('refuses an email already used in another tenant', async () => {
     const duplicate = t.deps.db
