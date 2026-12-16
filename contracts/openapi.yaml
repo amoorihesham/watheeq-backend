@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.8
+  version: 0.18.9
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -39,7 +39,7 @@ info:
       `sla_breached` goes to the section manager of the request's stored section, or to the GC when there is none (see `Notification`); the other two go to the GC.
       The "approval requested" email (`approval_requested`) links here too: it goes to the approver when a request moves into Approval, in Arabic and English, and names only the reference and the event.
       An email names only the request's reference and the event, never a person or the request's text (NFR-2); the page shows the rest after sign-in.
-    - `/requests/<id>` also carries two more emails, each in Arabic and English: "approval inherited" (`approval_inherited`), sent to a new GC for each request in Approval whose approver became them with the handover, saying "You inherited this approval from the previous GC" with the request's reference, and naming nobody (decision of 2026-12-15, so the new GC does not read it as a fresh request while NFR-2 keeps no exception); and "requester changed" (`requester_changed`), sent to the new requester of a request (FR-8.8), which carries the `/accept-invite?token=<token>` link instead when that account is `prepared`.
+    - `/requests/<id>` also carries two more emails, each in Arabic and English: "approval inherited" (`approval_inherited`), sent to a new GC for each request in Approval whose approver became them with the handover, saying "You inherited this approval from the previous General Counsel" with the request's reference, and naming nobody (decision of 2026-12-15, so the new GC does not read it as a fresh request while NFR-2 keeps no exception); and "requester changed" (`requester_changed`), sent to the new requester of a request (FR-8.8), which carries the `/accept-invite?token=<token>` link instead when that account is `prepared`.
     - `/team`: the "role granted by another" email (`role_granted_by_other`), sent to the GC in Arabic and English when someone other than the GC gives a person the handler or section manager role (FR-R7); it names only the event.
     - `/requests`: the "GC replaced" email (`gc_replaced`), sent to the former GC in Arabic and English, where they now read the whole tenant; it names only the event.
     - `/requests` also carries the "work moved to you" email (`work_reassigned_to_gc`), sent to the GC when a handler's open requests move to them; the list shows what moved, and the email names only the event.
@@ -3117,7 +3117,7 @@ components:
             `approval_requested` also goes to a new approver, once per request waiting in Approval, when the approver changes: a manager replaced, a manager named for a section that had none, a manager removed, a section deleted, or the request reassigned. It is not sent to the person who made the change.
             Appointing a new GC (`appointGc`) sends no `approval_requested` for the approvals the new GC inherits; it sends `approval_inherited` instead.
             `gc_replaced` goes to the former GC, in-app and by email, when `appointGc` replaces them (FR-8.11); `requestId` and `reference` are null.
-            `approval_inherited` goes to a new GC, in-app and by email, once per request waiting in Approval whose approver was the GC they replaced; it says "You inherited this approval from the previous GC", naming no person, and is not a fresh request for approval, so show it differently from `approval_requested`. It carries `requestId` and `reference`.
+            `approval_inherited` goes to a new GC, in-app and by email, once per request waiting in Approval whose approver was the GC they replaced; it says "You inherited this approval from the previous General Counsel", naming no person, and is not a fresh request for approval, so show it differently from `approval_requested`. It carries `requestId` and `reference`.
             `requester_changed` goes to the new requester of a request, in-app and by email, when the GC moves the request to them (`changeRequester`); it carries `requestId` and `reference`, and it is not sent to the old requester.
             `sla_breached_escalated` goes to the GC, in-app and by email, one working day of counted time after the deadline; a request that breached and then paused fires it only after it resumes and runs one more working day.
             `notice_at_risk` goes to the GC, in-app only, at 70% of the triage notice time of a request waiting for triage.

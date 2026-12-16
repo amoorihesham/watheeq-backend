@@ -83,7 +83,7 @@ describe('approval_inherited', () => {
   it('says the approval was inherited and names no one (phase 9, T11)', () => {
     const { text } = renderEmail('en', inputOf('approval_inherited', first));
 
-    expect(text).toContain('You inherited this approval from the previous GC');
+    expect(text).toContain('You inherited this approval from the previous General Counsel');
   });
 });
 

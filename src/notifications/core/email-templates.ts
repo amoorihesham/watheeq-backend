@@ -233,7 +233,7 @@ const REQUEST_TEMPLATE_TEXTS: Record<
   approval_inherited: {
     en: (link, reference) => ({
       subject: `You inherited the approval of request ${reference} - Watheeq`,
-      text: `You inherited this approval from the previous GC. Request ${reference} is in Approval and waits for your decision. Review it here:\n${link}`,
+      text: `You inherited this approval from the previous General Counsel. Request ${reference} is in Approval and waits for your decision. Review it here:\n${link}`,
     }),
     ar: (link, reference) => ({
       subject: `آل إليك اعتماد الطلب ${reference} - وثيق`,
