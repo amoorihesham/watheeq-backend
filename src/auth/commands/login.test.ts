@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Updateable } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, withoutWaiting } from '../../../test/support/lock-waiters.ts';
+import { blockedOrSettled, heldOpen, withoutWaiting } from '../../../test/support/lock-waiters.ts';
 import { addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { PRODUCTION_PASSWORD_LOG2_N } from '../../platform/config/config.ts';
 import type { Users } from '../../platform/db/schema.ts';
@@ -212,29 +212,29 @@ describe('login: lockout (T14)', () => {
   });
 
   it('starts no session when a deactivation commits during the password check (insertSession status condition)', async () => {
-    // Same slow hash as above: the password check must outlast the update below.
     const { id, email } = await addUser(t.deps, tenant, `race-${randomUUID()}`, 'handler');
-    await t.deps.db
-      .updateTable('users')
-      .set({ password_hash: await hashPassword(PASSWORD, PRODUCTION_PASSWORD_LOG2_N) })
-      .where('tenant_id', '=', tenant.tenantId)
-      .where('id', '=', id)
-      .execute();
-    const rows = () =>
-      t.deps.db.selectFrom('login_failures').select('id').where('email', '=', email).execute();
+    // The deactivation has updated the row but not committed: the login's plain read still sees
+    // `active` and passes the password check, and only `insertSession` (FOR SHARE) must wait.
+    const deactivation = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .updateTable('users')
+        .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('id', '=', id)
+        .execute(),
+    );
+    const racing = attempt(email, PASSWORD, ipOf()).then(
+      () => null,
+      (e: unknown) => e,
+    );
 
-    const racing = attempt(email, PASSWORD, ipOf());
-    const outcome = expect(racing).rejects.toMatchObject(invalidCredentials);
-    // The reserved row exists once the login has read nothing yet and is about to hash.
-    while ((await rows()).length === 0) await new Promise((r) => setTimeout(r, 1));
-    await t.deps.db
-      .updateTable('users')
-      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
-      .where('tenant_id', '=', tenant.tenantId)
-      .where('id', '=', id)
-      .execute();
-    await outcome;
+    const where = await blockedOrSettled(t.deps.db, 1, racing);
+    deactivation.release();
+    await deactivation.done;
+    const outcome = await racing;
 
+    expect(where).toBe('blocked');
+    expect(outcome).toMatchObject(invalidCredentials);
     expect(await sessionsOf(id)).toHaveLength(0);
   });
 
