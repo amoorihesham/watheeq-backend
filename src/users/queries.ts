@@ -328,6 +328,8 @@ export async function markUserActive(db: Db, tenantId: string, userId: string) {
     .set({ status: 'active', deactivated_at: null })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
+    .where('status', '=', 'deactivated')
+    .where('erased_at', 'is', null)
     .execute();
 }
 
