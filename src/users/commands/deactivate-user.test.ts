@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { useTestDeps } from '../../../test/support/deps.ts';
-import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
+import { submitRequest } from '../../../test/support/requests.ts';
 import {
   addUser,
   makeTenantWithoutGc,
@@ -35,6 +40,7 @@ import {
 } from '../../auth/queries.ts';
 import { hashToken, newToken } from '../../auth/verification-token.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { acceptRequest } from '../../requests/commands/accept-request.ts';
 import { createRequest } from '../../requests/commands/create-request.ts';
 import { getRequestDetail } from '../../requests/request-detail.ts';
 import {
@@ -1195,5 +1201,72 @@ describe('deactivateUser', () => {
           .execute(),
       ).toEqual([]);
     });
+  });
+});
+
+describe("a leaver's open work racing a GC handover (hand-over-open-work.ts lockLiveGcGrant)", () => {
+  // The real handover, held mid-way: an earlier outgoing GC's grant row is locked by a held
+  // transaction, so `appointGc` already holds the old GC's grant `FOR UPDATE` and waits for that
+  // row. The leaver's move must wait for the grant and land on Khalid, not on Huda, who is
+  // read-only once her grant is gone.
+  async function heldHandoverWithLeaverWork() {
+    const own = await makeTenantWithoutSection(t.deps);
+    const leaver = own.handlerOne;
+    const khalid = await addUser(t.deps, own, 'Khalid', 'requester');
+    const zed = await addUser(t.deps, own, 'Zed', 'requester');
+    expect(own.gc.id < zed.id).toBe(true);
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: own.tenantId,
+        user_id: zed.id,
+        role: 'outgoing_gc',
+        granted_at: DEMO_INSTANT,
+        ends_at: new Date('2026-12-08T07:00:00Z'),
+      })
+      .execute();
+    const { id } = await submitRequest(t.deps, own, 'LeaverWork');
+    await acceptRequest(t.deps, gcOf(own), id, { handlerId: leaver.id });
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from role_grants where user_id = ${zed.id} and role = 'outgoing_gc' for update`.execute(
+        tx,
+      ),
+    );
+    const handover = appointGc(t.deps, adminOf(own), khalid.id);
+    await waitForLockWaiters(t.deps.db, 1);
+    return { own, leaver, khalid, id, holder, handover };
+  }
+
+  const handlerOf = async (id: string) =>
+    (
+      await t.deps.db
+        .selectFrom('requests')
+        .select('handler_id')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).handler_id;
+
+  it('deactivateUser moves the work to the new GC, not the outgoing one, when it waited for the handover', async () => {
+    const { own, leaver, khalid, id, holder, handover } = await heldHandoverWithLeaverWork();
+    const deactivating = deactivateUser(t.deps, itAdminOf(own), leaver.id);
+    expect(await blockedOrSettled(t.deps.db, 2, deactivating)).toBe('blocked');
+    holder.release();
+    await holder.done;
+    await handover;
+    await deactivating;
+
+    expect(await handlerOf(id)).toBe(khalid.id);
+  });
+
+  it('removeRole of the handler role moves the work to the new GC, not the outgoing one, when it waited for the handover', async () => {
+    const { own, leaver, khalid, id, holder, handover } = await heldHandoverWithLeaverWork();
+    const removing = removeRole(t.deps, adminOf(own), leaver.id, 'handler');
+    expect(await blockedOrSettled(t.deps.db, 2, removing)).toBe('blocked');
+    holder.release();
+    await holder.done;
+    await handover;
+    await removing;
+
+    expect(await handlerOf(id)).toBe(khalid.id);
   });
 });
