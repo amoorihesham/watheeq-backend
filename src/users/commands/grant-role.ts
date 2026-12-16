@@ -6,7 +6,8 @@ import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { alertsGc, canGrantRole } from '../core/policies.ts';
-import { findTenantGcId, insertRoleGrant, lockUserForRoleChange } from '../queries.ts';
+import { insertRoleGrant, lockUserForRoleChange } from '../queries.ts';
+import { findTenantGcId } from '../tenant-gc.ts';
 
 /**
  * Gives a user one more role (FR-R3, FR-R5 to FR-R7). Refuses 403 from the role alone, before any

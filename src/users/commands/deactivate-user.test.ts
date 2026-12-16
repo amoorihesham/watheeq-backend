@@ -39,11 +39,11 @@ import { createRequest } from '../../requests/commands/create-request.ts';
 import { getRequestDetail } from '../../requests/request-detail.ts';
 import {
   clearUserRow,
-  findTenantGcId,
   insertGcGrant,
   lockTenantAdminGrants,
   lockUserForRoleChange,
 } from '../queries.ts';
+import { findTenantGcId } from '../tenant-gc.ts';
 import { appointGc } from './appoint-gc.ts';
 import { deactivateUser } from './deactivate-user.ts';
 import { inviteUser } from './invite-user.ts';

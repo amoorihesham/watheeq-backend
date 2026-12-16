@@ -7,11 +7,11 @@ import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import type { DB } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { findTenantGcId } from '../../users/tenant-gc.ts';
 import { hasReached } from '../core/escalation-rule.ts';
 import { approverOf } from '../core/policies.ts';
 import {
   findPausesByRequest,
-  findTenantGcId,
   insertEscalation,
   lockOpenRequestsOfHandler,
   updateRequestHandler,

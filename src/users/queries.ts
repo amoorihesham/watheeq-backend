@@ -109,24 +109,6 @@ export async function findDomainOwner(db: Db, domain: string): Promise<string | 
 }
 
 /**
- * The user holding the tenant's `gc` grant at `now`, or null. There is one per tenant
- * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
- *
- * Twin of `findTenantGcId` in `requests/queries.ts`, kept apart because a feature never imports
- * another's queries. Phase 9's outgoing-GC rule must change both.
- */
-export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promise<string | null> {
-  const row = await db
-    .selectFrom('role_grants')
-    .select('user_id')
-    .where('tenant_id', '=', tenantId)
-    .where('role', '=', 'gc')
-    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
-    .executeTakeFirst();
-  return row?.user_id ?? null;
-}
-
-/**
  * Locks one of the tenant's user rows `FOR NO KEY UPDATE` and returns what a role change judges:
  * its status and whether it is erased. None for another tenant's ID. Two role changes of the
  * same user queue behind the lock, so each judges the status the other left.

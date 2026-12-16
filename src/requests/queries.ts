@@ -905,24 +905,6 @@ export async function insertEscalation(
 }
 
 /**
- * The user holding the tenant's `gc` grant at `now`. There is one per tenant
- * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
- *
- * Twin of `findTenantGcId` in `users/queries.ts`, kept apart because a feature never imports
- * another's queries. Phase 9's outgoing-GC rule must change both.
- */
-export async function findTenantGcId(db: Db, tenantId: string, now: Date) {
-  const row = await db
-    .selectFrom('role_grants')
-    .select('user_id')
-    .where('tenant_id', '=', tenantId)
-    .where('role', '=', 'gc')
-    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
-    .executeTakeFirst();
-  return row?.user_id ?? null;
-}
-
-/**
  * Clears the stamp of every request that carries this section, open and closed alike, locking
  * them in ID order first so two clearers (and the handover, which also locks in ID order) never
  * wait on each other in a circle. A caller that also deletes membership rows (`deleteSection`,

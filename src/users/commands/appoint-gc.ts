@@ -5,7 +5,8 @@ import type { Deps } from '../../deps.ts';
 import { leaveSection } from '../../legal-team/commands/change-membership.ts';
 import { clearStampsOfOpenWork } from '../../requests/commands/clear-section-stamps.ts';
 import { canAppointGc } from '../core/policies.ts';
-import { findTenantGcId, insertGcGrant, lockUserForRoleChange } from '../queries.ts';
+import { insertGcGrant, lockUserForRoleChange } from '../queries.ts';
+import { findTenantGcId } from '../tenant-gc.ts';
 
 /**
  * Appoints the tenant's first GC (FR-1.10, Q1): this phase builds the appointment only for a

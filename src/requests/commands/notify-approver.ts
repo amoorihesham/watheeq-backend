@@ -4,8 +4,9 @@ import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import type { DB } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { findTenantGcId } from '../../users/tenant-gc.ts';
 import { approverOf } from '../core/policies.ts';
-import { claimApprovalRequests, findApprovalRequests, findTenantGcId } from '../queries.ts';
+import { claimApprovalRequests, findApprovalRequests } from '../queries.ts';
 
 /**
  * The `approval_requested` notice (Q4, Q5): one in-app notification and one email naming only the

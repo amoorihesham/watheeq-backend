@@ -12,6 +12,7 @@ import { noticeMinutesFor } from '../../organization/notice-duration.ts';
 import { slaMinutesFor } from '../../organization/sla-duration.ts';
 import type { DB, Priority, RequestChannel, UserStatus } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { findTenantGcId } from '../../users/tenant-gc.ts';
 import {
   canAcceptNow,
   canLogInvestigation,
@@ -22,7 +23,7 @@ import { currentDefinition, type ServiceTypeKey } from '../core/service-types.ts
 import { canSubmit, submissionErrors } from '../core/submission.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
 import { onBehalfAddressOf } from '../on-behalf-address.ts';
-import { allocateReference, findTenantGcId, insertRequest } from '../queries.ts';
+import { allocateReference, insertRequest } from '../queries.ts';
 import { takeLookupSlot } from './take-lookup-slot.ts';
 
 /** The `CreateRequestInput` body, already checked against the contract's schema. */
