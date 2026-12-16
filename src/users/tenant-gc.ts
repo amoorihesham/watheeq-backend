@@ -28,6 +28,16 @@ export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promi
  */
 export async function lockLiveGcGrant(db: Db, tenantId: string, now: Date): Promise<string | null> {
   if (!db.isTransaction) throw new Error('lockLiveGcGrant needs a transaction');
+  // Under READ COMMITTED a locked select that waited for a handover finds its row deleted and
+  // skips it, and the new GC's grant, inserted by that handover, is outside the statement's
+  // snapshot: the first answer is null though the tenant always had a GC. A new statement sees
+  // the committed grant and locks it, so one more read; a second null is real.
+  return (
+    (await selectLockedGcGrant(db, tenantId, now)) ?? (await selectLockedGcGrant(db, tenantId, now))
+  );
+}
+
+async function selectLockedGcGrant(db: Db, tenantId: string, now: Date): Promise<string | null> {
   const row = await db
     .selectFrom('role_grants')
     .select('user_id')
