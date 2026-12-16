@@ -4,10 +4,11 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { findTenantGcId } from '../../users/tenant-gc.ts';
 import { approverOf, canMove, type RequestFacts } from '../core/policies.ts';
 import { definitionOf } from '../core/service-types.ts';
 import { checkMove } from '../core/stage-rules.ts';
-import { findTenantGcId, updateRequestStage } from '../queries.ts';
+import { updateRequestStage } from '../queries.ts';
 import { findVisibleRequestForUpdate } from '../visibility.ts';
 import { tellApprover } from './notify-approver.ts';
 

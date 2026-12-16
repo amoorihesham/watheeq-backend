@@ -65,6 +65,11 @@ export function canAppointGc(permissions: readonly Permission[]): boolean {
   return permissions.includes('roles.manage_admin');
 }
 
+/** May the holder of these permissions end the outgoing GC's access (`endOutgoingGc`)? Only `roles.manage_admin`. */
+export function canEndOutgoingGc(permissions: readonly Permission[]): boolean {
+  return permissions.includes('roles.manage_admin');
+}
+
 /**
  * May the holder of these permissions deactivate or reactivate a user? Only `users.status`
  * (IT-Admin, Tenant-Admin); it does not depend on which user, so it is judged before any read.

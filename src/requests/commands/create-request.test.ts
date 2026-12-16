@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant, makeTenantWithoutGc } from '../../../test/support/tenant.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
@@ -312,5 +318,94 @@ describe('createRequest in a tenant with no GC', () => {
     const created = await createRequest(t.deps, layla, input());
     expect(created.reference).toBeTruthy();
     expect((await rowsOf(bare.tenantId)).requests).toBe(1);
+  });
+});
+
+describe('createRequest racing the removal of the GC grant', () => {
+  it('waits for a held deletion of the GC grant, then answers 409 tenant_not_ready and writes nothing', async () => {
+    const tenant = await makeTenant(t.deps);
+    const requester = await addRequester(t.deps, tenant, 'Noor');
+    const noor = actorOf(tenant.tenantId, requester.id, ['requester']);
+    const before = await rowsOf(tenant.tenantId);
+    // The handover's delete, uncommitted: the early read of the GC still sees the grant, so only
+    // the locked read inside the write can refuse, and it must queue behind the delete.
+    const deletion = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .deleteFrom('role_grants')
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('role', '=', 'gc')
+        .execute(),
+    );
+    const submit = createRequest(t.deps, noor, input()).then(
+      () => 'accepted' as const,
+      (error: unknown) => error,
+    );
+    expect(await blockedOrSettled(t.deps.db, 1, submit)).toBe('blocked');
+    deletion.release();
+    await deletion.done;
+
+    const outcome = await submit;
+    expect(outcome).toBeInstanceOf(Refusal);
+    expect(outcome).toMatchObject({ kind: 'conflict', code: 'tenant_not_ready' });
+    expect(await rowsOf(tenant.tenantId)).toEqual(before);
+  });
+});
+
+describe('createRequest racing a GC handover', () => {
+  // The real handover, held mid-way: an earlier outgoing GC's grant row is locked by a held
+  // transaction, so `appointGc` already holds the old GC's grant `FOR UPDATE` and waits for that
+  // row. The submit's locked read waits on the old grant; when the handover commits, that row is
+  // gone and the new GC's grant was inserted after the read's snapshot, so the first read finds
+  // nothing. The tenant always had a GC, so the submit must be stored, not 409.
+  it('is stored, not refused tenant_not_ready, when a handover replaces the GC while it waits', async () => {
+    const tenant = await makeTenant(t.deps);
+    const requester = await addRequester(t.deps, tenant, 'Noor');
+    const noor = actorOf(tenant.tenantId, requester.id, ['requester']);
+    const newGc = await addRequester(t.deps, tenant, 'Khalid2');
+    const earlier = await addRequester(t.deps, tenant, 'Zed');
+    expect(tenant.gc.id < earlier.id).toBe(true);
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tenant.tenantId,
+        user_id: earlier.id,
+        role: 'outgoing_gc',
+        granted_at: DEMO_INSTANT,
+        ends_at: new Date('2026-12-08T07:00:00Z'),
+      })
+      .execute();
+    const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from role_grants where user_id = ${earlier.id} and role = 'outgoing_gc' for update`.execute(
+        tx,
+      ),
+    );
+    const handover = appointGc(t.deps, admin, newGc.id);
+    await waitForLockWaiters(t.deps.db, 1);
+    const submit = createRequest(t.deps, noor, input()).then(
+      (created) => created,
+      (error: unknown) => error,
+    );
+    expect(await blockedOrSettled(t.deps.db, 2, submit)).toBe('blocked');
+    holder.release();
+    await holder.done;
+    await handover;
+
+    const outcome = await submit;
+    expect(outcome).not.toBeInstanceOf(Refusal);
+    const stored = await t.deps.db
+      .selectFrom('requests')
+      .select('id')
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('requester_id', '=', requester.id)
+      .execute();
+    expect(stored).toHaveLength(1);
+    const gcNow = await t.deps.db
+      .selectFrom('role_grants')
+      .select('user_id')
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('role', '=', 'gc')
+      .execute();
+    expect(gcNow).toEqual([{ user_id: newGc.id }]);
   });
 });

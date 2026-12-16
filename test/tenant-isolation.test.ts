@@ -8,6 +8,8 @@ import { loadContract } from '../src/platform/contract/contract.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import { createRequest } from '../src/requests/commands/create-request.ts';
 import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
+import { appointGc } from '../src/users/commands/appoint-gc.ts';
+import { testActor } from './support/actors.ts';
 import { useTestDeps } from './support/deps.ts';
 import { NOT_BUILT } from './support/operations.ts';
 import { submitRequest } from './support/requests.ts';
@@ -1418,6 +1420,39 @@ const CASES: Record<string, () => Promise<void>> = {
       .select('id')
       .where('target_id', '=', b.handlerOne.id)
       .where('action', '=', 'gc.appointed')
+      .execute();
+    expect(events).toEqual([]);
+  },
+
+  async endOutgoingGc() {
+    // Another tenant has an outgoing GC (its own, so no other case sees the handover); A has
+    // none. A's Tenant-Admin ends nothing of theirs: 409, and their grant and record stay.
+    const theirs = await makeTenant(t.deps, { domain: `iso-outgoing-${randomUUID()}.sa` });
+    const khalid = await addRequester(t.deps, theirs, 'Khalid');
+    await appointGc(
+      t.deps,
+      testActor(theirs.tenantId, theirs.tenantAdmin.id, ['tenant_admin']),
+      khalid.id,
+    );
+
+    const res = await call('POST', '/outgoing-gc/end', {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('invalid_transition');
+    const grants = await t.deps.db
+      .selectFrom('role_grants')
+      .select('user_id')
+      .where('tenant_id', '=', theirs.tenantId)
+      .where('role', '=', 'outgoing_gc')
+      .execute();
+    expect(grants.map((g) => g.user_id)).toEqual([theirs.gc.id]);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', theirs.tenantId)
+      .where('action', '=', 'gc.outgoing_ended')
       .execute();
     expect(events).toEqual([]);
   },

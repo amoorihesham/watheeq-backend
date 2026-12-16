@@ -17,6 +17,7 @@ const accountTemplates: AccountTemplate[] = [
   'user_invited',
   'role_granted_by_other',
   'work_reassigned_to_gc',
+  'gc_replaced',
 ];
 // Built from the source's own list, so a new request template is tested without anyone remembering to.
 const requestTemplates: readonly RequestTemplate[] = REQUEST_TEMPLATES;
@@ -75,6 +76,14 @@ describe('renderEmail', () => {
 
       expect(`${subject}\n${text}`).not.toContain(first.reference);
     });
+  });
+});
+
+describe('approval_inherited', () => {
+  it('says the approval was inherited and names no one (phase 9, T11)', () => {
+    const { text } = renderEmail('en', inputOf('approval_inherited', first));
+
+    expect(text).toContain('You inherited this approval from the previous General Counsel');
   });
 });
 

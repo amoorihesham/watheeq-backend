@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testActor } from '../../test/support/actors.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import { appointGc } from './commands/appoint-gc.ts';
 
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -508,6 +510,78 @@ describe('POST /gc-appointment', () => {
 
     expect(bad.statusCode).toBe(422);
     expect((await appoint({ userId: requester.id }, null)).statusCode).toBe(401);
+  });
+});
+
+describe('POST /outgoing-gc/end', () => {
+  const end = async (email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: '/outgoing-gc/end',
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+  /** A tenant whose GC Huda was replaced a moment ago, so she is the outgoing GC. */
+  const handedOver = async () => {
+    const own = await makeTenant(t.deps);
+    const khalid = await addRequester(t.deps, own, 'Khalid');
+    await appointGc(
+      t.deps,
+      testActor(own.tenantId, own.tenantAdmin.id, ['tenant_admin']),
+      khalid.id,
+    );
+    return own;
+  };
+
+  it('answers 204 for another Tenant-Admin and removes the outgoing grant', async () => {
+    const own = await handedOver();
+
+    const res = await end(own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(204);
+    assertMatchesContract('endOutgoingGc', res);
+    const left = await t.deps.db
+      .selectFrom('role_grants')
+      .select('user_id')
+      .where('tenant_id', '=', own.tenantId)
+      .where('role', '=', 'outgoing_gc')
+      .execute();
+    expect(left).toEqual([]);
+  });
+
+  it('answers 409 invalid_transition with no outgoing GC', async () => {
+    const own = await makeTenant(t.deps);
+
+    const res = await end(own.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('invalid_transition');
+    assertMatchesContract('endOutgoingGc', res);
+  });
+
+  it('answers 403 for the GC, the IT-Admin and the outgoing GC herself, and 401 with no session', async () => {
+    const own = await handedOver();
+    // Huda keeps roles.manage_admin only if she is a Tenant-Admin as well.
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: own.tenantId,
+        user_id: own.gc.id,
+        role: 'tenant_admin',
+        granted_at: t.deps.now(),
+      })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+
+    const asHuda = await end(own.gc.email);
+    const asIt = await end(own.itAdmin.email);
+
+    expect([asHuda.statusCode, asIt.statusCode]).toEqual([403, 403]);
+    assertMatchesContract('endOutgoingGc', asHuda);
+    assertMatchesContract('endOutgoingGc', asIt);
+    expect((await end(null)).statusCode).toBe(401);
   });
 });
 

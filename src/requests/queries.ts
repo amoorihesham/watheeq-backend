@@ -367,7 +367,10 @@ export function lockOpenRequestsOfHandler(db: Db, tenantId: string, userId: stri
     .execute();
 }
 
-type ApprovalScope = { sectionId: string } | { requestIds: readonly string[] };
+type ApprovalScope =
+  | { sectionId: string }
+  | { requestIds: readonly string[] }
+  | { allInTenant: true };
 
 function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
   const query = db
@@ -376,6 +379,7 @@ function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
     .where('tenant_id', '=', tenantId)
     .where('state', '=', 'open')
     .where('stage_key', '=', 'approval');
+  if ('allInTenant' in scope) return query.orderBy('id');
   const scoped =
     'sectionId' in scope
       ? query.where('section_id', '=', scope.sectionId)
@@ -384,8 +388,9 @@ function approvalRequestsOf(db: Db, tenantId: string, scope: ApprovalScope) {
 }
 
 /**
- * The open requests sitting in Approval for one section's stamp or a list of request IDs, in ID
- * order, with the handler, requester, and stamp that decide each one's approver. A plain read.
+ * The open requests sitting in Approval for one section's stamp, a list of request IDs, or the
+ * whole tenant, in ID order, with the handler, requester, and stamp that decide each one's
+ * approver. A plain read.
  */
 export function findApprovalRequests(db: Db, tenantId: string, scope: ApprovalScope) {
   return approvalRequestsOf(db, tenantId, scope).execute();
@@ -902,24 +907,6 @@ export async function insertEscalation(
     .returning('level')
     .executeTakeFirst();
   return inserted !== undefined;
-}
-
-/**
- * The user holding the tenant's `gc` grant at `now`. There is one per tenant
- * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
- *
- * Twin of `findTenantGcId` in `users/queries.ts`, kept apart because a feature never imports
- * another's queries. Phase 9's outgoing-GC rule must change both.
- */
-export async function findTenantGcId(db: Db, tenantId: string, now: Date) {
-  const row = await db
-    .selectFrom('role_grants')
-    .select('user_id')
-    .where('tenant_id', '=', tenantId)
-    .where('role', '=', 'gc')
-    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
-    .executeTakeFirst();
-  return row?.user_id ?? null;
 }
 
 /**

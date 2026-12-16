@@ -10,13 +10,13 @@ import { handOverOpenWork } from '../../requests/commands/hand-over-open-work.ts
 import { notifyNewApprovers, snapshotApprovers } from '../../requests/commands/notify-approver.ts';
 import { canChangeUserStatus } from '../core/policies.ts';
 import {
-  findTenantGcId,
   holdsAnyRole,
   isOnlyActiveTenantAdmin,
   lockTenantAdminGrants,
   lockUserForStatusChange,
   markUserDeactivated,
 } from '../queries.ts';
+import { findTenantGcId } from '../tenant-gc.ts';
 import { clearPersonalData } from './clear-personal-data.ts';
 
 /**

@@ -109,24 +109,6 @@ export async function findDomainOwner(db: Db, domain: string): Promise<string | 
 }
 
 /**
- * The user holding the tenant's `gc` grant at `now`, or null. There is one per tenant
- * (`role_grants_one_gc_per_tenant`); an outgoing GC's grant stops counting at its end (FR-8.10).
- *
- * Twin of `findTenantGcId` in `requests/queries.ts`, kept apart because a feature never imports
- * another's queries. Phase 9's outgoing-GC rule must change both.
- */
-export async function findTenantGcId(db: Db, tenantId: string, now: Date): Promise<string | null> {
-  const row = await db
-    .selectFrom('role_grants')
-    .select('user_id')
-    .where('tenant_id', '=', tenantId)
-    .where('role', '=', 'gc')
-    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
-    .executeTakeFirst();
-  return row?.user_id ?? null;
-}
-
-/**
  * Locks one of the tenant's user rows `FOR NO KEY UPDATE` and returns what a role change judges:
  * its status and whether it is erased. None for another tenant's ID. Two role changes of the
  * same user queue behind the lock, so each judges the status the other left.
@@ -202,6 +184,73 @@ export async function insertGcGrant(
     .returning('user_id')
     .executeTakeFirst();
   return row !== undefined;
+}
+
+/**
+ * Locks the tenant's `gc` and `outgoing_gc` grant rows `FOR UPDATE`, in user order. The handover
+ * takes it after the user rows and before it deletes any of them, so a reader of the GC grant
+ * (`lockLiveGcGrant`) never sees the old GC's grant gone while the handover still waits for a
+ * lock; `role_grants` is referenced by no foreign key, so the strong lock blocks no insert.
+ */
+export async function lockGcGrants(db: Db, tenantId: string): Promise<void> {
+  await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('role', 'in', ['gc', 'outgoing_gc'])
+    .orderBy('user_id')
+    .orderBy('role')
+    .forUpdate()
+    .execute();
+}
+
+/** Deletes every `outgoing_gc` grant of the tenant, expired or not: a tenant has at most one. */
+export async function deleteOutgoingGcGrants(db: Db, tenantId: string): Promise<void> {
+  await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'outgoing_gc')
+    .execute();
+}
+
+/**
+ * Deletes the tenant's live `outgoing_gc` grant and returns its user, or null when none is live
+ * (an expired one is left; it already reads nothing).
+ */
+export async function deleteLiveOutgoingGcGrant(
+  db: Db,
+  tenantId: string,
+  now: Date,
+): Promise<string | null> {
+  const row = await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('role', '=', 'outgoing_gc')
+    .where('ends_at', '>', now)
+    .returning('user_id')
+    .executeTakeFirst();
+  return row?.user_id ?? null;
+}
+
+/**
+ * Gives the replaced GC their `outgoing_gc` grant, which ends one calendar month after `at`
+ * (Postgres `interval '1 month'`, so 31 January gives the last day of February).
+ */
+export async function insertOutgoingGcGrant(
+  db: Db,
+  grant: { tenantId: string; userId: string; grantedBy: string; at: Date },
+): Promise<void> {
+  await db
+    .insertInto('role_grants')
+    .values({
+      tenant_id: grant.tenantId,
+      user_id: grant.userId,
+      role: 'outgoing_gc',
+      granted_by: grant.grantedBy,
+      granted_at: grant.at,
+      ends_at: sql<Date>`${grant.at}::timestamptz + interval '1 month'`,
+    })
+    .execute();
 }
 
 /**

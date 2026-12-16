@@ -154,7 +154,7 @@ describe('listAuditEvents', () => {
       'user.invited': ['user', 'roles', 'outsideDomains'],
       'role.granted': ['user', 'role'],
       'role.removed': ['user', 'role'],
-      'gc.appointed': ['user'],
+      'gc.appointed': ['user', 'previousGc'],
     };
 
     for (const [action, keys] of Object.entries(expected)) {
@@ -175,7 +175,7 @@ describe('listAuditEvents', () => {
       targetId: requester.id,
       data: { user: ref(requester), role: 'handler' },
     });
-    expect(by('gc.appointed')?.data).toEqual({ user: handlerRef });
+    expect(by('gc.appointed')?.data).toEqual({ user: handlerRef, previousGc: null });
     expect(by('user.invited')).toMatchObject({
       targetId: invited,
       data: {
@@ -279,6 +279,37 @@ describe('listAuditEvents', () => {
     ]) {
       expect((await refusalOf(listAuditEvents(t.deps, actor, {}))).code).toBe('forbidden');
     }
+  });
+});
+
+describe('listAuditEvents of an old gc.appointed', () => {
+  it('reads a gc.appointed stored before previousGcId existed as previousGc null', async () => {
+    const own = await makeTenantWithoutSection(t.deps);
+    await t.deps.db.transaction().execute((tx) =>
+      recordAuditEvent(
+        { db: tx, now: t.deps.now },
+        {
+          tenantId: own.tenantId,
+          actorId: own.tenantAdmin.id,
+          action: 'gc.appointed',
+          targetType: 'user',
+          targetId: own.handlerOne.id,
+          data: { userId: own.handlerOne.id },
+        },
+      ),
+    );
+
+    const stored = await t.deps.db
+      .selectFrom('users')
+      .select('name')
+      .where('id', '=', own.handlerOne.id)
+      .executeTakeFirstOrThrow();
+    const { items } = await listAuditEvents(t.deps, adminOf(own), { limit: 100 });
+
+    expect(items.find((event) => event.action === 'gc.appointed')?.data).toEqual({
+      user: { id: own.handlerOne.id, name: stored.name, erased: false },
+      previousGc: null,
+    });
   });
 });
 

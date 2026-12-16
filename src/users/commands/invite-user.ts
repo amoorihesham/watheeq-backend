@@ -7,7 +7,8 @@ import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { alertsGc, canInvite } from '../core/policies.ts';
-import { findDomainOwner, findTenantGcId } from '../queries.ts';
+import { findDomainOwner } from '../queries.ts';
+import { findTenantGcId } from '../tenant-gc.ts';
 
 /** The `InviteInput` body, already checked against the contract's schema. */
 export type InviteUserInput = { email: string; name: string; roles: Role[] };

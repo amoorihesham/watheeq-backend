@@ -7,11 +7,11 @@ import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import type { DB } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { lockLiveGcGrant } from '../../users/tenant-gc.ts';
 import { hasReached } from '../core/escalation-rule.ts';
 import { approverOf } from '../core/policies.ts';
 import {
   findPausesByRequest,
-  findTenantGcId,
   insertEscalation,
   lockOpenRequestsOfHandler,
   updateRequestHandler,
@@ -25,8 +25,9 @@ import { tellApprover } from './notify-approver.ts';
  * (the type refuses the pool), so the move commits or fails with the removal.
  *
  * Precondition, the lock order that keeps this deadlock-free against reassign and accept: the
- * caller already holds the user row `FOR NO KEY UPDATE` and has already deleted the grant. Only
- * then are the requests locked, in ID order. A reassign to this user holds its request lock and then waits
+ * caller already holds the user row `FOR NO KEY UPDATE` and has already deleted the grant. Then
+ * the GC grant is locked `FOR KEY SHARE` (`lockLiveGcGrant`, so a GC handover in progress is
+ * waited for and the work goes to the new GC), and only then the requests, in ID order. A reassign to this user holds its request lock and then waits
  * on the user row (`findAssignableUser`, `FOR SHARE`), so it either lands before the handover
  * lists the user's requests (and is moved with them) or sees the grant gone and refuses.
  *
@@ -47,12 +48,15 @@ export async function handOverOpenWork(
   input: { tenantId: string; actorId: string; userId: string },
 ): Promise<number> {
   const { tenantId, actorId, userId } = input;
+  // The GC grant before the requests (users, grant, requests: codebase.md section 7). A GC
+  // handover in progress holds the grant until it commits, so the move waits for it and lands on
+  // the new GC, never on the outgoing one, who is read-only.
+  const gcId = await lockLiveGcGrant(db, tenantId, now());
   const requests = await lockOpenRequestsOfHandler(db, tenantId, userId);
   // Read after the locks, so a handover that waited is never stamped before what it waited for.
   const at = now();
   if (requests.length === 0) return 0;
 
-  const gcId = await findTenantGcId(db, tenantId, at);
   // A tenant with work but no GC is a defect (migration 0011 and the not-ready refusal of T14).
   if (gcId === null) throw new Error(`Tenant ${tenantId} has open work and no GC`);
   if (gcId === userId) throw new Error(`The GC ${userId} cannot hand their own work to the GC`);

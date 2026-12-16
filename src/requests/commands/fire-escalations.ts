@@ -6,12 +6,12 @@ import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import type { RequestTemplate } from '../../notifications/core/email-templates.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { findTenantGcId } from '../../users/tenant-gc.ts';
 import { dueEscalations, type EscalationLevel } from '../core/escalation-rule.ts';
 import type { ClockFacts } from '../core/request-clock.ts';
 import {
   findFiredLevelsByRequest,
   findPausesByRequest,
-  findTenantGcId,
   insertEscalation,
   lockRequestForEscalation,
   selectEscalationCandidates,

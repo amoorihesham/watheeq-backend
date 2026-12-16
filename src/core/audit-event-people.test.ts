@@ -57,6 +57,12 @@ describe('personIdsIn', () => {
     ).toThrow('Audit event e10 has no manager');
   });
 
+  it('reads a missing nullable key as null only when it is marked optional', () => {
+    const keys = { 'x.y': { prev: { shown: 'prev', shape: 'nullable', optional: true } } } as const;
+
+    expect(personIdsIn(keys, { id: 'e11', action: 'x.y', data: {} })).toEqual([]);
+  });
+
   it('reads through the map it is given, not another feature', () => {
     const row = { id: 'e6', action: 'role.granted', data: { userId: 'u1' } };
     expect(personIdsIn({}, row)).toEqual([]);

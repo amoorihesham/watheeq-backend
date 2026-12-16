@@ -7,10 +7,12 @@
  * A key holding exactly one ID is listed as its shown name. A key that may be null (a section
  * without a manager) or holds a list of IDs (a section's handlers) is listed as
  * `{ shown, shape: 'nullable' | 'list' }`; the shape is read from the stored value, which must
- * match it.
+ * match it. A nullable key marked
+ * `optional` (one an older stored event never had) reads as null when missing; any other missing
+ * key throws.
  */
 
-export type PersonKey = string | { shown: string; shape: 'nullable' | 'list' };
+export type PersonKey = string | { shown: string; shape: 'nullable' | 'list'; optional?: boolean };
 
 export type PersonKeys = {
   readonly [action: string]: { readonly [stored: string]: PersonKey };
@@ -19,6 +21,7 @@ export type PersonKeys = {
 type EventLike = { id: string; action: string; data: unknown };
 
 const shownOf = (key: PersonKey) => (typeof key === 'string' ? key : key.shown);
+const isOptional = (key: PersonKey) => typeof key !== 'string' && key.optional === true;
 const shapeOf = (key: PersonKey) => (typeof key === 'string' ? 'one' : key.shape);
 
 /** The person IDs an event's `data` holds, read through `keys`; throws when a listed key is missing. */
@@ -29,7 +32,9 @@ export function personIdsIn(keys: PersonKeys, row: EventLike): string[] {
   return Object.entries(stored).flatMap(([key, spec]) => {
     const value = data[key];
     const shape = shapeOf(spec);
-    if (shape === 'nullable' && value === null) return [];
+    if (shape === 'nullable' && (value === null || (value === undefined && isOptional(spec)))) {
+      return [];
+    }
     if (shape === 'list') {
       if (!Array.isArray(value) || value.some((id) => typeof id !== 'string')) {
         throw new Error(`Audit event ${row.id} has no ${key}`);
@@ -49,8 +54,14 @@ export function dataFor<Person>(
 ) {
   const stored = keys[row.action];
   if (!stored) return row.data;
-  return Object.fromEntries(
-    Object.entries(row.data as { [key: string]: unknown }).map(([key, value]) => {
+  const data = row.data as { [key: string]: unknown };
+  // A nullable key an older event never stored (`previousGcId` before T10) is shown as null.
+  const missing = Object.entries(stored).flatMap(([key, spec]) =>
+    isOptional(spec) && !(key in data) ? [[shownOf(spec), null] as const] : [],
+  );
+  return Object.fromEntries([
+    ...missing,
+    ...Object.entries(data).map(([key, value]) => {
       const spec = stored[key];
       if (spec === undefined) return [key, value];
       const shape = shapeOf(spec);
@@ -58,5 +69,5 @@ export function dataFor<Person>(
       if (shape === 'list') return [shownOf(spec), (value as string[]).map(personRef)];
       return [shownOf(spec), personRef(value as string)];
     }),
-  );
+  ]);
 }
