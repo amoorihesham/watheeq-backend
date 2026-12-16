@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testActor } from '../../test/support/actors.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
+import { deactivateUser } from '../users/commands/deactivate-user.ts';
+import { reactivateUser } from '../users/commands/reactivate-user.ts';
 
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -65,6 +68,46 @@ describe('GET /audit-events', () => {
       (event: { data: { domain: string } }) => event.data.domain,
     );
     expect(seen.slice(0, 3)).toEqual(['three.sa', 'two.sa', 'one.sa']);
+  });
+
+  it('shows the person of a deactivation and a reactivation as a PersonRef, erased once erased', async () => {
+    const own = await makeTenant(t.deps, { domain: `audit-people-${randomUUID()}.sa` });
+    const sara = await addUser(t.deps, own, 'Sara', 'requester');
+    const itAdmin = testActor(own.tenantId, own.itAdmin.id, ['it_admin']);
+    await deactivateUser(t.deps, itAdmin, sara.id);
+    await reactivateUser(
+      t.deps,
+      testActor(own.tenantId, own.tenantAdmin.id, ['tenant_admin']),
+      sara.id,
+    );
+
+    const shown = async () => {
+      const res = await get('/audit-events', own.tenantAdmin.email);
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('listAuditEvents', res);
+      return (res.json().items as { action: string; data: unknown }[]).filter((event) =>
+        ['user.deactivated', 'user.reactivated'].includes(event.action),
+      );
+    };
+
+    const before = await shown();
+    expect(before.map((event) => event.action).sort()).toEqual([
+      'user.deactivated',
+      'user.reactivated',
+    ]);
+    for (const event of before) {
+      expect(event.data).toEqual({ user: { id: sara.id, name: 'Sara', erased: false } });
+    }
+
+    await t.deps.db
+      .updateTable('users')
+      .set({ name: null, email: null, password_hash: null, erased_at: t.deps.now() })
+      .where('id', '=', sara.id)
+      .execute();
+
+    for (const event of await shown()) {
+      expect(event.data).toEqual({ user: { id: sara.id, name: null, erased: true } });
+    }
   });
 
   it('refuses a handler and an IT-Admin with 403, and no session with 401', async () => {
