@@ -408,3 +408,54 @@ describe('createRequest with acceptNow, the section stamp (Q3)', () => {
     expect(await requestRow(id)).toMatchObject({ state: 'open', section_id: null });
   });
 });
+
+describe('createRequest with acceptNow racing the GC handover', () => {
+  // T10's handover must keep this order: user rows first (FOR NO KEY UPDATE, in ID order), then the
+  // GC grant, then the old GC's requests. The test plays those steps by hand in one transaction.
+  it('a log-and-accept naming the old GC as handler ends without 40P01 when the handover locks users, then the grant (T10 must keep this order)', async () => {
+    const tenant = await makeTenant(t.deps, { domain: `handover-race-${randomUUID()}.sa` });
+    const requester = await addRequester(t.deps, tenant, 'Layan');
+    const logger = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['gc']);
+    const oldGc = tenant.gc.id;
+    const newGc = tenant.handlerOne.id;
+    const [first, second] = [oldGc, newGc].sort();
+
+    let proceed!: () => void;
+    const gate = new Promise<void>((resolve) => (proceed = resolve));
+    let locked!: () => void;
+    const usersLocked = new Promise<void>((resolve) => (locked = resolve));
+    const handover = t.deps.db.transaction().execute(async (tx) => {
+      for (const id of [first, second]) {
+        await tx
+          .selectFrom('users')
+          .select('id')
+          .where('id', '=', id as string)
+          .forNoKeyUpdate()
+          .execute();
+      }
+      locked();
+      await gate;
+      await tx
+        .deleteFrom('role_grants')
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('user_id', '=', oldGc)
+        .where('role', '=', 'gc')
+        .execute();
+    });
+    await usersLocked;
+
+    const logging = createRequest(t.deps, logger, logAndAccept(requester.email, oldGc)).then(
+      () => 'accepted' as const,
+      (error: unknown) => error,
+    );
+    // The logging waits on the old GC's user row (the eligibility read), not yet holding the grant.
+    expect(await blockedOrSettled(t.deps.db, 1, logging)).toBe('blocked');
+    proceed();
+    await handover;
+
+    // A deadlock would abort one side with 40P01 (a lock wait that never ends fails the test).
+    const outcome = await logging;
+    expect(outcome).not.toMatchObject({ code: '40P01' });
+    expect(outcome).toBeInstanceOf(Refusal);
+  });
+});

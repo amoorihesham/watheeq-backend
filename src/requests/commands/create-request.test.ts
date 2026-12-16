@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant, makeTenantWithoutGc } from '../../../test/support/tenant.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
@@ -312,5 +313,35 @@ describe('createRequest in a tenant with no GC', () => {
     const created = await createRequest(t.deps, layla, input());
     expect(created.reference).toBeTruthy();
     expect((await rowsOf(bare.tenantId)).requests).toBe(1);
+  });
+});
+
+describe('createRequest racing the removal of the GC grant', () => {
+  it('waits for a held deletion of the GC grant, then answers 409 tenant_not_ready and writes nothing', async () => {
+    const tenant = await makeTenant(t.deps);
+    const requester = await addRequester(t.deps, tenant, 'Noor');
+    const noor = actorOf(tenant.tenantId, requester.id, ['requester']);
+    const before = await rowsOf(tenant.tenantId);
+    // The handover's delete, uncommitted: the early read of the GC still sees the grant, so only
+    // the locked read inside the write can refuse, and it must queue behind the delete.
+    const deletion = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .deleteFrom('role_grants')
+        .where('tenant_id', '=', tenant.tenantId)
+        .where('role', '=', 'gc')
+        .execute(),
+    );
+    const submit = createRequest(t.deps, noor, input()).then(
+      () => 'accepted' as const,
+      (error: unknown) => error,
+    );
+    expect(await blockedOrSettled(t.deps.db, 1, submit)).toBe('blocked');
+    deletion.release();
+    await deletion.done;
+
+    const outcome = await submit;
+    expect(outcome).toBeInstanceOf(Refusal);
+    expect(outcome).toMatchObject({ kind: 'conflict', code: 'tenant_not_ready' });
+    expect(await rowsOf(tenant.tenantId)).toEqual(before);
   });
 });

@@ -12,7 +12,7 @@ import { noticeMinutesFor } from '../../organization/notice-duration.ts';
 import { slaMinutesFor } from '../../organization/sla-duration.ts';
 import type { DB, Priority, RequestChannel, UserStatus } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { findTenantGcId } from '../../users/tenant-gc.ts';
+import { findTenantGcId, lockLiveGcGrant } from '../../users/tenant-gc.ts';
 import {
   canAcceptNow,
   canLogInvestigation,
@@ -118,8 +118,8 @@ export async function createRequest(
         canLogInvestigation(actor.permissions, input.serviceType);
   if (!allowed) throw new Refusal('forbidden', 'forbidden');
   // No target resource, so the tenant's state is judged right after 403 (FR-1.10, Q2): with no GC
-  // nobody can triage. Read with the pool: a tenant's GC can only appear, never disappear, until
-  // phase 9's handover, so a GC seen here is still there when the transaction runs.
+  // nobody can triage. This read answers the refusal order only; the handover can remove the GC
+  // grant after it, so the guard is the locked read inside the transaction, just before the insert.
   if ((await findTenantGcId(db, actor.tenantId, now())) === null) {
     throw new Refusal('conflict', 'tenant_not_ready');
   }
@@ -190,6 +190,15 @@ export async function createRequest(
       input.serviceType,
       input.priority,
     );
+    // The tenant must still have a GC when the request is stored (FR-1.10). The grant is locked
+    // `FOR KEY SHARE` so a handover deleting it waits for this write, and a write that starts after
+    // the delete sees no GC. It comes after every read that locks a user row (`isEligibleHandler`):
+    // the handover locks user rows, then the grant, so taking the grant first would deadlock with
+    // a log-and-accept naming the old GC as handler. Before the counter, so a wait here never
+    // holds the tenant's reference counter.
+    if ((await lockLiveGcGrant(tx, actor.tenantId, at)) === null) {
+      throw new Refusal('conflict', 'tenant_not_ready');
+    }
     // Taken as late as possible: the counter row stays locked until this transaction ends.
     const allocated = await allocateReference(tx, actor.tenantId, at);
     const { id, reference } = await insertRequest(tx, {
