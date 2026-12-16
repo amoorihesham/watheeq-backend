@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.0
+  version: 0.18.3
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -141,7 +141,7 @@ paths:
       summary: Sign up as a requester with a work email (FR-2.1)
       description: |
         Returns 202 whether or not the email already has an account, so the response never reveals who is registered.
-        An account that is active or deactivated receives a "you already have an account" email instead of a verification email.
+        An active account receives a "you already have an account" email instead of a verification email; a deactivated account receives no email (none is sent to a deactivated user), and the call counts in the same limit, so the answer is the same 202.
         An account still waiting for verification receives a fresh verification link, the previous link stops working, and its name and language are replaced by this call's; such a call counts in the `/auth/resend-verification` limit, and past it no email is sent while the answer stays 202.
         Sign-up sets no password: the password is chosen on the verification page, once the owner of the inbox has proven it (`/auth/verify-email`).
         A prepared account (FR-3.4), created when someone logged a request for this address, is completed by this call: it becomes an account waiting for verification, with this call's name and language, and gets the usual verification link.
@@ -1967,7 +1967,6 @@ paths:
     post:
       tags: [users]
       operationId: deactivateUser
-      x-status: planned
       summary: End a user's access immediately; a handler's open work moves to the GC (FR-8.4, FR-8.5, FR-8.7)
       description: |
         Needs `users.status` (IT-Admin, Tenant-Admin).

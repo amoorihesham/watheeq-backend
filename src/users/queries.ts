@@ -262,3 +262,82 @@ export async function holdsAnyRole(
     .executeTakeFirst();
   return row !== undefined;
 }
+
+/**
+ * Locks one of the tenant's user rows `FOR NO KEY UPDATE` and returns what a status change judges:
+ * the status and the email (kept for the rate-limit rows that hold it). None for another tenant's
+ * ID. The same lock, for the same reason, as `lockUserForRoleChange`; a separate function so the
+ * deactivation's own test can drop it without touching the role commands.
+ */
+export function lockUserForStatusChange(db: Db, tenantId: string, id: string) {
+  return db
+    .selectFrom('users')
+    .select(['status', 'email', 'erased_at'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', id)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+}
+
+/**
+ * Is this user the only active Tenant-Admin? `adminIds` are the tenant's `tenant_admin` grants,
+ * already locked by the caller (`lockTenantAdminGrants`). A deactivated admin keeps the role
+ * (FR-8.6) but cannot act, so only active ones count. The statuses are read in a second statement,
+ * after the locks, so a deactivation that committed while the caller waited is seen.
+ */
+export async function isOnlyActiveTenantAdmin(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  adminIds: readonly string[],
+): Promise<boolean> {
+  if (!adminIds.includes(userId)) return false;
+  const rows = await db
+    .selectFrom('users')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('id', 'in', adminIds)
+    .where('status', '=', 'active')
+    .execute();
+  return rows.length === 1 && rows[0]?.id === userId;
+}
+
+/** Deletes every role of a user, which clearing their personal data does (T2, Q7). */
+export async function deleteRoleGrantsOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('role_grants')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .execute();
+}
+
+/** Ends a finished account's access: status `deactivated` and the instant. The row keeps everything else. */
+export async function markUserDeactivated(db: Db, tenantId: string, userId: string, at: Date) {
+  await db
+    .updateTable('users')
+    .set({ status: 'deactivated', deactivated_at: at })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .execute();
+}
+
+/**
+ * Clears the person from the row, as erasure does (FR-8.13, migration 0001): name, email, and
+ * password gone, `erased_at` set, and the status `deactivated` with its instant if it was not yet.
+ * The row stays, so every link to it holds.
+ */
+export async function clearUserRow(db: Db, tenantId: string, userId: string, at: Date) {
+  await db
+    .updateTable('users')
+    .set((eb) => ({
+      name: null,
+      email: null,
+      password_hash: null,
+      status: 'deactivated',
+      deactivated_at: eb.fn.coalesce('deactivated_at', eb.val(at)),
+      erased_at: at,
+    }))
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .execute();
+}

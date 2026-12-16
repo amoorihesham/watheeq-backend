@@ -2,7 +2,13 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { isCommonPassword } from '../common-passwords.ts';
 import { hashPassword } from '../password.ts';
-import { activatePendingUser, isEmailVerificationLive, takeEmailVerification } from '../queries.ts';
+import {
+  activatePendingUser,
+  findEmailVerificationOwner,
+  isEmailVerificationLive,
+  lockUserStatus,
+  takeEmailVerification,
+} from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 
 export type VerifyEmailInput = { token: string; password: string };
@@ -34,6 +40,11 @@ export async function verifyEmail(
   const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 
   await db.transaction().execute(async (tx) => {
+    // The user row first, then the link, the order deactivation takes them in; a user cleared
+    // meanwhile has no verification left to take.
+    const owner = await findEmailVerificationOwner(tx, hashToken(token), now());
+    if (!owner) throw new Refusal('bad_request', 'token_invalid');
+    await lockUserStatus(tx, owner.tenantId, owner.userId);
     const verification = await takeEmailVerification(tx, hashToken(token), now());
     if (!verification) throw new Refusal('bad_request', 'token_invalid');
     // An account no longer waiting (deactivated before verifying) is not brought back by an old

@@ -714,12 +714,17 @@ export async function findPausesByRequest(db: Db, tenantId: string, requestIds: 
  * which returns nothing about them but that fact.
  */
 export async function findTenantUserByEmail(db: Db, tenantId: string, email: string, now: Date) {
-  const user = await db
+  let lookup = db
     .selectFrom('users')
     .select(['id', 'name', 'status', 'erased_at'])
     .where('tenant_id', '=', tenantId)
-    .where('email', '=', email)
-    .executeTakeFirst();
+    .where('email', '=', email);
+  // Inside a logging's transaction the row is read `FOR SHARE`, so a deactivation that is
+  // clearing this person waits for the logging, or the logging waits and then sees the address
+  // free, and never invites an account that is being cleared. The lookup endpoint reads with the
+  // pool and takes no lock.
+  if (db.isTransaction) lookup = lookup.forShare();
+  const user = await lookup.executeTakeFirst();
   if (!user) return null;
   const grants = await db
     .selectFrom('role_grants')
@@ -973,5 +978,14 @@ export async function clearStampsOfOpenRequestsOf(db: Db, tenantId: string, user
       'in',
       rows.map((row) => row.id),
     )
+    .execute();
+}
+
+/** Deletes every requester-lookup count of one user, which a cleared account no longer needs. */
+export async function deleteLookupsOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('requester_lookups')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
     .execute();
 }

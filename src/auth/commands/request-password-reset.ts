@@ -1,7 +1,12 @@
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
-import { findUserByEmail, replaceEmailVerification, replacePasswordReset } from '../queries.ts';
+import {
+  findUserByEmail,
+  lockUserStatus,
+  replaceEmailVerification,
+  replacePasswordReset,
+} from '../queries.ts';
 import { newToken, VERIFICATION_LIFETIME_MS } from '../verification-token.ts';
 import { takeResendSlot } from './resend-verification.ts';
 
@@ -35,7 +40,13 @@ export async function requestPasswordReset(
 
     // System-wide: the account may sit outside every registered domain (`outside_domains`, or a
     // domain removed after it joined), and its owner must still be able to reset.
-    const account = await findUserByEmail(tx, email);
+    const found = await findUserByEmail(tx, email);
+    // The user row first, then the link, the order deactivation takes them in, and the status is
+    // judged again under the lock: a call that waited for a deactivation or clearing sees it and
+    // leaves no link behind (the link's foreign key does not wait for the row).
+    const account = found
+      ? { ...found, status: await lockUserStatus(tx, found.tenantId, found.userId) }
+      : null;
     if (account?.status === 'active') {
       const { tenantId, userId } = account;
       await replacePasswordReset(tx, {

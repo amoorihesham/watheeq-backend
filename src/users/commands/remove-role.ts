@@ -15,6 +15,7 @@ import { canGrantRole } from '../core/policies.ts';
 import {
   deleteRoleGrant,
   holdsAnyRole,
+  isOnlyActiveTenantAdmin,
   lockTenantAdminGrants,
   lockUserForRoleChange,
 } from '../queries.ts';
@@ -24,7 +25,8 @@ import {
  * permission granting the same role needs. Then in one transaction: the user row is locked
  * `FOR NO KEY UPDATE` (another tenant's user is 404; a deactivated user is allowed) and a role
  * not held is a no-op with no event. Removing `tenant_admin` then locks every admin grant of the
- * tenant, so that two removals at once cannot leave none (409 `is_last_tenant_admin`).
+ * tenant, so that two removals at once cannot leave none (409 `is_last_tenant_admin`). Only active admins
+ * count, as for `deactivateUser`: a deactivated admin keeps the role but cannot act.
  *
  * The lock order, shared with reassign and accept so they never wait in a circle: the user row,
  * then the grant is deleted, and only then, when the user no longer holds `request.work`, the
@@ -54,7 +56,7 @@ export async function removeRole(
     const user = await lockUserForRoleChange(tx, actor.tenantId, userId);
     if (!user) throw new Refusal('not_found', 'not_found');
     const admins = role === 'tenant_admin' ? await lockTenantAdminGrants(tx, actor.tenantId) : [];
-    if (admins.length === 1 && admins[0] === userId) {
+    if (await isOnlyActiveTenantAdmin(tx, actor.tenantId, userId, admins)) {
       throw new Refusal('conflict', 'is_last_tenant_admin');
     }
 

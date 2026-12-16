@@ -3,7 +3,13 @@ import type { Deps } from '../../deps.ts';
 import type { Locale } from '../../platform/db/schema.ts';
 import { isCommonPassword } from '../common-passwords.ts';
 import { hashPassword } from '../password.ts';
-import { completeInvitedUser, isInvitationLive, takeInvitation } from '../queries.ts';
+import {
+  completeInvitedUser,
+  findInvitationOwner,
+  isInvitationLive,
+  lockUserStatus,
+  takeInvitation,
+} from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 
 export type AcceptInviteInput = { token: string; name: string; password: string; locale: Locale };
@@ -34,6 +40,11 @@ export async function acceptInvite(
   const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 
   await db.transaction().execute(async (tx) => {
+    // The user row first, then the link: deactivation takes them in that order, and the other
+    // order would meet it in a circle. A user cleared meanwhile has no invitation left to take.
+    const owner = await findInvitationOwner(tx, hashToken(token), now());
+    if (!owner) throw new Refusal('bad_request', 'token_invalid');
+    await lockUserStatus(tx, owner.tenantId, owner.userId);
     const invitation = await takeInvitation(tx, hashToken(token), now());
     if (!invitation) throw new Refusal('bad_request', 'token_invalid');
     // An account that signed up or was deactivated meanwhile is not taken over by an old link; the

@@ -166,63 +166,73 @@ describe('signup: an address still waiting for verification (T25)', () => {
 });
 
 describe('signup: an address that already has an account', () => {
-  it.each([
-    ['active', { status: 'active' }],
-    ['deactivated', { status: 'deactivated', deactivated_at: new Date(0) }],
-  ] as const)(
-    'sends "you already have an account" for a %s account, and changes nothing else',
-    async (_, state) => {
-      const email = newEmail();
-      const { id } = await t.deps.db
-        .insertInto('users')
-        .values({
-          tenant_id: tenant.tenantId,
-          email,
-          name: 'Original',
-          locale: 'ar',
-          created_at: t.deps.now(),
-          ...state,
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow();
-      const [before] = await userByEmail(email);
+  /** An account of the given state in the tenant, with its address. */
+  async function holder(
+    state: { status: 'active' } | { status: 'deactivated'; deactivated_at: Date },
+  ) {
+    const email = newEmail();
+    const { id } = await t.deps.db
+      .insertInto('users')
+      .values({
+        tenant_id: tenant.tenantId,
+        email,
+        name: 'Original',
+        locale: 'ar',
+        created_at: t.deps.now(),
+        ...state,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return { email, id };
+  }
 
-      await signup(t.deps, { ...input(email), name: 'Someone Else' });
+  it('sends "you already have an account" for an active account, and changes nothing else', async () => {
+    const { email, id } = await holder({ status: 'active' });
+    const [before] = await userByEmail(email);
 
-      expect(await userByEmail(email)).toEqual([before]);
-      expect(await outboxFor(id)).toEqual([
-        { tenant_id: tenant.tenantId, template: 'account_exists', link_path: '/login' },
-      ]);
-      expect(await verificationsFor(id)).toEqual([]);
-    },
-  );
+    await signup(t.deps, { ...input(email), name: 'Someone Else' });
 
-  it.each([
-    ['active', { status: 'active' }],
-    ['deactivated', { status: 'deactivated', deactivated_at: new Date(0) }],
-  ] as const)(
-    'sends at most 3 "you already have an account" emails an hour for a %s account, and still answers',
-    async (_, state) => {
-      const email = newEmail();
-      const { id } = await t.deps.db
-        .insertInto('users')
-        .values({
-          tenant_id: tenant.tenantId,
-          email,
-          name: 'Original',
-          created_at: t.deps.now(),
-          ...state,
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow();
+    expect(await userByEmail(email)).toEqual([before]);
+    expect(await outboxFor(id)).toEqual([
+      { tenant_id: tenant.tenantId, template: 'account_exists', link_path: '/login' },
+    ]);
+    expect(await verificationsFor(id)).toEqual([]);
+  });
 
-      for (let call = 0; call < 4; call++) {
-        await expect(signup(t.deps, input(email))).resolves.toBeUndefined();
-      }
+  it('queues no email for a deactivated account, answers as for an active one, and changes nothing (signup.ts deactivated check)', async () => {
+    const { email, id } = await holder({ status: 'deactivated', deactivated_at: new Date(0) });
+    const [before] = await userByEmail(email);
 
-      expect(await outboxFor(id)).toHaveLength(3);
-    },
-  );
+    await expect(
+      signup(t.deps, { ...input(email), name: 'Someone Else' }),
+    ).resolves.toBeUndefined();
+
+    expect(await userByEmail(email)).toEqual([before]);
+    expect(await outboxFor(id)).toEqual([]);
+    expect(await verificationsFor(id)).toEqual([]);
+  });
+
+  it('counts a deactivated account in the resend limit like an active one, so the limit reveals nothing', async () => {
+    const { email } = await holder({ status: 'deactivated', deactivated_at: new Date(0) });
+
+    for (let call = 0; call < 3; call++) {
+      await expect(signup(t.deps, input(email))).resolves.toBeUndefined();
+    }
+
+    await expect(resendVerification(t.deps, { email })).rejects.toMatchObject({
+      kind: 'rate_limited',
+    });
+  });
+
+  it('sends at most 3 "you already have an account" emails an hour for an active account, and still answers', async () => {
+    const { email, id } = await holder({ status: 'active' });
+
+    for (let call = 0; call < 4; call++) {
+      await expect(signup(t.deps, input(email))).resolves.toBeUndefined();
+    }
+
+    expect(await outboxFor(id)).toHaveLength(3);
+  });
 
   it('emails the tenant that holds the account, even when the domain belongs to another', async () => {
     // An account in the other tenant on this tenant's domain, such as an address that moved.

@@ -5,7 +5,9 @@ import { hashPassword } from '../password.ts';
 import {
   deleteLoginFailuresOfEmail,
   deleteSessionsOf,
+  findPasswordResetOwner,
   isPasswordResetLive,
+  lockUserStatus,
   setPasswordOfActiveUser,
   takePasswordReset,
 } from '../queries.ts';
@@ -42,6 +44,11 @@ export async function confirmPasswordReset(
   const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 
   await db.transaction().execute(async (tx) => {
+    // The user row first, then the link, the order deactivation takes them in; a user cleared
+    // meanwhile has no reset left to take.
+    const owner = await findPasswordResetOwner(tx, hashToken(token), now());
+    if (!owner) throw new Refusal('bad_request', 'token_invalid');
+    await lockUserStatus(tx, owner.tenantId, owner.userId);
     const reset = await takePasswordReset(tx, hashToken(token), now());
     if (!reset) throw new Refusal('bad_request', 'token_invalid');
     // An account deactivated after asking is not given a password by an old link; the refusal

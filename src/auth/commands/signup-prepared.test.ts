@@ -8,7 +8,7 @@ import { buildApp } from '../../app.ts';
 import { permissionsOf } from '../../core/permissions.ts';
 import { createRequest } from '../../requests/commands/create-request.ts';
 import { listRequests } from '../../requests/list-requests.ts';
-import { completeInvitedUser, takeInvitation } from '../queries.ts';
+import { completeInvitedUser, lockUserStatus, takeInvitation } from '../queries.ts';
 import { hashToken } from '../verification-token.ts';
 import { acceptInvite } from './accept-invite.ts';
 import { createInvitedAccount } from './create-invited-account.ts';
@@ -181,11 +181,12 @@ describe('signup on a prepared address', () => {
     let completeAccept!: () => Promise<void>;
     let acceptHoldsInvitation!: () => void;
     const holding = new Promise<void>((resolve) => (acceptHoldsInvitation = resolve));
-    // The accept has taken the invitation (its row lock is held) but has not yet completed the
-    // user. The sign-up reads the account as `prepared` and queues behind the invitation's lock;
-    // only then does the accept complete the user and commit, so the sign-up's own update is what
-    // meets an account that is no longer `prepared`.
+    // The accept holds the user row and has taken the invitation, as `acceptInvite` does (user
+    // row first, then the link), but has not yet completed the user. The sign-up reads the account
+    // as `prepared` and queues behind the user row's lock; only then does the accept complete the
+    // user and commit, so the sign-up judges the status again and finds it no longer `prepared`.
     const accept = t.deps.db.transaction().execute(async (tx) => {
+      await lockUserStatus(tx, tenant.tenantId, userId);
       const invitation = await takeInvitation(tx, hashToken(inviteToken), t.deps.now());
       if (!invitation) throw new Error('no invitation');
       await new Promise<void>((release) => {

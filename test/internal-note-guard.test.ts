@@ -1090,6 +1090,8 @@ describe('internal note guard', () => {
       'grantRole',
       // Likewise: takes a role away and replies with the user's `User`.
       'removeRole',
+      // Likewise: deactivates a user and replies with their `User`.
+      'deactivateUser',
       // Appoints the first GC and replies with the new GC's `User`; the data is not about a request.
       'appointGc',
       // Lists tenant-level events only (never a request's), so no request note can be in it.

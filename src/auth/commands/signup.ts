@@ -1,7 +1,8 @@
+import type { Transaction } from 'kysely';
 import { type FieldError, Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
-import type { Locale } from '../../platform/db/schema.ts';
+import type { DB, Locale } from '../../platform/db/schema.ts';
 import {
   deleteInvitationOf,
   findPendingUserByEmail,
@@ -9,12 +10,14 @@ import {
   findUserByEmail,
   insertEmailVerification,
   insertPendingRequester,
+  insertResend,
+  lockUserStatus,
   refreshPendingProfile,
   replaceEmailVerification,
   turnUnfinishedIntoPending,
 } from '../queries.ts';
 import { newToken, VERIFICATION_LIFETIME_MS } from '../verification-token.ts';
-import { takeResendSlot } from './resend-verification.ts';
+import { checkResendSlot, takeResendSlot } from './resend-verification.ts';
 
 export type SignupInput = { email: string; name: string; locale: Locale };
 
@@ -35,8 +38,10 @@ export type SignupInput = { email: string; name: string; locale: Locale };
  *   its roles;
  * - an address still waiting gets a fresh link that kills the old one, and the name and language
  *   of this call; it counts in the resend limit, and past the limit no email is sent;
- * - an active or deactivated account gets a "you already have an account" email; it counts in the
- *   same limit, so sign-up cannot be used to flood the owner's inbox.
+ * - an active account gets a "you already have an account" email; it counts in the same limit,
+ *   so sign-up cannot be used to flood the owner's inbox;
+ * - a deactivated account gets no email, but the call counts in the same limit, so the answer
+ *   and the limit look the same as for an active one.
  */
 export async function signup(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -52,71 +57,117 @@ export async function signup(
 
   const { token, hash } = newToken();
 
+  // A deactivation that clears the address while this call waits for its row leaves nothing to
+  // refresh and no account holding the address: the call then starts over, and the address is free.
   await db.transaction().execute(async (tx) => {
-    const at = now();
-    const expiresAt = new Date(at.getTime() + VERIFICATION_LIFETIME_MS);
-    const profile = { name: input.name, locale: input.locale };
-
-    // The unique index decides which of two new sign-ups at the same instant creates the account.
-    const userId = await insertPendingRequester(tx, tenantId, { email, ...profile }, at);
-    if (userId) {
-      await insertEmailVerification(tx, { tenantId, userId, tokenHash: hash, expiresAt, at });
-      await queueEmail(
-        { db: tx, now },
-        { tenantId, userId, template: 'verify_email', linkPath: `/verify-email?token=${token}` },
-      );
-      return;
-    }
-
-    // The account may sit in another tenant than the domain's (an address that moved), so the
-    // emails go to the tenant that holds the account.
-    const prepared = await findUserByEmail(tx, email);
-    if (prepared?.status === 'prepared' || prepared?.status === 'invited') {
-      const { tenantId: holder, userId: preparedId } = prepared;
-      await deleteInvitationOf(tx, holder, preparedId);
-      // False when an accept-invite completed the account first: this call then falls through and
-      // finds it active, like any sign-up on an existing account.
-      if (await turnUnfinishedIntoPending(tx, holder, preparedId, profile)) {
-        await replaceEmailVerification(tx, {
-          tenantId: holder,
-          userId: preparedId,
-          tokenHash: hash,
-          expiresAt,
-          at,
-        });
-        await queueEmail(
-          { db: tx, now },
-          {
-            tenantId: holder,
-            userId: preparedId,
-            template: 'verify_email',
-            linkPath: `/verify-email?token=${token}`,
-          },
-        );
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      if (
+        (await signupOnce(tx, now, { email, tenantId, profile: input, hash, token })) === 'done'
+      ) {
         return;
       }
     }
+    throw new Error('signup: the address kept changing under the call');
+  });
+}
 
-    const pending = await findPendingUserByEmail(tx, email);
-    if (pending) {
-      const slot = await takeResendSlot(tx, email, at);
-      if (!slot.taken) return; // past the limit: skip the email, the reply stays 202
-      await refreshPendingProfile(tx, pending.tenantId, pending.userId, profile);
-      await replaceEmailVerification(tx, { ...pending, tokenHash: hash, expiresAt, at });
-      await queueEmail(
-        { db: tx, now },
-        { ...pending, template: 'verify_email', linkPath: `/verify-email?token=${token}` },
-      );
-      return;
-    }
+const MAX_ATTEMPTS = 3;
 
-    const existing = await findUserByEmail(tx, email);
-    if (!existing) throw new Error('signup: the email conflicted but no account holds it');
-    const slot = await takeResendSlot(tx, email, at);
-    if (!slot.taken) return; // past the limit: skip the email, the reply stays 202
+async function signupOnce(
+  tx: Transaction<DB>,
+  now: Deps['now'],
+  call: {
+    email: string;
+    tenantId: string;
+    profile: { name: string; locale: Locale };
+    hash: Buffer;
+    token: string;
+  },
+): Promise<'done' | 'again'> {
+  const { email, tenantId, hash, token } = call;
+  const profile = { name: call.profile.name, locale: call.profile.locale };
+  const at = now();
+  const expiresAt = new Date(at.getTime() + VERIFICATION_LIFETIME_MS);
+
+  // The unique index decides which of two new sign-ups at the same instant creates the account.
+  const userId = await insertPendingRequester(tx, tenantId, { email, ...profile }, at);
+  if (userId) {
+    await insertEmailVerification(tx, { tenantId, userId, tokenHash: hash, expiresAt, at });
     await queueEmail(
       { db: tx, now },
-      { ...existing, template: 'account_exists', linkPath: '/login' },
+      { tenantId, userId, template: 'verify_email', linkPath: `/verify-email?token=${token}` },
     );
-  });
+    return 'done';
+  }
+
+  // The account may sit in another tenant than the domain's (an address that moved), so the
+  // emails go to the tenant that holds the account.
+  const prepared = await findUserByEmail(tx, email);
+  if (prepared?.status === 'prepared' || prepared?.status === 'invited') {
+    const { tenantId: holder, userId: preparedId } = prepared;
+    // The user row first, then its invitation, the order deactivation takes them in. The
+    // status is judged again under the lock: a call that waited sees what the winner left.
+    const status = await lockUserStatus(tx, holder, preparedId);
+    if (status === 'prepared' || status === 'invited') {
+      await deleteInvitationOf(tx, holder, preparedId);
+      // The row is locked and was judged just above, so this always changes it; a miss is a
+      // lock gone missing, and answers 500 rather than a quiet 202 (codebase.md section 5).
+      if (!(await turnUnfinishedIntoPending(tx, holder, preparedId, profile))) {
+        throw new Error(`signup: ${preparedId} changed under its own lock`);
+      }
+      await replaceEmailVerification(tx, {
+        tenantId: holder,
+        userId: preparedId,
+        tokenHash: hash,
+        expiresAt,
+        at,
+      });
+      await queueEmail(
+        { db: tx, now },
+        {
+          tenantId: holder,
+          userId: preparedId,
+          template: 'verify_email',
+          linkPath: `/verify-email?token=${token}`,
+        },
+      );
+      return 'done';
+    }
+    return 'again';
+  }
+
+  const pending = await findPendingUserByEmail(tx, email);
+  if (pending) {
+    // The email's count lock first (as resend does), then the user row, the order deactivation
+    // takes it in; the slot is spent only once the account is judged still waiting, so a row
+    // cleared or verified while this call waited costs the address no slot.
+    const slot = await checkResendSlot(tx, email, at);
+    if (!slot.taken) return 'done'; // past the limit: skip the email, the reply stays 202
+    if ((await lockUserStatus(tx, pending.tenantId, pending.userId)) !== 'pending_verification') {
+      return 'again'; // verified or cleared while this call waited for the row
+    }
+    await insertResend(tx, email, at);
+    if (!(await refreshPendingProfile(tx, pending.tenantId, pending.userId, profile))) {
+      throw new Error(`signup: ${pending.userId} changed under its own lock`);
+    }
+    await replaceEmailVerification(tx, { ...pending, tokenHash: hash, expiresAt, at });
+    await queueEmail(
+      { db: tx, now },
+      { ...pending, template: 'verify_email', linkPath: `/verify-email?token=${token}` },
+    );
+    return 'done';
+  }
+
+  const existing = await findUserByEmail(tx, email);
+  if (!existing) return 'again'; // the holder was cleared since the insert met it
+  const slot = await takeResendSlot(tx, email, at);
+  if (!slot.taken) return 'done'; // past the limit: skip the email, the reply stays 202
+  // A deactivated account is emailed nothing (FR-8.4), but the slot above is spent all the same,
+  // so the limit and the reply look the same as for an active account.
+  if (existing.status === 'deactivated') return 'done';
+  await queueEmail(
+    { db: tx, now },
+    { ...existing, template: 'account_exists', linkPath: '/login' },
+  );
+  return 'done';
 }

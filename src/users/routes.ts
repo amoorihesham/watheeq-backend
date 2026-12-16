@@ -4,6 +4,7 @@ import type { Role } from '../core/permissions.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { appointGc } from './commands/appoint-gc.ts';
+import { deactivateUser } from './commands/deactivate-user.ts';
 import { grantRole } from './commands/grant-role.ts';
 import { type InviteUserInput, inviteUser } from './commands/invite-user.ts';
 import { removeRole } from './commands/remove-role.ts';
@@ -40,5 +41,11 @@ export function registerUsersRoutes(app: FastifyInstance, deps: Deps) {
     const { userId } = request.body as { userId: string };
     await appointGc(deps, actor, userId);
     return readUser(deps, actor.tenantId, userId);
+  });
+  registerOperation(app, 'deactivateUser', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await deactivateUser(deps, actor, id);
+    return readUser(deps, actor.tenantId, id);
   });
 }

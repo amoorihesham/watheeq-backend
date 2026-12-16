@@ -510,3 +510,67 @@ describe('POST /gc-appointment', () => {
     expect((await appoint({ userId: requester.id }, null)).statusCode).toBe(401);
   });
 });
+
+describe('POST /users/{id}/deactivate', () => {
+  const deactivate = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/users/${id}/deactivate`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  it('answers 200 with the deactivated user, and the user is 401 on the next call', async () => {
+    const person = await addUser(t.deps, tenant, `D${randomUUID().slice(0, 8)}`, 'handler');
+    const cookie = await cookieFor(person.email);
+    const before = await app.inject({ method: 'GET', url: '/me', headers: { cookie } });
+    expect(before.statusCode).toBe(200);
+
+    const res = await deactivate(person.id, tenant.itAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: person.id, status: 'deactivated' });
+    expect(res.json().deactivatedAt).not.toBeNull();
+    assertMatchesContract('deactivateUser', res);
+    const after = await app.inject({ method: 'GET', url: '/me', headers: { cookie } });
+    expect(after.statusCode).toBe(401);
+  });
+
+  it('answers 200 with the user unchanged when already deactivated', async () => {
+    const person = await addUser(t.deps, tenant, `D${randomUUID().slice(0, 8)}`, 'handler');
+    await deactivate(person.id, tenant.tenantAdmin.email);
+
+    const res = await deactivate(person.id, tenant.tenantAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('deactivateUser', res);
+  });
+
+  it('answers 403 for a handler and for the GC, and 404 for an unknown user', async () => {
+    const asHandler = await deactivate(requester.id, tenant.handlerOne.email);
+    const asGc = await deactivate(requester.id, tenant.gc.email);
+    const unknown = await deactivate(randomUUID(), tenant.itAdmin.email);
+
+    expect([asHandler.statusCode, asGc.statusCode, unknown.statusCode]).toEqual([403, 403, 404]);
+    assertMatchesContract('deactivateUser', asHandler);
+    assertMatchesContract('deactivateUser', unknown);
+  });
+
+  it('answers 409 is_active_gc and is_last_tenant_admin', async () => {
+    const own = await makeTenant(t.deps);
+
+    const gc = await deactivate(own.gc.id, own.itAdmin.email);
+    const admin = await deactivate(own.tenantAdmin.id, own.itAdmin.email);
+
+    expect([gc.statusCode, gc.json().code]).toEqual([409, 'is_active_gc']);
+    expect([admin.statusCode, admin.json().code]).toEqual([409, 'is_last_tenant_admin']);
+    assertMatchesContract('deactivateUser', gc);
+    assertMatchesContract('deactivateUser', admin);
+  });
+
+  it('answers 401 with no session', async () => {
+    expect((await deactivate(requester.id, null)).statusCode).toBe(401);
+  });
+});
