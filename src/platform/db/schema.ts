@@ -116,6 +116,16 @@ export interface EmailVerifications {
   user_id: string;
 }
 
+export interface ErasureDecisions {
+  decided_at: Timestamp;
+  decided_by: string;
+  decision: string;
+  id: Generated<string>;
+  reason: string | null;
+  tenant_id: string;
+  user_id: string;
+}
+
 export interface Escalations {
   fired_at: Timestamp;
   level: EscalationLevel;
@@ -314,6 +324,7 @@ export interface DB {
   clock_pauses: ClockPauses;
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
+  erasure_decisions: ErasureDecisions;
   escalations: Escalations;
   invitations: Invitations;
   login_failures: LoginFailures;

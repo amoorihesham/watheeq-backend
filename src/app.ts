@@ -11,6 +11,7 @@ import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
 import { registerOversightRoutes } from './oversight/routes.ts';
 import { createHttpApp } from './platform/http/http-app.ts';
+import { registerPrivacyRoutes } from './privacy/routes.ts';
 import { registerRequestsRoutes } from './requests/routes.ts';
 import { registerUsersRoutes } from './users/routes.ts';
 
@@ -39,6 +40,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerOrganizationRoutes(app, deps);
   registerAuditRoutes(app, deps);
   registerLegalTeamRoutes(app, deps);
+  registerPrivacyRoutes(app, deps);
 
   return app;
 }

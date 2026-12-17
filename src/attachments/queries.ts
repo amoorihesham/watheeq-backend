@@ -164,3 +164,36 @@ export async function unlinkUploadsOfRequest(
     .where('request_id', '=', requestId)
     .execute();
 }
+
+/**
+ * Replaces the file name of every file of the person that is theirs to lose with the fixed
+ * `deleted` (Q1 (a)): the files on messages they wrote, and the uploads they never attached to a
+ * request or message, which would keep the name until the clean-up removes them (up to a day).
+ * The files stay as company records; a file on the request itself is the company's and is kept.
+ * The caller holds the person's user row.
+ */
+export async function renameAttachmentsOnMessagesOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('attachments')
+    .set({ filename: 'deleted' })
+    .where('tenant_id', '=', tenantId)
+    .where((eb) =>
+      eb.or([
+        eb(
+          'message_id',
+          'in',
+          eb
+            .selectFrom('messages')
+            .select('id')
+            .where('tenant_id', '=', tenantId)
+            .where('author_id', '=', userId),
+        ),
+        eb.and([
+          eb('uploaded_by', '=', userId),
+          eb('request_id', 'is', null),
+          eb('message_id', 'is', null),
+        ]),
+      ]),
+    )
+    .execute();
+}

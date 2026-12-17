@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.13
+  version: 0.18.15
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2209,7 +2209,6 @@ paths:
     get:
       tags: [privacy]
       operationId: listErasureRequests
-      x-status: planned
       summary: Personal-data deletion decisions (FR-8.15)
       description: |
         Needs `privacy.erasure` (the GC).
@@ -2234,7 +2233,6 @@ paths:
     post:
       tags: [privacy]
       operationId: decideErasureRequest
-      x-status: planned
       summary: GC carries out or refuses a person's deletion request (FR-8.13 to FR-8.15)
       description: |
         Needs `privacy.erasure` (the GC).

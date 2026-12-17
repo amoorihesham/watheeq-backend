@@ -5,6 +5,7 @@ import { buildApp } from '../src/app.ts';
 import { recordAuditEvent } from '../src/audit/commands/record-audit-event.ts';
 import { permissionsOf } from '../src/core/permissions.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
+import { decideErasureRequest } from '../src/privacy/commands/decide-erasure-request.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import { createRequest } from '../src/requests/commands/create-request.ts';
 import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
@@ -1471,6 +1472,45 @@ const CASES: Record<string, () => Promise<void>> = {
       .select('id')
       .where('target_id', '=', b.handlerOne.id)
       .where('action', '=', 'gc.appointed')
+      .execute();
+    expect(events).toEqual([]);
+  },
+
+  async listErasureRequests() {
+    // B's GC refuses someone; A's GC lists and sees none of it, and the reason never reaches A.
+    await decideErasureRequest(t.deps, testActor(b.tenantId, b.gc.id, ['gc']), {
+      userId: b.handlerOne.id,
+      decision: 'refuse',
+      reason: 'iso-secret-reason',
+    });
+
+    const res = await call('GET', '/erasure-requests', { cookie: await sessionOf(a.gc) });
+
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.body)).not.toContain('iso-secret-reason');
+    expect(JSON.stringify(res.body)).not.toContain(b.handlerOne.id);
+  },
+
+  async decideErasureRequest() {
+    const res = await call('POST', '/erasure-requests', {
+      cookie: await sessionOf(a.gc),
+      json: { userId: b.handlerTwo.id, decision: 'refuse', reason: 'Not yours.' },
+    });
+
+    // Another tenant's user is 404, and nothing is written for them.
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('not_found');
+    const rows = await t.deps.db
+      .selectFrom('erasure_decisions')
+      .select('id')
+      .where('user_id', '=', b.handlerTwo.id)
+      .execute();
+    expect(rows).toEqual([]);
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('action', '=', 'privacy.erasure_refused')
+      .where('tenant_id', '=', a.tenantId)
       .execute();
     expect(events).toEqual([]);
   },

@@ -1043,3 +1043,13 @@ export async function deleteRequestRows(db: Db, tenantId: string, requestId: str
     .where('id', '=', requestId)
     .executeTakeFirstOrThrow();
 }
+
+/** Sets the body of every message the person wrote to null (Q1 (a)); the rows and their kinds stay. */
+export async function clearMessageBodiesOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('messages')
+    .set({ body: null })
+    .where('tenant_id', '=', tenantId)
+    .where('author_id', '=', userId)
+    .execute();
+}
