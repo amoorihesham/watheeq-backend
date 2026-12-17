@@ -1141,6 +1141,9 @@ describe('internal note guard', () => {
       // GC only, so a requester is refused 403 by a policy with its own table test; success replies
       // with the request detail, which holds no note.
       'closeRequest',
+      // GC only, on a closed or rejected request, and replies 204 with no body, so no note can be
+      // in it; the walks of the outgoing GC and the roles prove who is refused.
+      'deleteRequest',
       // GC only, like approve. The note and the alert it creates are not covered by its reply but
       // by the send-back cases above, which read every door as the requester afterwards.
       'sendBackRequest',

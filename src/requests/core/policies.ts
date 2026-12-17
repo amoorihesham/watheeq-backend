@@ -105,6 +105,14 @@ export const canChangeRequester: FactsPolicy = (actor, request) =>
   actor.permissions.includes('request.triage') &&
   (request.state === 'waiting_triage' || request.state === 'open');
 
+/**
+ * Delete a request (FR-8.12a): `request.delete` (the GC) on a closed or rejected request, never
+ * on one still in work.
+ */
+export const canDelete: FactsPolicy = (actor, request) =>
+  actor.permissions.includes('request.delete') &&
+  (request.state === 'closed' || request.state === 'rejected');
+
 /** Confirm or correct the type, priority, and text before accepting. */
 export const canEdit: FactsPolicy = canTriage;
 
@@ -328,6 +336,7 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   answer: canAnswer,
   post_message: canPostMessage,
   post_internal_note: canPostInternalNote,
+  delete: canDelete,
 };
 
 /** The actions this actor may take on this request, in the contract's order. */

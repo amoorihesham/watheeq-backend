@@ -7,6 +7,7 @@ import { approveRequest } from './commands/approve-request.ts';
 import { type ChangeRequesterInput, changeRequester } from './commands/change-requester.ts';
 import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
+import { deleteRequest } from './commands/delete-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
 import { endCourtWait } from './commands/end-court-wait.ts';
 import { lookupRequester } from './commands/lookup-requester.ts';
@@ -129,6 +130,12 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = request.params as { id: string };
     await endCourtWait(deps, actor, id);
     return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'deleteRequest', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    await deleteRequest(deps, actorOf(request), id);
+    return reply.code(204).send();
   });
 
   registerOperation(app, 'listMessages', async (request) => {

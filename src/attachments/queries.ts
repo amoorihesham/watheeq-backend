@@ -140,3 +140,17 @@ export async function deleteUnlinkedUpload(db: Db, upload: StaleUpload) {
     .where('request_id', 'is', null)
     .execute();
 }
+
+/**
+ * Unlinks every file of a request that is being deleted: the request and message links are
+ * cleared, so the rows belong to nothing and the clean-up of old unlinked uploads removes the
+ * stored files on its next pass. The caller holds the request lock and deletes the messages after.
+ */
+export async function unlinkUploadsOfRequest(db: Db, tenantId: string, requestId: string) {
+  await db
+    .updateTable('attachments')
+    .set({ request_id: null, message_id: null })
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', '=', requestId)
+    .execute();
+}

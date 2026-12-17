@@ -991,3 +991,41 @@ export async function deleteLookupsOf(db: Db, tenantId: string, userId: string) 
     .where('user_id', '=', userId)
     .execute();
 }
+
+/**
+ * Every table with a foreign key to `requests`, and what `deleteRequestRows` does with each.
+ * `test/request-children-schema.test.ts` compares this list with the database's own foreign keys,
+ * so a table added later with a link to requests fails there, not in production.
+ */
+export const REQUEST_CHILD_TABLES = [
+  'attachments', // unlinked, not deleted: the clean-up of unlinked uploads removes the files
+  'clock_pauses',
+  'escalations',
+  'messages',
+  'notifications',
+  'outbox_emails',
+] as const;
+
+/**
+ * Deletes a request and every row pointing at it (FR-8.12a); the caller holds the request lock and
+ * has already unlinked the attachments. Pauses go before the messages they point at.
+ */
+export async function deleteRequestRows(db: Db, tenantId: string, requestId: string) {
+  for (const table of [
+    'clock_pauses',
+    'escalations',
+    'messages',
+    'notifications',
+    'outbox_emails',
+  ] as const)
+    await db
+      .deleteFrom(table)
+      .where('tenant_id', '=', tenantId)
+      .where('request_id', '=', requestId)
+      .execute();
+  await db
+    .deleteFrom('requests')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}

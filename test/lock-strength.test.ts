@@ -87,6 +87,11 @@ const ALLOWED: Allowed[] = [
     reason: 'role_grants is referenced by no foreign key',
   },
   {
+    file: 'src/requests/visibility.ts',
+    fragment: 'export function findVisibleRequestForDelete',
+    reason: 'the write removes the row, which changes its key',
+  },
+  {
     file: 'src/legal-team/queries.ts',
     fragment: 'export function lockSectionForDelete',
     reason: 'the write removes the row, which changes its key',

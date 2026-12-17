@@ -631,7 +631,7 @@ describe('GET /requests/{id}', () => {
         closedAt: closedAt.toISOString(),
         outcome: 'withdrawn',
         clock: null,
-        allowedActions: [],
+        allowedActions: email === acme.gc.email ? ['delete'] : [],
       });
     }
   });
@@ -1057,7 +1057,7 @@ describe('POST /requests/{id}/reject', () => {
       closedAt: null,
       outcome: null,
       clock: null,
-      allowedActions: [],
+      allowedActions: ['delete'],
     });
   });
 
@@ -1613,6 +1613,102 @@ describe('POST /requests/{id}/change-requester', () => {
 
     expect(res.statusCode).toBe(422);
     assertMatchesContract('changeRequester', res);
+  });
+});
+
+describe('DELETE /requests/{id}', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `delete-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `delete-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+  });
+
+  const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, email: string | null) =>
+    app.inject({
+      method,
+      url,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  /** Noura's legal_opinion, waiting for triage, or withdrawn by her. */
+  async function submitted(withdrawn: boolean) {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Overtime policy for Ramadan',
+        description: 'Does the new overtime policy comply with the labour law?',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(noura.email) },
+    });
+    const id = created.json().id as string;
+    if (withdrawn) await send('POST', `/requests/${id}/withdraw`, noura.email);
+    return id;
+  }
+
+  it('answers 204 with no body, and the request is then 404 for everyone', async () => {
+    const id = await submitted(true);
+
+    const res = await send('DELETE', `/requests/${id}`, acme.gc.email);
+
+    expect(res.statusCode).toBe(204);
+    assertMatchesContract('deleteRequest', res);
+    expect(res.body).toBe('');
+    expect((await send('GET', `/requests/${id}`, acme.gc.email)).statusCode).toBe(404);
+    expect((await send('GET', `/requests/${id}`, noura.email)).statusCode).toBe(404);
+  });
+
+  it('lists delete for the GC on a closed request only', async () => {
+    const closed = await submitted(true);
+    const waiting = await submitted(false);
+
+    const onClosed = await send('GET', `/requests/${closed}`, acme.gc.email);
+    const onWaiting = await send('GET', `/requests/${waiting}`, acme.gc.email);
+    const asRequester = await send('GET', `/requests/${closed}`, noura.email);
+
+    expect(onClosed.json().allowedActions).toContain('delete');
+    expect(onWaiting.json().allowedActions).not.toContain('delete');
+    expect(asRequester.json().allowedActions).not.toContain('delete');
+  });
+
+  it('answers 409 on a request that is not closed', async () => {
+    const id = await submitted(false);
+
+    const res = await send('DELETE', `/requests/${id}`, acme.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('deleteRequest', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 403 to the requester and a handler, 404 to another tenant, and 401 with no session', async () => {
+    const id = await submitted(true);
+
+    const requester = await send('DELETE', `/requests/${id}`, noura.email);
+    const handler = await send('DELETE', `/requests/${id}`, acme.handlerOne.email);
+    const other = await send('DELETE', `/requests/${id}`, globex.gc.email);
+    const anonymous = await send('DELETE', `/requests/${id}`, null);
+
+    expect(requester.statusCode).toBe(403);
+    assertMatchesContract('deleteRequest', requester);
+    expect(handler.statusCode).toBe(404);
+    assertMatchesContract('deleteRequest', handler);
+    expect(other.statusCode).toBe(404);
+    assertMatchesContract('deleteRequest', other);
+    expect(anonymous.statusCode).toBe(401);
   });
 });
 
@@ -2504,7 +2600,7 @@ describe('POST /requests/{id}/approve', () => {
       outcome: 'completed',
       closedAt: expect.any(String),
       clock: null,
-      allowedActions: [],
+      allowedActions: ['delete'],
     });
   });
 

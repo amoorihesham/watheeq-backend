@@ -90,6 +90,7 @@ const KIND: Record<
   editRequestInTriage: 'by_id',
   reassignRequest: 'by_id',
   changeRequester: 'by_id',
+  deleteRequest: 'by_id',
   moveRequestStage: 'by_id',
   approveRequest: 'by_id',
   sendBackRequest: 'by_id',

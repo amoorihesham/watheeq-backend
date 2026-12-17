@@ -609,6 +609,31 @@ const CASES: Record<string, () => Promise<void>> = {
     expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
   },
 
+  async deleteRequest() {
+    const requestsOf = () =>
+      t.deps.db
+        .selectFrom('requests')
+        .select('id')
+        .where('id', 'in', [a.requestId, b.requestId])
+        .execute();
+    const auditOf = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('action', '=', 'request.deleted')
+        .execute();
+    const before = { requests: await requestsOf(), audit: await auditOf() };
+
+    // B's request in A's session: invisible, so 404, and it stays.
+    const theirs = await call('DELETE', `/requests/${b.requestId}`, {
+      cookie: await sessionOf(a.gc),
+    });
+
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    expect({ requests: await requestsOf(), audit: await auditOf() }).toEqual(before);
+  },
+
   async reassignRequest() {
     const requestOf = (id: string) =>
       t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();

@@ -62,3 +62,16 @@ export function findVisibleRequestForUpdate(db: Db, actor: Actor, requestId: str
     .forNoKeyUpdate()
     .executeTakeFirst();
 }
+
+/**
+ * Like `findVisibleRequestForUpdate`, for the one command that removes the row: `FOR UPDATE`,
+ * because deleting a row changes its key (test/lock-strength.test.ts lists this reason).
+ */
+export function findVisibleRequestForDelete(db: Db, actor: Actor, requestId: string) {
+  if (!db.isTransaction) throw new Error('findVisibleRequestForDelete needs a transaction');
+  return visibleRequests(db, actor)
+    .where('requests.id', '=', requestId)
+    .selectAll('requests')
+    .forUpdate()
+    .executeTakeFirst();
+}

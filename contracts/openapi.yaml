@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.11
+  version: 0.18.12
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -660,7 +660,6 @@ paths:
     delete:
       tags: [requests]
       operationId: deleteRequest
-      x-status: planned
       summary: GC deletes a closed or rejected request; only the deletion event is kept (FR-8.12a)
       description: |
         Needs `request.delete` (the GC only).
