@@ -379,3 +379,61 @@ A race test that fails leaves its held transaction waiting, which can also turn 
 
 - 2026-12-15: one `pnpm check` run during T1 failed 1 test of 3839 on a docs-and-contract-only diff; the next two runs passed. The test was not captured. Next time a run fails, record the test name before rerunning; trigger to hunt it: a second unexplained failure.
 - Slice D review, S4 (resolved 2026-12-17: the owner chose the reorder, fixed in this commit): `changeRequester` to the person being appointed GC, and `reassignRequest` to the appointee, deadlocked with the handover (the handover holds the appointee's user row and waits for the old GC's requests; the command held the request and waited for the row). Both now follow users before requests: unlocked read and refusals, the user row `FOR SHARE`, then the request lock and a second judgment on the locked row. `acceptRequest` still locks the request before reading the handler's user row (`isEligibleHandler`), and cannot deadlock today: every transaction holding a user row `FOR NO KEY UPDATE` (`appointGc`, `removeRole`, `deactivateUser`, `grantRole`) waits only on requests in state `open` or claims with `SKIP LOCKED`, and accept holds a request in `waiting_triage`. Trigger to revisit: a user-locking command that waits on requests not in state `open`.
+
+## Retro (2026-12-17)
+
+### Exit criteria
+- Demo 1, deactivation ends the session and hands two open requests to the GC with a notification and an email: met, by `test/demo/phase-9.test.ts`, green in CI on #70.
+- Demo 2, erasure leaves neither name nor email in a `pg_dump`, and the requests read back `requester.erased: true`: met, by the same file, with a check that the dump held both before the erasure.
+- 409 `is_active_gc` and `is_last_tenant_admin`, including two deactivations at once: met, by `deactivate-user.test.ts` and its race cases, each mutation-checked.
+- The outgoing GC reads every request and is refused every command, and reads nothing after the month or `endOutgoingGc`: met, by `test/outgoing-gc-read-only.test.ts` (operations read from the contract) and `end-outgoing-gc.test.ts`.
+- Triage, approvals, and escalations go to the new GC at once (FR-8.9): met, by `appoint-gc.test.ts`.
+- 403 per permission, NFR-3, contract-valid replies, nothing left planned: met, by `test/tenant-isolation.test.ts`, `test/contract-coverage.test.ts`, and the `NOT_BUILT` case of the demo; the contract at v0.18.15 has no operation marked `x-status: planned`.
+
+### Changes versus plan
+- Slice B was cut into B1 (#63) and B2 (#65) when T2 and T3 grew to 34 files with the lock fixes their review found.
+- T13b was added after the slice C review raised Q14 (an outgoing GC granting herself a working role), and built first in slice D.
+- Slice D was kept as one PR (#68) at 42 files by the owner's decision; the review added migration 0030 and the lock-order flip.
+- Added in review, slice D: migration 0030, `attachments.discarded_at`, because a deleted request's files could be attached again by ID and were kept up to 24 h; `erasure_decisions` moved to migration 0031.
+- Added in review, slice D: `changeRequester` and `reassignRequest` take the target person's user row before the request (owner's decision S4), which removed a `40P01` with the GC handover.
+- Added in review, slice E: the erasure renames unattached uploads, and the column walk requires the person's data in every `erased` column before it erases.
+- Added in review, slice E: the stand-in race test for reactivation and login was replaced by a real `acceptInvite` race.
+- Added in review, slice F: the test profile rules for appointing a GC and deleting the leaver's request were corrected, and posted as a correction on watheeq-front#65.
+- Slice estimates: D planned 25 files and took 42; E planned 18 and took 25; the growth was review findings each time.
+
+### Decisions taken during the build
+- Carry-out answered 404 until T17 built it, following the contract's rule for operations not built yet.
+- Unattached uploads of an erased person are renamed, not deleted, per Q1 (a).
+- The erasure column list stays a separate list; the walk's before-check keeps it in step with the clearing code.
+- A deactivated current requester typed again answers `requester_not_eligible`, not `invalid_value`.
+- The leaver's request stays open in the profile; the docs say to close or reject it before a delete test.
+
+### What the build taught us about the design
+- The lock order was written by the row a command starts from ("a request command locks its request, then reads users").
+  `changeRequester` and `reassignRequest` start from a request but target a person, and the handover holds that person's row while it waits for requests, so the rule produced a deadlock.
+  The rule was reasonable while every person a request command touched was already tied to the request.
+  The signal: a request command that reads a user row chosen by the caller; codebase.md section 7 now gives one order by table, users before requests, whatever row a command starts from.
+- Unlinking a child row on delete is not a delete: every path that links by ID must refuse it, so a kept row needs a state of its own (`discarded_at`).
+- A test that proves absence must first prove presence in every place it checks: the erasure walk checked 4 of 8 columns before the erasure, so a column marked erased but never cleared would have passed.
+- A race test built on a stand-in transaction proved a state no real command can reach, and missed the real risk (erasing a user who was just made active).
+- A test profile rule was written without a check behind it, twice: the docs allowed appointing a GC mid-run and deleting an open request.
+
+### Lessons promoted
+- Repo (docs/codebase.md section 7): users before requests for every command, with the read, lock, judge-again pattern (done in slice D).
+- Global rules: proposed below; applied only on the owner's confirmation.
+
+### Carry-overs
+- The unexplained single failure during T1 (2026-12-15): keep; trigger, a second unexplained failure, and record the test name before any rerun.
+- `acceptRequest` locks the request before the handler's user row and cannot deadlock today: keep; trigger, a user-locking command that waits on requests not in state `open`.
+- Deferred hardening listed above (paging erasure decisions, lost approval notices, the breach alert at the handover instant, the sweep's unlocked status read): unchanged, with their triggers.
+- Tenant export and deletion: in the operator API (roadmap), unchanged.
+
+### Issues
+- From the frontend: none newer than #41; `last_issue_seen` stays 41.
+- Handoffs opened on the frontend this phase: #64 (v0.18.0) and #65 (the test profile, with a correction comment); both open, for the frontend to close.
+- Contract v0.18.1 to v0.18.15: each operation went live by losing `x-status: planned`; behaviour added in patches (the Q14 refusal in `grantRole`, discarded attachments after `deleteRequest`) has no handoff yet; see the proposal below.
+- Closed: none; no issue from the other side was acted on this phase.
+
+### Integration mistake most likely to repeat
+- A rule written for the frontend in `docs/test-profile.md` with no step in `check-profile.ts` that proves it.
+- Check: every rule and start-state line on the profile page names the `check-profile.ts` step that proves it, and the slice review checks that pairing.
