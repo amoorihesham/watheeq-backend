@@ -5,7 +5,10 @@ const MAILPIT = 'http://127.0.0.1:58025/api/v1';
 export type CaughtEmail = { subject: string; text: string; created: string };
 
 async function call(path: string, init?: RequestInit) {
-  const response = await fetch(`${MAILPIT}${path}`, init);
+  const response = await fetch(`${MAILPIT}${path}`, {
+    signal: AbortSignal.timeout(10_000),
+    ...init,
+  });
   if (!response.ok) throw new Error(`Mailpit ${path} answered ${response.status}`);
   return response;
 }
