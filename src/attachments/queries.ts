@@ -164,3 +164,22 @@ export async function unlinkUploadsOfRequest(
     .where('request_id', '=', requestId)
     .execute();
 }
+
+/**
+ * Replaces the file name of every attachment on a message the person wrote with the fixed
+ * `deleted` (Q1 (a)); the files stay as company records. The caller holds the person's user row.
+ */
+export async function renameAttachmentsOnMessagesOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('attachments')
+    .set({ filename: 'deleted' })
+    .where('tenant_id', '=', tenantId)
+    .where('message_id', 'in', (qb) =>
+      qb
+        .selectFrom('messages')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .where('author_id', '=', userId),
+    )
+    .execute();
+}

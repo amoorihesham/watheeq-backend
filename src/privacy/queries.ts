@@ -8,7 +8,7 @@ import type { Db } from '../platform/db/db.ts';
 export function lockSubject(db: Db, tenantId: string, userId: string) {
   return db
     .selectFrom('users')
-    .select(['status', 'erased_at'])
+    .select(['status', 'erased_at', 'email'])
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
     .forNoKeyUpdate()

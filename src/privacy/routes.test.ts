@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { useTestDeps } from '../../test/support/deps.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 
@@ -58,7 +58,7 @@ describe('POST /erasure-requests', () => {
     expect(listed.json().items).toEqual([res.json()]);
   });
 
-  it('answers 422 for a blank reason, a control character, and a reason on a carry out', async () => {
+  it('answers 422 for a blank reason and a control character', async () => {
     const tn = await makeTenant(t.deps);
     const sara = await addRequester(t.deps, tn, 'Sara');
 
@@ -91,17 +91,40 @@ describe('POST /erasure-requests', () => {
     expect((await decide(null, body)).statusCode).toBe(401);
   });
 
-  it('answers a carry out 404 until it is built', async () => {
+  it('answers a carry out 201 for a deactivated user, 409 user_active for an active one, 409 invalid_transition once erased, and 422 for a reason', async () => {
     const tn = await makeTenant(t.deps);
+    const sara = await addRequester(t.deps, tn, 'Sara');
+    const body = { userId: sara.id, decision: 'carry_out', reason: null };
 
-    const res = await decide(tn.gc.email, {
-      userId: tn.handlerTwo.id,
+    const active = await decide(tn.gc.email, body);
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('id', '=', sara.id)
+      .execute();
+    const withReason = await decide(tn.gc.email, { ...body, reason: 'Why' });
+    const carried = await decide(tn.gc.email, body);
+    const again = await decide(tn.gc.email, body);
+
+    expect([
+      active.statusCode,
+      withReason.statusCode,
+      carried.statusCode,
+      again.statusCode,
+    ]).toEqual([409, 422, 201, 409]);
+    expect(active.json().code).toBe('user_active');
+    expect(withReason.json().errors).toEqual([{ field: 'reason', code: 'invalid_value' }]);
+    expect(carried.json()).toMatchObject({
       decision: 'carry_out',
       reason: null,
+      subject: { id: sara.id, name: null, erased: true },
     });
-
-    expect(res.statusCode).toBe(404);
-    assertMatchesContract('decideErasureRequest', res);
+    expect(again.json().code).toBe('invalid_transition');
+    for (const res of [active, withReason, carried, again]) {
+      assertMatchesContract('decideErasureRequest', res);
+    }
+    const listed = await list(tn.gc.email);
+    expect(listed.json().items).toEqual([carried.json()]);
   });
 });
 

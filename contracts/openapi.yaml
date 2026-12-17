@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.14
+  version: 0.18.15
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2236,7 +2236,6 @@ paths:
       summary: GC carries out or refuses a person's deletion request (FR-8.13 to FR-8.15)
       description: |
         Needs `privacy.erasure` (the GC).
-        Arrives in a later version; until then a `carry_out` decision is 404 `not_found` after the permission check and changes nothing, and only a refusal is recorded.
         Refusals come in the order 403, 404 (a user that is not in the caller's tenant), 409, then 422.
         A refusal (`decision` `refuse`) needs a `reason` that is not blank, else 422 `required` on `reason`; the server does not judge whether an investigation or litigation exists (FR-8.14), that is the GC's decision.
         A carry out (`carry_out`) takes `reason` null; a non-null `reason` is 422 `invalid_value` on `reason`.
