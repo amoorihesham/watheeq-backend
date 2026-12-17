@@ -54,7 +54,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         │     │    requested_* and confirmed_* (priority, type, subject, description)
         │     ├─< ClockPause         (requester → question | court → next_hearing_date, started_at, ended_at)
         │     ├─< Message            (thread | internal_note | question | answer)
-        │     │     └─< Attachment   (object key in S3 storage)
+        │     │     └─< Attachment   (object key in S3 storage; discarded_at set when its request is deleted)
         │     └─< Escalation         (level, fired_at; unique: request × level)
         │
         ├─< Invitation               (one live invite per prepared or invited User: token hash, expires_at)

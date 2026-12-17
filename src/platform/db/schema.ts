@@ -55,6 +55,7 @@ export type UserStatus = "active" | "deactivated" | "invited" | "pending_verific
 
 export interface Attachments {
   content_type: string;
+  discarded_at: Timestamp | null;
   filename: string;
   id: Generated<string>;
   message_id: string | null;

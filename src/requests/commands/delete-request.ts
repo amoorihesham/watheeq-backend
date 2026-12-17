@@ -41,7 +41,14 @@ export async function deleteRequest(
     });
     if (!allowed) throw new Refusal('forbidden', 'forbidden');
 
-    await unlinkAttachments({ db: tx }, { tenantId: actor.tenantId, requestId: request.id });
+    await unlinkAttachments(
+      { db: tx },
+      {
+        tenantId: actor.tenantId,
+        requestId: request.id,
+        at,
+      },
+    );
     await deleteRequestRows(tx, actor.tenantId, request.id);
     await recordAuditEvent(
       { db: tx, now: fixedNow(at) },

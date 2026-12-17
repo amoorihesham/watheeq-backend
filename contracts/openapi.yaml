@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.12
+  version: 0.18.13
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -665,8 +665,9 @@ paths:
         Needs `request.delete` (the GC only).
         Refusals come in the order 404 (the caller cannot see it), 409 `invalid_transition` for a request that is waiting for triage or open, then 403.
         The 409 is the request's state alone, judged before the permission, as every command does; only a `closed` or `rejected` request is deleted, and never automatically (FR-8.12).
-        The request and everything that points at it are removed in one step: its messages and their attachment rows, its pauses, its escalations, and its notifications.
-        The stored files are not deleted in the same step: their rows are unlinked, and the background clean-up of unlinked uploads removes the files on its next pass, so a file can exist in storage for a few minutes after the answer.
+        The request and everything that points at it are removed in one step: its messages, its pauses, its escalations, its notifications, and its queued emails.
+        Its attachment rows are not removed in that step: they are unlinked from the request and marked discarded, so no later request or message can use those files again (`attachment_not_usable`).
+        The stored files are not deleted in the same step: the background clean-up of unlinked uploads removes a discarded file on its next pass, whatever its age, so a file can exist in storage for a few minutes after the answer.
         What the record keeps: the request's earlier audit events stay stored but are listed nowhere (IDs and codes only, ADR 0005), and one new event, `request.deleted`, says who deleted which reference when (FR-8.12a); it holds no subject, description, or message text.
         The deleted request is 404 for everyone from then on, and `allowedActions` lists `delete` only for a caller with `request.delete` on a closed or rejected request.
       responses:
@@ -2458,7 +2459,6 @@ components:
         `change_requester` is listed for a caller with `request.triage` on a request that is waiting for triage or open.
         `delete` is listed for a caller with `request.delete` on a closed or rejected request.
         A closed request lists no work action.
-        Arrives in a later version; until then `delete` is never listed.
       enum:
         - accept
         - reject

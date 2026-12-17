@@ -60,8 +60,8 @@ async function submit(): Promise<{ id: string; reference: string }> {
   });
 }
 
-/** An upload of the handler with a real stored object, old enough for the clean-up. */
-async function storedUpload() {
+/** An upload (the handler's unless given) with a real stored object, `ageMs` old, by default past the grace. */
+async function storedUpload(ageMs = UPLOAD_GRACE_MS + 60_000, uploader: Actor = handler) {
   const storageKey = randomKey(`attachments/${acme.tenantId}`);
   await t.deps.storage.client.send(
     new PutObjectCommand({
@@ -73,12 +73,12 @@ async function storedUpload() {
   );
   const row = await insertAttachment(t.deps.db, {
     tenantId: acme.tenantId,
-    uploadedBy: handler.userId,
+    uploadedBy: uploader.userId,
     filename: 'offer.pdf',
     contentType: 'application/pdf',
     sizeBytes: 8,
     storageKey,
-    uploadedAt: new Date(DEMO_INSTANT.getTime() - UPLOAD_GRACE_MS - 60_000),
+    uploadedAt: new Date(DEMO_INSTANT.getTime() - ageMs),
   });
   return { id: row.id, storageKey };
 }
@@ -229,6 +229,81 @@ describe('deleteRequest', () => {
     expect(await removeStaleUpload(t.deps, ref)).toBe(true);
 
     expect(await stored(request.file.storageKey)).toBe(false);
+  });
+
+  it('sweeps at once a file uploaded an hour before the delete, within the grace', async () => {
+    const request = await submit();
+    const file = await storedUpload(60 * 60_000, sara);
+    await t.deps.db
+      .updateTable('attachments')
+      .set({ request_id: request.id })
+      .where('id', '=', file.id)
+      .execute();
+    await withdrawRequest(t.deps, sara, request.id);
+    const ref = { tenantId: acme.tenantId, id: file.id };
+
+    await deleteRequest(t.deps, gc, request.id);
+
+    expect(await findStaleUploads(t.deps)).toContainEqual(ref);
+    expect(await removeStaleUpload(t.deps, ref)).toBe(true);
+    expect(await stored(file.storageKey)).toBe(false);
+  });
+
+  it('refuses to link a deleted request file again, on a new request or a message (attachment_not_usable)', async () => {
+    const closed = await submit();
+    const mine = await storedUpload(60_000, sara);
+    await t.deps.db
+      .updateTable('attachments')
+      .set({ request_id: closed.id })
+      .where('id', '=', mine.id)
+      .execute();
+    await withdrawRequest(t.deps, sara, closed.id);
+    const old = await closedWithChildren();
+    await deleteRequest(t.deps, gc, closed.id);
+    await deleteRequest(t.deps, gc, old.id);
+    const open = await submit();
+    await acceptRequest(t.deps, gc, open.id, { handlerId: handler.userId });
+    const requestsBefore = await auditCount(acme.tenantId);
+
+    const onRequest = await createRequest(t.deps, sara, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+      attachmentIds: [mine.id],
+      onBehalfOf: null,
+      acceptNow: null,
+    }).then(
+      () => expect.unreachable('the submit went through'),
+      (error: unknown) => error,
+    );
+    const onMessage = await postMessage(t.deps, handler, open.id, {
+      kind: 'thread',
+      body: 'Here it is again.',
+      attachmentIds: [old.file.id],
+      answersMessageId: null,
+    }).then(
+      () => expect.unreachable('the message went through'),
+      (error: unknown) => error,
+    );
+
+    for (const [refusal, field] of [
+      [onRequest, 'attachmentIds.0'],
+      [onMessage, 'attachmentIds.0'],
+    ] as const) {
+      expect(refusal).toBeInstanceOf(Refusal);
+      expect((refusal as Refusal).errors).toEqual([{ field, code: 'attachment_not_usable' }]);
+    }
+    const rows = await t.deps.db
+      .selectFrom('attachments')
+      .select(['id', 'request_id', 'message_id'])
+      .where('id', 'in', [mine.id, old.file.id])
+      .execute();
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.request_id === null && r.message_id === null)).toBe(true);
+    expect((await rowsAbout(open.id)).messages).toBe(0);
+    expect(await auditCount(acme.tenantId)).toBe(requestsBefore);
   });
 
   it('deletes a rejected request too', async () => {
