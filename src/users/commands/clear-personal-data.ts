@@ -18,6 +18,8 @@ import { clearUserRow, deleteRoleGrantsOf } from '../queries.ts';
  * messages. A person who never finished sign-up has written none, so Q7 skips them.
  * Like `queueEmail`, it opens no transaction: the caller's transaction holds the user row
  * `FOR NO KEY UPDATE`, which is what keeps another call from completing the account meanwhile.
+ * The columns this clears are classified in `users/core/erasure-columns.ts`; add a new text column
+ * there (`test/erasure-leaves-no-trace.test.ts` fails until you do).
  * `email` is the address read under that lock, before the row loses it.
  */
 export async function clearPersonalData(
