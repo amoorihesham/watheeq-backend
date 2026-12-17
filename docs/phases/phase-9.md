@@ -260,6 +260,7 @@ Each slice is one branch and one PR into `dev`, reviewed as a whole.
 - Slice A carries this plan, so the plan, contract, and doc changes merge together.
 - B, D, and E each branch from A and need nothing from each other except T17 needing T3 (E after B); C after B, since the handover and deactivation share the GC guard; F last.
 - Slice B split in two on 2026-12-16: T2 and T3 grew to 34 files with the lock fixes their review found (every call that locks the user before its link), past the 24 planned for all of B. B2 branches from B1.
+- Slice D kept as one PR at 42 files on 2026-12-17, owner's decision: the review added migration 0030 (discarded attachments) and the users-before-requests flip in `changeRequester` and `reassignRequest`, past the 40-file limit; splitting the flip into its own PR was offered and declined.
 - Counts exclude `src/platform/db/schema.ts` and the lockfile.
 - T7 counts its callers: five files in `requests`, three in `users`, their tests where an import changes; it is why C is the largest slice.
 - If C passes 40, T7 moves to the start of B (B then about 36).
