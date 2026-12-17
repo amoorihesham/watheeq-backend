@@ -9,7 +9,7 @@ export type CalendarDayKind = "holiday" | "ramadan";
 
 export type ClockPauseKind = "court" | "requester";
 
-export type EmailTemplate = "account_exists" | "approval_inherited" | "approval_requested" | "gc_replaced" | "notice_breached" | "question_asked" | "request_accepted" | "request_closed" | "request_logged" | "request_rejected" | "reset_password" | "role_granted_by_other" | "sla_breached" | "sla_breached_escalated" | "user_invited" | "verify_email" | "work_reassigned_to_gc";
+export type EmailTemplate = "account_exists" | "approval_inherited" | "approval_requested" | "gc_replaced" | "notice_breached" | "question_asked" | "request_accepted" | "request_closed" | "request_logged" | "request_rejected" | "requester_changed" | "reset_password" | "role_granted_by_other" | "sla_breached" | "sla_breached_escalated" | "user_invited" | "verify_email" | "work_reassigned_to_gc";
 
 export type EscalationLevel = "notice_at_risk" | "notice_breached" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated";
 
@@ -33,7 +33,7 @@ export type Locale = "ar" | "en";
 
 export type MessageKind = "answer" | "internal_note" | "question" | "thread";
 
-export type NotificationKind = "approval_inherited" | "approval_requested" | "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "question_answered" | "request_sent_back" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "unassigned" | "work_reassigned_to_gc";
+export type NotificationKind = "approval_inherited" | "approval_requested" | "assigned" | "gc_replaced" | "notice_at_risk" | "notice_breached" | "question_answered" | "request_sent_back" | "requester_changed" | "role_granted_by_other" | "sla_at_risk" | "sla_breached" | "sla_breached_escalated" | "unassigned" | "work_reassigned_to_gc";
 
 export type OutboxStatus = "failed" | "pending" | "sent";
 

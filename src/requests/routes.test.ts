@@ -548,7 +548,14 @@ describe('GET /requests/{id}', () => {
         status: 'on_track',
         pause: null,
       },
-      allowedActions: ['accept', 'reject', 'edit', 'post_message', 'post_internal_note'],
+      allowedActions: [
+        'accept',
+        'reject',
+        'edit',
+        'change_requester',
+        'post_message',
+        'post_internal_note',
+      ],
     });
   });
 
@@ -778,7 +785,14 @@ describe('POST /requests/{id}/edit', () => {
       },
       // FR-4.7: still the urgent notice, 2 working hours after submission, 12:00 Riyadh.
       clock: { kind: 'notice', deadlineAt: '2026-11-08T09:00:00.000Z' },
-      allowedActions: ['accept', 'reject', 'edit', 'post_message', 'post_internal_note'],
+      allowedActions: [
+        'accept',
+        'reject',
+        'edit',
+        'change_requester',
+        'post_message',
+        'post_internal_note',
+      ],
     });
   });
 
@@ -905,7 +919,7 @@ describe('POST /requests/{id}/accept', () => {
       // Urgent legal_opinion: 4 working days (2160 minutes) from 10:00 Riyadh on Sunday ends at
       // 10:00 Riyadh on Thursday.
       clock: { kind: 'sla', deadlineAt: '2026-11-12T07:00:00.000Z' },
-      allowedActions: ['reassign', 'post_message', 'post_internal_note'],
+      allowedActions: ['reassign', 'change_requester', 'post_message', 'post_internal_note'],
     });
   });
 
@@ -1452,6 +1466,153 @@ describe('POST /requests/{id}/reassign', () => {
     const res = await reassign(id, null, acme.handlerTwo.id);
 
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /requests/{id}/change-requester', () => {
+  let acme: Awaited<ReturnType<typeof makeTenant>>;
+  let globex: Awaited<ReturnType<typeof makeTenant>>;
+  let noura: Awaited<ReturnType<typeof addRequester>>;
+  let sara: Awaited<ReturnType<typeof addRequester>>;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `change-req-${randomUUID()}.sa` });
+    globex = await makeTenant(t.deps, { domain: `change-req-other-${randomUUID()}.sa` });
+    noura = await addRequester(t.deps, acme, 'Noura');
+    sara = await addRequester(t.deps, acme, 'Sara');
+  });
+
+  const send = async (
+    method: 'GET' | 'POST',
+    url: string,
+    email: string | null,
+    payload?: Record<string, unknown>,
+  ) =>
+    app.inject({
+      method,
+      url,
+      ...(payload ? { payload } : {}),
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  /** Sara's legal_opinion, waiting for triage. */
+  async function waiting() {
+    const created = await send('POST', '/requests', sara.email, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Overtime policy for Ramadan',
+      description: 'Does the new overtime policy comply with the labour law?',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    return created.json().id as string;
+  }
+
+  const change = (id: string, email: string | null, body: { email: string; name: string | null }) =>
+    send('POST', `/requests/${id}/change-requester`, email, body);
+
+  it('answers 200 with the request detail for the new requester, and Sara then reads 404', async () => {
+    const id = await waiting();
+
+    const res = await change(id, acme.gc.email, { email: noura.email, name: null });
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('changeRequester', res);
+    expect(res.json()).toMatchObject({ id, requester: { id: noura.id } });
+    const asNoura = await send('GET', `/requests/${id}`, noura.email);
+    expect(asNoura.statusCode).toBe(200);
+    const asSara = await send('GET', `/requests/${id}`, sara.email);
+    expect(asSara.statusCode).toBe(404);
+    assertMatchesContract('getRequest', asSara);
+  });
+
+  it('lists change_requester for the GC on a request waiting for triage', async () => {
+    const id = await waiting();
+
+    const res = await send('GET', `/requests/${id}`, acme.gc.email);
+
+    expect(res.json().allowedActions).toContain('change_requester');
+    const asRequester = await send('GET', `/requests/${id}`, sara.email);
+    expect(asRequester.json().allowedActions).not.toContain('change_requester');
+  });
+
+  it('writes request.requester_changed in the history with both requesters as people', async () => {
+    const id = await waiting();
+    await change(id, acme.gc.email, { email: noura.email, name: null });
+
+    const res = await send('GET', `/requests/${id}/history`, acme.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getRequestHistory', res);
+    const event = res
+      .json()
+      .items.find((i: { action: string }) => i.action === 'request.requester_changed');
+    expect(event.data).toEqual({
+      fromRequester: { id: sara.id, name: 'Sara', erased: false },
+      toRequester: { id: noura.id, name: 'Noura', erased: false },
+    });
+  });
+
+  it('answers 422 for a new address without a name and an unregistered domain', async () => {
+    const id = await waiting();
+
+    const noName = await change(id, acme.gc.email, {
+      email: `new-${randomUUID()}@${acme.domain}`,
+      name: null,
+    });
+    const unregistered = await change(id, acme.gc.email, {
+      email: `x@unregistered-${randomUUID()}.sa`,
+      name: 'X',
+    });
+
+    expect(noName.statusCode).toBe(422);
+    assertMatchesContract('changeRequester', noName);
+    expect(noName.json().errors).toEqual([{ field: 'name', code: 'required' }]);
+    expect(unregistered.statusCode).toBe(422);
+    assertMatchesContract('changeRequester', unregistered);
+    expect(unregistered.json().errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+  });
+
+  it('answers 409 on a closed request', async () => {
+    const id = await waiting();
+    await send('POST', `/requests/${id}/withdraw`, sara.email);
+
+    const res = await change(id, acme.gc.email, { email: noura.email, name: null });
+
+    expect(res.statusCode).toBe(409);
+    assertMatchesContract('changeRequester', res);
+    expect(res.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 403 to the requester, 404 to another tenant, and 401 with no session', async () => {
+    const id = await waiting();
+
+    const requester = await change(id, sara.email, { email: noura.email, name: null });
+    const other = await change(id, globex.gc.email, { email: globex.gc.email, name: null });
+    const anonymous = await change(id, null, { email: noura.email, name: null });
+
+    expect(requester.statusCode).toBe(403);
+    assertMatchesContract('changeRequester', requester);
+    expect(other.statusCode).toBe(404);
+    assertMatchesContract('changeRequester', other);
+    expect(anonymous.statusCode).toBe(401);
+  });
+
+  it('answers 422 for a body that is not an email', async () => {
+    const id = await waiting();
+
+    const res = await send('POST', `/requests/${id}/change-requester`, acme.gc.email, {
+      email: 'not-an-email',
+      name: null,
+    });
+
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('changeRequester', res);
   });
 });
 

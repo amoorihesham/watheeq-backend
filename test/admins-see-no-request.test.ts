@@ -94,6 +94,7 @@ const BODIES: Record<string, object> = {
     description: 'Changed by an admin.',
   },
   reassignRequest: { handlerId: randomUUID() },
+  changeRequester: { email: 'someone@elsewhere.sa', name: 'Someone' },
   moveRequestStage: { toStageKey: 'in_review' },
   sendBackRequest: { reason: 'Back.' },
   closeRequest: { outcome: 'withdrawn' },

@@ -69,6 +69,7 @@ describe('allowedActionsFor', () => {
       'accept',
       'reject',
       'edit',
+      'change_requester',
       'post_message',
       'post_internal_note',
     ]);
@@ -77,6 +78,7 @@ describe('allowedActionsFor', () => {
   it('offers the GC only reassign and the thread once the request left triage', () => {
     expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([
       'reassign',
+      'change_requester',
       'post_message',
       'post_internal_note',
     ]);
@@ -96,6 +98,7 @@ describe('allowedActionsFor', () => {
       'reassign',
       'approve',
       'send_back',
+      'change_requester',
       'post_message',
       'post_internal_note',
     ]);

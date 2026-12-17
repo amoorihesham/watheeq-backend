@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.10
+  version: 0.18.11
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1060,7 +1060,6 @@ paths:
     post:
       tags: [work]
       operationId: changeRequester
-      x-status: planned
       summary: GC moves a departed requester's request to another employee (FR-8.8)
       description: |
         Needs `request.triage` (the GC).
@@ -2460,7 +2459,7 @@ components:
         `change_requester` is listed for a caller with `request.triage` on a request that is waiting for triage or open.
         `delete` is listed for a caller with `request.delete` on a closed or rejected request.
         A closed request lists no work action.
-        Arrives in a later version; until then `change_requester` and `delete` are never listed.
+        Arrives in a later version; until then `delete` is never listed.
       enum:
         - accept
         - reject

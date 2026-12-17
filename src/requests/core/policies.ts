@@ -96,6 +96,15 @@ export const canReject: FactsPolicy = canTriage;
 export const canReassign: FactsPolicy = (actor, request) =>
   actor.permissions.includes('request.triage') && request.state === 'open';
 
+/**
+ * Move a request to another requester (FR-8.8): only a holder of `request.triage` (the GC), on a
+ * request waiting for triage or open. The old requester need not be deactivated. Whether the new
+ * person may be the requester is the command's check, not the policy's.
+ */
+export const canChangeRequester: FactsPolicy = (actor, request) =>
+  actor.permissions.includes('request.triage') &&
+  (request.state === 'waiting_triage' || request.state === 'open');
+
 /** Confirm or correct the type, priority, and text before accepting. */
 export const canEdit: FactsPolicy = canTriage;
 
@@ -307,6 +316,7 @@ export const ACTION_POLICIES: Partial<Record<RequestAction, RequestPolicy>> = {
   accept: canAccept,
   reject: canReject,
   reassign: canReassign,
+  change_requester: canChangeRequester,
   move: canMove,
   approve: canApprove,
   send_back: canSendBack,

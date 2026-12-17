@@ -87,6 +87,17 @@ describe('approval_inherited', () => {
   });
 });
 
+describe('requester_changed', () => {
+  it('says the request is now theirs, names no one, and never says GC (Q15)', () => {
+    for (const locale of ['en', 'ar'] as const) {
+      const { subject, text } = renderEmail(locale, inputOf('requester_changed', first));
+      expect(`${subject}\n${text}`).toContain(first.reference);
+      expect(text).toContain(first.link);
+      expect(`${subject}\n${text}`).not.toMatch(/\bGC\b/);
+    }
+  });
+});
+
 describe('emailInputOf', () => {
   it('treats a request email without a reference as a defect', () => {
     expect(() => emailInputOf('request_accepted', first.link, null)).toThrow(

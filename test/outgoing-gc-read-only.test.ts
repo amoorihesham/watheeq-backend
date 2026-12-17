@@ -42,8 +42,8 @@ const REQUEST_READS = [
 
 /**
  * Commands on a request with its ID in the path: 403 or 404 on a request Huda did not file.
- * `deleteRequest` and `changeRequester` are planned (no route yet): they are classified here so
- * the walk runs them the day they are built, and then needs a body for them in BODIES.
+ * `deleteRequest` is planned (no route yet): it is classified here so the walk runs it the day it
+ * is built, and then needs a body for it in BODIES (it takes none).
  */
 const REQUEST_COMMANDS = [
   'acceptRequest',
@@ -163,6 +163,7 @@ const BODIES: Record<string, object> = {
     description: 'Changed by the outgoing GC.',
   },
   reassignRequest: { handlerId: randomUUID() },
+  changeRequester: { email: 'someone@elsewhere.sa', name: 'Someone' },
   moveRequestStage: { toStageKey: 'in_review' },
   sendBackRequest: { reason: 'Back.' },
   closeRequest: { outcome: 'withdrawn' },

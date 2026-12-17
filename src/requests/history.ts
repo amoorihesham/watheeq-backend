@@ -23,6 +23,7 @@ const PERSON_KEYS: PersonKeys = {
   'request.accepted': { handlerId: 'handler' },
   'request.reassigned': { fromHandlerId: 'fromHandler', toHandlerId: 'toHandler' },
   'request.logged': { requesterId: 'requester' },
+  'request.requester_changed': { fromRequesterId: 'fromRequester', toRequesterId: 'toRequester' },
 };
 
 export type RequestHistoryQuery = { limit?: number; cursor?: string };

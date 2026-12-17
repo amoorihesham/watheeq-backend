@@ -4,6 +4,7 @@ import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { type AcceptInput, acceptRequest } from './commands/accept-request.ts';
 import { approveRequest } from './commands/approve-request.ts';
+import { type ChangeRequesterInput, changeRequester } from './commands/change-requester.ts';
 import { type CloseInput, closeRequest } from './commands/close-request.ts';
 import { type CreateRequestInput, createRequest } from './commands/create-request.ts';
 import { editRequestInTriage, type TriageEditInput } from './commands/edit-request-in-triage.ts';
@@ -71,6 +72,13 @@ export function registerRequestsRoutes(app: FastifyInstance, deps: Deps) {
     const actor = actorOf(request);
     const { id } = request.params as { id: string };
     await reassignRequest(deps, actor, id, request.body as ReassignInput);
+    return getRequestDetail(deps, actor, id);
+  });
+
+  registerOperation(app, 'changeRequester', async (request) => {
+    const actor = actorOf(request);
+    const { id } = request.params as { id: string };
+    await changeRequester(deps, actor, id, request.body as ChangeRequesterInput);
     return getRequestDetail(deps, actor, id);
   });
 

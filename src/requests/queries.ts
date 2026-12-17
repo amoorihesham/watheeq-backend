@@ -339,6 +339,21 @@ export async function updateRequestHandler(
     .executeTakeFirstOrThrow();
 }
 
+/** Moves a request to another requester; the caller holds the request lock (FR-8.8). */
+export async function updateRequestRequester(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  requesterId: string,
+) {
+  await db
+    .updateTable('requests')
+    .set({ requester_id: requesterId })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
 /**
  * Locks every open request `userId` handles, in ID order, and returns what the clock and the
  * escalation rule need. The order is fixed so two handovers that overlap lock in the same order.
