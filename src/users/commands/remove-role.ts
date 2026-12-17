@@ -28,7 +28,7 @@ import {
  * tenant, so that two removals at once cannot leave none (409 `is_last_tenant_admin`). Only active admins
  * count, as for `deactivateUser`: a deactivated admin keeps the role but cannot act.
  *
- * The lock order, shared with reassign and accept so they never wait in a circle: the user row,
+ * The lock order, shared with reassign (user row first) and accept so they never wait in a circle: the user row,
  * then the grant is deleted, and only then, when the user no longer holds `request.work`, the
  * handover locks their open requests (Q3) and their section membership goes (a section they
  * managed is left without a manager). A member must stay eligible for their position (tech lead,
@@ -67,7 +67,7 @@ export async function removeRole(
     // A manager removed leaves the requests waiting for them with the GC (Q5 (b)); read who
     // approves them before the handover and the membership change, compare after. Only the
     // manager role moves an approver, and only the section the user manages has one to move. The
-    // snapshot never waits for a request: this transaction holds the user row, and a reassign holds
+    // snapshot never waits for a request: this transaction holds the user row, and an accept holds
     // a request and waits for a user row, so waiting for a request here is a circle.
     const managedSectionId =
       role === 'section_manager' ? await findManagedSectionId(tx, actor.tenantId, userId) : null;

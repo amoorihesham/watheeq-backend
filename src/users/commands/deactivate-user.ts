@@ -39,8 +39,8 @@ import { clearPersonalData } from './clear-personal-data.ts';
  * Lock order: the user row first, as every command that starts from a user does, and so the
  * calls that turn a link into a change on the account (accept, verify, sign-up, reset, resend)
  * take it before their link; then, for a Tenant-Admin, every admin grant, the guard `removeRole`
- * uses; the requests only last, through the handover (a reassign holds a request and waits for
- * this row, so claiming requests first would meet it in a circle). The GC needs no second lock:
+ * uses; the requests only last, through the handover (a command holding a request, such as an
+ * accept, waits for this row, so claiming requests first would meet it in a circle). The GC needs no second lock:
  * `appointGc` and `grantRole` hold the same user row.
  */
 export async function deactivateUser(

@@ -414,7 +414,7 @@ export function findApprovalRequests(db: Db, tenantId: string, scope: ApprovalSc
 /**
  * Like `findApprovalRequests`, but claims each row `FOR NO KEY UPDATE SKIP LOCKED`, never waiting.
  * A row another command holds right now is left out. Why it must not wait: the callers hold a user
- * or section row, and a reassign holds a request and waits for a user row, so a wait here is a
+ * or section row, and an accept holds a request and waits for a user row, so a wait here is a
  * circle (40P01); and the notice that follows inserts a row pointing at the request, which also
  * waits for its holder, so the notice is sent only for rows this transaction holds. The cost is a
  * lost notice for a request being changed at that instant (phase-8.md, deferred list).
