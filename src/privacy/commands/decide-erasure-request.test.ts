@@ -12,6 +12,7 @@ import { addRequester, makeTenant, TEST_PASSWORD } from '../../../test/support/t
 import { buildApp } from '../../app.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import { listAuditEvents } from '../../audit/list-audit-events.ts';
+import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { login } from '../../auth/commands/login.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { listSections } from '../../legal-team/list-sections.ts';
@@ -23,6 +24,7 @@ import { getRequestHistory } from '../../requests/history.ts';
 import { listMessages } from '../../requests/messages.ts';
 import { getRequestDetail } from '../../requests/request-detail.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
+import { inviteUser } from '../../users/commands/invite-user.ts';
 import { getUser } from '../../users/get-user.ts';
 import { clearUserRow } from '../../users/queries.ts';
 import { listErasureRequests } from '../list-erasure-requests.ts';
@@ -427,62 +429,68 @@ describe('decideErasureRequest, carry out', () => {
   });
 
   // Guard: the `FOR NO KEY UPDATE` lock in `lockSubject` (privacy/queries.ts), at this caller.
-  it('waits for a reactivation and a login that hold her row, then refuses user_active: nobody erased, her session kept', async () => {
-    const { tn, sara, gc } = await deactivatedSara();
-    // Stands in for `reactivateUser` followed by `login`: the row `FOR SHARE`-locked, set active,
-    // and a session written, all uncommitted.
-    const reactivating = await heldOpen(t.deps.db, async (tx) => {
-      await sql`update users set status = 'active', deactivated_at = null where id = ${sara.id}`.execute(
-        tx,
-      );
-      await sql`insert into sessions (id_hash, tenant_id, user_id, created_at, last_seen_at)
-        values (${Buffer.alloc(32, 7)}, ${tn.tenantId}, ${sara.id}, ${DEMO_INSTANT}, ${DEMO_INSTANT})`.execute(
-        tx,
-      );
-    });
-    const erasing = refusalOf(
-      decideErasureRequest(t.deps, gc, { userId: sara.id, decision: 'carry_out', reason: null }),
+  // Real commands: `acceptInvite` locks her row, then waits for her invitation row, which a gate
+  // holds; the erasure starts meanwhile and must queue behind the accept, then see her active.
+  it('waits for an acceptInvite that holds her row, then refuses user_active: she is active, nobody erased', async () => {
+    const { tn, gc } = await setup();
+    const email = `layla@${tn.domain}`;
+    const id = await inviteUser(t.deps, itAdmin(tn), { email, name: 'Layla Nasser', roles: [] });
+    const link = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('link_path')
+      .where('user_id', '=', id)
+      .where('link_path', 'like', '/accept-invite%')
+      .executeTakeFirstOrThrow();
+    const token = new URL(link.link_path ?? '', 'http://x').searchParams.get('token') ?? '';
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from invitations where user_id = ${id} for update`.execute(tx),
     );
-    expect(await blockedOrSettled(t.deps.db, 1, erasing)).toBe('blocked');
-    reactivating.release();
-    await reactivating.done;
+    const accepting = acceptInvite(t.deps, {
+      token,
+      name: 'Layla Nasser',
+      password: TEST_PASSWORD,
+      locale: 'en',
+    });
+    await waitForLockWaiters(t.deps.db, 1);
+    const erasing = refusalOf(
+      decideErasureRequest(t.deps, gc, { userId: id, decision: 'carry_out', reason: null }),
+    );
+    expect(await blockedOrSettled(t.deps.db, 2, erasing)).toBe('blocked');
+    gate.release();
+    await gate.done;
+    await accepting;
 
     expect((await erasing).code).toBe('user_active');
-    const row = await userRow(sara.id);
-    expect(row).toMatchObject({ name: 'Sara', status: 'active', erased_at: null });
-    expect(
-      await t.deps.db
-        .selectFrom('sessions')
-        .select('user_id')
-        .where('user_id', '=', sara.id)
-        .execute(),
-    ).toHaveLength(1);
+    expect(await userRow(id)).toMatchObject({
+      name: 'Layla Nasser',
+      email,
+      status: 'active',
+      erased_at: null,
+    });
+    expect((await userRow(id)).password_hash).not.toBeNull();
     expect(await decisionRows(tn.tenantId)).toEqual([]);
   });
 
-  // Guard: the same user lock. A `changeRequester` to a prepared person holds her row `FOR SHARE`
-  // while it waits for the request, and the erasure must queue behind it.
-  it('queues behind a changeRequester to the person, which commits first, and she then reads erased', async () => {
+  /** A request of the handler's own, to be handed to a person later. */
+  const makeRequest = async (tn: Awaited<ReturnType<typeof setup>>['tn']) =>
+    (
+      await createRequest(t.deps, testActor(tn.tenantId, tn.handlerOne.id, ['handler']), {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Lease review',
+        description: 'Please review the lease.',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      })
+    ).id;
+
+  /** Noura, a prepared person: the first request is handed to her. */
+  async function preparedNoura() {
     const { tn, gc } = await setup();
-    const make = async () => {
-      const { id } = await createRequest(
-        t.deps,
-        testActor(tn.tenantId, tn.handlerOne.id, ['handler']),
-        {
-          serviceType: 'legal_opinion',
-          priority: 'normal',
-          urgentReason: null,
-          subject: 'Lease review',
-          description: 'Please review the lease.',
-          attachmentIds: [],
-          onBehalfOf: null,
-          acceptNow: null,
-        },
-      );
-      return id;
-    };
-    const first = await make();
-    const second = await make();
+    const first = await makeRequest(tn);
+    const second = await makeRequest(tn);
     const email = `noura@${tn.domain}`;
     await changeRequester(t.deps, gc, first, { name: 'Noura', email });
     const noura = await t.deps.db
@@ -492,6 +500,33 @@ describe('decideErasureRequest, carry out', () => {
       .where('email', '=', email)
       .executeTakeFirstOrThrow();
     expect(noura.status).toBe('prepared');
+    return { tn, gc, first, second, email, noura };
+  }
+
+  /** Rows that mail, invite, or notify one user: the erasure must leave none. */
+  const tracesOf = async (userId: string) => ({
+    invitations: await t.deps.db
+      .selectFrom('invitations')
+      .select('user_id')
+      .where('user_id', '=', userId)
+      .execute(),
+    outbox: await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('id')
+      .where('user_id', '=', userId)
+      .execute(),
+    notifications: await t.deps.db
+      .selectFrom('notifications')
+      .select('id')
+      .where('user_id', '=', userId)
+      .execute(),
+  });
+
+  // Guard: the same user lock. A `changeRequester` to a prepared person holds her row `FOR SHARE`
+  // while it waits for the request, and the erasure must queue behind it. When it commits first,
+  // a request naming an erased person is the correct result (Q1): she was a real person then.
+  it('queues behind a changeRequester to the person, which commits first, and she then reads erased', async () => {
+    const { gc, second, email, noura } = await preparedNoura();
     const gate = await heldOpen(t.deps.db, (tx) =>
       sql`select 1 from requests where id = ${second} for no key update`.execute(tx),
     );
@@ -512,6 +547,38 @@ describe('decideErasureRequest, carry out', () => {
     const detail = await getRequestDetail(t.deps, gc, second);
     expect(detail.requester).toEqual({ id: noura.id, name: null, erased: true });
     expect(await userRow(noura.id)).toMatchObject({ email: null, password_hash: null });
+    expect(await tracesOf(noura.id)).toEqual({ invitations: [], outbox: [], notifications: [] });
+  });
+
+  // Guard: `FOR SHARE` in `findTenantUserByEmail` (requests/queries.ts), which `changeRequester`
+  // reaches through `findOrPrepareRequester`. A real erasure holds her row and waits on one of her
+  // notifications, which a gate holds; the `changeRequester` must queue behind it, then find the
+  // address free and prepare a new account.
+  it('queues a changeRequester to her old address behind an erasure that holds her row, and names a new account', async () => {
+    const { gc, second, email, noura } = await preparedNoura();
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from notifications where user_id = ${noura.id} for update`.execute(tx),
+    );
+    const erasing = decideErasureRequest(t.deps, gc, {
+      userId: noura.id,
+      decision: 'carry_out',
+      reason: null,
+    });
+    await waitForLockWaiters(t.deps.db, 1);
+    const changing = changeRequester(t.deps, gc, second, { name: 'Noura', email });
+    expect(await blockedOrSettled(t.deps.db, 2, changing)).toBe('blocked');
+    gate.release();
+    await gate.done;
+    await erasing;
+    await changing;
+
+    const detail = await getRequestDetail(t.deps, gc, second);
+    expect(detail.requester.erased).toBe(false);
+    expect(detail.requester.id).not.toBe(noura.id);
+    const named = await userRow(detail.requester.id);
+    expect(named).toMatchObject({ email, status: 'prepared', erased_at: null });
+    expect(await userRow(noura.id)).toMatchObject({ email: null, erased_at: DEMO_INSTANT });
+    expect(await tracesOf(noura.id)).toEqual({ invitations: [], outbox: [], notifications: [] });
   });
 
   it('after the erasure, a changeRequester to her old address makes a new account, never her row', async () => {
