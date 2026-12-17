@@ -28,6 +28,8 @@ const COMMERCIAL = { email: 'commercial@acme.sa', password: PASSWORD };
 const LEAVER = { email: 'leaver@acme.sa', password: PASSWORD };
 const FORMER = { email: 'former@acme.sa', password: PASSWORD };
 const ROSTER_SIZE = 9;
+/** Every call that leaves the process fails when it passes this. */
+const FETCH_TIMEOUT_MS = 10_000;
 // Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
 // session left behind is the GC's.
 const SEED = [
@@ -90,6 +92,7 @@ function check(condition: boolean, what: string, got?: unknown): void {
 
 async function call(method: string, path: string, body?: unknown) {
   const response = await fetch(`${API}${path}`, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     method,
     headers: {
       origin: ORIGIN,
@@ -134,6 +137,7 @@ async function uploadPdf(): Promise<string> {
     method: 'POST',
     headers: { origin: ORIGIN, cookie },
     body: form,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   check(response.status === 201, 'the GC uploads a PDF', response.status);
   return (await response.json()).id;
@@ -226,7 +230,11 @@ async function links(address: string, ms: number, count = 1): Promise<string[]> 
   const query = encodeURIComponent(`to:"${address}"`);
   let found: string[] = [];
   for (const deadline = Date.now() + ms; Date.now() < deadline; ) {
-    const result = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
+    const result = await (
+      await fetch(`${MAIL}/api/v1/search?query=${query}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      })
+    ).json();
     const messages: { ID: string; Created: string }[] = result.messages ?? [];
     if (messages.length >= count) {
       const newestFirst = messages.toSorted(
@@ -234,7 +242,11 @@ async function links(address: string, ms: number, count = 1): Promise<string[]> 
       );
       found = [];
       for (const { ID } of newestFirst) {
-        const message = await (await fetch(`${MAIL}/api/v1/message/${ID}`)).json();
+        const message = await (
+          await fetch(`${MAIL}/api/v1/message/${ID}`, {
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          })
+        ).json();
         found.push((message.Text as string).match(/https?:\/\/\S+/)?.[0] ?? '');
       }
       return found;
@@ -381,9 +393,17 @@ async function linkWithPath(address: string, path: string, ms: number): Promise<
   const query = encodeURIComponent(`to:"${address}"`);
   const deadline = Date.now() + ms;
   do {
-    const result = await (await fetch(`${MAIL}/api/v1/search?query=${query}`)).json();
+    const result = await (
+      await fetch(`${MAIL}/api/v1/search?query=${query}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      })
+    ).json();
     for (const { ID } of (result.messages ?? []) as { ID: string }[]) {
-      const message = await (await fetch(`${MAIL}/api/v1/message/${ID}`)).json();
+      const message = await (
+        await fetch(`${MAIL}/api/v1/message/${ID}`, {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        })
+      ).json();
       const link = (message.Text as string).match(/https?:\/\/\S+/)?.[0];
       if (link !== undefined && new URL(link).pathname === path) return link;
     }
@@ -393,7 +413,7 @@ async function linkWithPath(address: string, path: string, ms: number): Promise<
 }
 
 /**
- * The roster through `GET /users` as the GC reads it at the start of a run: seven people, five in
+ * The roster through `GET /users` as the GC reads it at the start of a run: nine people, six in
  * the handler picker, and each person's `sectionId` (the one section's ID for the manager and
  * Commercial's handler, null for everyone else). `sectionIds` is what `GET /me` showed per person.
  */
@@ -480,15 +500,18 @@ async function checkLeaverAndFormer() {
 async function checkLifecycleEmails(ids: Map<string, string>, approvalRequestId: string) {
   const signedInGc = await login(GC.password);
   check(signedInGc.status === 200, `${GC.email} signs in`, signedInGc.status);
+  // A fresh address makes a prepared account, so no seeded account is touched and the email
+  // carries the invite link.
+  const newRequester = `e2e-${randomUUID()}@acme.sa`;
   const changed = await call('POST', `/requests/${approvalRequestId}/change-requester`, {
-    email: 'handler2@acme.sa',
-    name: null,
+    email: newRequester,
+    name: 'E2E Requester',
   });
   check(changed.status === 200, 'the GC moves a request to a new requester', changed.status);
   checkLink(
-    await linkWithPath('handler2@acme.sa', `/requests/${approvalRequestId}`, 5_000),
-    new RegExp(`/requests/${approvalRequestId}`),
-    'the requester-changed email',
+    await linkWithPath(newRequester, '/accept-invite', 5_000),
+    new RegExp(`/accept-invite\\?token=${TOKEN}`),
+    'the requester-changed email, with the invite link of a prepared account',
   );
 
   const admin = await login(PASSWORD, 'admin@acme.sa');

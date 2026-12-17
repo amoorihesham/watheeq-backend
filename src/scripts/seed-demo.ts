@@ -36,6 +36,8 @@ const profileUsers = [LEAVER, FORMER].map((user) => ({
   passwordHash,
 }));
 
+const LEAVER_SUBJECT = 'Leaver request';
+
 function actorOf(tenantId: string, userId: string, roles: Role[]): Actor {
   return { tenantId, userId, roles, permissions: permissionsOf(roles) };
 }
@@ -43,9 +45,11 @@ function actorOf(tenantId: string, userId: string, roles: Role[]): Actor {
 /**
  * Real commands, so the state is the state the API produces: `commercial@acme.sa` submits a
  * request, the GC accepts it for the leaver (so it is open and the leaver handles it), and the IT
- * Admin deactivates the former. It runs once, right after the tenant is created.
+ * Admin deactivates the former. Each step runs only if its result is missing, so a rerun after a
+ * failure in the middle finishes the work and a rerun on a complete tenant changes nothing.
+ * Returns whether it changed anything.
  */
-async function seedProfileState(tenantId: string, ids: Map<string, string>): Promise<void> {
+async function seedProfileState(tenantId: string, ids: Map<string, string>): Promise<boolean> {
   const idOf = (email: string) => {
     const id = ids.get(email);
     if (id === undefined) throw new Error(`Seed user ${email} is missing`);
@@ -55,18 +59,43 @@ async function seedProfileState(tenantId: string, ids: Map<string, string>): Pro
   const requester = actorOf(tenantId, idOf('commercial@acme.sa'), ['handler']);
   const gc = actorOf(tenantId, idOf('gc@acme.sa'), ['gc']);
   const it = actorOf(tenantId, idOf('it@acme.sa'), ['it_admin']);
-  const { id } = await createRequest(deps, requester, {
-    serviceType: 'legal_opinion',
-    priority: 'normal',
-    urgentReason: null,
-    subject: 'Leaver request',
-    description: 'An open request for leaver@acme.sa, for the lifecycle tests of the profile.',
-    attachmentIds: [],
-    onBehalfOf: null,
-    acceptNow: null,
-  });
-  await acceptRequest(deps, gc, id, { handlerId: idOf(LEAVER.email) });
-  await deactivateUser(deps, it, idOf(FORMER.email));
+  let changed = false;
+
+  const existing = await db
+    .selectFrom('requests')
+    .select(['id', 'handler_id'])
+    .where('tenant_id', '=', tenantId)
+    .where('confirmed_subject', '=', LEAVER_SUBJECT)
+    .executeTakeFirst();
+  let requestId = existing?.id;
+  if (requestId === undefined) {
+    ({ id: requestId } = await createRequest(deps, requester, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: LEAVER_SUBJECT,
+      description: 'An open request for leaver@acme.sa, for the lifecycle tests of the profile.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    }));
+    changed = true;
+  }
+  if (existing?.handler_id === undefined || existing.handler_id === null) {
+    await acceptRequest(deps, gc, requestId, { handlerId: idOf(LEAVER.email) });
+    changed = true;
+  }
+
+  const former = await db
+    .selectFrom('users')
+    .select('status')
+    .where('id', '=', idOf(FORMER.email))
+    .executeTakeFirst();
+  if (former?.status !== 'deactivated') {
+    await deactivateUser(deps, it, idOf(FORMER.email));
+    changed = true;
+  }
+  return changed;
 }
 
 try {
@@ -74,13 +103,23 @@ try {
     { db, now },
     { ...ACME.input, users: [...ACME.input.users, ...profileUsers] },
   );
+  const users = result.created
+    ? result.users
+    : await db
+        .selectFrom('users')
+        .select(['id', 'email'])
+        .where('tenant_id', '=', result.tenantId)
+        .execute();
+  const ids = new Map(users.flatMap((u) => (u.email === null ? [] : [[u.email, u.id] as const])));
+  const profileChanged = await seedProfileState(result.tenantId, ids);
   if (result.created) {
-    await seedProfileState(result.tenantId, new Map(result.users.map((u) => [u.email, u.id])));
     console.log(`Seeded ${ACME.input.name} (${ACME.input.domain}), tenant ${result.tenantId}`);
     for (const user of [...ACME.input.users, ...profileUsers]) {
       console.log(`  ${user.email}: ${user.roles.join(', ')}`);
     }
     console.log(`  password for all: ${DEMO_PASSWORD} (development only)`);
+  } else if (profileChanged) {
+    console.log(`${ACME.input.domain} existed; finished the profile state of ${result.tenantId}`);
   } else {
     console.log(
       `${ACME.input.domain} already belongs to tenant ${result.tenantId}; nothing changed`,

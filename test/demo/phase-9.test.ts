@@ -29,7 +29,11 @@ import { addRequester, makeTenant, TEST_PASSWORD } from '../support/tenant.ts';
  */
 const PINNED = '2026-11-08T08:00:00+03:00';
 const EARLY = new Date('2026-11-01T00:00:00+03:00');
-/** The dump and the HTTP calls leave the process; each fails the test when it passes. */
+/**
+ * The dump and the HTTP calls leave the process; each fails the test when it passes. The dump's
+ * timeout kills the `docker compose` client, not necessarily the `pg_dump` inside the container,
+ * which may run on until its output pipe closes.
+ */
 const DUMP_TIMEOUT_MS = 20_000;
 const FETCH_TIMEOUT_MS = 10_000;
 

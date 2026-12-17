@@ -99,8 +99,10 @@ They answer with the values above, and the check compares both responses with th
 A test that deactivates a user, erases one, appoints a GC, or deletes a request changes the shared Acme tenant for the rest of the run: the account is gone or locked, the GC is another person, or a request is missing.
 Such a test uses the disposable accounts `leaver@acme.sa` and `former@acme.sa`, or restarts the profile.
 Never use `gc@acme.sa`, `admin@acme.sa`, `it@acme.sa`, or the two original handlers for it.
-Appointing a GC makes the sitting GC the outgoing GC for a month and hands the old GC's open work to the new one.
-The request of `leaver@acme.sa` is the one to hand over, delete, or move to another requester.
+Appointing a GC, even the leaver, makes `gc@acme.sa` the outgoing GC for a month and hands its open work to the new one, so a later spec acting as `gc@acme.sa` gets 403.
+An appointment therefore runs last in a run, or on a freshly restarted profile.
+The request of `leaver@acme.sa` (`2026-0001`) is the one to hand over or move to another requester.
+It is seeded open, and `DELETE /requests/{id}` answers 409 `invalid_transition` until the request is closed or rejected, so a test that deletes it closes or rejects it first.
 
 ### Shared settings: restore them
 
@@ -142,6 +144,7 @@ Name and locale are `user.name` and `user.locale` as `GET /me` returns them at t
   Any other domain is refused with 422, field code `domain_not_registered`.
 - Service types (`GET /service-types`): `contract_review` requires an attachment (`attachmentRequired: true`); `draft_contract`, `legal_opinion`, `investigation`, and `litigation_case` do not.
   `investigation` cannot be submitted by a requester (`requesterCanSubmit: false`).
+- The seed runs real commands, so it leaves their traces: `leaver@acme.sa` has one unread `assigned` notification, and `commercial@acme.sa` receives a `request_accepted` email (link `/requests/<request id>`) at the first sweep of a run.
 - One request exists at start, the leaver's (`2026-0001`, open, requester `commercial@acme.sa`); the first request a test makes gets the reference `2026-0002`.
 
 ## Mail
@@ -201,3 +204,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-14: the accounts `manager@acme.sa` and `commercial@acme.sa`, the section "Commercial" with `sectionId` in `GET /me` and `GET /users`, the `approval_requested` email link, and a roster of seven (phase 8, T17).
 - 2026-12-14: the manager's `sla_breached` promise removed (nothing goes overdue in a run), the roster of seven holds at the start of a run, and every `approval_requested` recipient is named (phase 8, D2 review).
 - 2026-12-17: the accounts `leaver@acme.sa` (one open request, `2026-0001`) and `former@acme.sa` (deactivated), a roster of nine and a handler picker of six, the first new request of a run is now `2026-0002`, the `gc_replaced`, `approval_inherited`, and `requester_changed` email links, and the rule for lifecycle actions on the shared tenant (phase 9, T19).
+- 2026-12-17: correction to the entry above: an appointment runs last in a run (it makes `gc@acme.sa` the outgoing GC), the leaver's request must be closed or rejected before it can be deleted, and the seed's traces (the leaver's unread `assigned` notification, the `request_accepted` email to `commercial@acme.sa`) are listed (phase 9, F review).

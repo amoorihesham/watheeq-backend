@@ -111,7 +111,11 @@ export function browser(base: string) {
     const headers = new Headers(init.headers);
     headers.set('origin', localEnv.APP_BASE_URL);
     if (cookie) headers.set('cookie', cookie);
-    const res = await fetch(`${base}${path}`, { ...init, headers });
+    const res = await fetch(`${base}${path}`, {
+      signal: AbortSignal.timeout(10_000),
+      ...init,
+      headers,
+    });
     const session = res.headers
       .getSetCookie()
       .find((c) => c.startsWith('watheeq_session='))
