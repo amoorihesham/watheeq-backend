@@ -1131,6 +1131,9 @@ describe('internal note guard', () => {
       'endOutgoingGc',
       // Lists tenant-level events only (never a request's), so no request note can be in it.
       'listAuditEvents',
+      // Decisions about a person's own data (a person, a decision, the GC's reason); no request or
+      // message is in either reply.
+      ...['listErasureRequests', 'decideErasureRequest'],
       // A new request has no note yet, so its reply cannot hold one.
       'createRequest',
       // Answers about a person's account by one email, never about a request or a message.

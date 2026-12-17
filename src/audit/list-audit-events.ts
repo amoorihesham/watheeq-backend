@@ -30,6 +30,8 @@ const PERSON_KEYS: PersonKeys = {
   'gc.outgoing_ended': { userId: 'user' },
   'user.deactivated': { userId: 'user' },
   'user.reactivated': { userId: 'user' },
+  'privacy.erasure_carried_out': { userId: 'user' },
+  'privacy.erasure_refused': { userId: 'user' },
   'section.created': SECTION_PEOPLE,
   'section.deleted': SECTION_PEOPLE,
   'section.updated': {

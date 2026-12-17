@@ -92,6 +92,9 @@ const NO_ID_REFUSED: Record<string, string> = {
   // Built in T13: 403 for her whether or not she holds `roles.manage_admin` (Q11), and the call
   // is made so a later change that lets her end her own month turns this test red.
   endOutgoingGc: '/outgoing-gc/end',
+  // Built in T16: `privacy.erasure` is the GC's alone, and her role table lacks it.
+  listErasureRequests: '/erasure-requests',
+  decideErasureRequest: '/erasure-requests',
 };
 
 /** Not called, each with the reason it is no read or command on a request. */
@@ -146,8 +149,6 @@ const OUT_OF_SCOPE: Record<string, string> = {
       'removeRole',
       'appointGc',
       'listAuditEvents',
-      'listErasureRequests',
-      'decideErasureRequest',
     ].map((id) => [id, 'tenant setup or people: its own permission, no request data']),
   ),
 };
@@ -165,6 +166,7 @@ const BODIES: Record<string, object> = {
   },
   reassignRequest: { handlerId: randomUUID() },
   changeRequester: { email: 'someone@elsewhere.sa', name: 'Someone' },
+  decideErasureRequest: { userId: randomUUID(), decision: 'refuse', reason: 'No.' },
   moveRequestStage: { toStageKey: 'in_review' },
   sendBackRequest: { reason: 'Back.' },
   closeRequest: { outcome: 'withdrawn' },
