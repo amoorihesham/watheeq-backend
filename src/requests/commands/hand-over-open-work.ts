@@ -27,9 +27,11 @@ import { tellApprover } from './notify-approver.ts';
  * Precondition, the lock order that keeps this deadlock-free against reassign and accept: the
  * caller already holds the user row `FOR NO KEY UPDATE` and has already deleted the grant. Then
  * the GC grant is locked `FOR KEY SHARE` (`lockLiveGcGrant`, so a GC handover in progress is
- * waited for and the work goes to the new GC), and only then the requests, in ID order. A reassign to this user holds its request lock and then waits
- * on the user row (`findAssignableUser`, `FOR SHARE`), so it either lands before the handover
- * lists the user's requests (and is moved with them) or sees the grant gone and refuses.
+ * waited for and the work goes to the new GC), and only then the requests, in ID order. A reassign to this user takes the user row (`findAssignableUser`,
+ * `FOR SHARE`) before it locks the request, so it either lands before the handover lists the
+ * user's requests (and is moved with them) or sees the grant gone and refuses. An accept to this
+ * user holds its request in triage and then waits on the user row, and cannot meet the handover,
+ * which waits only for requests in state `open`.
  *
  * Only `handler_id` changes and the section stamp is cleared, since the GC is never in a section
  * (Q3), so every deadline keeps its value: the clock reads

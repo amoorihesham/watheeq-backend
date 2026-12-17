@@ -55,6 +55,7 @@ export async function linkUnlinkedUploads(
     .where('tenant_id', '=', link.tenantId)
     .where('uploaded_by', '=', link.uploadedBy)
     .where('request_id', 'is', null)
+    .where('discarded_at', 'is', null)
     .where('id', 'in', link.attachmentIds)
     .returning('id')
     .execute();
@@ -95,7 +96,10 @@ export function findVisibleAttachment(db: Db, actor: Actor, attachmentId: string
 
 export type StaleUpload = { tenantId: string; id: string };
 
-/** Uploads that belong to nothing and are `cutoff` or older, oldest first; takes no locks. */
+/**
+ * Uploads that belong to nothing and are `cutoff` or older, or were discarded with their deleted
+ * request (whatever their age), oldest first; takes no locks.
+ */
 export async function selectStaleUploads(
   db: Db,
   cutoff: Date,
@@ -105,7 +109,7 @@ export async function selectStaleUploads(
     .selectFrom('attachments')
     .select(['tenant_id', 'id'])
     .where('request_id', 'is', null)
-    .where('uploaded_at', '<=', cutoff)
+    .where((eb) => eb.or([eb('uploaded_at', '<=', cutoff), eb('discarded_at', 'is not', null)]))
     .orderBy('uploaded_at')
     .limit(limit)
     .execute();
@@ -124,7 +128,7 @@ export async function lockStaleUpload(db: Db, upload: StaleUpload, cutoff: Date)
     .where('tenant_id', '=', upload.tenantId)
     .where('id', '=', upload.id)
     .where('request_id', 'is', null)
-    .where('uploaded_at', '<=', cutoff)
+    .where((eb) => eb.or([eb('uploaded_at', '<=', cutoff), eb('discarded_at', 'is not', null)]))
     .forUpdate()
     .skipLocked()
     .executeTakeFirst();
@@ -138,5 +142,25 @@ export async function deleteUnlinkedUpload(db: Db, upload: StaleUpload) {
     .where('tenant_id', '=', upload.tenantId)
     .where('id', '=', upload.id)
     .where('request_id', 'is', null)
+    .execute();
+}
+
+/**
+ * Unlinks every file of a request that is being deleted: the request and message links are
+ * cleared and the row is marked discarded at `at`, so it can never be linked again and the clean-up
+ * removes the stored file on its next pass, whatever the file's age. The caller holds the request
+ * lock and deletes the messages after.
+ */
+export async function unlinkUploadsOfRequest(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  at: Date,
+) {
+  await db
+    .updateTable('attachments')
+    .set({ request_id: null, message_id: null, discarded_at: at })
+    .where('tenant_id', '=', tenantId)
+    .where('request_id', '=', requestId)
     .execute();
 }

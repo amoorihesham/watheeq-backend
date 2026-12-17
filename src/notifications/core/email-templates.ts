@@ -18,7 +18,8 @@ export type RequestTemplate =
   | 'sla_breached_escalated'
   | 'notice_breached'
   | 'approval_requested'
-  | 'approval_inherited';
+  | 'approval_inherited'
+  | 'requester_changed';
 export type EmailTemplate = AccountTemplate | RequestTemplate;
 export type EmailLocale = 'ar' | 'en';
 
@@ -33,6 +34,7 @@ export const REQUEST_TEMPLATES: readonly RequestTemplate[] = [
   'notice_breached',
   'approval_requested',
   'approval_inherited',
+  'requester_changed',
 ];
 
 export function isRequestTemplate(template: EmailTemplate): template is RequestTemplate {
@@ -238,6 +240,18 @@ const REQUEST_TEMPLATE_TEXTS: Record<
     ar: (link, reference) => ({
       subject: `آل إليك اعتماد الطلب ${reference} - وثيق`,
       text: `آل إليك هذا الاعتماد من المستشار القانوني العام السابق. الطلب رقم ${reference} في مرحلة الاعتماد وينتظر قرارك. راجعه من هنا:\n${link}`,
+    }),
+  },
+  // For the new requester (FR-8.8). Says the request is now theirs, never who it was before or what
+  // it is about (NFR-2). For a prepared account the link is the invitation.
+  requester_changed: {
+    en: (link, reference) => ({
+      subject: `Request ${reference} is now yours - Watheeq`,
+      text: `Request ${reference} was moved to you as its requester. Open it here:\n${link}`,
+    }),
+    ar: (link, reference) => ({
+      subject: `أصبح الطلب ${reference} طلبك - وثيق`,
+      text: `نُقل إليك الطلب رقم ${reference} بصفتك مقدّمه. افتحه من هنا:\n${link}`,
     }),
   },
 };

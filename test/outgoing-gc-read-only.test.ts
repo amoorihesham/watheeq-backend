@@ -8,6 +8,7 @@ import { fixedNow } from '../src/platform/time/now.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import { createRequest } from '../src/requests/commands/create-request.ts';
 import { editRequestInTriage } from '../src/requests/commands/edit-request-in-triage.ts';
+import { rejectRequest } from '../src/requests/commands/reject-request.ts';
 import { appointGc } from '../src/users/commands/appoint-gc.ts';
 import { testActor } from './support/actors.ts';
 import { useTestDeps } from './support/deps.ts';
@@ -42,8 +43,8 @@ const REQUEST_READS = [
 
 /**
  * Commands on a request with its ID in the path: 403 or 404 on a request Huda did not file.
- * `deleteRequest` and `changeRequester` are planned (no route yet): they are classified here so
- * the walk runs them the day they are built, and then needs a body for them in BODIES.
+ * `deleteRequest` runs against a rejected request: the state is judged before the permission, so an
+ * open one would answer 409 and hide a missing `request.delete`.
  */
 const REQUEST_COMMANDS = [
   'acceptRequest',
@@ -67,7 +68,7 @@ const REQUEST_COMMANDS = [
  * valid. Refusals run 404, 409, 403 (accept-request.ts), so a request in the wrong state answers
  * 409 before the permission is read and a missing permission would hide behind it.
  */
-const TARGET: Record<string, 'triage' | 'open' | 'approval' | 'court' | 'waiting'> = {
+const TARGET: Record<string, 'triage' | 'open' | 'approval' | 'court' | 'waiting' | 'closed'> = {
   acceptRequest: 'triage',
   rejectRequest: 'triage',
   editRequestInTriage: 'triage',
@@ -80,7 +81,7 @@ const TARGET: Record<string, 'triage' | 'open' | 'approval' | 'court' | 'waiting
   startCourtWait: 'court',
   endCourtWait: 'waiting',
   postMessage: 'open',
-  deleteRequest: 'open',
+  deleteRequest: 'closed',
   changeRequester: 'open',
 };
 
@@ -117,6 +118,9 @@ const OUT_OF_SCOPE: Record<string, string> = {
   listNotifications: "the caller's own notifications, never another person's",
   markNotificationRead: "the caller's own notification",
   // Tenant setup and people: refused by a permission Huda does not hold (no data about a request).
+  // Q14: the one setup operation that touches her; the rule and its proof are named here.
+  grantRole:
+    'refuses 403 handler and section_manager to a live outgoing GC (Q14); grant-role.test.ts "outgoing GC"',
   ...Object.fromEntries(
     [
       'listEmailDomains',
@@ -139,7 +143,6 @@ const OUT_OF_SCOPE: Record<string, string> = {
       'getUser',
       'deactivateUser',
       'reactivateUser',
-      'grantRole',
       'removeRole',
       'appointGc',
       'listAuditEvents',
@@ -161,6 +164,7 @@ const BODIES: Record<string, object> = {
     description: 'Changed by the outgoing GC.',
   },
   reassignRequest: { handlerId: randomUUID() },
+  changeRequester: { email: 'someone@elsewhere.sa', name: 'Someone' },
   moveRequestStage: { toStageKey: 'in_review' },
   sendBackRequest: { reason: 'Back.' },
   closeRequest: { outcome: 'withdrawn' },
@@ -268,6 +272,8 @@ beforeAll(async () => {
   const investigation = await submit(asGc, 'investigation', 'An investigation');
   const open = await submit(asSami, 'legal_opinion', 'Open');
   const own = await submit(asGc, 'legal_opinion', 'Filed by Huda herself');
+  const rejected = await submit(asSami, 'legal_opinion', 'Rejected');
+  await rejectRequest(t.deps, asGc, rejected.id, { reason: 'Out of scope.' });
   const approval = await submit(asSami, 'legal_opinion', 'In approval');
   const court = await submit(asSami, 'legal_opinion', 'Court, not yet waiting');
   const waiting = await submit(asSami, 'legal_opinion', 'Waiting on the court');
@@ -358,6 +364,7 @@ beforeAll(async () => {
     approval: approval.id,
     court: court.id,
     waiting: waiting.id,
+    closed: rejected.id,
   };
   investigationId = investigation.id;
   ownId = own.id;
@@ -480,13 +487,15 @@ describe('FR-8.9: the outgoing GC changes nothing on a request she did not file'
       .selectFrom('requests')
       .select((eb) => eb.fn.countAll<string>().as('n'))
       .executeTakeFirstOrThrow();
-    expect(Number(count.n)).toBe(foreignIds.length + 1);
+    // The foreign requests, her own, and the rejected one the delete is aimed at.
+    expect(Number(count.n)).toBe(foreignIds.length + 2);
     const states = await t.deps.db
       .selectFrom('requests')
       .select(['id', 'state', 'stage_key'])
       .execute();
     expect(states.find((r) => r.id === byLabel.triage)?.state).toBe('waiting_triage');
     expect(states.find((r) => r.id === byLabel.waiting)?.state).toBe('open');
+    expect(states.find((r) => r.id === byLabel.closed)?.state).toBe('rejected');
   });
 });
 

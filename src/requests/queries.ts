@@ -339,6 +339,21 @@ export async function updateRequestHandler(
     .executeTakeFirstOrThrow();
 }
 
+/** Moves a request to another requester; the caller holds the request lock (FR-8.8). */
+export async function updateRequestRequester(
+  db: Db,
+  tenantId: string,
+  requestId: string,
+  requesterId: string,
+) {
+  await db
+    .updateTable('requests')
+    .set({ requester_id: requesterId })
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+}
+
 /**
  * Locks every open request `userId` handles, in ID order, and returns what the clock and the
  * escalation rule need. The order is fixed so two handovers that overlap lock in the same order.
@@ -399,7 +414,7 @@ export function findApprovalRequests(db: Db, tenantId: string, scope: ApprovalSc
 /**
  * Like `findApprovalRequests`, but claims each row `FOR NO KEY UPDATE SKIP LOCKED`, never waiting.
  * A row another command holds right now is left out. Why it must not wait: the callers hold a user
- * or section row, and a reassign holds a request and waits for a user row, so a wait here is a
+ * or section row, and an accept holds a request and waits for a user row, so a wait here is a
  * circle (40P01); and the notice that follows inserts a row pointing at the request, which also
  * waits for its holder, so the notice is sent only for rows this transaction holds. The cost is a
  * lost notice for a request being changed at that instant (phase-8.md, deferred list).
@@ -714,6 +729,20 @@ export async function findPausesByRequest(db: Db, tenantId: string, requestIds: 
 }
 
 /**
+ * A user's email, read with no row lock (a plain read never waits for a writer). For a caller that
+ * holds a request and must not touch the user's row yet (codebase.md section 7); null when none.
+ */
+export async function findUserEmailUnlocked(db: Db, tenantId: string, userId: string) {
+  const row = await db
+    .selectFrom('users')
+    .select('email')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .executeTakeFirst();
+  return row?.email ?? null;
+}
+
+/**
  * The tenant's user who holds this lowercase email, with the roles live at `now`, or null.
  * Only this tenant's users: a user of another tenant is reported by `isEmailHeldElsewhere`,
  * which returns nothing about them but that fact.
@@ -975,4 +1004,42 @@ export async function deleteLookupsOf(db: Db, tenantId: string, userId: string) 
     .where('tenant_id', '=', tenantId)
     .where('user_id', '=', userId)
     .execute();
+}
+
+/**
+ * Every table with a foreign key to `requests`, and what `deleteRequestRows` does with each.
+ * `test/request-children-schema.test.ts` compares this list with the database's own foreign keys,
+ * so a table added later with a link to requests fails there, not in production.
+ */
+export const REQUEST_CHILD_TABLES = [
+  'attachments', // unlinked, not deleted: the clean-up of unlinked uploads removes the files
+  'clock_pauses',
+  'escalations',
+  'messages',
+  'notifications',
+  'outbox_emails',
+] as const;
+
+/**
+ * Deletes a request and every row pointing at it (FR-8.12a); the caller holds the request lock and
+ * has already unlinked the attachments. Pauses go before the messages they point at.
+ */
+export async function deleteRequestRows(db: Db, tenantId: string, requestId: string) {
+  for (const table of [
+    'clock_pauses',
+    'escalations',
+    'messages',
+    'notifications',
+    'outbox_emails',
+  ] as const)
+    await db
+      .deleteFrom(table)
+      .where('tenant_id', '=', tenantId)
+      .where('request_id', '=', requestId)
+      .execute();
+  await db
+    .deleteFrom('requests')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
 }

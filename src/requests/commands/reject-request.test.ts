@@ -144,7 +144,8 @@ describe('rejectRequest', () => {
         closedAt: null,
         outcome: null,
         clock: null,
-        allowedActions: [],
+        // Only the GC may delete a rejected request.
+        allowedActions: actor === gc ? ['delete'] : [],
       });
     }
   });

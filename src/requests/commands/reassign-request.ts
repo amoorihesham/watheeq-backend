@@ -10,7 +10,7 @@ import { hasReached } from '../core/escalation-rule.ts';
 import { canReassign } from '../core/policies.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
 import { findPausesByRequest, insertEscalation, updateRequestHandler } from '../queries.ts';
-import { findVisibleRequestForUpdate } from '../visibility.ts';
+import { findVisibleRequestForUpdate, visibleRequests } from '../visibility.ts';
 import { notifyNewApprovers, snapshotApprovers } from './notify-approver.ts';
 
 export type ReassignInput = {
@@ -24,12 +24,16 @@ export type ReassignInput = {
  * handler, because the answer reads `handler_id` when it happens. Returns nothing; the route
  * answers with `getRequestDetail` (codebase.md section 2).
  *
- * The row lock comes first, and that is what makes the old handler's access end at one exact
- * point: a move by the old handler queued behind this transaction waits, then Postgres re-checks
- * the visibility filter against the committed row, finds the request is no longer theirs, and
- * the move answers 404 instead of running as a handler who no longer holds the request.
+ * The locks follow codebase.md section 7, users before requests: the GC handover holds the
+ * appointee's user row and waits for the old GC's requests, so a reassign that locked the request
+ * and then waited for that row would be a circle (a deadlock). The transaction judges once on an
+ * unlocked read, which takes the new handler's user row `FOR SHARE` (held to the end), then locks
+ * the request and judges everything again on the locked row. The lock still makes the old
+ * handler's access end at one exact point: a move by the old handler queued behind this
+ * transaction waits, then Postgres re-checks the visibility filter against the committed row,
+ * finds the request is no longer theirs, and the move answers 404.
  *
- * The checks then run in the order that tells the caller the truth: 404 if they cannot see it,
+ * The checks run in the order that tells the caller the truth: 404 if they cannot see it,
  * 409 if it is not open, 403 if they may not reassign, and only then the handler: 422
  * `invalid_value` when the request is already theirs, else 422 `handler_not_eligible` (the shared
  * rule of accept, so never the requester). The handler comes after the policy so
@@ -55,38 +59,57 @@ export async function reassignRequest(
   input: ReassignInput,
 ): Promise<void> {
   await db.transaction().execute(async (tx) => {
+    /** The refusals, in the contract's order, for a read of the request, locked or not. */
+    const judge = async (
+      request: Awaited<ReturnType<typeof findVisibleRequestForUpdate>>,
+      at: Date,
+    ) => {
+      if (!request) throw new Refusal('not_found', 'not_found');
+      if (request.state !== 'open') throw new Refusal('conflict', 'invalid_transition');
+
+      const policyRequest = {
+        requesterId: request.requester_id,
+        sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
+        handlerId: request.handler_id,
+        state: request.state,
+        stageKey: request.stage_key,
+      };
+      if (!canReassign(actor, policyRequest)) throw new Refusal('forbidden', 'forbidden');
+
+      // An open request always has a handler (migration 0011), so this is a defect, not a refusal.
+      if (request.handler_id === null) throw new Error(`Open request ${request.id} has no handler`);
+      // Before the eligibility read, which waits for the new handler's user row `FOR SHARE`: the
+      // removal of that handler's role holds the user row and waits for their work, so the answer
+      // for a request already theirs must not depend on it. Nothing here reads the user. A
+      // requester who handles their own request (Q8) still gets `handler_not_eligible` below,
+      // because the eligibility rule refuses them before any read.
+      if (input.handlerId === request.handler_id && input.handlerId !== request.requester_id)
+        throw new Refusal('invalid', 'validation_failed', {
+          errors: [{ field: 'handlerId', code: 'invalid_value' }],
+        });
+
+      if (!(await isEligibleHandler(tx, actor.tenantId, input.handlerId, request.requester_id, at)))
+        throw new Refusal('invalid', 'validation_failed', {
+          errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
+        });
+    };
+
+    // Without a lock: the handler's user row is locked here, before the request (section 7). A
+    // second pass on the locked row follows; its eligibility read finds the row already held.
+    await judge(
+      await visibleRequests(tx, actor)
+        .where('requests.id', '=', requestId)
+        .selectAll('requests')
+        .executeTakeFirst(),
+      now(),
+    );
     const request = await findVisibleRequestForUpdate(tx, actor, requestId);
     // Read after the lock, so a reassign that waited for another command is never stamped before it.
     const at = now();
+    await judge(request, at);
     if (!request) throw new Refusal('not_found', 'not_found');
-    if (request.state !== 'open') throw new Refusal('conflict', 'invalid_transition');
-
-    const policyRequest = {
-      requesterId: request.requester_id,
-      sectionManagerId: await findManagerOfStamp(tx, actor.tenantId, request.section_id),
-      handlerId: request.handler_id,
-      state: request.state,
-      stageKey: request.stage_key,
-    };
-    if (!canReassign(actor, policyRequest)) throw new Refusal('forbidden', 'forbidden');
-
     const fromHandlerId = request.handler_id;
-    // An open request always has a handler (migration 0011), so this is a defect, not a refusal.
     if (fromHandlerId === null) throw new Error(`Open request ${request.id} has no handler`);
-    // Before the eligibility read, which takes the new handler's user row `FOR SHARE`: the removal
-    // of that handler's role holds the user row and then waits for this request, so reading the
-    // row while holding the request is a lock-order inversion (a deadlock). Nothing here reads the
-    // user. The answer is unchanged: a requester who handles their own request (Q8) still gets
-    // `handler_not_eligible` below, because the eligibility rule refuses them before any read.
-    if (input.handlerId === fromHandlerId && input.handlerId !== request.requester_id)
-      throw new Refusal('invalid', 'validation_failed', {
-        errors: [{ field: 'handlerId', code: 'invalid_value' }],
-      });
-
-    if (!(await isEligibleHandler(tx, actor.tenantId, input.handlerId, request.requester_id, at)))
-      throw new Refusal('invalid', 'validation_failed', {
-        errors: [{ field: 'handlerId', code: 'handler_not_eligible' }],
-      });
 
     // The request takes the new handler's section now, after the eligibility read that holds their
     // user row (Q3); an investigation takes none.

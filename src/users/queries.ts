@@ -232,6 +232,24 @@ export async function deleteLiveOutgoingGcGrant(
   return row?.user_id ?? null;
 }
 
+/** Does the user hold an `outgoing_gc` grant that has not reached its `ends_at` (Q14)? */
+export async function hasLiveOutgoingGcGrant(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  now: Date,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom('role_grants')
+    .select('user_id')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('role', '=', 'outgoing_gc')
+    .where('ends_at', '>', now)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /**
  * Gives the replaced GC their `outgoing_gc` grant, which ends one calendar month after `at`
  * (Postgres `interval '1 month'`, so 31 January gives the last day of February).

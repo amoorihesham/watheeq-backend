@@ -10,6 +10,7 @@ import {
   canApprove,
   canAskQuestion,
   canClose,
+  canDelete,
   canEdit,
   canEndCourtWait,
   canMove,
@@ -46,6 +47,38 @@ describe('seesDeadlines', () => {
   });
 });
 
+describe('canDelete', () => {
+  const closed = (state: RequestState) => ({
+    requesterId: 'someone',
+    sectionManagerId: null,
+    handlerId: null,
+    state,
+    stageKey: 'closed',
+  });
+  const actorWith = (roles: Role[]) => ({
+    tenantId: 't',
+    userId: 'u',
+    roles,
+    permissions: permissionsOf(roles),
+  });
+
+  it.each([
+    ['closed', true],
+    ['rejected', true],
+    ['open', false],
+    ['waiting_triage', false],
+  ] as const)('offers the GC delete on a %s request: %s', (state, expected) => {
+    expect(canDelete(actorWith(['gc']), closed(state))).toBe(expected);
+  });
+
+  it.each(['handler', 'requester', 'section_manager', 'outgoing_gc', 'tenant_admin'] as const)(
+    'never offers delete to a %s',
+    (role) => {
+      expect(canDelete(actorWith([role]), closed('closed'))).toBe(false);
+    },
+  );
+});
+
 describe('allowedActionsFor', () => {
   const actorWith = (roles: Role[]) => ({
     tenantId: 't',
@@ -69,6 +102,7 @@ describe('allowedActionsFor', () => {
       'accept',
       'reject',
       'edit',
+      'change_requester',
       'post_message',
       'post_internal_note',
     ]);
@@ -77,6 +111,7 @@ describe('allowedActionsFor', () => {
   it('offers the GC only reassign and the thread once the request left triage', () => {
     expect(allowedActionsFor(actorWith(['gc']), request('open'))).toEqual([
       'reassign',
+      'change_requester',
       'post_message',
       'post_internal_note',
     ]);
@@ -96,6 +131,7 @@ describe('allowedActionsFor', () => {
       'reassign',
       'approve',
       'send_back',
+      'change_requester',
       'post_message',
       'post_internal_note',
     ]);

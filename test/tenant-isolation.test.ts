@@ -583,6 +583,57 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(after).toEqual(before);
   },
 
+  async changeRequester() {
+    const requestOf = (id: string) =>
+      t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+    const before = { a: await requestOf(a.requestId), b: await requestOf(b.requestId) };
+    const cookie = await sessionOf(a.gc);
+
+    // B's request in A's session: invisible, so 404, and a B address changes nothing.
+    const theirs = await call('POST', `/requests/${b.requestId}/change-requester`, {
+      cookie,
+      json: { email: a.requester.email, name: null },
+    });
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+
+    // A's own request given to a user of B: the address answers as an unknown one on an
+    // unregistered domain (NFR-3), never as "another tenant holds it".
+    const foreign = await call('POST', `/requests/${a.requestId}/change-requester`, {
+      cookie,
+      json: { email: b.requester.email, name: 'Someone' },
+    });
+    expect(foreign.status).toBe(422);
+    expect(foreign.body.errors).toEqual([{ field: 'email', code: 'domain_not_registered' }]);
+
+    expect({ a: await requestOf(a.requestId), b: await requestOf(b.requestId) }).toEqual(before);
+  },
+
+  async deleteRequest() {
+    const requestsOf = () =>
+      t.deps.db
+        .selectFrom('requests')
+        .select('id')
+        .where('id', 'in', [a.requestId, b.requestId])
+        .execute();
+    const auditOf = () =>
+      t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('action', '=', 'request.deleted')
+        .execute();
+    const before = { requests: await requestsOf(), audit: await auditOf() };
+
+    // B's request in A's session: invisible, so 404, and it stays.
+    const theirs = await call('DELETE', `/requests/${b.requestId}`, {
+      cookie: await sessionOf(a.gc),
+    });
+
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    expect({ requests: await requestsOf(), audit: await auditOf() }).toEqual(before);
+  },
+
   async reassignRequest() {
     const requestOf = (id: string) =>
       t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();

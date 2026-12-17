@@ -55,6 +55,14 @@ export function canInvite(
   return rolesAllowed && (domain === 'registered' || permissions.includes('org.manage'));
 }
 
+/** The roles that do request work. An outgoing GC is given none of them (Q14, FR-8.9). */
+export const WORKING_ROLES: readonly Role[] = ['handler', 'section_manager'];
+
+/** Is this a working role (Q14)? Not `alertsGc`, which is about who the GC hears of (FR-R7). */
+export function isWorkingRole(role: Role): boolean {
+  return WORKING_ROLES.includes(role);
+}
+
 /** Does an invitation with these roles make the GC hear of it (FR-R7)? */
 export function alertsGc(roles: readonly Role[]): boolean {
   return roles.includes('handler') || roles.includes('section_manager');

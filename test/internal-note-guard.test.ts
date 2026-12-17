@@ -1045,6 +1045,34 @@ describe('internal note guard', () => {
     });
   });
 
+  describe('changeRequester', () => {
+    // The new requester is a requester: the reply and their alert are two places a note could reach them.
+    it('the reply and the requester_changed alert hold no trace of the note', async () => {
+      const own = await buildCase(plainRequester, 'moved');
+      const next = await agentOf(
+        await addRequester(t.deps, tenant, `Reem${randomUUID().slice(0, 8)}`),
+      );
+      const res = await app.inject({
+        method: 'POST',
+        url: `/requests/${own.requestId}/change-requester`,
+        payload: { email: next.email, name: null },
+        headers: (await agentOf(tenant.gc)).headers,
+      });
+      assertMatchesContract('changeRequester', res);
+      expect(res.statusCode, res.body).toBe(200);
+      expectNoTraceOf(res.body, secretsOf(own));
+
+      const stored = await t.deps.db
+        .selectFrom('notifications')
+        .selectAll()
+        .where('request_id', '=', own.requestId)
+        .where('kind', '=', 'requester_changed')
+        .execute();
+      expect(stored).toHaveLength(1);
+      expectNoTraceOf(JSON.stringify(stored), secretsOf(own));
+    });
+  });
+
   describe('completeness', () => {
     const doors = [
       'listMessages',
@@ -1066,6 +1094,9 @@ describe('internal note guard', () => {
       'getOversight',
       // GC only; the reply and the `unassigned` alert it writes are read below with a note planted.
       'reassignRequest',
+      // GC only; the reply and the `requester_changed` alert to the new requester are read below
+      // with a note planted.
+      'changeRequester',
     ];
     // Not called, each with the reason a note cannot come out of it.
     const skipped = [
@@ -1110,6 +1141,9 @@ describe('internal note guard', () => {
       // GC only, so a requester is refused 403 by a policy with its own table test; success replies
       // with the request detail, which holds no note.
       'closeRequest',
+      // GC only, on a closed or rejected request, and replies 204 with no body, so no note can be
+      // in it; the walks of the outgoing GC and the roles prove who is refused.
+      'deleteRequest',
       // GC only, like approve. The note and the alert it creates are not covered by its reply but
       // by the send-back cases above, which read every door as the requester afterwards.
       'sendBackRequest',

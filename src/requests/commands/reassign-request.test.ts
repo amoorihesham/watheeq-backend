@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import {
@@ -12,6 +13,7 @@ import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { appointGc } from '../../users/commands/appoint-gc.ts';
 import { removeRole } from '../../users/commands/remove-role.ts';
 import type { ServiceTypeKey } from '../core/service-types.ts';
 import { getRequestHistory } from '../history.ts';
@@ -810,5 +812,109 @@ describe('reassignRequest, the section stamp (Q3)', () => {
     await reassigning;
 
     expect(await requestRow(id)).toMatchObject({ handler_id: omar.id, section_id: null });
+  });
+});
+
+describe('reassignRequest racing the GC handover (users, then requests)', () => {
+  // The real `appointGc` of Khalid, held at an earlier outgoing GC's grant row after it locked the
+  // user rows (Huda's and Khalid's): it holds Khalid's row and has not yet reached Huda's open
+  // request. Guard: users before requests in reassign-request.ts. A reassign that locked the
+  // request before reading Khalid's row would wait on the handover while the handover waits on it,
+  // a circle ending in 40P01.
+  it('reassigns Huda request to the appointee without 40P01: the handover wins, the reassign is refused', async () => {
+    const tenant = await makeTenant(t.deps);
+    const huda = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
+    const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+    const layanRow = await addRequester(t.deps, tenant, 'Layan');
+    const layan = actorOf(tenant.tenantId, layanRow.id, ['requester']);
+    const khalid = await addUser(t.deps, tenant, 'Khalid', 'handler');
+    const earlier = await addRequester(t.deps, tenant, 'Zed');
+    expect(tenant.gc.id < earlier.id).toBe(true);
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tenant.tenantId,
+        user_id: earlier.id,
+        role: 'outgoing_gc',
+        granted_at: DEMO_INSTANT,
+        ends_at: new Date('2026-12-08T07:00:00Z'),
+      })
+      .execute();
+    const { id } = await createRequest(t.deps, layan, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Lease renewal',
+      description: 'The landlord called with revised terms.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    await acceptRequest(t.deps, huda, id, { handlerId: huda.userId });
+    const grant = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from role_grants where user_id = ${earlier.id} and role = 'outgoing_gc' for update`.execute(
+        tx,
+      ),
+    );
+    const handover = appointGc(t.deps, admin, khalid.id).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await waitForLockWaiters(t.deps.db, 1);
+
+    const reassigning = reassignRequest(t.deps, huda, id, { handlerId: khalid.id }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    // The reassign waits on Khalid's user row, which the handover holds.
+    await waitForLockWaiters(t.deps.db, 2);
+    grant.release();
+    await grant.done;
+
+    const outcome = await reassigning;
+    expect(await handover).toBeNull();
+    expect(outcome).not.toMatchObject({ code: '40P01' });
+    // The handover already gave Khalid the request, so the reassign names its own handler.
+    expect(outcome).toMatchObject({
+      kind: 'invalid',
+      errors: [{ field: 'handlerId', code: 'invalid_value' }],
+    });
+    const row = await t.deps.db
+      .selectFrom('requests')
+      .selectAll()
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ handler_id: khalid.id, requester_id: layan.userId });
+  });
+
+  it('answers 409 and writes nothing when the request closed while the reassign waited for the user row', async () => {
+    const id = await open();
+    const target = await addUser(t.deps, acme, `Racer${randomUUID().slice(0, 6)}`, 'handler');
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from users where id = ${target.id} for update`.execute(tx),
+    );
+    let outcome: unknown;
+    let first: 'blocked' | 'settled' | undefined;
+    try {
+      const reassigning = reassignRequest(t.deps, gc, id, { handlerId: target.id }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await waitForLockWaiters(t.deps.db, 1);
+      // The waiting reassign holds no request lock, so the handler can close the request.
+      const closing = closeRequest(t.deps, oldHandler, id, { outcome: 'withdrawn' });
+      first = await blockedOrSettled(t.deps.db, 2, closing);
+      gate.release();
+      await gate.done;
+      await closing;
+      outcome = await reassigning;
+    } finally {
+      gate.release();
+    }
+    expect(first).toBe('settled');
+    expect(outcome).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    expect(await requestRow(id)).toMatchObject({ state: 'closed', handler_id: oldHandler.userId });
+    const events = await eventsOf(id);
+    expect(events.map((event) => event.action)).not.toContain('request.reassigned');
   });
 });

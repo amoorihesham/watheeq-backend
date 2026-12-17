@@ -1,28 +1,22 @@
-import type { Transaction } from 'kysely';
 import { linkAttachments } from '../../attachments/commands/link-attachments.ts';
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
-import { issueInvitation, prepareRequester } from '../../auth/commands/prepare-requester.ts';
+import { issueInvitation } from '../../auth/commands/prepare-requester.ts';
 import type { Actor } from '../../core/actor.ts';
-import { type FieldError, Refusal } from '../../core/refusal.ts';
+import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { findSectionStampFor } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { noticeMinutesFor } from '../../organization/notice-duration.ts';
 import { slaMinutesFor } from '../../organization/sla-duration.ts';
-import type { DB, Priority, RequestChannel, UserStatus } from '../../platform/db/schema.ts';
+import type { Priority, RequestChannel } from '../../platform/db/schema.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { findTenantGcId, lockLiveGcGrant } from '../../users/tenant-gc.ts';
-import {
-  canAcceptNow,
-  canLogInvestigation,
-  canLogOnBehalf,
-  onBehalfErrors,
-} from '../core/on-behalf.ts';
+import { canAcceptNow, canLogInvestigation, canLogOnBehalf } from '../core/on-behalf.ts';
 import { currentDefinition, type ServiceTypeKey } from '../core/service-types.ts';
 import { canSubmit, submissionErrors } from '../core/submission.ts';
+import { findOrPrepareRequester } from '../find-or-prepare-requester.ts';
 import { isEligibleHandler } from '../handler-eligibility.ts';
-import { onBehalfAddressOf } from '../on-behalf-address.ts';
 import { allocateReference, insertRequest } from '../queries.ts';
 import { takeLookupSlot } from './take-lookup-slot.ts';
 
@@ -38,47 +32,6 @@ export type CreateRequestInput = {
   /** Log and accept in one step (FR-3.7): the handler the request is assigned to at once. */
   acceptNow: { handlerId: string } | null;
 };
-
-/** The person a request is for, as the logging found or made them. */
-type LoggedFor = { userId: string; status: UserStatus };
-
-/**
- * Finds who `onBehalfOf.email` is, or makes them, and says why not when the address cannot be
- * logged for. The address is judged by `onBehalfAddressOf` and `onBehalfErrors`, the rule
- * `GET /requesters/lookup` answers with, so the check and the submit cannot disagree; `fieldErrors`
- * are the submission's own, reported together with the address's in one 422.
- * A new address gets a prepared account. Two loggings for one new address at once race on the
- * unique email: the unique index lets one insert win and the other get nothing back
- * (`ON CONFLICT DO NOTHING`, never an error), and the loser judges the address again, now finding
- * the winner's account, as sign-up does.
- */
-async function findOrPrepareRequester(
-  tx: Transaction<DB>,
-  at: Date,
-  actor: Actor,
-  onBehalf: NonNullable<CreateRequestInput['onBehalfOf']>,
-  fieldErrors: FieldError[],
-): Promise<LoggedFor> {
-  const email = onBehalf.email.toLowerCase();
-  let { address, account } = await onBehalfAddressOf(tx, actor.tenantId, email, at);
-  let errors = [...fieldErrors, ...onBehalfErrors(address, onBehalf.name)];
-  if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
-
-  if (account === null) {
-    const userId = await prepareRequester(
-      { db: tx, now: fixedNow(at) },
-      { tenantId: actor.tenantId, email, name: onBehalf.name ?? '' },
-    );
-    if (userId !== null) return { userId, status: 'prepared' };
-    // Lost the race: someone holds the address now, so judge it again.
-    ({ address, account } = await onBehalfAddressOf(tx, actor.tenantId, email, at));
-    errors = onBehalfErrors(address, onBehalf.name);
-    if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
-    if (account === null)
-      throw new Error('createRequest: the email conflicted but no account holds it');
-  }
-  return { userId: account.id, status: account.status };
-}
 
 /**
  * A person submits a request for themselves (FR-2.6 to FR-2.8), or a handler or the GC logs one
@@ -143,7 +96,7 @@ export async function createRequest(
   return db.transaction().execute(async (tx) => {
     const at = now();
     const requester = onBehalf
-      ? await findOrPrepareRequester(tx, at, actor, onBehalf, fieldErrors)
+      ? await findOrPrepareRequester(tx, at, actor, onBehalf, fieldErrors, 'onBehalfOf.')
       : null;
     // The handler rule is accept's own. It is judged once the requester is known, since the
     // requester can never be the handler; a prepared account is not a user who may work.

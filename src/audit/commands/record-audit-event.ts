@@ -16,7 +16,8 @@ export type AuditEvent = {
     | 'calendar'
     | 'calendar_day'
     | 'sla_policy'
-    | 'section';
+    | 'section'
+    | 'deleted_request';
   targetId: string;
   /** IDs, codes, numbers, and dates only; never a name, an email, or free text (ADR 0005). */
   data: { [key: string]: string | number | boolean | null | string[] };
