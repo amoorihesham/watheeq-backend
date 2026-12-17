@@ -729,6 +729,20 @@ export async function findPausesByRequest(db: Db, tenantId: string, requestIds: 
 }
 
 /**
+ * A user's email, read with no row lock (a plain read never waits for a writer). For a caller that
+ * holds a request and must not touch the user's row yet (codebase.md section 7); null when none.
+ */
+export async function findUserEmailUnlocked(db: Db, tenantId: string, userId: string) {
+  const row = await db
+    .selectFrom('users')
+    .select('email')
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .executeTakeFirst();
+  return row?.email ?? null;
+}
+
+/**
  * The tenant's user who holds this lowercase email, with the roles live at `now`, or null.
  * Only this tenant's users: a user of another tenant is reported by `isEmailHeldElsewhere`,
  * which returns nothing about them but that fact.

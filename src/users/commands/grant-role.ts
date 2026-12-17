@@ -5,7 +5,7 @@ import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
-import { alertsGc, canGrantRole } from '../core/policies.ts';
+import { alertsGc, canGrantRole, isWorkingRole } from '../core/policies.ts';
 import { hasLiveOutgoingGcGrant, insertRoleGrant, lockUserForRoleChange } from '../queries.ts';
 import { findTenantGcId } from '../tenant-gc.ts';
 
@@ -36,7 +36,7 @@ export async function grantRole(
       throw new Refusal('conflict', 'invalid_transition');
     }
 
-    if (alertsGc([role]) && (await hasLiveOutgoingGcGrant(tx, actor.tenantId, userId, at))) {
+    if (isWorkingRole(role) && (await hasLiveOutgoingGcGrant(tx, actor.tenantId, userId, at))) {
       throw new Refusal('forbidden', 'forbidden');
     }
 

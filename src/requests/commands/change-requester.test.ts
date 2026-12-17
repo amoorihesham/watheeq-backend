@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addRequester, addUser, makeTenant } from '../../../test/support/tenant.ts';
 import { hashToken } from '../../auth/verification-token.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { deactivateUser } from '../../users/commands/deactivate-user.ts';
+import { removeRole } from '../../users/commands/remove-role.ts';
 import { getRequestHistory } from '../history.ts';
 import { insertLookup } from '../queries.ts';
 import { getRequestDetail } from '../request-detail.ts';
@@ -395,5 +401,92 @@ describe('changeRequester racing reassignRequest', () => {
       requester_id: row.id,
       handler_id: acme.handlerOne.id,
     });
+  });
+});
+
+describe('changeRequester naming the request own handler while that handler is being removed', () => {
+  beforeEach(() => emptyBudget(gc));
+
+  const tenantAdminActor = () => actorOf(acme.tenantId, acme.tenantAdmin.id, ['tenant_admin']);
+
+  /** An open request held by a fresh handler. */
+  async function openAtNewHandler() {
+    const hana = await addUser(t.deps, acme, `Hana${randomUUID().slice(0, 6)}`, 'handler');
+    const id = await submit();
+    await acceptRequest(t.deps, gc, id, { handlerId: hana.id });
+    return { hana, id };
+  }
+
+  const expectRefusedEarly = async (
+    changing: Promise<PromiseSettledResult<void>[]>,
+    first: 'blocked' | 'settled',
+  ) => {
+    expect(first).toBe('settled');
+    const [changed] = await changing;
+    expect(changed?.status === 'rejected' && changed.reason).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'email', code: 'requester_not_eligible' }],
+    });
+  };
+
+  // Guard: the early refusal before `findOrPrepareRequester` in change-requester.ts, which reads
+  // the user row `FOR SHARE` while this call holds the request.
+  it('refuses before reading the user row, so a held removeRole never deadlocks', async () => {
+    const { hana, id } = await openAtNewHandler();
+    // Hana's handler grant, held, so the real removal holds her user row and waits at the grant.
+    const grantRow = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('role_grants')
+        .select('user_id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('user_id', '=', hana.id)
+        .where('role', '=', 'handler')
+        .forUpdate()
+        .execute(),
+    );
+    const removal = Promise.allSettled([
+      removeRole(t.deps, tenantAdminActor(), hana.id, 'handler'),
+    ]);
+    await waitForLockWaiters(t.deps.db, 1);
+
+    const changing = Promise.allSettled([
+      changeRequester(t.deps, gc, id, { email: hana.email.toUpperCase(), name: null }),
+    ]);
+    const first = await blockedOrSettled(t.deps.db, 2, changing);
+    grantRow.release();
+    await grantRow.done;
+    const [removed] = await removal;
+
+    await expectRefusedEarly(changing, first);
+    expect(removed?.status).toBe('fulfilled');
+    expect((await requestRow(id)).requester_id).toBe(sara.userId);
+  });
+
+  it('refuses before reading the user row, so a held deactivateUser never deadlocks', async () => {
+    const { hana, id } = await openAtNewHandler();
+    // The GC grant, held: the deactivation holds Hana's row and waits for it, before her requests.
+    const gcGrant = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('role_grants')
+        .select('user_id')
+        .where('tenant_id', '=', acme.tenantId)
+        .where('role', '=', 'gc')
+        .forUpdate()
+        .execute(),
+    );
+    const deactivation = Promise.allSettled([deactivateUser(t.deps, tenantAdminActor(), hana.id)]);
+    await waitForLockWaiters(t.deps.db, 1);
+
+    const changing = Promise.allSettled([
+      changeRequester(t.deps, gc, id, { email: hana.email, name: null }),
+    ]);
+    const first = await blockedOrSettled(t.deps.db, 2, changing);
+    gcGrant.release();
+    await gcGrant.done;
+    const [deactivated] = await deactivation;
+
+    await expectRefusedEarly(changing, first);
+    expect(deactivated?.status).toBe('fulfilled');
   });
 });

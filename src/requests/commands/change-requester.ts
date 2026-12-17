@@ -10,7 +10,7 @@ import type { Db } from '../../platform/db/db.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { canChangeRequester } from '../core/policies.ts';
 import { findOrPrepareRequester } from '../find-or-prepare-requester.ts';
-import { updateRequestRequester } from '../queries.ts';
+import { findUserEmailUnlocked, updateRequestRequester } from '../queries.ts';
 import { findVisibleRequestForUpdate, visibleRequests } from '../visibility.ts';
 import { takeLookupSlot } from './take-lookup-slot.ts';
 
@@ -80,6 +80,18 @@ export async function changeRequester(
     const at = now();
     await judge(tx, actor, request);
     if (!request) throw new Refusal('not_found', 'not_found');
+
+    // Before `findOrPrepareRequester`, which reads the new person's user row `FOR SHARE`: if that
+    // is the request's own handler, a deactivation, a role removal, or a handover holds the row
+    // and waits for this request, so reading it while holding the request is a circle (a
+    // deadlock). The unlocked read of the handler's email refuses first, as `reassignRequest` does.
+    if (request.handler_id !== null) {
+      const handlerEmail = await findUserEmailUnlocked(tx, actor.tenantId, request.handler_id);
+      if (handlerEmail !== null && handlerEmail.toLowerCase() === input.email.toLowerCase())
+        throw new Refusal('invalid', 'validation_failed', {
+          errors: [{ field: 'email', code: 'requester_not_eligible' }],
+        });
+    }
 
     const next = await findOrPrepareRequester(tx, at, actor, input, [], '');
     if (next.userId === request.requester_id)

@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addUser, makeTenant, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { appointGc } from './appoint-gc.ts';
@@ -422,5 +427,35 @@ describe('grantRole to an outgoing GC (Q14, FR-8.9)', () => {
     await grantRole(later, admin, huda.id, 'handler');
 
     expect(await rolesOf(huda.id)).toContain('handler');
+  });
+
+  // Guard: `lockUserForRoleChange` in grant-role.ts. Khalid's row is held, so the real handover
+  // holds Huda's row (the lower ID) and waits; the grant must queue on her row, not read past it.
+  it('waits for a handover holding her row, then refuses 403 and writes nothing', async () => {
+    const tn = await makeTenantWithoutSection(t.deps);
+    const huda = tn.gc;
+    const khalid = await addUser(t.deps, tn, 'Khalid', 'requester');
+    expect(huda.id < khalid.id).toBe(true);
+    const admin = testActor(tn.tenantId, tn.tenantAdmin.id, ['tenant_admin']);
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from users where id = ${khalid.id} for no key update`.execute(tx),
+    );
+    const appointing = Promise.allSettled([appointGc(t.deps, admin, khalid.id)]);
+    await waitForLockWaiters(t.deps.db, 1);
+
+    const granting = Promise.allSettled([grantRole(t.deps, admin, huda.id, 'handler')]);
+    const first = await blockedOrSettled(t.deps.db, 2, granting);
+    holder.release();
+    await holder.done;
+    const [appointed] = await appointing;
+    const [granted] = await granting;
+
+    expect(first).toBe('blocked');
+    expect(appointed?.status).toBe('fulfilled');
+    expect(granted?.status === 'rejected' && granted.reason).toMatchObject({ kind: 'forbidden' });
+    // The handover itself changes her roles, so only what the grant writes is compared.
+    const after = await traces(tn, huda.id, khalid.id);
+    expect([after.events, after.alerts, after.emails]).toEqual([[], [], []]);
+    expect(await rolesOf(huda.id)).not.toContain('handler');
   });
 });
