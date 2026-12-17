@@ -420,7 +420,8 @@ A race test that fails leaves its held transaction waiting, which can also turn 
 
 ### Lessons promoted
 - Repo (docs/codebase.md section 7): users before requests for every command, with the read, lock, judge-again pattern (done in slice D).
-- Global rules: proposed below; applied only on the owner's confirmation.
+- Global rules, applied 2026-12-17 with the owner's yes: `database.md` gains one lock order by table, and a state for rows kept after a parent's delete; `testing.md` gains presence in every place a test checks, real commands in race tests, and mutation results only from real runs.
+- Mechanism for the lock order, broken three times: `test/lock-order.test.ts` is the first task of the operator API (roadmap).
 
 ### Carry-overs
 - The unexplained single failure during T1 (2026-12-15): keep; trigger, a second unexplained failure, and record the test name before any rerun.
@@ -430,8 +431,8 @@ A race test that fails leaves its held transaction waiting, which can also turn 
 
 ### Issues
 - From the frontend: none newer than #41; `last_issue_seen` stays 41.
-- Handoffs opened on the frontend this phase: #64 (v0.18.0) and #65 (the test profile, with a correction comment); both open, for the frontend to close.
-- Contract v0.18.1 to v0.18.15: each operation went live by losing `x-status: planned`; behaviour added in patches (the Q14 refusal in `grantRole`, discarded attachments after `deleteRequest`) has no handoff yet; see the proposal below.
+- Handoffs opened on the frontend this phase: #64 (v0.18.0), #65 (the test profile, with a correction comment), and #66 (v0.18.0 to v0.18.15); all open, for the frontend to close.
+- Contract v0.18.1 to v0.18.15: each operation went live by losing `x-status: planned`; the behaviour added in patches (the Q14 refusal in `grantRole`, discarded attachments after `deleteRequest`) is announced in watheeq-front#66, opened 2026-12-17 with the owner's yes.
 - Closed: none; no issue from the other side was acted on this phase.
 
 ### Integration mistake most likely to repeat
