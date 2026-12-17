@@ -23,6 +23,11 @@ const GC = { email: 'gc@acme.sa', password: PASSWORD };
 // docs/test-profile.md "Seed": the section "Commercial" has this manager and this handler.
 const MANAGER = { email: 'manager@acme.sa', password: PASSWORD };
 const COMMERCIAL = { email: 'commercial@acme.sa', password: PASSWORD };
+// docs/test-profile.md "Seed": the two disposable accounts for lifecycle tests. The leaver
+// handles one open request; the former is deactivated at the start of a run.
+const LEAVER = { email: 'leaver@acme.sa', password: PASSWORD };
+const FORMER = { email: 'former@acme.sa', password: PASSWORD };
+const ROSTER_SIZE = 9;
 // Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
 // session left behind is the GC's.
 const SEED = [
@@ -32,6 +37,7 @@ const SEED = [
   { email: 'handler2@acme.sa', name: 'Acme Handler 2', locale: 'ar' },
   { email: MANAGER.email, name: 'Acme Manager', locale: 'ar' },
   { email: COMMERCIAL.email, name: 'Acme Commercial', locale: 'ar' },
+  { email: LEAVER.email, name: 'Acme Leaver', locale: 'ar' },
   { email: GC.email, name: 'Acme GC', locale: 'ar' },
 ];
 // docs/test-profile.md "SLA deadlines": the seeded calendar and policies, as the endpoints show them.
@@ -395,8 +401,8 @@ async function checkRoster(sectionIds: Map<string, string | null>) {
   const all = await call('GET', '/users');
   const items: { email: string; sectionId: string | null }[] = all.body?.items ?? [];
   check(
-    all.status === 200 && items.length === SEED.length,
-    `GET /users lists ${SEED.length} people at the start of a run`,
+    all.status === 200 && items.length === ROSTER_SIZE,
+    `GET /users lists ${ROSTER_SIZE} people at the start of a run`,
     items.map((u) => u.email),
   );
   const sectionOf = (email: string) => items.find((u) => u.email === email)?.sectionId;
@@ -415,9 +421,14 @@ async function checkRoster(sectionIds: Map<string, string | null>) {
     GC.email,
     'handler1@acme.sa',
     'handler2@acme.sa',
+    LEAVER.email,
+    FORMER.email,
   ]) {
     check(sectionOf(email) === null, `GET /users shows ${email} in no section`, sectionOf(email));
   }
+
+  const former = items.find((u) => u.email === FORMER.email) as { status?: string } | undefined;
+  check(former?.status === 'deactivated', `${FORMER.email} is deactivated`, former?.status);
 
   const picker = await call('GET', '/users?assignable=true');
   const pickable: string[] = (picker.body?.items ?? []).map((u: { email: string }) => u.email);
@@ -427,13 +438,72 @@ async function checkRoster(sectionIds: Map<string, string | null>) {
     COMMERCIAL.email,
     MANAGER.email,
     GC.email,
+    LEAVER.email,
   ];
   check(
     picker.status === 200 &&
       pickable.length === expected.length &&
       expected.every((email) => pickable.includes(email)),
-    'the handler picker lists the two handlers, Commercial, the manager, and the GC',
+    'the handler picker lists the handlers, Commercial, the manager, the leaver, and the GC, not the former',
     pickable,
+  );
+}
+
+/** The former cannot sign in; the leaver handles exactly one open request, seeded before the run. */
+async function checkLeaverAndFormer() {
+  const refused = await login(FORMER.password, FORMER.email);
+  check(
+    refused.status === 401 && refused.body?.code === 'invalid_credentials',
+    `${FORMER.email} cannot sign in`,
+    refused.body,
+  );
+  const signedIn = await login(LEAVER.password, LEAVER.email);
+  check(signedIn.status === 200, `${LEAVER.email} signs in`, signedIn.status);
+  const list = await call('GET', '/requests');
+  const items: { reference: string; state: string }[] = list.body?.items ?? [];
+  check(
+    list.status === 200 &&
+      items.length === 1 &&
+      items[0]?.reference === '2026-0001' &&
+      items[0]?.state === 'open',
+    `${LEAVER.email} handles one open request, 2026-0001`,
+    items,
+  );
+}
+
+/**
+ * The three emails of the lifecycle (phase 9), matched by path. The Tenant-Admin appoints the
+ * leaver GC, which changes the shared tenant for the rest of the run, so it comes last. The GC
+ * first gives the unsectioned request in Approval to a new requester (`requester_changed`);
+ * the appointment then tells the old GC (`gc_replaced`) and the new one (`approval_inherited`).
+ */
+async function checkLifecycleEmails(ids: Map<string, string>, approvalRequestId: string) {
+  const signedInGc = await login(GC.password);
+  check(signedInGc.status === 200, `${GC.email} signs in`, signedInGc.status);
+  const changed = await call('POST', `/requests/${approvalRequestId}/change-requester`, {
+    email: 'handler2@acme.sa',
+    name: null,
+  });
+  check(changed.status === 200, 'the GC moves a request to a new requester', changed.status);
+  checkLink(
+    await linkWithPath('handler2@acme.sa', `/requests/${approvalRequestId}`, 5_000),
+    new RegExp(`/requests/${approvalRequestId}`),
+    'the requester-changed email',
+  );
+
+  const admin = await login(PASSWORD, 'admin@acme.sa');
+  check(admin.status === 200, 'admin@acme.sa signs in', admin.status);
+  const appointed = await call('POST', '/gc-appointment', { userId: ids.get(LEAVER.email) });
+  check(appointed.status === 200, `the Tenant-Admin appoints ${LEAVER.email} GC`, appointed.status);
+  checkLink(
+    await linkWithPath(GC.email, '/requests', 5_000),
+    /\/requests/,
+    'the GC-replaced email to the old GC',
+  );
+  checkLink(
+    await linkWithPath(LEAVER.email, `/requests/${approvalRequestId}`, 5_000),
+    new RegExp(`/requests/${approvalRequestId}`),
+    'the approval-inherited email to the new GC',
   );
 }
 
@@ -442,7 +512,7 @@ async function checkRoster(sectionIds: Map<string, string | null>) {
  * section. The GC logs one request with acceptNow for `commercial@acme.sa` and one for
  * `handler1@acme.sa`; each handler moves theirs to Approval; the links are matched by path.
  */
-async function checkApprovalNotices(ids: Map<string, string>) {
+async function checkApprovalNotices(ids: Map<string, string>): Promise<string> {
   const logged = async (handlerEmail: string) => {
     const address = `e2e-${randomUUID()}@acme.sa`;
     const response = await logOnBehalf(address, { handlerId: ids.get(handlerEmail) });
@@ -485,6 +555,7 @@ async function checkApprovalNotices(ids: Map<string, string>) {
     (await linkWithPath(GC.email, `/requests/${commercialRequest}`, 0)) === null,
     "the GC gets no approval email for a Commercial request, which is its manager's",
   );
+  return unsectionedRequest;
 }
 
 async function beforeRestart() {
@@ -508,6 +579,9 @@ async function beforeRestart() {
   const gcAgain = await login(GC.password);
   check(gcAgain.status === 200, `${GC.email} signs in again`, gcAgain.status);
   await checkRoster(sectionIds);
+  await checkLeaverAndFormer();
+  // checkLeaverAndFormer left the leaver signed in; the GC does the rest.
+  await login(GC.password);
   await checkPolicies();
   const me = await call('GET', '/me');
   check(me.body?.roles?.includes('gc'), 'the GC has the gc role', me.body?.roles);
@@ -577,7 +651,9 @@ async function beforeRestart() {
   await checkSlaDeadlines(ids.get('handler1@acme.sa'));
   await checkRequestLogged(ids.get('handler1@acme.sa'));
 
-  await checkApprovalNotices(ids);
+  const approvalRequestId = await checkApprovalNotices(ids);
+  // Last of the checks that change the shared tenant: it appoints a new GC.
+  await checkLifecycleEmails(ids, approvalRequestId);
 
   // Set up the restart check: lock the GC out, which only a fresh database undoes.
   for (let attempt = 0; attempt < ACCOUNT_FAILURE_LIMIT; attempt++) await login('wrong password');
@@ -589,9 +665,10 @@ async function afterRestart() {
   const signedIn = await login(GC.password);
   check(signedIn.status === 200, 'after a restart the lockout is gone', signedIn.status);
   const submitted = await submitRequest();
+  // 2026-0001 is the leaver's seeded request, so the first request of a run is 2026-0002.
   check(
-    submitted.body?.reference === '2026-0001',
-    'after a restart the first request is 2026-0001 again',
+    submitted.body?.reference === '2026-0002',
+    'after a restart the first request is 2026-0002 again',
     submitted.body?.reference,
   );
 }

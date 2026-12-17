@@ -94,6 +94,14 @@ The calendar and policy endpoints (`GET /calendar`, `GET /sla-policies`) are liv
 They answer with the values above, and the check compares both responses with this page, as well as the deadlines: a change to the calendar or to any policy moves at least one of them.
 `it@acme.sa` and `admin@acme.sa` read and change the calendar (`org.manage`); `gc@acme.sa` and `admin@acme.sa` read and change the policies (`team.manage`), and `it@acme.sa` cannot read them (403).
 
+### Shared tenant: lifecycle actions
+
+A test that deactivates a user, erases one, appoints a GC, or deletes a request changes the shared Acme tenant for the rest of the run: the account is gone or locked, the GC is another person, or a request is missing.
+Such a test uses the disposable accounts `leaver@acme.sa` and `former@acme.sa`, or restarts the profile.
+Never use `gc@acme.sa`, `admin@acme.sa`, `it@acme.sa`, or the two original handlers for it.
+Appointing a GC makes the sitting GC the outgoing GC for a month and hands the old GC's open work to the new one.
+The request of `leaver@acme.sa` is the one to hand over, delete, or move to another requester.
+
 ### Shared settings: restore them
 
 The Acme tenant is shared by every test of a run, and its settings are editable.
@@ -115,6 +123,8 @@ Every user has the password `16734950TestUser!`.
 | `handler2@acme.sa` | Handler | `Acme Handler 2` | `ar` | |
 | `manager@acme.sa` | Section manager | `Acme Manager` | `ar` | manages the section "Commercial"; holds `oversight.section` |
 | `commercial@acme.sa` | Handler | `Acme Commercial` | `ar` | a member of "Commercial" |
+| `leaver@acme.sa` | Handler | `Acme Leaver` | `ar` | handles one open request (reference `2026-0001`); a disposable account for lifecycle tests |
+| `former@acme.sa` | Handler | `Acme Former` | `ar` | already deactivated: `GET /users` shows its `status` as `deactivated`, and it cannot sign in (401 `invalid_credentials`); a disposable account for reactivation tests |
 
 Name and locale are `user.name` and `user.locale` as `GET /me` returns them at the start of a run.
 
@@ -124,12 +134,15 @@ Name and locale are `user.name` and `user.locale` as `GET /me` returns them at t
   The ID is generated per run: read it, never hard-code it.
 - A request accepted for `commercial@acme.sa` is stamped with Commercial: `manager@acme.sa` sees it, may approve and send it back, gets its `approval_requested` notice, and `GET /oversight` answers `manager@acme.sa` with `scope` `section`.
   A request accepted for `handler1@acme.sa` or `handler2@acme.sa` has no section, so its approval goes to the GC.
-- The roster is seven accounts, so `GET /users` lists seven at the start of a run (a sign-up adds more), and the handler picker (`GET /users?assignable=true`) lists five: the two original handlers, `commercial@acme.sa`, `manager@acme.sa`, and the GC.
+- The roster is nine accounts, so `GET /users` lists nine at the start of a run (a sign-up adds more), and the handler picker (`GET /users?assignable=true`) lists six: the two original handlers, `commercial@acme.sa`, `manager@acme.sa`, `leaver@acme.sa`, and the GC.
+  `former@acme.sa` is not in the picker, since it is deactivated.
+- `leaver@acme.sa` and `former@acme.sa` are in no section.
+  The one open request was submitted by `commercial@acme.sa` and accepted by the GC for `leaver@acme.sa`, so it has no section stamp.
 - Sign-up is open on `acme.sa`: use a fresh address per run such as `e2e-<uuid>@acme.sa`.
   Any other domain is refused with 422, field code `domain_not_registered`.
 - Service types (`GET /service-types`): `contract_review` requires an attachment (`attachmentRequired: true`); `draft_contract`, `legal_opinion`, `investigation`, and `litigation_case` do not.
   `investigation` cannot be submitted by a requester (`requesterCanSubmit: false`).
-- No requests exist at start; the first request of a run gets the reference `2026-0001`.
+- One request exists at start, the leaver's (`2026-0001`, open, requester `commercial@acme.sa`); the first request a test makes gets the reference `2026-0002`.
 
 ## Mail
 
@@ -149,6 +162,9 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
 | Request logged for you, to an account in any other status | `/requests/<request id>` |
 | Invitation (`POST /users/invitations`): you are invited | `/accept-invite?token=<token>` |
+| A GC replaced by an appointment (`gc_replaced`), to the old GC | `/requests` |
+| An approval inherited by a new GC (`approval_inherited`), once per request in Approval whose approver is now the new GC | `/requests/<request id>` |
+| A request moved to you as its requester (`requester_changed`), to the new requester; a prepared account gets `/accept-invite?token=<token>` instead | `/requests/<request id>` |
 | A role granted by someone other than the GC, to the GC (`role_granted_by_other`) | `/team` |
 | Open work moved to the GC after a handler lost the role (`work_reassigned_to_gc`) | `/requests` |
 
@@ -184,3 +200,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-11: the account `it@acme.sa`, the `user_invited`, `role_granted_by_other`, and `work_reassigned_to_gc` email links, the live calendar and policy endpoints, and the rule to restore shared settings (phase 7, T17a).
 - 2026-12-14: the accounts `manager@acme.sa` and `commercial@acme.sa`, the section "Commercial" with `sectionId` in `GET /me` and `GET /users`, the `approval_requested` email link, and a roster of seven (phase 8, T17).
 - 2026-12-14: the manager's `sla_breached` promise removed (nothing goes overdue in a run), the roster of seven holds at the start of a run, and every `approval_requested` recipient is named (phase 8, D2 review).
+- 2026-12-17: the accounts `leaver@acme.sa` (one open request, `2026-0001`) and `former@acme.sa` (deactivated), a roster of nine and a handler picker of six, the first new request of a run is now `2026-0002`, the `gc_replaced`, `approval_inherited`, and `requester_changed` email links, and the rule for lifecycle actions on the shared tenant (phase 9, T19).
