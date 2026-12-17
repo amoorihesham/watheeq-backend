@@ -49,14 +49,18 @@ async function judge(
  * lookup budget (`takeLookupSlot`, its own transaction, committed first) because a 422 on `email`
  * says whether an account exists, as the lookup does.
  *
- * One transaction then locks the request `FOR NO KEY UPDATE` and judges 404, 409, 403 again on the
- * locked row. The lock comes first, before the new requester's user row is read `FOR SHARE`
- * (codebase.md section 7: the request-first order `reassignRequest` also takes), so a reassign
- * making that person the handler either commits first, and this call reads the new handler and
- * refuses, or waits, and its own eligibility check then sees this person as the requester. The new
- * person is judged by `findOrPrepareRequester`, the rule of `POST /requests`; the request's
- * handler is refused as `requester_not_eligible` and the current requester as `invalid_value`.
- * A prepared account gets a fresh invitation, carried by the one `requester_changed` email.
+ * One transaction then follows codebase.md section 7, users before requests. It reads the request
+ * without a lock and judges 404, 409, 403 again (a refusal here leaves no lock held). The new
+ * person is judged by `findOrPrepareRequester`, the rule of `POST /requests`, which reads their
+ * user row `FOR SHARE`; the request's own handler is refused first, from an unlocked read of
+ * their email, as `reassignRequest` does. Only then the request is locked `FOR NO KEY UPDATE`
+ * and 404, 409, 403 are judged on the locked row, and the person is compared with its locked
+ * requester (422 `invalid_value`) and handler (422 `requester_not_eligible`). So the GC handover,
+ * which holds the appointee's user row and waits for the old GC's requests, never meets a change
+ * that holds the request and waits for that row. A reassign making the person the handler either
+ * commits first, and this call reads the new handler and refuses, or waits behind this call's lock,
+ * and its own eligibility check then sees this person as the requester. A prepared account gets a
+ * fresh invitation, carried by the one `requester_changed` email.
  */
 export async function changeRequester(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -75,25 +79,33 @@ export async function changeRequester(
   await takeLookupSlot({ db }, actor, now());
 
   await db.transaction().execute(async (tx) => {
-    const request = await findVisibleRequestForUpdate(tx, actor, requestId);
-    // Read after the lock, so a change that waited for another command is never stamped before it.
-    const at = now();
-    await judge(tx, actor, request);
-    if (!request) throw new Refusal('not_found', 'not_found');
+    // Without a lock: nothing is held while the new person's user row is read below.
+    const early = await visibleRequests(tx, actor)
+      .where('requests.id', '=', requestId)
+      .selectAll('requests')
+      .executeTakeFirst();
+    await judge(tx, actor, early);
 
-    // Before `findOrPrepareRequester`, which reads the new person's user row `FOR SHARE`: if that
-    // is the request's own handler, a deactivation, a role removal, or a handover holds the row
-    // and waits for this request, so reading it while holding the request is a circle (a
-    // deadlock). The unlocked read of the handler's email refuses first, as `reassignRequest` does.
-    if (request.handler_id !== null) {
-      const handlerEmail = await findUserEmailUnlocked(tx, actor.tenantId, request.handler_id);
+    // Before `findOrPrepareRequester`, which waits for the new person's user row: if that is the
+    // request's own handler, a deactivation, a role removal, or a handover holds the row while it
+    // waits for the request's open work, and the answer would then depend on its outcome. The
+    // unlocked read of the handler's email refuses first, as `reassignRequest` does.
+    if (early?.handler_id) {
+      const handlerEmail = await findUserEmailUnlocked(tx, actor.tenantId, early.handler_id);
       if (handlerEmail !== null && handlerEmail.toLowerCase() === input.email.toLowerCase())
         throw new Refusal('invalid', 'validation_failed', {
           errors: [{ field: 'email', code: 'requester_not_eligible' }],
         });
     }
 
-    const next = await findOrPrepareRequester(tx, at, actor, input, [], '');
+    // The user row first (`FOR SHARE`, held to the end), then the request.
+    const next = await findOrPrepareRequester(tx, now(), actor, input, [], '');
+
+    const request = await findVisibleRequestForUpdate(tx, actor, requestId);
+    // Read after the lock, so a change that waited for another command is never stamped before it.
+    const at = now();
+    await judge(tx, actor, request);
+    if (!request) throw new Refusal('not_found', 'not_found');
     if (next.userId === request.requester_id)
       throw new Refusal('invalid', 'validation_failed', {
         errors: [{ field: 'email', code: 'invalid_value' }],

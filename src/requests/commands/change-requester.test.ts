@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import {
@@ -11,6 +12,7 @@ import { hashToken } from '../../auth/verification-token.ts';
 import type { Actor } from '../../core/actor.ts';
 import { permissionsOf, type Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { appointGc } from '../../users/commands/appoint-gc.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
 import { removeRole } from '../../users/commands/remove-role.ts';
 import { getRequestHistory } from '../history.ts';
@@ -327,17 +329,14 @@ describe('changeRequester', () => {
 describe('changeRequester racing reassignRequest', () => {
   beforeEach(() => emptyBudget(gc));
 
-  /** Noura, a handler, with her user row held, so both calls stall on it. */
-  async function nouraHeld() {
+  /**
+   * A handler Noura, and the request's row held, so both calls read Noura's user row (`FOR SHARE`,
+   * no wait between them) and then queue on the request in the order they start.
+   */
+  async function requestHeld(id: string) {
     const row = await addUser(t.deps, acme, `Racer${randomUUID().slice(0, 6)}`, 'handler');
     const gate = await heldOpen(t.deps.db, (tx) =>
-      tx
-        .selectFrom('users')
-        .select('id')
-        .where('tenant_id', '=', acme.tenantId)
-        .where('id', '=', row.id)
-        .forUpdate()
-        .execute(),
+      sql`select 1 from requests where id = ${id} for no key update`.execute(tx),
     );
     return { row, gate };
   }
@@ -350,9 +349,9 @@ describe('changeRequester racing reassignRequest', () => {
 
   it('ends with one refused when the reassign makes Noura the handler first (the request lock at this caller)', async () => {
     const id = await submit({ open: true });
-    const { row, gate } = await nouraHeld();
+    const { row, gate } = await requestHeld(id);
 
-    // The reassign locks the request and waits for Noura's row; the change then waits for the request.
+    // The reassign reads Noura's row and queues on the request first; the change queues behind it.
     const reassigning = Promise.allSettled([
       reassignRequest(t.deps, gc, id, { handlerId: row.id }),
     ]);
@@ -376,9 +375,9 @@ describe('changeRequester racing reassignRequest', () => {
 
   it('ends with one refused when the change makes Noura the requester first', async () => {
     const id = await submit({ open: true });
-    const { row, gate } = await nouraHeld();
+    const { row, gate } = await requestHeld(id);
 
-    // The change locks the request and waits for Noura's row; the reassign then waits for the request.
+    // The change reads Noura's row and queues on the request first; the reassign queues behind it.
     const changing = Promise.allSettled([
       changeRequester(t.deps, gc, id, { email: row.email, name: null }),
     ]);
@@ -488,5 +487,130 @@ describe('changeRequester naming the request own handler while that handler is b
 
     await expectRefusedEarly(changing, first);
     expect(deactivated?.status).toBe('fulfilled');
+  });
+});
+
+describe('changeRequester racing the GC handover (users, then requests)', () => {
+  /**
+   * A tenant of its own, so the real handover touches nobody else's rows. Huda (the GC) handles
+   * Layan's open request; an earlier outgoing GC's grant row is held, so the real `appointGc` of
+   * Khalid holds both user rows (Huda's, Khalid's) and waits at the grant, before it reaches the
+   * requests.
+   */
+  async function handoverHeldAtTheGrant() {
+    const tenant = await makeTenant(t.deps);
+    const huda = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
+    const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+    const layanRow = await addRequester(t.deps, tenant, 'Layan');
+    const layan = actorOf(tenant.tenantId, layanRow.id, ['requester']);
+    const khalid = await addRequester(t.deps, tenant, 'Khalid');
+    const earlier = await addRequester(t.deps, tenant, 'Zed');
+    expect(tenant.gc.id < earlier.id).toBe(true);
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tenant.tenantId,
+        user_id: earlier.id,
+        role: 'outgoing_gc',
+        granted_at: DEMO_INSTANT,
+        ends_at: new Date('2026-12-08T07:00:00Z'),
+      })
+      .execute();
+    const { id } = await createRequest(t.deps, layan, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Lease renewal',
+      description: 'The landlord called with revised terms.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    await acceptRequest(t.deps, huda, id, { handlerId: huda.userId });
+    const grant = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from role_grants where user_id = ${earlier.id} and role = 'outgoing_gc' for update`.execute(
+        tx,
+      ),
+    );
+    const handover = appointGc(t.deps, admin, khalid.id).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await waitForLockWaiters(t.deps.db, 1);
+    return { tenant, huda, layan, khalid, id, grant, handover };
+  }
+
+  const requestOf = (id: string) =>
+    t.deps.db.selectFrom('requests').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+
+  // Guard: users before requests in change-requester.ts. The handover holds Khalid's row and
+  // waits for Huda's open request; a change that locked the request before reading Khalid's row
+  // waits on the handover while the handover waits on it, a circle ending in 40P01.
+  it('moves the request of the outgoing GC to the appointee without 40P01: the handover wins, the change is refused', async () => {
+    const { huda, khalid, id, grant, handover, layan } = await handoverHeldAtTheGrant();
+
+    const changing = changeRequester(t.deps, huda, id, { email: khalid.email, name: null }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    // The change waits on Khalid's user row, which the handover holds.
+    await waitForLockWaiters(t.deps.db, 2);
+    grant.release();
+    await grant.done;
+
+    const outcome = await changing;
+    expect(await handover).toBeNull();
+    expect(outcome).not.toMatchObject({ code: '40P01' });
+    // The handover gave Khalid the request, so he cannot also be its requester.
+    expect(outcome).toMatchObject({
+      kind: 'invalid',
+      errors: [{ field: 'email', code: 'requester_not_eligible' }],
+    });
+    expect(await requestOf(id)).toMatchObject({
+      requester_id: layan.userId,
+      handler_id: khalid.id,
+    });
+  });
+});
+
+describe('changeRequester waiting on the new requester user row', () => {
+  beforeEach(() => emptyBudget(gc));
+
+  // Guard: the request lock is taken after the user row (change-requester.ts), so a command that
+  // closes the request is not held up by the waiting change, and the change then judges the
+  // locked row and answers 409.
+  it('answers 409 and writes nothing when the request was rejected while the change waited', async () => {
+    const id = await submit();
+    const row = await addRequester(t.deps, acme, `Racer${randomUUID().slice(0, 6)}`);
+    const gate = await heldOpen(t.deps.db, (tx) =>
+      sql`select 1 from users where id = ${row.id} for update`.execute(tx),
+    );
+    let outcome: unknown;
+    let rejecting: Promise<unknown> | undefined;
+    let first: 'blocked' | 'settled' | undefined;
+    try {
+      const changing = changeRequester(t.deps, gc, id, { email: row.email, name: null }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await waitForLockWaiters(t.deps.db, 1);
+      rejecting = rejectRequest(t.deps, gc, id, { reason: 'Out of scope.' });
+      first = await blockedOrSettled(t.deps.db, 2, rejecting);
+      gate.release();
+      await gate.done;
+      await rejecting;
+      outcome = await changing;
+    } finally {
+      gate.release();
+    }
+    expect(first).toBe('settled');
+    expect(outcome).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    expect(await requestRow(id)).toMatchObject({ state: 'rejected', requester_id: sara.userId });
+    const events = await t.deps.db
+      .selectFrom('audit_events')
+      .select('action')
+      .where('target_id', '=', id)
+      .execute();
+    expect(events.map((event) => event.action)).not.toContain('request.requester_changed');
   });
 });

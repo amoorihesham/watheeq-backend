@@ -274,10 +274,13 @@ describe('deleteSection and the request stamp (Q3)', () => {
     expect(await stampOf(keptId)).toBe(kept);
   });
 
-  // Guard: requests are cleared before the section is locked (delete-section.ts). The reassign
-  // holds the request and waits for the new handler's user row; the delete then waits for the
-  // request. Locking the section first makes the reassign wait for the section and the delete wait
-  // for the request: a deadlock.
+  // Guard: requests are cleared before the section is locked (delete-section.ts). The delete
+  // clears the request's stamp first, so it holds the request while it waits for the section's row
+  // (held by a transaction), and the reassign waits behind it. Locking the section first instead
+  // leaves the delete queued on the section with no request, so the reassign locks the request and
+  // queues behind the delete on the section; when the hold ends, the delete takes the section and
+  // waits for the request while the reassign waits for the section: a deadlock. (The reassign
+  // reads the new handler's user row before it locks the request, so that row cannot be the hold.)
   it('ends without a deadlock when a reassign into the section is in flight', async () => {
     const omar = await person('handler');
     const ali = await person('handler');
@@ -286,22 +289,21 @@ describe('deleteSection and the request stamp (Q3)', () => {
     });
     const id = await filed();
     await acceptRequest(t.deps, gcOf(tenant), id, { handlerId: omar.id });
-    const userHeld = await heldOpen(t.deps.db, (tx) =>
+    const sectionHeld = await heldOpen(t.deps.db, (tx) =>
       tx
-        .selectFrom('users')
+        .selectFrom('sections')
         .select('id')
         .where('tenant_id', '=', tenant.tenantId)
-        .where('id', '=', ali.id)
-        .forNoKeyUpdate()
+        .where('id', '=', doomed)
+        .forUpdate()
         .execute(),
     );
-    const reassigning = reassignRequest(t.deps, gcOf(tenant), id, { handlerId: ali.id });
-    await waitForLockWaiters(t.deps.db, 1);
-
     const deleting = deleteSection(t.deps, gcOf(tenant), doomed);
+    await waitForLockWaiters(t.deps.db, 1);
+    const reassigning = reassignRequest(t.deps, gcOf(tenant), id, { handlerId: ali.id });
     await waitForLockWaiters(t.deps.db, 2);
-    userHeld.release();
-    await userHeld.done;
+    sectionHeld.release();
+    await sectionHeld.done;
     await Promise.all([reassigning, deleting]);
 
     expect(await stampOf(id)).toBeNull();
