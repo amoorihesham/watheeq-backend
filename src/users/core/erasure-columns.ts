@@ -6,7 +6,9 @@
  * It lives beside the code that erases (`users/commands/clear-personal-data.ts`), so a change
  * to one is reviewed with the other.
  *
- * - `erased`: the person's own data; `clearPersonalData` removes it (the row, or the value).
+ * - `erased`: the person's own data; `clearPersonalData` removes it (the row, or the value). The
+ *   walk's before-check demands that her name or email sits in every `erased` column at once
+ *   (a hash and a link by row), so an `erased` column the erasure does not clear fails the walk.
  * - `company_record`: text the company keeps after the person goes: a request's subject and
  *   description, file names on the request itself, a decision's reason written by the GC.
  *   It may name a person only if someone else wrote it (Q1 (a)).
@@ -17,7 +19,8 @@ export type ErasureClass = 'erased' | 'company_record' | 'never_personal';
 
 export const ERASURE_COLUMNS: Readonly<Record<string, ErasureClass>> = {
   'attachments.content_type': 'never_personal',
-  // Names of files on a person's messages become `deleted`; the rest are the company's.
+  // Names of files on a person's messages and of their unattached uploads become `deleted`; the
+  // rest are the company's.
   'attachments.filename': 'erased',
   'attachments.storage_key': 'never_personal',
   'audit_events.action': 'never_personal',

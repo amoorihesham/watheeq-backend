@@ -81,18 +81,16 @@ async function verificationToken(email: string) {
 
 describe('the column walk', () => {
   /**
-   * Zainab signs up, fails a login, asks for a resend, verifies, submits a request that is
-   * accepted, and is handed a colleague's request (so she is notified and emailed), writes two messages naming herself (one with a file named
-   * after her), is deactivated, and is erased.
+   * Zainab signs up, asks for a resend, verifies, submits a request that is accepted, uploads a
+   * file she never attaches, writes a message naming herself with a file named after her, is
+   * handed a colleague's request (so she is notified and emailed), logs in, and fails one login
+   * last (a successful login deletes her failed attempts). She is then deactivated and erased.
    */
   async function zainab() {
     const tn = await makeTenant(t.deps, { domain: `trace-${randomUUID()}.sa` });
     const name = `Zainab Quraishi ${randomUUID().slice(0, 8)}`;
     const email = `zainab.${randomUUID().slice(0, 8)}@${tn.domain}`;
     await signup(t.deps, { email, name, locale: 'en' });
-    await login(t.deps, { email, password: 'wrong-password-entirely', ip: '10.0.0.9' }).catch(
-      () => undefined,
-    );
     await resendVerification(t.deps, { email });
     const { userId, token } = await verificationToken(email);
     await verifyEmail(t.deps, { token, password: TEST_PASSWORD });
@@ -123,6 +121,8 @@ describe('the column walk', () => {
           uploadedAt: DEMO_INSTANT,
         })
       ).id;
+    // An upload she never attached to anything: it keeps her name until the clean-up removes it.
+    await upload(userId, `${name} passport.pdf`);
     await postMessage(t.deps, actor, requestId, {
       kind: 'thread',
       body: `This is ${name}, my address is ${email}.`,
@@ -139,28 +139,57 @@ describe('the column walk', () => {
     const colleague = await submitRequest(t.deps, tn, 'Colleague');
     await changeRequester(t.deps, gc, colleague.id, { name: null, email });
     await login(t.deps, { email, password: TEST_PASSWORD, ip: '10.0.0.9' });
+    // Last, because a successful login deletes her failed attempts: the erasure then meets them.
+    await login(t.deps, { email, password: 'wrong-password-entirely', ip: '10.0.0.9' }).catch(
+      () => undefined,
+    );
     const itAdmin = testActor(tn.tenantId, tn.itAdmin.id, ['it_admin']);
     return { tn, userId, name, email, itAdmin, gc };
   }
 
   it('finds neither the name nor the email anywhere after an erasure', async () => {
     const { tn, userId, name, email, itAdmin, gc } = await zainab();
-    // The walk can see her: before the erasure it finds her in the places that hold her.
+    // The walk can see her: before the erasure, every `erased` column that can hold a name or an
+    // address holds hers, so a column classified `erased` that the erasure does not clear turns
+    // the walk red (the classification list is the walk's input, not a second copy of the clearing).
     const before = await columnsHolding(t.deps.db, [name, email]);
-    expect(before).toEqual(
-      expect.arrayContaining([
-        'users.name',
-        'users.email',
-        'messages.body',
-        'attachments.filename',
-      ]),
-    );
+    const byRow = ['users.password_hash', 'outbox_emails.link_path'];
+    const expected = Object.entries(ERASURE_COLUMNS)
+      .filter(([key, kind]) => kind === 'erased' && !byRow.includes(key))
+      .map(([key]) => key)
+      .sort();
+    expect(expected.length).toBeGreaterThan(0);
+    expect(before.filter((key) => expected.includes(key)).sort()).toEqual(expected);
+    // Those two hold a hash and a link, not her name, so they are checked by her rows.
+    expect(
+      (
+        await t.deps.db
+          .selectFrom('users')
+          .select('password_hash')
+          .where('id', '=', userId)
+          .executeTakeFirstOrThrow()
+      ).password_hash,
+    ).not.toBeNull();
+    expect(
+      await t.deps.db
+        .selectFrom('outbox_emails')
+        .select('id')
+        .where('user_id', '=', userId)
+        .where('link_path', 'is not', null)
+        .execute(),
+    ).not.toHaveLength(0);
     expect(await getNotificationCount(tn.tenantId, userId)).toBeGreaterThan(0);
 
     await deactivateUser(t.deps, itAdmin, userId);
     await decideErasureRequest(t.deps, gc, { userId, decision: 'carry_out', reason: null });
 
     expect(await columnsHolding(t.deps.db, [name, email])).toEqual([]);
+    const rows = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('id')
+      .where('user_id', '=', userId)
+      .execute();
+    expect(rows).toEqual([]);
   });
 
   it('finds neither the name nor the email after deactivating a person who never finished sign-up', async () => {
