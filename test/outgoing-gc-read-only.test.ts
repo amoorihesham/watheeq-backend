@@ -117,6 +117,9 @@ const OUT_OF_SCOPE: Record<string, string> = {
   listNotifications: "the caller's own notifications, never another person's",
   markNotificationRead: "the caller's own notification",
   // Tenant setup and people: refused by a permission Huda does not hold (no data about a request).
+  // Q14: the one setup operation that touches her; the rule and its proof are named here.
+  grantRole:
+    'refuses 403 handler and section_manager to a live outgoing GC (Q14); grant-role.test.ts "outgoing GC"',
   ...Object.fromEntries(
     [
       'listEmailDomains',
@@ -139,7 +142,6 @@ const OUT_OF_SCOPE: Record<string, string> = {
       'getUser',
       'deactivateUser',
       'reactivateUser',
-      'grantRole',
       'removeRole',
       'appointGc',
       'listAuditEvents',

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.9
+  version: 0.18.10
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2034,6 +2034,7 @@ paths:
       description: |
         The permission needed depends on the role (see the table on the `users` tag).
         The GC role is given only through `POST /gc-appointment`; outgoing GC is never granted directly.
+        Granting `handler` or `section_manager` to a user whose outgoing GC month is still running is 403, whoever asks, the user herself included (FR-8.9); the grant is allowed once the month is ended or has passed.
         Granting a role the user already holds is 200 with the user unchanged, and writes no event.
         Granting any role to a `deactivated` or erased user is 409 `invalid_transition`; an `invited`, `prepared`, or `pending_verification` user may be granted roles, and they take effect when the person finishes sign-up.
         `section_manager` can be granted now; a section manager may work requests, and manages a section once the GC names them its manager (`createSection`, `updateSection`); until then they approve nothing.

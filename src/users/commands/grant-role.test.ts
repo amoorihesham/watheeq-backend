@@ -3,8 +3,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
-import { addUser, makeTenant } from '../../../test/support/tenant.ts';
+import { addUser, makeTenant, makeTenantWithoutSection } from '../../../test/support/tenant.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { appointGc } from './appoint-gc.ts';
+import { endOutgoingGc } from './end-outgoing-gc.ts';
 import { grantRole } from './grant-role.ts';
 
 const t = useTestDeps();
@@ -312,5 +314,113 @@ describe('grantRole, two Tenant-Admins granting each other at once (FOR NO KEY U
       expect(await rolesOf(ana.id)).toEqual(['handler', 'requester']);
       expect(await rolesOf(bader.id)).toEqual(['handler', 'requester']);
     }
+  });
+});
+
+describe('grantRole to an outgoing GC (Q14, FR-8.9)', () => {
+  /** Huda, GC and Tenant-Admin, replaced by Khalid: she is the outgoing GC for a month. */
+  async function handedOver() {
+    const tn = await makeTenantWithoutSection(t.deps);
+    const huda = tn.gc;
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: tn.tenantId,
+        user_id: huda.id,
+        role: 'tenant_admin',
+        granted_at: DEMO_INSTANT,
+      })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+    const khalid = await addUser(t.deps, tn, 'Khalid', 'requester');
+    const admin = testActor(tn.tenantId, tn.tenantAdmin.id, ['tenant_admin']);
+    await appointGc(t.deps, admin, khalid.id);
+    return { tn, huda, khalid, admin };
+  }
+
+  /** Everything a refused grant must leave alone: her roles, her events, the new GC's alerts. */
+  const traces = async (tn: { tenantId: string }, userId: string, gcId: string) => ({
+    roles: await rolesOf(userId),
+    events: await t.deps.db
+      .selectFrom('audit_events')
+      .select('id')
+      .where('tenant_id', '=', tn.tenantId)
+      .where('action', '=', 'role.granted')
+      .execute(),
+    alerts: await t.deps.db
+      .selectFrom('notifications')
+      .select('id')
+      .where('user_id', '=', gcId)
+      .where('kind', '=', 'role_granted_by_other')
+      .execute(),
+    emails: await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('id')
+      .where('user_id', '=', gcId)
+      .where('template', '=', 'role_granted_by_other')
+      .execute(),
+  });
+
+  // Guard: the `hasLiveOutgoingGcGrant` check in grant-role.ts.
+  it('refuses 403 Huda granting herself handler, and writes nothing', async () => {
+    const { tn, huda, khalid } = await handedOver();
+    const before = await traces(tn, huda.id, khalid.id);
+
+    for (const role of ['handler', 'section_manager'] as const) {
+      const error = await refusalOf(
+        grantRole(
+          t.deps,
+          testActor(tn.tenantId, huda.id, ['outgoing_gc', 'tenant_admin']),
+          huda.id,
+          role,
+        ),
+      );
+      expect(error.kind).toBe('forbidden');
+    }
+
+    expect(await traces(tn, huda.id, khalid.id)).toEqual(before);
+    expect(before.roles).not.toContain('handler');
+  });
+
+  it('refuses 403 another Tenant-Admin granting her handler, and writes nothing', async () => {
+    const { tn, huda, khalid, admin } = await handedOver();
+    const before = await traces(tn, huda.id, khalid.id);
+
+    expect((await refusalOf(grantRole(t.deps, admin, huda.id, 'handler'))).kind).toBe('forbidden');
+    expect(
+      (
+        await refusalOf(
+          grantRole(t.deps, testActor(tn.tenantId, khalid.id, ['gc']), huda.id, 'section_manager'),
+        )
+      ).kind,
+    ).toBe('forbidden');
+
+    expect(await traces(tn, huda.id, khalid.id)).toEqual(before);
+  });
+
+  it('still lets her be given a role that is no working role', async () => {
+    const { huda, admin } = await handedOver();
+
+    await grantRole(t.deps, admin, huda.id, 'it_admin');
+
+    expect(await rolesOf(huda.id)).toContain('it_admin');
+  });
+
+  it('allows the grant once her month is ended', async () => {
+    const { huda, admin } = await handedOver();
+
+    await endOutgoingGc(t.deps, admin);
+    await grantRole(t.deps, admin, huda.id, 'handler');
+
+    expect(await rolesOf(huda.id)).toContain('handler');
+  });
+
+  it('allows the grant once her month has passed, without ending it', async () => {
+    const { huda, admin } = await handedOver();
+    const later = { ...t.deps, now: () => new Date(DEMO_INSTANT.getTime() + 32 * 86_400_000) };
+
+    await grantRole(later, admin, huda.id, 'handler');
+
+    expect(await rolesOf(huda.id)).toContain('handler');
   });
 });

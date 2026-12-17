@@ -6,14 +6,16 @@ import type { Deps } from '../../deps.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { alertsGc, canGrantRole } from '../core/policies.ts';
-import { insertRoleGrant, lockUserForRoleChange } from '../queries.ts';
+import { hasLiveOutgoingGcGrant, insertRoleGrant, lockUserForRoleChange } from '../queries.ts';
 import { findTenantGcId } from '../tenant-gc.ts';
 
 /**
  * Gives a user one more role (FR-R3, FR-R5 to FR-R7). Refuses 403 from the role alone, before any
  * read, then in one transaction: the user row is locked `FOR NO KEY UPDATE`, another tenant's
  * user is 404, and a deactivated or erased user is 409 `invalid_transition`. `invited`, `prepared`, and
- * `pending_verification` users may be granted roles. A role already held is a no-op: no event,
+ * `pending_verification` users may be granted roles. A `handler` or `section_manager` grant to a
+ * user with a live `outgoing_gc` grant is 403 whoever gives it, her included (Q14, FR-8.9); the
+ * read comes after the user lock, which the handover also takes first, so it sees a committed handover. A role already held is a no-op: no event,
  * no alert. A new grant records `role.granted` and, when someone other than the GC gives
  * `handler` or `section_manager`, tells the GC (FR-R7). `users` writes this later change itself
  * (Q7); `auth` only makes the account.
@@ -32,6 +34,10 @@ export async function grantRole(
     if (!user) throw new Refusal('not_found', 'not_found');
     if (user.status === 'deactivated' || user.erased_at !== null) {
       throw new Refusal('conflict', 'invalid_transition');
+    }
+
+    if (alertsGc([role]) && (await hasLiveOutgoingGcGrant(tx, actor.tenantId, userId, at))) {
+      throw new Refusal('forbidden', 'forbidden');
     }
 
     const granted = await insertRoleGrant(tx, {
