@@ -1672,7 +1672,7 @@ async function notificationOf(side: Side, userId: string): Promise<string> {
 beforeAll(async () => {
   app = buildApp(t.deps);
   await app.listen({ host: '127.0.0.1', port: 0 });
-  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  base = `http://localhost:${(app.server.address() as AddressInfo).port}`;
   a = await side('a');
   b = await side('b');
 });

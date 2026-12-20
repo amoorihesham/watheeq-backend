@@ -33,11 +33,13 @@ Five wrong passwords lock an account, and with a frozen clock that lock would ne
 
 | What | Address | Override |
 |---|---|---|
-| API | `http://127.0.0.1:3000` | `E2E_API_PORT` |
+| API | `http://localhost:3000` | `E2E_API_PORT` |
 | Mailpit web UI and API | `http://127.0.0.1:58125` | `E2E_MAIL_PORT` |
 | Frontend origin the API accepts | `http://localhost:5173` | `E2E_APP_BASE_URL` |
 
 - Everything is published on 127.0.0.1 only.
+- The API answers only to the host name `localhost` (`API_HOST`, ADR 0014): a call to `127.0.0.1:3000`, or under any other host name, gets 404 `not_found` on every path.
+  A proxy that forwards the browser's `Host` header (Vite's `changeOrigin: false`) is fine when the browser used `localhost`; one that rewrites it to `127.0.0.1` is not.
 - Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
 - The frontend's proxy forwards `/api/*` to the API with the prefix stripped (frontend ADR 0001).
 - `E2E_APP_BASE_URL` is the only `Origin` accepted on state-changing requests (any other gets 403) and the base of every link in an email.

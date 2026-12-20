@@ -31,7 +31,7 @@ afterAll(() => app.close());
 
 const hasRoute = (operationId: string) => {
   const { method, url } = contract.operation(operationId);
-  return app.hasRoute({ method, url });
+  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } });
 };
 
 describe('routes', () => {

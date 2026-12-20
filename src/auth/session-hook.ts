@@ -13,6 +13,8 @@ export function registerSessionHook(app: FastifyInstance, deps: Deps) {
   app.decorateRequest('actor', null);
   app.addHook('onRequest', async (request) => {
     if (request.routeOptions.url === undefined) return;
+    // The operator host has its own Origin check and, later, its own session.
+    if (request.routeOptions.config.operator) return;
     if (STATE_CHANGING.has(request.method) && request.headers.origin !== allowedOrigin)
       throw new Refusal('forbidden', 'origin_not_allowed');
 

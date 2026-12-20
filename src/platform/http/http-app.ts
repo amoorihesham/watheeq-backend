@@ -4,6 +4,7 @@ import { type Contract, loadContract } from '../contract/contract.ts';
 import { inputValidatorOptions } from '../contract/register-operation.ts';
 import type { Now } from '../time/now.ts';
 import { clientErrorHandler, frameworkErrors, registerErrorHandler } from './error-handler.ts';
+import { HOST_CONSTRAINT, hostConstraintStrategy } from './hosts.ts';
 import { withLogRules } from './logging.ts';
 
 declare module 'fastify' {
@@ -38,6 +39,7 @@ export function createHttpApp({
     frameworkErrors,
     clientErrorHandler,
     ajv: inputValidatorOptions,
+    routerOptions: { constraints: { [HOST_CONSTRAINT]: hostConstraintStrategy } },
   });
 
   app.decorate('now', now);

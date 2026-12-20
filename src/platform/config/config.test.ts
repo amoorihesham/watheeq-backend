@@ -18,6 +18,9 @@ describe('loadConfig', () => {
   it('returns every value as written, with the port as a number', () => {
     expect(loadConfig(valid)).toEqual({
       ...valid,
+      API_HOST: 'localhost',
+      OPERATOR_API_HOST: 'ops.localhost',
+      OPERATOR_SECRET_KEY: Buffer.from(valid.OPERATOR_SECRET_KEY, 'base64'),
       PORT: 3000,
       SMTP_PORT: 51025,
       WATHEEQ_NOW: null,
@@ -32,6 +35,53 @@ describe('loadConfig', () => {
     const config = loadConfig({ ...valid, HOST: undefined, PORT: '' });
 
     expect(config).toMatchObject({ HOST: '127.0.0.1', PORT: 3000 });
+  });
+
+  it('reads the two API host names, lowercased, and refuses a port, a scheme, or one name for both', () => {
+    expect(
+      loadConfig({ ...valid, API_HOST: 'API.Watheeq.sa', OPERATOR_API_HOST: 'ops.watheeq.sa' }),
+    ).toMatchObject({
+      API_HOST: 'api.watheeq.sa',
+      OPERATOR_API_HOST: 'ops.watheeq.sa',
+    });
+    expect(problemsOf({ ...valid, API_HOST: 'localhost:3000' })).toEqual([
+      'API_HOST must be a host name without a port or scheme, got "localhost:3000"',
+    ]);
+    expect(problemsOf({ ...valid, OPERATOR_API_HOST: 'https://ops.localhost' })).toEqual([
+      'OPERATOR_API_HOST must be a host name without a port or scheme, got "https://ops.localhost"',
+    ]);
+    expect(problemsOf({ ...valid, OPERATOR_API_HOST: 'localhost' })).toEqual([
+      'API_HOST and OPERATOR_API_HOST must differ, or one host answers both APIs',
+    ]);
+  });
+
+  it('requires OPERATOR_APP_BASE_URL to be an http(s) URL', () => {
+    expect(problemsOf({ ...valid, OPERATOR_APP_BASE_URL: undefined })).toEqual([
+      'OPERATOR_APP_BASE_URL is required',
+    ]);
+    expect(problemsOf({ ...valid, OPERATOR_APP_BASE_URL: 'ftp://ops.localhost' })).toEqual([
+      'OPERATOR_APP_BASE_URL must start with http: or https:, got "ftp:"',
+    ]);
+  });
+
+  it('requires OPERATOR_SECRET_KEY to be exactly 32 bytes of base64, and never echoes it', () => {
+    const short = Buffer.alloc(16, 1).toString('base64');
+    const long = Buffer.alloc(33, 1).toString('base64');
+    expect(problemsOf({ ...valid, OPERATOR_SECRET_KEY: undefined })).toEqual([
+      'OPERATOR_SECRET_KEY is required',
+    ]);
+    for (const value of [short, long, 'not base64!', '']) {
+      const problems = problemsOf({ ...valid, OPERATOR_SECRET_KEY: value });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(
+        /^OPERATOR_SECRET_KEY (is required|must be 32 bytes encoded as base64)$/,
+      );
+      expect(problems.join()).not.toContain(value || 'x');
+    }
+    expect(
+      loadConfig({ ...valid, OPERATOR_SECRET_KEY: Buffer.alloc(32, 7).toString('base64') })
+        .OPERATOR_SECRET_KEY,
+    ).toEqual(Buffer.alloc(32, 7));
   });
 
   it('runs the sweep unless SWEEP_ENABLED says false, and refuses any other word', () => {
