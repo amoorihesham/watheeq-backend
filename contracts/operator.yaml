@@ -1,0 +1,955 @@
+openapi: 3.1.0
+info:
+  title: Watheeq Operator API
+  version: 0.1.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  description: |
+    The API of Watheeq's own staff (operators): who may sign in, who the operators are, and the tenants (customers) they onboard.
+    Design: docs/operator-design.md. Requirements: docs/operator-prd.md. Decisions: docs/decisions/0014-operator-api-on-its-own-host.md and docs/decisions/0015-operator-sign-in.md.
+    The tenant API is a separate contract, `contracts/openapi.yaml`; this file shares its conventions and error shape and nothing else.
+
+    Conventions (the same as the tenant contract unless stated):
+    - This API answers only on the operator API host (`OPERATOR_API_HOST`, locally `ops.localhost`); the tenant API answers only on its own host.
+      A path of one contract sent to the other host is 404 `not_found`.
+    - An operator is a member of no tenant: operator accounts and tenant accounts are separate, an operator's credentials are refused by tenant sign-in, and a tenant user's by operator sign-in (FR-O0.1).
+      The same email may hold one of each; they are two accounts.
+    - No operation here returns request content: subject, description, messages, internal notes, attachments, or file names (FR-O0.2).
+    - A resource the caller may not see or that does not exist returns 404, never 403.
+      403 means the caller's role does not allow the action (FR-O0.5); the role of each operation is in its description and in the table on the tag.
+    - 409 means the action breaks a state rule.
+    - Errors are RFC 9457 problem details with a stable `code`; the API never sends display text.
+    - Every response key is always present; an absent value is `null`, never omitted.
+    - Times are ISO 8601 UTC.
+    - A problem's `code` is always one of `ProblemCode`, and field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
+    - A field error's `field` is the dotted path to the value; an error about the body as a whole uses the field `""`.
+    - Every operation that takes a body or query parameters answers 422 `validation_failed` when they break its schema, and lists that 422.
+    - A query key the operation does not define is refused with 422 `validation_failed` and the field code `unknown_field`.
+    - A malformed path parameter (for example an `{id}` that is not a UUID) returns 404 `not_found`.
+    - Every operation may answer 400 `bad_request` (a body the server cannot read) and 500 `internal_error`.
+    - An operation marked `x-status: planned` is specified but not built yet; the backend answers it with 404 `not_found` until the change that builds it removes the mark.
+      Every operation without the mark is live on the branch this document comes from; removing a mark bumps the patch version.
+      Adding or changing an operation before it is built bumps the minor version.
+
+    Links in operator emails point at these pages of the operator web app (`OPERATOR_APP_BASE_URL`); each carries a single-use token and each email is in Arabic and English and names only the event:
+    - `/enrol?token=<token>`: the invitation email (`operator_invited`), valid 7 days. The page calls `POST /auth/enrol/start`, shows the returned `otpauthUri` as a QR code, asks for a password and the first code, and calls `POST /auth/enrol/finish`.
+    - `/relink?token=<token>`: the email sent after an Owner resets a second factor (`operator_relink`), valid 24 hours. The page works as above, but asks for the existing password instead of a new one (`purpose` of the start reply says which).
+    - `/login`: the sign-in page.
+
+    Sessions: see the `operatorSession` security scheme.
+    Sign-in needs a password and a 6-digit authenticator code (TOTP, RFC 6238); there is no sign-in with a password alone.
+
+servers:
+  - url: /
+    description: Paths are relative to the operator API's own origin, which is not the tenant API's; locally http://ops.localhost:3000. Each client reads the base URL from its own config.
+
+security:
+  - operatorSession: []
+
+tags:
+  - name: operator-auth
+    description: Linking an authenticator, signing in and out, and who is signed in (FR-O1.2).
+  - name: operator-accounts
+    description: |
+      The operators themselves and the operator record of changes (FR-O1.1, FR-O1.3 to FR-O1.5, FR-O0.3). Owner only.
+
+      | Operation | Roles allowed |
+      |---|---|
+      | `listOperators`, `inviteOperator`, `changeOperatorRole`, `deactivateOperator`, `resetOperatorFactor` | Owner |
+      | `listOperatorEvents` | Owner |
+  - name: tenants
+    description: |
+      Onboarding and reading customers (FR-O2.1 to FR-O2.5).
+      Every operator action that changes a tenant also writes an event to the tenant's own record of changes, shown there as done by Watheeq; the tenant never learns which operator it was.
+      The tenant contract's `actorKind` field that carries this (`watheeq`) arrives with tenant contract 0.19.0 (phase 10 task T14).
+
+      | Operation | Roles allowed |
+      |---|---|
+      | `listTenants`, `getTenant` | Owner, Support, Billing |
+      | `createTenant`, `renameTenant`, `resendTenantAdminInvite`, `changeTenantAdminInvite` | Owner, Support |
+
+paths:
+  # ---------------------------------------------------------------- auth
+  /auth/enrol/start:
+    post:
+      tags: [operator-auth]
+      operationId: startOperatorEnrolment
+      x-status: planned
+      summary: Check an enrolment or relink link and get a new authenticator secret (FR-O1.1, FR-O1.3)
+      description: |
+        Needs no session; the token from the emailed link is the credential.
+        Returns the `otpauth://` URI of a new secret, held on the link until `finishOperatorEnrolment` uses it; calling again on the same link returns a new secret and drops the old one.
+        An unknown, used, or expired token is 400 `token_invalid`, like the tenant API.
+        Deactivating an operator deletes every link of theirs, so a link of a deactivated operator is an unknown token and fails the same way.
+        Roles: not applicable (no session).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenInput' }
+            example: { token: ops_8d2f41aa }
+      responses:
+        '200':
+          description: The link is live.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrolmentStart' }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/enrol/finish:
+    post:
+      tags: [operator-auth]
+      operationId: finishOperatorEnrolment
+      x-status: planned
+      summary: Link the authenticator, set the password if it is a first invite, and sign in (FR-O1.2, FR-O1.3)
+      description: |
+        Needs no session.
+        `password` is the new password on a first invite (12 to 128 characters, not on the common-password list, the tenant rule) and the existing password on a relink; the link's `purpose` from `startOperatorEnrolment` says which.
+        `code` is the 6-digit code the new authenticator shows now.
+        On success the secret is stored, the link is deleted, the operator is `active`, and the call starts a session like `operatorLogin`.
+        A wrong code, or a wrong password on a relink, is 401 `invalid_credentials` and leaves the link usable; each counts as a failed sign-in for the operator's email, with the limits of `operatorLogin`.
+        An unknown, used, or expired token, and any link of a deactivated operator, are 400 `token_invalid`; two calls on one link at once end with one session and one 400.
+        The write that makes the operator `active` also requires that the operator is not `deactivated`: a deactivation that commits while this call is running leaves the operator deactivated with no session, and the call is 400 `token_invalid`.
+        Roles: not applicable (no session).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FinishEnrolmentInput' }
+            example: { token: ops_8d2f41aa, password: correct-horse-battery, code: '492039' }
+      responses:
+        '200':
+          description: Linked and signed in.
+          headers:
+            Set-Cookie:
+              description: The session cookie (see the `operatorSession` security scheme).
+              schema: { type: string, example: watheeq_ops_session=o_9f2c...; Path=/; HttpOnly; Secure; SameSite=Strict }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorMe' }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/login:
+    post:
+      tags: [operator-auth]
+      operationId: operatorLogin
+      x-status: planned
+      summary: Sign in with email, password, and authenticator code (FR-O1.2)
+      description: |
+        One call carries all three; there is no half-signed-in state.
+        A wrong email, a wrong password, a missing or wrong code, a code already used by that operator, an operator who has not finished enrolment, and a deactivated operator all answer the same 401 `invalid_credentials`, so the answer never says which part was wrong.
+        A code is accepted for the current 30-second step and one step either side; a step at or before the last one used by that operator is refused.
+        A tenant user's email and password are refused here, and an operator's at the tenant API's `POST /auth/login` (FR-O0.1).
+        5 failed attempts for one email within 15 minutes lock that email's sign-in for 15 minutes, even with the right password and code; 30 failed attempts from one IP address within 15 minutes block sign-in from that address for 15 minutes.
+        Both answer 429 with `Retry-After` in seconds.
+        These counters are separate from the tenant API's.
+        Roles: not applicable (no session).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OperatorLoginInput' }
+            example: { email: reem@watheeq.sa, password: correct-horse-battery, code: '492039' }
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session cookie (see the `operatorSession` security scheme).
+              schema: { type: string, example: watheeq_ops_session=o_9f2c...; Path=/; HttpOnly; Secure; SameSite=Strict }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorMe' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/logout:
+    post:
+      tags: [operator-auth]
+      operationId: operatorLogout
+      x-status: planned
+      summary: End the current operator session
+      description: 'Roles: any signed-in operator.'
+      responses:
+        '204':
+          description: Signed out; the session row is deleted.
+          headers:
+            Set-Cookie:
+              description: Clears the session cookie.
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /me:
+    get:
+      tags: [operator-auth]
+      operationId: getOperatorMe
+      x-status: planned
+      summary: The signed-in operator
+      description: 'Roles: any signed-in operator.'
+      responses:
+        '200':
+          description: The operator.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorMe' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- operators
+  /operators:
+    get:
+      tags: [operator-accounts]
+      operationId: listOperators
+      x-status: planned
+      summary: List the operators (FR-O1.1)
+      description: |
+        Roles: Owner. Support and Billing are 403.
+        Oldest first, ties broken by ID, paged by a cursor.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Operators.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [operator-accounts]
+      operationId: inviteOperator
+      x-status: planned
+      summary: Create an operator account and email its enrolment link (FR-O1.1)
+      description: |
+        Roles: Owner.
+        The new operator is `invited`, holds one live enrolment link valid 7 days, and finishes through `POST /auth/enrol/finish`; the email (`operator_invited`) carries the link.
+        There is no other way to get an account: no sign-up path exists, and the first Owner is made by a script on the server.
+        A duplicate email is 409 `email_taken`; only operator accounts count, so a tenant user's address is free.
+        Writes `operator.invited` to the operator record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteOperatorInput' }
+            example: { email: reem@watheeq.sa, name: Reem Al-Harbi, role: support }
+      responses:
+        '201':
+          description: Invited; an enrolment email is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 'An operator already has this email. Code: `email_taken`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /operators/{id}/change-role:
+    parameters:
+      - $ref: '#/components/parameters/OperatorId'
+    post:
+      tags: [operator-accounts]
+      operationId: changeOperatorRole
+      x-status: planned
+      summary: Give an operator another role (FR-O1.5)
+      description: |
+        Roles: Owner.
+        Moving the last active Owner to another role is 409 `is_last_owner`, including when two Owners act on each other at once: one succeeds and the other gets the 409.
+        A deactivated operator is 409 `invalid_transition`.
+        The same role again changes nothing and writes nothing, and answers 200.
+        The new role applies from the operator's next call; their sessions stay.
+        Writes `operator.role_changed` to the operator record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeOperatorRoleInput' }
+            example: { role: billing }
+      responses:
+        '200':
+          description: The operator after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/OperatorConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /operators/{id}/deactivate:
+    parameters:
+      - $ref: '#/components/parameters/OperatorId'
+    post:
+      tags: [operator-accounts]
+      operationId: deactivateOperator
+      x-status: planned
+      summary: Deactivate an operator and end their sessions at once (FR-O1.4, FR-O1.5)
+      description: |
+        Roles: Owner.
+        The operator's next call is 401 `unauthenticated`, and their sign-in is refused from then on.
+        Their live enrolment or relink link is deleted in the same transaction, so it fails afterwards like any dead link (400 `token_invalid` on `POST /auth/enrol/start` and `POST /auth/enrol/finish`).
+        Deactivating the last active Owner is 409 `is_last_owner`, including when two Owners deactivate each other at once: one succeeds and the other gets the 409.
+        An already deactivated operator changes nothing, writes nothing, and answers 200.
+        There is no reactivation in this version.
+        Writes `operator.deactivated` to the operator record.
+      responses:
+        '200':
+          description: The operator after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/OperatorConflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /operators/{id}/reset-factor:
+    parameters:
+      - $ref: '#/components/parameters/OperatorId'
+    post:
+      tags: [operator-accounts]
+      operationId: resetOperatorFactor
+      x-status: planned
+      summary: Reset an operator's authenticator and email a relink link (FR-O1.3)
+      description: |
+        Roles: Owner.
+        Clears the operator's authenticator secret, ends their sessions, and emails them a relink link (`operator_relink`) valid 24 hours; any earlier link of theirs stops working.
+        The old authenticator's codes are refused from this moment, and the operator's password alone never opens a session: they link a new authenticator through `POST /auth/enrol/finish`, which needs the emailed token and the existing password.
+        An operator who is not `active` (still `invited`, or deactivated) is 409 `invalid_transition`; an invited operator already holds an enrolment link.
+        Writes `operator.factor_reset` to the operator record.
+      responses:
+        '200':
+          description: The operator after the reset; a relink email is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/OperatorConflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /operator-events:
+    get:
+      tags: [operator-accounts]
+      operationId: listOperatorEvents
+      x-status: planned
+      summary: The operator record of changes (FR-O0.3)
+      description: |
+        Roles: Owner. Support and Billing are 403.
+        Every operator action is here, including operator sign-in management and every tenant action, newest first, paged by a cursor on time then ID.
+        No operator can change or delete an event, through any operation or directly in the database (NFR-O3).
+        This record is the operators' own; it is not the tenant's record of changes, and it outlives a deleted tenant.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: operatorId
+          in: query
+          description: Only events by this operator.
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: tenantId
+          in: query
+          description: Only events about this tenant.
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: Events, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorEventPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- tenants
+  /tenants:
+    get:
+      tags: [tenants]
+      operationId: listTenants
+      x-status: planned
+      summary: List the tenants with their setup state (FR-O2.4)
+      description: |
+        Roles: Owner, Support, Billing.
+        Newest first, ties broken by ID, paged by a cursor.
+        A tenant's `state` is derived from its own rows, never stored: `setting_up` until it has a registered email domain and a General Counsel, then `ready`.
+        Later phases add the suspended and ended states; a client shows an unknown state as its raw text.
+        No reply holds request content (FR-O0.2).
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Tenants.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [tenants]
+      operationId: createTenant
+      x-status: planned
+      summary: Create a tenant and invite its first Tenant-Admin (FR-O2.1, FR-O2.2)
+      description: |
+        Roles: Owner, Support. Billing is 403.
+        Builds the tenant with the default calendar and the default deadlines, an optional first email domain, and an `invited` Tenant-Admin who receives the tenant `user_invited` email, whose link completes through the tenant API's `POST /auth/accept-invite`.
+        `domain` applies the tenant API's rules for `addEmailDomain`: a public email provider such as gmail.com is 422 `validation_failed` with the field code `public_email_domain` on `domain`, and a domain any tenant already holds is 409 `domain_taken` (the reply never says whose).
+        An `adminEmail` that already has a tenant account, in any tenant, is 409 `email_taken`.
+        Refusals come in the order 403, 422, 409; a refusal writes nothing.
+        Writes `tenant.created` and `user.invited` to the tenant's record of changes as done by Watheeq (shown with the `actorKind: watheeq` field that tenant contract 0.19.0 adds, T14), and `tenant.created` to the operator record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTenantInput' }
+            example: { name: Nakheel, adminEmail: admin@nakheel.sa, adminName: Layla Al-Otaibi, domain: nakheel.sa }
+      responses:
+        '201':
+          description: Created; the Tenant-Admin's invitation email is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 'The domain is held by a tenant (`domain_taken`), or the Tenant-Admin email already has an account in a tenant (`email_taken`).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [tenants]
+      operationId: getTenant
+      x-status: planned
+      summary: One tenant (FR-O2.4)
+      description: |
+        Roles: Owner, Support, Billing.
+        Shows name, state, the days since creation while the tenant is setting up, its domains, user counts by status, and the first Tenant-Admin invite's address and state.
+        Shows no request content and no person's name (FR-O0.2).
+      responses:
+        '200':
+          description: The tenant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/rename:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: renameTenant
+      x-status: planned
+      summary: Change a tenant's name (FR-O2.5)
+      description: |
+        Roles: Owner, Support. Billing is 403.
+        The tenant's users see the new name in the tenant API's `GET /me` from their next call.
+        The same name again changes nothing, writes nothing, and answers 200.
+        Writes `tenant.renamed` to the tenant's record of changes as done by Watheeq, and to the operator record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenameTenantInput' }
+            example: { name: Nakheel Holding }
+      responses:
+        '200':
+          description: The tenant after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/admin-invite/resend:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: resendTenantAdminInvite
+      x-status: planned
+      summary: Send the first Tenant-Admin a new invitation link (FR-O2.3)
+      description: |
+        Roles: Owner, Support. Billing is 403.
+        Sends a new link to the same address and kills the old one.
+        Once the invite is accepted this is 409 `invite_accepted` and nothing is sent.
+        Writes to the operator record.
+      responses:
+        '200':
+          description: The tenant; a new invitation email is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InviteAccepted' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/admin-invite/change:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: changeTenantAdminInvite
+      x-status: planned
+      summary: Change the address of the unaccepted first Tenant-Admin invite (FR-O2.3)
+      description: |
+        Roles: Owner, Support. Billing is 403.
+        Moves the unaccepted invite to a new address: the old link fails (400 `token_invalid` on the tenant API's `POST /auth/accept-invite`) and the new address receives a working one.
+        Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`.
+        Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`; a refusal writes nothing.
+        Writes to the operator record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeTenantAdminInviteInput' }
+            example: { adminEmail: layla@nakheel.sa }
+      responses:
+        '200':
+          description: The tenant; an invitation email to the new address is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'The invite is already accepted (`invite_accepted`), or the new address already has an account (`email_taken`).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+components:
+  securitySchemes:
+    operatorSession:
+      type: apiKey
+      in: cookie
+      name: watheeq_ops_session
+      description: |
+        Server-side session (ADR 0007, ADR 0015), set by `POST /auth/login` or `POST /auth/enrol/finish` and cleared by `POST /auth/logout`.
+        `HttpOnly`, `Secure`, `SameSite=Strict`, host-only (no `Domain` attribute), so the browser never sends it to the tenant API host.
+        The session ends after 15 minutes idle or 8 hours in total, on deactivation, and when an Owner resets the operator's authenticator.
+        State-changing calls (POST, PUT, PATCH, DELETE) must carry an `Origin` header equal to the operator web app's origin, or they are refused with 403 `origin_not_allowed`.
+        The frontend sends credentials with every call and never reads the cookie.
+
+  parameters:
+    OperatorId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    TenantId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+    Cursor:
+      name: cursor
+      in: query
+      description: The `nextCursor` of the previous page.
+      schema: { type: string }
+
+  responses:
+    Unauthenticated:
+      description: 'No valid operator session: none, idle past 15 minutes, past 8 hours, or the operator was deactivated. Code: `unauthenticated`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidCredentials:
+      description: 'Wrong email, password, or code, a code already used, an account that has not finished enrolment, or a deactivated account; the answer never says which. Code: `invalid_credentials`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Unauthorized
+            status: 401
+            detail: null
+            code: invalid_credentials
+            errors: []
+    Forbidden:
+      description: 'The operator can see the resource but their role does not allow this action. Code: `forbidden`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: 'The resource does not exist, a link is unknown, used, or expired, a path or token is malformed, or the path belongs to the other API host. Code: `not_found`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    OperatorConflict:
+      description: 'The action breaks a state rule. Codes: `is_last_owner` (deactivating, or changing the role of, the only active Owner), `invalid_transition` (acting on an operator whose status does not allow it: a role change on a deactivated operator, a reset on one who is not active).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Conflict
+            status: 409
+            detail: null
+            code: is_last_owner
+            errors: []
+    InviteAccepted:
+      description: 'The first Tenant-Admin already accepted the invite. Code: `invite_accepted`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationFailed:
+      description: |
+        The body or query is invalid; `errors` lists each field with its own code from `FieldErrorCode`. Code: `validation_failed`.
+        A query key the operation does not define is reported with the code `unknown_field`.
+        A malformed path parameter is not a validation error: it returns 404 `not_found`.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Unprocessable Content
+            status: 422
+            detail: null
+            code: validation_failed
+            errors:
+              - { field: domain, code: public_email_domain }
+    TokenInvalid:
+      description: 'The link token is unknown, used, expired, or belongs to a deactivated operator. Code: `token_invalid`. A body the server cannot read is also 400, with the code `bad_request` (see BadRequest).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: null
+            code: token_invalid
+            errors: []
+    BadRequest:
+      description: 'The server cannot read the request: malformed JSON, a body over the size limit, a content type the operation does not accept, or bytes that are not valid HTTP. Code: `bad_request`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: null
+            code: bad_request
+            errors: []
+    InternalError:
+      description: 'An unexpected fault on the server; the response carries no detail. Code: `internal_error`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Internal Server Error
+            status: 500
+            detail: null
+            code: internal_error
+            errors: []
+    TooManyAttempts:
+      description: 'Too many failed attempts; try later. Code: `too_many_attempts`.'
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Id:
+      type: string
+      format: uuid
+      description: UUIDv7.
+    OperatorRole:
+      type: string
+      enum: [owner, support, billing]
+      description: The three fixed roles; their powers are the table of FR-O1.6, applied per operation in each description.
+    OperatorStatus:
+      type: string
+      enum: [invited, active, deactivated]
+      description: '`invited` until the operator finishes enrolment; `deactivated` is final in this version.'
+    TenantState:
+      type: string
+      enum: [setting_up, ready]
+      description: 'Derived: `setting_up` until the tenant has a domain and a General Counsel. Later phases add the states suspended, read-only after end, and deleted (FR-O2.4).'
+
+    Problem:
+      type: object
+      description: |
+        RFC 9457 problem details with a stable code, the same shape as the tenant API's.
+        `code` is the only field to branch on or translate; `errors` adds per-field codes for `validation_failed` and is `[]` otherwise.
+        `type` is always `about:blank`, `title` is the standard English HTTP status phrase and is never shown to users, `detail` is always `null`, and `status` repeats the HTTP status code.
+      required: [type, title, status, detail, code, errors]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: [string, 'null'] }
+        code: { $ref: '#/components/schemas/ProblemCode' }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { $ref: '#/components/schemas/FieldErrorCode' }
+    ProblemCode:
+      type: string
+      description: |
+        The closed list of problem codes of this API; the API never sends any other.
+        Each response's description names the codes it can carry.
+        Every code but `is_last_owner` and `invite_accepted` has the same name and meaning as in the tenant API.
+      enum:
+        - bad_request
+        - token_invalid
+        - unauthenticated
+        - invalid_credentials
+        - forbidden
+        - origin_not_allowed
+        - not_found
+        - invalid_transition
+        - domain_taken
+        - email_taken
+        - is_last_owner
+        - invite_accepted
+        - validation_failed
+        - too_many_attempts
+        - internal_error
+    FieldErrorCode:
+      type: string
+      description: |
+        The closed list of field codes inside `validation_failed`; the API never sends any other.
+        Schema rules: `required`, `too_short`, `too_long`, `too_small`, `too_large`, `invalid_format`, `invalid_value`, `invalid_type`, `unknown_field`, with the tenant API's meanings.
+        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain).
+      enum:
+        - required
+        - too_short
+        - too_long
+        - too_small
+        - too_large
+        - invalid_format
+        - invalid_value
+        - invalid_type
+        - unknown_field
+        - password_too_common
+        - public_email_domain
+
+    TokenInput:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 200 }
+    EnrolmentStart:
+      type: object
+      required: [purpose, email, otpauthUri]
+      properties:
+        purpose: { type: string, enum: [enrol, relink], description: '`enrol` for a first invite (the page asks for a new password), `relink` after a reset (the page asks for the existing one).' }
+        email: { type: string, format: email, description: 'The operator the link belongs to, so the page can show who is enrolling.' }
+        otpauthUri:
+          type: string
+          description: 'An `otpauth://totp/...` URI holding the new secret (SHA-1, 6 digits, 30 seconds); show it as a QR code and as the secret for manual entry.'
+          example: otpauth://totp/Watheeq:reem%40watheeq.sa?secret=JBSWY3DPEHPK3PXP&issuer=Watheeq
+    FinishEnrolmentInput:
+      type: object
+      required: [token, password, code]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 200 }
+        password: { type: string, minLength: 1, maxLength: 128, description: 'New password (at least 12 characters, not on the common-password list) for `enrol`; the existing password for `relink`.' }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    OperatorLoginInput:
+      type: object
+      required: [email, password, code]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 1, maxLength: 128 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    OperatorMe:
+      type: object
+      required: [id, email, name, role]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/OperatorRole' }
+
+    Operator:
+      type: object
+      required: [id, email, name, role, status, authenticatorLinked, createdAt, deactivatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/OperatorRole' }
+        status: { $ref: '#/components/schemas/OperatorStatus' }
+        authenticatorLinked: { type: boolean, description: False while `invited` and after a reset until the operator relinks. }
+        createdAt: { type: string, format: date-time }
+        deactivatedAt: { type: [string, 'null'], format: date-time }
+    OperatorPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Operator' }
+        nextCursor: { type: [string, 'null'] }
+    InviteOperatorInput:
+      type: object
+      required: [email, name, role]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+        role: { $ref: '#/components/schemas/OperatorRole' }
+    ChangeOperatorRoleInput:
+      type: object
+      required: [role]
+      properties:
+        role: { $ref: '#/components/schemas/OperatorRole' }
+
+    OperatorRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+    OperatorEvent:
+      type: object
+      description: |
+        The stored record holds IDs and codes only, never request content or free text (ADR 0005).
+        Actions written so far, each with its `data` keys (every key always present):
+        - `operator.created`: no keys; written by the first-Owner script, so `operator` is null. `targetType` `operator`, `targetId` the new Owner's ID.
+        - `operator.invited`: `role`. `targetType` `operator`, `targetId` the invited operator's ID.
+        - `operator.role_changed`: `fromRole`, `toRole`. `targetType` `operator`.
+        - `operator.deactivated`, `operator.factor_reset`: no keys. `targetType` `operator`.
+        - `tenant.created`: `name`, `domain` (null when none was given). `tenantId` and `targetId` are the tenant's ID, `targetType` `tenant`.
+        - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`.
+        Later tasks add codes (sign-in management, tenant invite fixes); a client shows an unknown code as its raw text.
+      required: [id, action, operator, tenantId, targetType, targetId, data, at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        action: { type: string, example: tenant.created }
+        operator: { oneOf: [{ $ref: '#/components/schemas/OperatorRef' }, { type: 'null' }], description: Null for the first-Owner script. }
+        tenantId: { type: [string, 'null'], format: uuid, description: 'The tenant the action changed; null for an action on no tenant. Not a reference: the event outlives a deleted tenant.' }
+        targetType: { type: string, example: tenant }
+        targetId: { $ref: '#/components/schemas/Id' }
+        data:
+          type: object
+          description: IDs, codes, names of tenants, domains, and booleans; never a person's name or email.
+          additionalProperties: true
+          example: { name: Nakheel, domain: nakheel.sa }
+        at: { type: string, format: date-time }
+    OperatorEventPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OperatorEvent' }
+        nextCursor: { type: [string, 'null'] }
+
+    Tenant:
+      type: object
+      description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite shows an address because the operator typed it.'
+      required: [id, name, state, setupDays, createdAt, domains, userCounts, adminInvite]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        state: { $ref: '#/components/schemas/TenantState' }
+        setupDays: { type: [integer, 'null'], minimum: 0, description: 'Whole days since creation while `state` is `setting_up`; null otherwise.' }
+        createdAt: { type: string, format: date-time }
+        domains:
+          type: array
+          items: { type: string }
+        userCounts:
+          type: object
+          description: 'Users by status; every status key is always present.'
+          required: [prepared, invited, pendingVerification, active, deactivated]
+          properties:
+            prepared: { type: integer, minimum: 0 }
+            invited: { type: integer, minimum: 0 }
+            pendingVerification: { type: integer, minimum: 0 }
+            active: { type: integer, minimum: 0 }
+            deactivated: { type: integer, minimum: 0 }
+        adminInvite:
+          description: 'The first Tenant-Admin invite, or null for a tenant created without one.'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [email, state]
+              properties:
+                email: { type: string, format: email }
+                state: { type: string, enum: [pending, accepted], description: '`pending` until the Tenant-Admin accepts; resend and change work only while pending.' }
+    TenantPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Tenant' }
+        nextCursor: { type: [string, 'null'] }
+    CreateTenantInput:
+      type: object
+      required: [name, adminEmail, adminName, domain]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+        adminEmail: { type: string, format: email, maxLength: 254 }
+        adminName: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+        domain: { type: [string, 'null'], minLength: 1, maxLength: 253, description: 'The first email domain, or null to leave it for the tenant to add.' }
+    RenameTenantInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+    ChangeTenantAdminInviteInput:
+      type: object
+      required: [adminEmail]
+      properties:
+        adminEmail: { type: string, format: email, maxLength: 254 }

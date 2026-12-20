@@ -1,0 +1,221 @@
+# Phase 10 - Operator access and tenant creation (backend)
+
+Inputs: [roadmap.md](../roadmap.md) phase 10 (the first of the four operator phases, split 2026-12-20), [operator-prd.md](../operator-prd.md) O1, O2, FR-O0.1 to FR-O0.5, FR-O1.1 to FR-O1.6, FR-O2.1 to FR-O2.5, NFR-O1 to NFR-O3, NFR-O5a, [operator-design.md](../operator-design.md), [design.md](../design.md), [codebase.md](../codebase.md) (sections 4 and 7), [decisions/](../decisions/) (ADR 0002, 0005, 0007, 0009, 0014 most), [phase-9.md](phase-9.md) retro, contract [openapi.yaml](../../contracts/openapi.yaml) v0.18.15 at `a363c47`.
+Status: split and goal approved at gate 1 on 2026-12-20, Q1 to Q5 resolved the same day, Q6 open (needed before T17); away mode not set.
+
+## Goal
+
+Watheeq staff sign in to their own operator side with a password and an authenticator code, an Owner manages who the operators are, and an operator creates a tenant whose Tenant-Admin receives an invite, with no script and no access to any request's content.
+
+## Exit criteria for this side
+
+- Demo, run by `test/demo/phase-10.test.ts` against a listening server: the first Owner is created by `pnpm operator:create-owner`, links an authenticator from the emailed link, signs in on the operator host with password and code, creates tenant "Nakheel" with domain `nakheel.sa` and Tenant-Admin `admin@nakheel.sa`; the Tenant-Admin accepts the emailed invite and signs in on the tenant host; the tenant's record of changes shows the creation as done by Watheeq.
+- Rule: the lock-order test fails when a command locks a request before a user row, and passes on today's code with `acceptRequest` as its one listed exception.
+- Rule: tenant operations answer only on the tenant API host and operator operations only on the operator API host; every other pairing is 404 `not_found`.
+- Rule: sign-in with a correct password and no code, a wrong code, or a code already used is refused; a session idle past the operator limit is refused (NFR-O1).
+- Rule: an operator's credentials are refused by tenant sign-in, and a tenant user's by operator sign-in (FR-O0.1).
+- Rule: every operation built here is allowed or refused per role exactly as FR-O1.6 says, cell by cell (FR-O0.5).
+- Rule: every operator action is in the operator record, and no update, delete, or truncate of it succeeds, whoever runs it through the app (FR-O0.3, NFR-O3).
+- Rule: the last active Owner cannot be deactivated or moved to another role, including when two Owners act on each other at once (FR-O1.5).
+- Rule: no operator response contains request content, proven by a walk over every operation in `contracts/operator.yaml` against a tenant seeded with marked text (FR-O0.2, NFR-O2).
+- Rule: every new operation answers contract-valid replies.
+
+## Issues from the other side
+
+Sync result: `last_issue_seen: frontend=41`; no issue on this repo is newer than #41.
+- Nothing the frontend asked for belongs to this phase.
+- Our handoffs watheeq-front #57 to #66 are still open on the frontend, for them to close; none blocks this phase.
+- `contract_sha` is `a363c47` (v0.18.15) and the contract has not changed since.
+
+## Carry-overs into this phase
+
+- Phase 9 retro: `test/lock-order.test.ts` is the first task (T1), because the users-before-requests order was broken three times.
+- Phase 9 retro: tenant export and deletion stay out of this phase; they are phase 11.
+- Phase 9 carry-over: `acceptRequest` locks the request before the handler's user row and cannot deadlock today; T1 lists it as the one exception, with the same trigger.
+- Phase 9 carry-over: the unexplained single failure during T1 of phase 9; unchanged, and the test name is recorded before any rerun.
+- Phase 9 deferred hardening (paging erasure decisions, lost approval notices, the breach alert at the handover instant, the sweep's unlocked status read): unchanged, with their triggers.
+- Pre-deployment list (roadmap): the operator host adds a DNS name, a TLS certificate, and config; T21 adds them to the list.
+
+## Open questions
+
+Each one shapes the system; the owner writes the resolution under each.
+
+- **Q1. Where the operator screens live.**
+  Scenario: Reem, a Support operator, needs to resend a Tenant-Admin invite; today the only way is a script on the server.
+  (a) watheeq-front builds a second app for `ops.watheeq.sa` in the same repo, sharing its API client, translations, and components, against `contracts/operator.yaml`. Cost: the frontend's next phases grow, and its build has two outputs.
+  (b) A separate frontend repo for the operator app. Cost: a third repo to keep in sync, and the components are copied or published as a package.
+  (c) No screens yet: operators use the API through a small HTTP client from the contract until the pilot needs more. Cost: each operator needs a tool and the contract open to do anything; fine for one or two staff.
+  Pick: (a); one team builds both, and the operator app is a few list and form screens over the same design system.
+  I'd switch to (c) if no operator other than the owner exists before the first deployment.
+  Resolution (2026-12-20): (a). watheeq-front builds a second app for the operator host against `contracts/operator.yaml`; the T2 handoff carries the operator contract.
+- **Q2. How the authenticator code is checked.**
+  Scenario: Reem opens her authenticator app, which shows a 6-digit code that changes every 30 seconds (TOTP, RFC 6238); the server must compute the same code from a shared secret.
+  (a) Write it with `node:crypto`: HMAC-SHA1 over the 30-second step, base32 for the secret, about 60 lines, proven by the RFC's own test vectors. Cost: our code to own; the standard has not changed since 2011.
+  (b) Add the `otpauth` package. Cost: a dependency on an auth path, for something the RFC vectors already pin; removing it later means writing (a).
+  Pick: (a); it is small, has no options to get wrong once the vectors pass, and follows design.md's choice of `node:crypto` scrypt over a password library.
+  I'd switch to (b) if we later need HOTP counters or other algorithms.
+  Resolution (2026-12-20): (a). The code check is written with `node:crypto` and proven by the RFC 6238 test vectors; no new dependency.
+- **Q3. How the authenticator secret is stored.**
+  Scenario: a database backup leaks; it holds every operator's scrypt password hash and authenticator secret.
+  (a) Encrypt each secret with AES-256-GCM under a key from config (`OPERATOR_SECRET_KEY`), which never sits in the database or its backups. Cost: one more production secret to keep and rotate; losing the key means every operator links a new authenticator.
+  (b) Store the secret as it is. Cost: with the leak, an attacker who cracks one password has both factors, so the second factor adds nothing against that leak.
+  Pick: (a); one operator account reaches every tenant (ADR 0014), so the second factor must survive a database leak.
+  I'd switch to (b) if no secret store exists in the deployment and the key would sit next to `DATABASE_URL` anyway.
+  Resolution (2026-12-20): (a). Each secret is sealed with AES-256-GCM under `OPERATOR_SECRET_KEY`, which lives in config and never in the database or its backups; it is the app's only encryption key, since passwords are hashed and need none.
+- **Q4. How an operator links a new authenticator after an Owner resets it (FR-O1.3).**
+  Scenario: Reem lost her phone; Amr, the Owner, resets her second factor.
+  (a) The reset sends Reem an emailed link, valid 24 hours, where she enters her password and links a new authenticator; her password alone never opens a session.
+  (b) As the PRD writes it: at her next sign-in, a correct password with no linked authenticator leads straight to linking one. Cost: between the reset and her sign-in, anyone with her password links their own authenticator and owns the account.
+  Pick: (a); it needs both her password and her mailbox, the same pair a first invite needs.
+  The PRD's check (the old app's codes are refused after the reset) holds either way; operator-prd.md FR-O1.3 is updated to say "by an emailed link".
+  I'd switch to (b) if operators share no mailbox Watheeq controls.
+  Resolution (2026-12-20): (a). A reset emails a 24-hour relink link that needs the operator's password; operator-prd.md FR-O1.3 is reworded in T2.
+
+- **Q5. When the tenant contract gains `actorKind`.**
+  Scenario: T2 would bump `openapi.yaml` to 0.19.0 with a required `actorKind` on every audit event, but the code that sends it is T14, three slices later; until then every live audit and history reply breaks the contract, and `pnpm check` fails with 17 tests.
+  (a) Move the `openapi.yaml` 0.19.0 change into T14, so the contract field ships with the code that sends it. Cost: slice A's handoff cannot warn the frontend about `actorKind`; slice E's does.
+  (b) Pull T14's code and the `actor_kind` column into slice A. Cost: slice A grows by a migration and the audit read path, and needs T5's table work early.
+  (c) Make `actorKind` optional in the contract until T14. Cost: breaks "every key is always present", and the frontend must handle a missing key twice.
+  Pick: (a).
+  Resolution (2026-12-20): (a). `openapi.yaml` 0.19.0 (`actorKind`, `tenant.created`, `tenant.renamed`, the `tenant` target type, `user.invited` by Watheeq) lands with T14, so the contract field ships with the code that sends it; slice A's handoff carries only the operator contract and the host-name note.
+- **Q6. Which tenant audit events the Tenant-Admin invite fixes write (FR-O0.4 lists "a Tenant-Admin invite").**
+  Scenario: Reem resends the invite, or corrects a typo in the address; the tenant's GC reads the record of changes.
+  (a) A resend writes `user.invited` again, a change writes `user.invite_changed`, both `actorKind` `watheeq`.
+  (b) Neither writes a tenant event; only the operator record has them. Cost: FR-O0.4 is not met for invites.
+  Pick: (a); the tenant sees every invite Watheeq sent in its name.
+  Resolution: none yet; needed before T17.
+
+## Defaults taken in this plan (override any of them)
+
+- The operator contract is its own file, `contracts/operator.yaml`, starting at v0.1.0; the tenant contract keeps its one server. Why: a separate server, session scheme, and reader, and the tenant contract's coverage and isolation tests stay as they are.
+- Operator code lives in one feature, `src/operators/` (accounts, sign-in, sessions, record), plus `operator-routes.ts` in a tenant feature that serves an operator operation on its own tables (`organization/operator-routes.ts` for tenants). Why: each table keeps one writer (codebase.md section 4), and `app.ts` registers every `operator-routes.ts` in the operator host's scope.
+- Host routing uses Fastify's `host` route constraint on the host name without the port, from config `API_HOST` (default `localhost`) and `OPERATOR_API_HOST` (default `ops.localhost`). Why: ADR 0014; the existing test suite injects `localhost` and keeps working.
+- Operator sessions: 15 minutes idle, 8 hours total, cookie `watheeq_ops_session`, host-only, `SameSite=Strict`. Why: NFR-O1 asks for a shorter idle limit than the tenant's 30 minutes, and nothing on the operator side is reached by a link from another site.
+- Sign-in is one call with email, password, and code; a missing or wrong code answers the same 401 `invalid_credentials` as a wrong password. Why: one answer tells a guesser nothing about which part was wrong, and the call has no half-signed-in state to store.
+- A code is accepted for the current 30-second step and one step either side, and a step already used by that operator is refused. Why: clock drift on phones, and RFC 6238's advice against replay.
+- Failed operator sign-ins are counted like tenant ones (5 per email and 30 per IP in 15 minutes) in their own table, `operator_login_failures`, using `core/attempt-window.ts`. Why: same rule, but the two sign-ins share no rows, so one never locks the other.
+- Operator emails go through their own outbox table, `operator_outbox_emails`, sent by the same sweep with the same retries, with links on `OPERATOR_APP_BASE_URL`. Why: `outbox_emails` is keyed by tenant and user, and an operator is neither.
+- The operator record is its own append-only table, `operator_events`, with the same triggers as `audit_events`; `tenant_id` is a plain column with no foreign key. Why: the record must outlive a deleted tenant (phase 11) and hold events with no tenant.
+- An operator action that changes a tenant also writes a tenant `audit_events` row in the same transaction, with a new column `actor_kind` (`user`, `system`, `watheeq`) and `actor_id` null; the tenant contract's `AuditEvent` gains `actorKind`. Why: FR-O0.4 shows it "as done by Watheeq", and the tenant must never learn which operator it was (one operator would become a person in the tenant's record).
+- `createTenant` takes the tenant name, the Tenant-Admin's email and name, and an optional first domain, and reuses `provisionTenant`'s defaults and `auth`'s `createInvitedAccount`; the domain refusals are the rules in `organization/core/email-domain-rules.ts` that `addEmailDomain` applies (FR-O2.2). Why: one way to build a tenant and one way to invite a person.
+- A tenant's state is derived, never stored: `setting_up` until it has a domain and a GC, then `ready`; phase 11 adds the suspended, read-only-after-end, and deleted states (FR-O2.4). Why: nothing stores a fact the tenant's own rows already hold.
+- `pnpm operator:create-owner <email>` works only while no Owner exists, and emails the link instead of printing it. Why: a script that can make an Owner at any time is a back door; a printed token ends up in shell history.
+- The e2e test profile gets no operator account in this phase. Why: nothing on the frontend uses one yet; trigger, the frontend starts operator screens (Q1).
+- `renameTenant` is allowed to Owner and Support, like creating a tenant. Why: FR-O1.6 has no row for it, and renaming is the same onboarding work.
+- Acting on an operator whose status does not allow it (a role change on a deactivated operator, a factor reset on one who is not `active`) is 409 `invalid_transition`. Why: the tenant contract's code for a state rule, so no new code.
+- Deactivating a deactivated operator, or giving the same role again, changes nothing, writes nothing, and answers 200. Why: the tenant's rule that a no-change command is not recorded.
+- A wrong code, or a wrong password on a relink, at `finishOperatorEnrolment` is 401 `invalid_credentials`, counts toward the sign-in limits for that email, and can answer 429. Why: the link holder could otherwise guess a password or code without limit.
+- A first-invite enrol link lives 7 days and a relink link 24 hours (Q4), on pages `/enrol` and `/relink`. Why: the tenant invite's 7 days, and the short window Q4 chose for a reset.
+- Operator commands are command-style paths such as `/operators/{id}/change-role` and `/tenants/{id}/rename`. Why: ADR 0006.
+- `tenant.created` carries `{ name, domain }` and `tenant.renamed` carries `{ fromName, toName }`, in both records; they land with T14 and T15. Why: a tenant's name and domain are not personal data (ADR 0005 already allows section names and domains).
+
+## Mini design
+
+### Data (migrations 0032 to 0034)
+
+```
+operators            id, email (unique, lowercase), name, role (owner | support | billing),
+                     status (invited | active | deactivated), password_hash?, totp_secret? (encrypted),
+                     totp_last_step?, created_at, deactivated_at?
+operator_links       operator_id, purpose (enrol | relink), token_hash, expires_at, pending_secret?   (one live link per operator)
+operator_sessions    id_hash, operator_id, created_at, last_seen_at
+operator_login_failures  id, email, ip, failed_at
+operator_outbox_emails   id, operator_id, template, link_path, status, attempts, next_attempt_at, ...
+operator_events      id, operator_id?, action, tenant_id? (no FK), target_type, target_id, data, at   (append-only)
+audit_events         + actor_kind (user | system | watheeq), backfilled: user where actor_id is set, else system
+```
+
+- No operator table carries `tenant_id` as a key: operators belong to no tenant (FR-O0.1).
+- `operators.email` is not checked against `users.email`: the two sign-ins never look in each other's table, so the same address in both is two separate accounts.
+
+### Contract
+
+- New `contracts/operator.yaml` v0.1.0, every operation `x-status: planned` until its task builds it:
+  `operatorLogin`, `operatorLogout`, `getOperatorMe`, `startOperatorEnrolment`, `finishOperatorEnrolment`, `listOperators`, `inviteOperator`, `changeOperatorRole`, `deactivateOperator`, `resetOperatorFactor`, `listOperatorEvents`, `listTenants`, `getTenant`, `createTenant`, `renameTenant`, `resendTenantAdminInvite`, `changeTenantAdminInvite`.
+- Tenant `openapi.yaml` 0.19.0 (minor) lands with T14, not T2 (Q5): `AuditEvent.actorKind`, the new tenant event codes `tenant.created` and `tenant.renamed`, the `tenant` target type, and `user.invited` that may have `actorKind: watheeq`.
+
+### Flows
+
+- Enrolment (first invite and relink): `startOperatorEnrolment { token }` checks the link and returns an `otpauth://` URI with a new secret held on the link; `finishOperatorEnrolment { token, password, code }` sets the password (first invite only; a relink checks the existing one), stores the secret, deletes the link, makes the operator `active`, and starts a session.
+- Locks: an Owner command locks the target operator row, then counts active Owners with every Owner row locked `FOR NO KEY UPDATE` in ID order; operators touch no tenant table, so they meet the tenant lock order only in `createTenant`, which creates rows and waits on none.
+
+## Tasks
+
+Every endpoint task also: registers the operation in its feature's `operator-routes.ts`, adds a route test that validates the reply against `contracts/operator.yaml`, adds its role cells to `test/operator-permissions.test.ts`, removes its `x-status: planned`, and bumps the operator contract's patch version.
+Every refusal test asserts that no row, no operator event, and no tenant audit event was written.
+Every race test names its guard and is mutation-checked at its own caller (codebase.md section 8).
+Every task is ticked only after `pnpm check` passes, run outside VS Code (`systemd-run --user`), with its last lines in the report.
+
+- [x] T1 Lock-order test - done when: `test/lock-order.test.ts` finds every query function that locks a `users` or `requests` row, follows each command through every call it makes, and fails when a request lock comes before a user lock; `acceptRequest` is the one listed exception with its reason, and an exception that matches nothing fails too / test: passes on today's code; mutation: move `changeRequester`'s user lock after its request lock, the test fails naming the file / needs: none
+- [x] T2 Contracts, docs, ADR, and handoff - done when: `contracts/operator.yaml` v0.1.0 carries the mini design's operations; ADR 0015 records operator sign-in (Q2 to Q4, sessions, the separate contract); operator-design.md gains the data model and flows; operator-prd.md FR-O1.3 matches Q4; the owner reviews T2 alone, and only then a `handoff` issue opens on the frontend with the operator contract (per Q1) and the host names that answer / test: `redocly lint` on `contracts/operator.yaml` and `contracts/openapi.yaml` reports no errors, the latter unchanged at 0.18.15; `pnpm vitest run src/platform/contract test/contract-coverage.test.ts` passes / needs: Q1 to Q4
+  - Note (2026-12-20): the work is done and ticked; the `handoff` issue on the frontend opens after the owner's review of T2, and its draft is kept outside the repo until then.
+- [ ] T3 Host routing and config - done when: config reads `API_HOST`, `OPERATOR_API_HOST`, `OPERATOR_APP_BASE_URL`, and `OPERATOR_SECRET_KEY` (32 bytes, base64; refused when missing or short); tenant routes are constrained to the tenant host; an empty operator scope on the operator host has its own CORS origin and `Origin` check; a request on either host for the other's path is 404 `not_found` with a problem body / test: `app.test.ts`: `GET /me` on `ops.localhost` is 404, `GET /me` on `localhost` still answers 401, `Host: localhost:3000` matches the tenant host; `config.test.ts` for each new setting / needs: T2
+- [ ] T4 Operator contract loading - done when: `platform/contract` loads both files, `registerOperation` takes the operator contract in the operator scope, and the contract-coverage and response-validation helpers in `test/support/` accept either file / test: `contract.test.ts` loads `operator.yaml`; a stand-in operator route with a bad body answers 422 `validation_failed` / needs: T3
+- [ ] T5 Operator tables - done when: migrations 0032 (operators, links, sessions, login failures), 0033 (operator outbox), and 0034 (`operator_events` with append-only triggers, `audit_events.actor_kind` with its backfill and a check that `actor_kind = 'user'` exactly when `actor_id` is set) apply and `schema.ts` is regenerated / test: `migrate.test.ts` applies them; `operator-events-schema.test.ts`: update, delete, and truncate on `operator_events` are refused; an existing audit row reads back `user` or `system` / needs: T2
+- [ ] T6 Authenticator code and secret sealing - done when: `operators/core/totp.ts` computes and checks codes (current step, one step either side, refuses a step at or before `totp_last_step`), and `platform/crypto/seal.ts` seals and opens a secret with AES-256-GCM / test: unit, the RFC 6238 SHA-1 vectors; drift of one step passes, two fails; a replayed step fails; a sealed value opened with another key or with one byte changed throws / needs: Q2, Q3
+- [ ] T7 Operator emails - done when: the sweep sends due `operator_outbox_emails` with the tenant outbox's retries and failure rules, templates `operator_invited` and `operator_relink` in Arabic and English naming only the event / test: `send-due-operator-emails.test.ts` against Mailpit: delivered with the link on `OPERATOR_APP_BASE_URL`, retried after a failure, never sent to a deactivated operator / needs: T5
+- [ ] T8 First Owner script - done when: `pnpm operator:create-owner <email> <name>` creates an `invited` Owner with an enrol link and queues `operator_invited`, writes `operator.created` with no actor, and refuses while any Owner exists / test: `create-owner.test.ts`: creates one; a second run is refused and writes nothing; the email is in the outbox, the token is not in the script's output / needs: T7
+- [ ] T9 Enrolment - done when: `startOperatorEnrolment` and `finishOperatorEnrolment` are live per the mini design, for both link purposes / test: integration: an invited operator becomes active with a session; a wrong code leaves the link usable; an expired or used link is 400 `token_invalid`; a link of a deactivated operator, enrol or relink, fails the same way; a deactivation committed during finish leaves the operator deactivated with no session (mutation: drop the status condition from the finish write); two finishes on one link at once end with one session (mutation: drop the link's lock) / needs: T6, T8
+- [ ] T10 Sign-in, sign-out, me, and the session hook - done when: `operatorLogin`, `operatorLogout`, and `getOperatorMe` are live; the operator hook turns `watheeq_ops_session` into an operator actor or 401 / test: password without code, wrong code, and a reused code are 401 `invalid_credentials`; the sixth failure in 15 minutes is 429; idle 15 minutes and 8 hours total are 401 (pinned clock); a tenant user's credentials are 401 here and an operator's are 401 at `POST /auth/login` (FR-O0.1); a deactivation committed during the password check leaves no session (mutation: drop the status condition from the session write) / needs: T9
+- [ ] T11 Operator record - done when: `recordOperatorEvent` is the one writer, every operator command calls it in its transaction, and `listOperatorEvents` is live for Owners, newest first with a cursor / test: an Owner reads events written by T8 to T10; Support and Billing are 403; the list filters by operator and by tenant / needs: T10
+- [ ] T12 Owner manages operators - done when: `listOperators`, `inviteOperator`, `changeOperatorRole`, `deactivateOperator` (ends sessions at once and deletes the operator's live link), and `resetOperatorFactor` (clears the secret, ends sessions, emails a relink link per Q4) are live, each writing its operator event / test: a deactivated operator's next call is 401, and `deactivateOperator` deletes the operator's live link; after a reset the old authenticator's codes are refused and the relink link works; deactivating or changing the role of the last active Owner is 409 `is_last_owner`; two Owners deactivating each other at once end with one active (mutation: drop the Owner-rows lock at `deactivateOperator`); a duplicate email is 409 `email_taken` / needs: T11
+- [ ] T13 Role table - done when: `test/operator-permissions.test.ts` holds one case per FR-O1.6 cell for every operation live so far, reading the operation list from `operator.yaml` and failing on an operation with no row / test: itself; mutation: grant Support `manage_operators` in the map, the test fails / needs: T12
+- [ ] T14 Watheeq in the tenant record - done when: `recordAuditEvent` sets `actor_kind` from `actorId` (`user` when set, `system` when null) unless the caller passes `watheeq`, so no existing caller changes; `GET /audit-events` and request history reply with `actorKind`, an event by Watheeq has `actor: null`, and `openapi.yaml` goes to 0.19.0 with `actorKind`, `tenant.created`, `tenant.renamed`, the `tenant` target type, and `user.invited` by Watheeq, passing `redocly lint`; a `handoff` issue then tells the frontend, with one example event of each kind / test: `list-audit-events.test.ts`: a seeded `watheeq` event reads back `actorKind: watheeq`, `actor: null`; every existing audit test still passes unchanged apart from the new key / needs: T5
+- [ ] T15 Create a tenant - done when: `createTenant` builds the tenant, the default calendar and deadlines, the optional domain with FR-1.1's refusals, and an `invited` Tenant-Admin with the `user_invited` email; tenant events `tenant.created` and `user.invited` by Watheeq and operator event `tenant.created` / test: the new tenant has exactly the defaults and one invited Tenant-Admin; `gmail.com` is 422 `validation_failed` with field code `public_email_domain` and writes nothing; a domain another tenant holds is 409 `domain_taken`; an email that has an account is 409 `email_taken`; Billing is 403 / needs: T13, T14
+- [ ] T16 Read and rename tenants - done when: `listTenants` and `getTenant` show name, state (`setting_up` or `ready`), days since creation while setting up, domains, user counts by status, and the Tenant-Admin invite's address and state; `renameTenant` writes `tenant.renamed` in both records / test: a tenant without a GC is `setting_up` with its age; adding a domain and appointing a GC makes it `ready`; the tenant's users see the new name in `GET /me` / needs: T15
+- [ ] T17 Fix the Tenant-Admin invite - done when: `resendTenantAdminInvite` sends a new link and kills the old one, and `changeTenantAdminInvite` changes the address of the unaccepted Tenant-Admin, both only while the invite is unaccepted / test: after a change the old link is 404 and the new address receives a working one; after acceptance both are 409 `invite_accepted`; Support may, Billing is 403 / needs: T16, Q6
+- [ ] T18 No request content for operators - done when: `test/operator-no-content.test.ts` seeds a tenant whose request subjects, descriptions, messages, notes, and file names hold a marker string, calls every operation in `operator.yaml` as an Owner, and fails when a reply holds the marker or an operation is not called / test: itself; mutation: add the latest request subject to `getTenant`, the test fails / needs: T17
+- [ ] T19 Phase demo - done when: `test/demo/phase-10.test.ts` runs the exit demo above against a listening server at full password cost / test: itself, green in CI / needs: T18
+- [ ] T20 Pre-deployment list and docs - done when: the roadmap's list gains the operator DNS name and certificate, `OPERATOR_SECRET_KEY` in the secret store, and the operator web origin; codebase.md gains the operator feature, `operator-routes.ts`, and host routing; design.md section 5 points to operator-design.md / test: the docs match the code; `pnpm check` passes / needs: T19
+
+## Slices
+
+Each slice is one branch and one PR into `dev`, reviewed as a whole.
+
+| Slice | Branch | Tasks | Ends in | Changed files (estimate) | Contract change |
+|---|---|---|---|---|---|
+| A. Lock order and contracts | `feat/phase-10a-contracts` | T1, T2 | The lock-order test, the operator contract, ADR 0015, this plan, the handoff | 10 | `operator.yaml` 0.1.0 only |
+| B. Host and tables | `feat/phase-10b-host` | T3 to T7 | Two hosts answering apart; operator tables, codes, and emails | 30 | none |
+| C. Sign-in | `feat/phase-10c-sign-in` | T8 to T11 | The first Owner links an authenticator and signs in; every action is recorded | 28 | 5 operations live, one patch each |
+| D. Operators | `feat/phase-10d-operators` | T12, T13 | An Owner manages operators; the role table is proven | 18 | 5 operations live |
+| E. Tenants | `feat/phase-10e-tenants` | T14 to T17 | An operator creates, reads, renames a tenant, and fixes its invite; the tenant sees Watheeq | 30 | 6 operations live; `openapi.yaml` 0.19.0 minor, not breaking, with `actorKind` live |
+| F. Proof | `feat/phase-10f-proof` | T18 to T20 | The content walk, the demo, the docs | 8 | none |
+
+- Slice A carries this plan, so the plan, the contracts, and the docs merge together.
+- T14 changes `recordAuditEvent` and its reads only: deriving `user` or `system` from `actorId` keeps its 35 calling command files untouched.
+
+## Endpoints this phase delivers, in order
+
+1. Operator sign-in: `startOperatorEnrolment`, `finishOperatorEnrolment`, `operatorLogin`, `operatorLogout`, `getOperatorMe` (slice C).
+2. Operator record and accounts: `listOperatorEvents`, `listOperators`, `inviteOperator`, `changeOperatorRole`, `deactivateOperator`, `resetOperatorFactor` (slices C, D).
+3. Tenants: `createTenant`, `listTenants`, `getTenant`, `renameTenant`, `resendTenantAdminInvite`, `changeTenantAdminInvite` (slice E).
+4. Tenant contract: `AuditEvent.actorKind` and `openapi.yaml` 0.19.0 (slice E, with T14).
+
+## Why the tasks are sliced where they are
+
+- T1 rides with the contracts because it touches only `test/` and must land before any new command; the roadmap names it first.
+- Host routing (T3) lands before any operator table, so the first operator route is born on its own host and never answers on the tenant one.
+- T14 is apart from T15 because it changes the tenant contract's shape for every event, which the frontend reads, while T15 adds a feature.
+
+## Where the two sides will most likely disagree
+
+- The tenant API's host: once tenant routes answer only on `API_HOST`, a frontend dev server or e2e profile that reaches the API under another name (a Vite proxy keeping its own host, `127.0.0.1`, a compose service name) gets 404 for everything.
+  Check early: T3's handoff note lists the host names that answer, and `check-profile.ts` runs against the profile's own host name before slice B merges.
+- `actorKind` and `actor: null`: the frontend today may read `actor: null` as "system"; it must now show "Watheeq" for `watheeq`.
+  Check: slice E's handoff (T14) carries one example event of each kind.
+
+## Risks
+
+- Fastify's host constraint matches the `Host` header as sent, port included; a miss turns every tenant call into 404. T3 tests the port form first.
+- The lock-order test reads the syntax tree and follows every call, through any depth of helpers, with import aliases and local closures resolved by the compiler; it can still miss a lock taken through a callback, a function passed as a value, or a method on an object, and it says so in its header. A new query that locks without naming its table must be added to its `PLACED` list (the test fails on a locking query it cannot place), and a `PLACED` entry with no lock left fails too. It uses the `typescript` package's unstable programmatic API, which may change in a later TypeScript release; trigger: a TypeScript upgrade breaks the test.
+- The sweep gains a second outbox; a failure in the operator sender must not stop tenant emails. T7 runs them in separate try blocks and tests one failing while the other sends.
+- A later caller that passes `actorId: null` for an operator action would read as `system`; T15 to T17 assert `actorKind: watheeq` on every tenant event they write.
+
+## Deferred hardening (each with the trigger that brings it back)
+
+- Restricting the operator host to office IPs or a VPN: a proxy rule (ADR 0014); trigger, a customer security review asks.
+- Rotating `OPERATOR_SECRET_KEY` without every operator relinking: trigger, the first planned rotation.
+- Recovery codes for a lost authenticator, instead of an Owner reset: trigger, more than three Owners, or a reset needed when no other Owner is reachable.
+- An e2e profile operator with a fixed authenticator secret: trigger, the frontend starts operator screens.
+
+## Notes for the retro
