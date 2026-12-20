@@ -1,8 +1,9 @@
 import { findStaleUploads, removeStaleUpload } from '../attachments/commands/clean-up-uploads.ts';
 import { purgeDeadSessions, purgeLoginFailures } from '../auth/commands/purge-expired.ts';
 import type { Deps } from '../deps.ts';
+import { sendOperatorEmail } from '../notifications/commands/send-operator-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
-import { findDueEmails } from '../notifications/due-emails.ts';
+import { findDueEmails, findDueOperatorEmails } from '../notifications/due-emails.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { serializeError } from '../platform/http/logging.ts';
 import {
@@ -51,7 +52,20 @@ export function createSweep(
 ): Sweep {
   async function pass() {
     await escalate();
-    for (const email of await findDueEmails(deps)) {
+    // Two outboxes, each in its own try, so a failure in one never stops the other.
+    await sendTenantEmails();
+    await sendOperatorEmails();
+    await cleanUp();
+  }
+
+  async function sendTenantEmails() {
+    let due: Awaited<ReturnType<typeof findDueEmails>> = [];
+    try {
+      due = await findDueEmails(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing due emails failed');
+    }
+    for (const email of due) {
       try {
         await sendOutboxEmail(deps, email);
       } catch (error) {
@@ -63,7 +77,25 @@ export function createSweep(
         );
       }
     }
-    await cleanUp();
+  }
+
+  async function sendOperatorEmails() {
+    let due: Awaited<ReturnType<typeof findDueOperatorEmails>> = [];
+    try {
+      due = await findDueOperatorEmails(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing due operator emails failed');
+    }
+    for (const email of due) {
+      try {
+        await sendOperatorEmail(deps, email);
+      } catch (error) {
+        log.error(
+          { operatorEmailId: email.id, err: serializeError(error) },
+          'sweep: sending an operator email failed',
+        );
+      }
+    }
   }
 
   /**

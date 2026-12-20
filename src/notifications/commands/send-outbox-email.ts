@@ -1,11 +1,10 @@
 import type { Deps } from '../../deps.ts';
-import { MailDeliveryError } from '../../platform/mail/mail.ts';
 import { emailInputOf, renderEmail } from '../core/email-templates.ts';
-import { afterFailure, MAX_ATTEMPTS } from '../core/retry-schedule.ts';
 import { findEmail, markFailed, markRetry, markSent } from '../queries.ts';
+import { deliverEmail, type SendOutcome } from './deliver-email.ts';
 
 export type EmailRef = { tenantId: string; id: string };
-export type SendOutcome = 'sent' | 'retry_scheduled' | 'failed' | 'skipped';
+export type { SendOutcome };
 
 /**
  * Sends one outbox email and records the result. Called only by the sweep, which holds the
@@ -38,21 +37,14 @@ export async function sendOutboxEmail(
     email.recipient.locale,
     emailInputOf(email.template, link, email.reference),
   );
-  const attempts = email.attempts + 1;
 
-  try {
-    await mail.send({ to: email.recipient.email, ...content });
-  } catch (error) {
-    if (!(error instanceof MailDeliveryError)) throw error;
-    const next = afterFailure(attempts, now());
-    if (next.kind === 'give_up') {
-      await markFailed(db, tenantId, id, Math.min(attempts, MAX_ATTEMPTS), error.code);
-      return 'failed';
-    }
-    await markRetry(db, tenantId, id, attempts, error.code, next.at);
-    return 'retry_scheduled';
-  }
-
-  await markSent(db, tenantId, id, now());
-  return 'sent';
+  return deliverEmail(
+    { now, mail },
+    { to: email.recipient.email, content, previousAttempts: email.attempts },
+    {
+      sent: (at) => markSent(db, tenantId, id, at),
+      retry: (attempts, code, at) => markRetry(db, tenantId, id, attempts, code, at),
+      failed: (attempts, code) => markFailed(db, tenantId, id, attempts, code),
+    },
+  );
 }
