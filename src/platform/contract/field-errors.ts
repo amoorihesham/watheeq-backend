@@ -69,12 +69,18 @@ function allowsNull(schema: Schema): boolean {
  * The only `oneOf` allowed is "null or one other typed shape", because its errors map cleanly:
  * the null branch's failure is noise, and the other branch's errors are the real ones.
  */
-export function assertMappable(schema: unknown, at: string): void {
+export function assertMappable(schema: unknown, at: string, codes?: ReadonlySet<string>): void {
   if (typeof schema !== 'object' || schema === null) return;
   const node = schema as Schema;
   for (const keyword of Object.keys(node)) {
     if (!(keyword in KEYWORD_CODES) && !STRUCTURAL.has(keyword) && !ANNOTATIONS.has(keyword)) {
       throw new Error(`${at}: keyword "${keyword}" has no FieldErrorCode`);
+    }
+    const code = KEYWORD_CODES[keyword];
+    if (codes && code !== undefined && !codes.has(code)) {
+      throw new Error(
+        `${at}: keyword "${keyword}" answers "${code}", which the contract does not list`,
+      );
     }
   }
   if (node.oneOf !== undefined) {
@@ -89,15 +95,16 @@ export function assertMappable(schema: unknown, at: string): void {
   }
   if (typeof node.properties === 'object' && node.properties !== null) {
     for (const [name, sub] of Object.entries(node.properties)) {
-      assertMappable(sub, `${at}.${name}`);
+      assertMappable(sub, `${at}.${name}`, codes);
     }
   }
   if (typeof node.additionalProperties === 'object') {
-    assertMappable(node.additionalProperties, `${at}[*]`);
+    assertMappable(node.additionalProperties, `${at}[*]`, codes);
   }
-  assertMappable(node.items, `${at}[]`);
+  assertMappable(node.items, `${at}[]`, codes);
   if (Array.isArray(node.oneOf)) {
-    for (const [i, branch] of node.oneOf.entries()) assertMappable(branch, `${at}/oneOf/${i}`);
+    for (const [i, branch] of node.oneOf.entries())
+      assertMappable(branch, `${at}/oneOf/${i}`, codes);
   }
 }
 

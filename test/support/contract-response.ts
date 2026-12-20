@@ -1,5 +1,5 @@
 import { Ajv, type ValidateFunction } from 'ajv';
-import { loadContract } from '../../src/platform/contract/contract.ts';
+import { type Contract, loadContract } from '../../src/platform/contract/contract.ts';
 
 type Schema = Record<string, unknown>;
 
@@ -44,9 +44,14 @@ const compiled = new WeakMap<Schema, ValidateFunction>();
  * Throws unless the response is one the contract declares for this operation:
  * the status is listed, the media type is listed, and the body matches its schema exactly,
  * with every required key present and no key the schema does not define.
+ * Pass `loadContract('operator')` for an operator operation.
  */
-export function assertMatchesContract(operationId: string, res: InjectedResponse): void {
-  const operation = loadContract().operation(operationId);
+export function assertMatchesContract(
+  operationId: string,
+  res: InjectedResponse,
+  contract: Contract = loadContract(),
+): void {
+  const operation = contract.operation(operationId);
   const declared = operation.responses[String(res.statusCode)];
   if (!declared) {
     throw new Error(`${operationId}: status ${res.statusCode} is not in the contract`);

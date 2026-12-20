@@ -34,6 +34,29 @@ const hasRoute = (operationId: string) => {
   return app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } });
 };
 
+const operator = loadContract('operator');
+const hasOperatorRoute = (operationId: string) => {
+  const { method, url } = operator.operation(operationId);
+  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } });
+};
+
+describe('operator routes', () => {
+  it.each(operator.operationIds.filter((id) => !operator.operation(id).planned))(
+    '%s has a route on the operator host at its contract method and path',
+    (operationId) => {
+      expect(hasOperatorRoute(operationId)).toBe(true);
+    },
+  );
+
+  // Fails the moment a route lands for a planned operation, so the mark comes off as we build.
+  it.each(operator.operationIds.filter((id) => operator.operation(id).planned))(
+    '%s, marked x-status: planned, has no route yet',
+    (operationId) => {
+      expect(hasOperatorRoute(operationId)).toBe(false);
+    },
+  );
+});
+
 describe('routes', () => {
   it.each(built)('%s has a route at its contract method and path', (operationId) => {
     expect(hasRoute(operationId)).toBe(true);

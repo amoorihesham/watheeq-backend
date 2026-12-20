@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { assertMappable, KEYWORD_CODES } from './field-errors.ts';
+import { assertMappable } from './field-errors.ts';
 
 type Schema = Record<string, unknown>;
 
@@ -38,7 +38,13 @@ export type Contract = {
 };
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch'] as const;
-const CONTRACT_URL = new URL('../../../contracts/openapi.yaml', import.meta.url);
+/** The two contract files: the tenant API and the operator API (ADR 0014). */
+const CONTRACT_URLS = {
+  tenant: new URL('../../../contracts/openapi.yaml', import.meta.url),
+  operator: new URL('../../../contracts/operator.yaml', import.meta.url),
+} as const;
+
+export type ContractName = keyof typeof CONTRACT_URLS;
 
 function isObject(value: unknown): value is Schema {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -146,6 +152,7 @@ function buildOperation(
   method: string,
   pathItem: Schema,
   op: Schema,
+  fieldErrorCodes: ReadonlySet<string>,
 ): Operation {
   const operationId = op.operationId as string;
   const status = op['x-status'];
@@ -176,7 +183,7 @@ function buildOperation(
   const json = isObject(body) && isObject(body.content) ? body.content['application/json'] : null;
   if (isObject(json)) input.body = schemaFor(json.schema, doc);
   for (const [part, schema] of Object.entries(input)) {
-    assertMappable(schema, `${operationId} ${part}`);
+    assertMappable(schema, `${operationId} ${part}`, fieldErrorCodes);
   }
 
   const responses: Operation['responses'] = {};
@@ -206,9 +213,6 @@ export function contractFrom(doc: Schema): Contract {
   const fieldErrorCodes = new Set(
     (pointer(doc, '#/components/schemas/FieldErrorCode') as Schema).enum as string[],
   );
-  for (const code of Object.values(KEYWORD_CODES)) {
-    if (!fieldErrorCodes.has(code)) throw new Error(`"${code}" is not a contract FieldErrorCode`);
-  }
   // `public` treats a missing `security` as "needs a session", which is true only while the
   // document requires one by default; without that default, every such operation would be open.
   if (!Array.isArray(doc.security) || doc.security.length === 0) {
@@ -221,7 +225,7 @@ export function contractFrom(doc: Schema): Contract {
     for (const method of METHODS) {
       const op = pathItem[method];
       if (!isObject(op)) continue;
-      const operation = buildOperation(doc, path, method, pathItem, op);
+      const operation = buildOperation(doc, path, method, pathItem, op, fieldErrorCodes);
       if (operations.has(operation.operationId)) {
         throw new Error(`operationId "${operation.operationId}" appears twice in the contract`);
       }
@@ -240,10 +244,14 @@ export function contractFrom(doc: Schema): Contract {
   };
 }
 
-let loaded: Contract | undefined;
+const loaded = new Map<ContractName, Contract>();
 
-/** The contract at `contracts/openapi.yaml`, parsed once per process. */
-export function loadContract(): Contract {
-  loaded ??= contractFrom(parse(readFileSync(CONTRACT_URL, 'utf8')) as Schema);
-  return loaded;
+/** The tenant contract (`contracts/openapi.yaml`) or the operator contract (`contracts/operator.yaml`), each parsed once per process. */
+export function loadContract(name: ContractName = 'tenant'): Contract {
+  let contract = loaded.get(name);
+  if (!contract) {
+    contract = contractFrom(parse(readFileSync(CONTRACT_URLS[name], 'utf8')) as Schema);
+    loaded.set(name, contract);
+  }
+  return contract;
 }

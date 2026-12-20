@@ -8,6 +8,14 @@ describe('Ajv keyword to contract code table', () => {
     for (const code of Object.values(KEYWORD_CODES)) expect(codes).toContain(code);
   });
 
+  it('refuses an input keyword whose code the contract does not list', () => {
+    const schema = { type: 'array', items: { type: 'string' }, minItems: 1 };
+
+    expect(() => assertMappable(schema, 'op body', new Set(['invalid_type']))).toThrow(
+      'op body: keyword "minItems" answers "too_few", which the contract does not list',
+    );
+  });
+
   it.each([
     ['minItems', 'too_few'],
     ['maxItems', 'too_many'],

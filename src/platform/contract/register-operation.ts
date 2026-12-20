@@ -4,6 +4,7 @@ import type {
   preValidationHookHandler,
   RouteHandlerMethod,
 } from 'fastify';
+import type { Contract } from './contract.ts';
 
 /** Fastify's validator settings, so input is checked exactly as the contract states it. */
 export const inputValidatorOptions: NonNullable<FastifyServerOptions['ajv']> = {
@@ -24,13 +25,15 @@ export const inputValidatorOptions: NonNullable<FastifyServerOptions['ajv']> = {
  * Fastify validates params, querystring, and body against those schemas before the handler runs,
  * and the app's error handler turns a body or query failure into `validation_failed`
  * and a malformed path parameter into `not_found`.
+ * Routes of the operator scope pass `app.operatorContract`; the default is the tenant contract.
  */
 export function registerOperation(
   app: FastifyInstance,
   operationId: string,
   handler: RouteHandlerMethod,
+  contract: Contract = app.contract,
 ): void {
-  const operation = app.contract.operation(operationId);
+  const operation = contract.operation(operationId);
   const coerce = queryCoercion(operation.input.querystring);
   app.route({
     method: operation.method,

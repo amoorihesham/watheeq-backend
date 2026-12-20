@@ -34,6 +34,30 @@ const goodSignup = {
   locale: 'ar',
 };
 
+describe('the operator contract', () => {
+  it('validates a stand-in operator route against operator.yaml', async () => {
+    const app = createHttpApp(testDeps());
+    apps.push(app);
+    const operator = loadContract('operator');
+    registerOperation(
+      app,
+      'startOperatorEnrolment',
+      (_request, reply) => reply.code(200).send(),
+      operator,
+    );
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/auth/enrol/start',
+      payload: { token: 7 },
+    });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'validation_failed' });
+    assertMatchesContract('startOperatorEnrolment', res, operator);
+  });
+});
+
 describe('input validation from the contract', () => {
   it('turns a bad SignupInput into validation_failed with one contract code per field', async () => {
     const res = await appWith('signup').inject({
