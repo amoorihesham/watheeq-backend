@@ -254,7 +254,7 @@ Plan: [phases/phase-10.md](phases/phase-10.md).
 - Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` needs an operator path (migration 0001 says it is added when deletion is built).
 
 **First task of phase 10, from the phase 9 retro (2026-12-17).**
-- `test/lock-order.test.ts` scans every command and fails when a request lock comes before a user-row lock in the same function.
+- `test/lock-order.test.ts` reads the syntax tree and fails when a command, through any call it makes, locks a request before a user row.
   Why: the users-before-requests order was broken three times (twice in phase 8, once in phase 9); a written rule did not stop it.
 - Tenant deletion reuses `test/request-children-schema.test.ts` and the erasure column classification, so a table added later cannot be missed.
 

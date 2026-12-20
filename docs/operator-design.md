@@ -60,7 +60,7 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 
 - **First Owner:** `pnpm operator:create-owner <email> <name>` works only while no Owner exists; it creates an `invited` Owner with an enrol link and queues the email, so the token is never printed.
 - **Enrolment** (first invite and relink): `startOperatorEnrolment { token }` checks the link and returns an `otpauth://` URI with a new secret held on the link; `finishOperatorEnrolment { token, password, code }` sets the password (first invite only; a relink checks the existing one), stores the sealed secret, deletes the link, makes the operator `active`, and starts a session.
-  A wrong code leaves the link usable; an unknown, used, or expired link is 404.
+  A wrong code leaves the link usable; an unknown, used, or expired link, and any link of a deactivated operator (deactivation deletes them), is 400 `token_invalid`; finish never activates a deactivated operator.
 - **Sign-in:** `operatorLogin { email, password, code }` is one call.
   It checks the failure counters, the password hash, the code for the current step and one either side, and that the step is later than `totp_last_step`, then writes the step and the session in one transaction that also requires `status = 'active'`, so a deactivation committed during the password check leaves no session.
   Every failure is the same 401 `invalid_credentials`.

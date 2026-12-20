@@ -61,7 +61,8 @@ tags:
   - name: tenants
     description: |
       Onboarding and reading customers (FR-O2.1 to FR-O2.5).
-      Every operator action that changes a tenant also writes an event to the tenant's own record of changes, shown there as done by Watheeq (`actorKind: watheeq`); the tenant never learns which operator it was.
+      Every operator action that changes a tenant also writes an event to the tenant's own record of changes, shown there as done by Watheeq; the tenant never learns which operator it was.
+      The tenant contract's `actorKind` field that carries this (`watheeq`) arrives with tenant contract 0.19.0 (phase 10 task T14).
 
       | Operation | Roles allowed |
       |---|---|
@@ -79,7 +80,8 @@ paths:
       description: |
         Needs no session; the token from the emailed link is the credential.
         Returns the `otpauth://` URI of a new secret, held on the link until `finishOperatorEnrolment` uses it; calling again on the same link returns a new secret and drops the old one.
-        An unknown, used, or expired token, and a relink link of a deactivated operator, are 404 `not_found`.
+        An unknown, used, or expired token is 400 `token_invalid`, like the tenant API.
+        Deactivating an operator deletes every link of theirs, so a link of a deactivated operator is an unknown token and fails the same way.
         Roles: not applicable (no session).
       security: []
       requestBody:
@@ -94,8 +96,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EnrolmentStart' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/enrol/finish:
@@ -110,7 +111,8 @@ paths:
         `code` is the 6-digit code the new authenticator shows now.
         On success the secret is stored, the link is deleted, the operator is `active`, and the call starts a session like `operatorLogin`.
         A wrong code, or a wrong password on a relink, is 401 `invalid_credentials` and leaves the link usable; each counts as a failed sign-in for the operator's email, with the limits of `operatorLogin`.
-        An unknown, used, or expired token is 404 `not_found`; two calls on one link at once end with one session and one 404.
+        An unknown, used, or expired token, and any link of a deactivated operator, are 400 `token_invalid`; two calls on one link at once end with one session and one 400.
+        The write that makes the operator `active` also requires that the operator is not `deactivated`: a deactivation that commits while this call is running leaves the operator deactivated with no session, and the call is 400 `token_invalid`.
         Roles: not applicable (no session).
       security: []
       requestBody:
@@ -129,9 +131,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorMe' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/TokenInvalid' }
         '401': { $ref: '#/components/responses/InvalidCredentials' }
-        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -307,6 +308,7 @@ paths:
       description: |
         Roles: Owner.
         The operator's next call is 401 `unauthenticated`, and their sign-in is refused from then on.
+        Their live enrolment or relink link is deleted in the same transaction, so it fails afterwards like any dead link (400 `token_invalid` on `POST /auth/enrol/start` and `POST /auth/enrol/finish`).
         Deactivating the last active Owner is 409 `is_last_owner`, including when two Owners deactivate each other at once: one succeeds and the other gets the 409.
         An already deactivated operator changes nothing, writes nothing, and answers 200.
         There is no reactivation in this version.
@@ -421,7 +423,7 @@ paths:
         `domain` applies the tenant API's rules for `addEmailDomain`: a public email provider such as gmail.com is 422 `validation_failed` with the field code `public_email_domain` on `domain`, and a domain any tenant already holds is 409 `domain_taken` (the reply never says whose).
         An `adminEmail` that already has a tenant account, in any tenant, is 409 `email_taken`.
         Refusals come in the order 403, 422, 409; a refusal writes nothing.
-        Writes `tenant.created` and `user.invited` to the tenant's record of changes as done by Watheeq (`actorKind: watheeq`), and `tenant.created` to the operator record.
+        Writes `tenant.created` and `user.invited` to the tenant's record of changes as done by Watheeq (shown with the `actorKind: watheeq` field that tenant contract 0.19.0 adds, T14), and `tenant.created` to the operator record.
       requestBody:
         required: true
         content:
@@ -656,6 +658,18 @@ components:
             code: validation_failed
             errors:
               - { field: domain, code: public_email_domain }
+    TokenInvalid:
+      description: 'The link token is unknown, used, expired, or belongs to a deactivated operator. Code: `token_invalid`. A body the server cannot read is also 400, with the code `bad_request` (see BadRequest).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: null
+            code: token_invalid
+            errors: []
     BadRequest:
       description: 'The server cannot read the request: malformed JSON, a body over the size limit, a content type the operation does not accept, or bytes that are not valid HTTP. Code: `bad_request`.'
       content:
@@ -705,7 +719,7 @@ components:
     TenantState:
       type: string
       enum: [setting_up, ready]
-      description: 'Derived: `setting_up` until the tenant has a domain and a General Counsel. Later phases add `suspended`, `read_only`, and `deleted`.'
+      description: 'Derived: `setting_up` until the tenant has a domain and a General Counsel. Later phases add the states suspended, read-only after end, and deleted (FR-O2.4).'
 
     Problem:
       type: object
@@ -736,6 +750,7 @@ components:
         Every code but `is_last_owner` and `invite_accepted` has the same name and meaning as in the tenant API.
       enum:
         - bad_request
+        - token_invalid
         - unauthenticated
         - invalid_credentials
         - forbidden
@@ -794,7 +809,7 @@ components:
       type: object
       required: [email, password, code]
       properties:
-        email: { type: string, format: email }
+        email: { type: string, format: email, maxLength: 254 }
         password: { type: string, minLength: 1, maxLength: 128 }
         code: { type: string, pattern: '^[0-9]{6}$' }
     OperatorMe:
@@ -830,8 +845,8 @@ components:
       type: object
       required: [email, name, role]
       properties:
-        email: { type: string, format: email }
-        name: { type: string, minLength: 1, maxLength: 200 }
+        email: { type: string, format: email, maxLength: 254 }
+        name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
         role: { $ref: '#/components/schemas/OperatorRole' }
     ChangeOperatorRoleInput:
       type: object
@@ -896,11 +911,11 @@ components:
         userCounts:
           type: object
           description: 'Users by status; every status key is always present.'
-          required: [prepared, invited, pending_verification, active, deactivated]
+          required: [prepared, invited, pendingVerification, active, deactivated]
           properties:
             prepared: { type: integer, minimum: 0 }
             invited: { type: integer, minimum: 0 }
-            pending_verification: { type: integer, minimum: 0 }
+            pendingVerification: { type: integer, minimum: 0 }
             active: { type: integer, minimum: 0 }
             deactivated: { type: integer, minimum: 0 }
         adminInvite:
@@ -924,17 +939,17 @@ components:
       type: object
       required: [name, adminEmail, adminName, domain]
       properties:
-        name: { type: string, minLength: 1, maxLength: 200 }
-        adminEmail: { type: string, format: email }
-        adminName: { type: string, minLength: 1, maxLength: 200 }
-        domain: { type: [string, 'null'], maxLength: 253, description: 'The first email domain, or null to leave it for the tenant to add.' }
+        name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+        adminEmail: { type: string, format: email, maxLength: 254 }
+        adminName: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+        domain: { type: [string, 'null'], minLength: 1, maxLength: 253, description: 'The first email domain, or null to leave it for the tenant to add.' }
     RenameTenantInput:
       type: object
       required: [name]
       properties:
-        name: { type: string, minLength: 1, maxLength: 200 }
+        name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
     ChangeTenantAdminInviteInput:
       type: object
       required: [adminEmail]
       properties:
-        adminEmail: { type: string, format: email }
+        adminEmail: { type: string, format: email, maxLength: 254 }
