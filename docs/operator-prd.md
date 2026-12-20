@@ -87,8 +87,8 @@ One operator holds exactly one role.
 **FR-O1.2.** The system must require a password and a code from an authenticator app at every operator sign-in.
 *Check:* a correct password without a valid code is refused.
 
-**FR-O1.3.** The system must let an Owner reset another operator's second factor, after which that operator must link a new one at their next sign-in.
-*Check:* the old app's codes are refused after the reset.
+**FR-O1.3.** The system must let an Owner reset another operator's second factor, after which that operator links a new one only through an emailed link, valid 24 hours, that also asks for their password.
+*Check:* the old app's codes are refused after the reset, and the password alone opens no session.
 
 **FR-O1.4.** The system must let an Owner deactivate an operator, ending their sessions at once.
 *Check:* the deactivated operator's next action is refused.
