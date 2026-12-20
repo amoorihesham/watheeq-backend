@@ -28,6 +28,10 @@ It is not a phase of its own: phase 1 builds it because every read goes through 
 | 7 | A tenant configures itself without the operator | J1 full except sections | email domains, calendar, calendar days, SLA policies, users read and invite, roles, `/audit-events` | M |
 | 8 | Sections and their managers work through visibility, approval, escalation, and oversight | J1 sections, section manager parts of J5-J7 | `/sections`; `/oversight` (section scope) | M |
 | 9 | People come and go without losing work or leaking data | J8 steps 2-6 | deactivate, reactivate, change-requester, `/gc-appointment`, `/outgoing-gc/end`, `/erasure-requests`, `/requests/{id}` delete | M |
+| 10 | Operators sign in with a second factor, an Owner manages them, and an operator creates a tenant | O1, O2 (operator-prd.md) | operator sign-in, enrolment, operators, operator record, tenants create, read, rename, Tenant-Admin invite; tenant `AuditEvent.actorKind` | M |
+| 11 | A tenant is suspended, resumed, ended, exported, and deleted on time | O5, O6 | suspend, resume, end date, export, deletion run, deletion certificate; a minimal contract record for the customer contacts | M |
+| 12 | Seat-days are counted and priced to the halala | O3 | contract records, seat reports, renewal | M |
+| 13 | Support answers "I can't log in" without a script | O4 | find a person, health card, failed emails, Tenant-Admin recovery | S |
 
 Every phase runs locally; the first deployment to the Saudi provider comes with the first version, after phase 9.
 
@@ -233,24 +237,29 @@ The tenant export and deletion at subscription end (FR-8.12b, FR-8.12c) are not 
 - Demo: after an erasure, searching the database dump for the person's name and email returns nothing, and their requests still exist.
 - Rules: deactivating the active GC or last Tenant-Admin is refused; the outgoing GC is refused every command.
 
-### Operator API (after phase 9, not yet planned)
+### Operator API, phases 10 to 13
 
 **Goal.**
 The operator does tenant-level work through an API with its own sign-in instead of one-off scripts.
 
-**Moved here from phase 9 (decision Q5 and Q5b, 2026-12-15).**
+**Split (2026-12-20).**
+The operator PRD is four phases' worth of work, so it is cut by journey: phase 10 operator access and tenant creation (O1, O2), phase 11 suspend, end, export, and delete (O5, O6), phase 12 billing (O3), phase 13 support (O4).
+Phase 10 comes first because every other part needs an operator who can sign in; phase 11 comes next because a pilot contract may ask to see deletion working.
+Plan: [phases/phase-10.md](phases/phase-10.md).
+
+**Moved here from phase 9 (decision Q5 and Q5b, 2026-12-15), built in phase 11.**
 - FR-8.12b: the tenant export at subscription end, with every request, thread, attachment, and the record of changes.
 - FR-8.12c: tenant deletion within 30 days of the end, including stored files, with backups expiring within 25 days after (operator-prd.md D11).
 - Exit criterion carried from phase 9: the export of a seeded tenant contains every request with its history.
 - Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` needs an operator path (migration 0001 says it is added when deletion is built).
 
-**First task, from the phase 9 retro (2026-12-17).**
+**First task of phase 10, from the phase 9 retro (2026-12-17).**
 - `test/lock-order.test.ts` scans every command and fails when a request lock comes before a user-row lock in the same function.
   Why: the users-before-requests order was broken three times (twice in phase 8, once in phase 9); a written rule did not stop it.
 - Tenant deletion reuses `test/request-children-schema.test.ts` and the erasure column classification, so a table added later cannot be missed.
 
-**Trigger to plan it.**
-Planning the operator API, or a pilot contract that asks to see deletion working before signing.
+**Trigger to plan phase 11 ahead of its turn.**
+A pilot contract that asks to see deletion working before signing.
 
 ## 4. Dependencies between phases
 
