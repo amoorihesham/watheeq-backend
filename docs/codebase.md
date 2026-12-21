@@ -57,12 +57,14 @@ src/
   core/                   business rules used by two or more features
     clock-engine/ calendar/ permissions.ts refusal.ts
   sweep/                  the every-minute loop; calls feature commands
-  scripts/                operator entry points (migrate, seed), each building its own deps
+  scripts/                operator entry points (migrate, seed, create-owner), each building its own deps
   auth/ requests/ attachments/ notifications/ oversight/
   organization/ legal-team/ users/ privacy/ audit/
+  operators/              operator accounts, sign-in, and sessions (the operator side, ADR 0014 and 0015)
 test/                     tests that belong to no single file (tenant isolation, contract replies, demos)
 migrations/               plain SQL, applied in order
-contracts/openapi.yaml    the contract
+contracts/openapi.yaml    the tenant contract
+contracts/operator.yaml   the operator contract (its own server and session scheme)
 ```
 
 A feature, using `requests` as the example:
@@ -80,6 +82,18 @@ requests/
 ```
 
 Why: `platform` holds plumbing and `core` holds rules shared by two or more features, so a lint rule can check that `core` imports nothing and `platform` imports no feature.
+
+The operator side (ADR 0014, [operator-design.md](operator-design.md)) uses the same shape, with two differences:
+- `operators/` owns the operator tables, sign-in, enrolment, and sessions.
+  Its `operator-routes.ts` registers the operator routes, and `organization/operator-routes.ts` registers the tenant routes an operator calls (create, list, read, rename a tenant, change or resend the Tenant-Admin invite).
+  Both are named `operator-routes.ts` instead of `routes.ts` because `routes.ts` in `organization` is the tenant host's file.
+- Routes are checked against `contracts/operator.yaml`, not `openapi.yaml`.
+
+Host routing: `app.ts` first answers 404 for any `Host` header that is neither `API_HOST` nor `OPERATOR_API_HOST`, a CORS preflight included.
+Every route registered directly on the app is constrained to `API_HOST`; the two operator route files are registered inside `registerOperatorScope` (`platform/http/hosts.ts`), which constrains them to `OPERATOR_API_HOST` and accepts state-changing calls only from `OPERATOR_APP_BASE_URL`'s origin.
+CORS allows the web origin of the host the call arrived on.
+A route with no host constraint answers on no host, so a new route cannot appear on the wrong host by accident.
+The operator session is the host-only cookie `watheeq_ops_session` (`operators/session-cookie.ts`), read by `operators/session-hook.ts`; the tenant cookie is `watheeq_session`.
 
 ## 4. Naming and module conventions
 
@@ -152,6 +166,8 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - The sweep runs every 60 seconds; `SWEEP_INTERVAL_MS` shortens it in development and test only, for the e2e test profile.
 - Migrations never run at boot; they are a deploy step (section 7).
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
+- Host and origin variables: `API_HOST` and `OPERATOR_API_HOST` (host names without a port, which must differ), `APP_BASE_URL` and `OPERATOR_APP_BASE_URL` (the two web origins, which must differ).
+  `OPERATOR_SECRET_KEY` is 32 random bytes as base64; config refuses a key of any other length.
 - Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
 - `NODE_ENV` is a safety guard only (a pinned clock is allowed only when it is `development` or `test`), never a switch for behavior; each behavior that differs gets its own named variable.
 
@@ -246,6 +262,7 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   Run full runs and loops from a terminal not started by VS Code; from inside VS Code, start them with `systemd-run --user` so they inherit systemd's limits instead.
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
+  `demo-server.ts` runs a listening server for the phase demos: `browser()` for the tenant host, `operatorBrowser()` for the operator host (it sets the `Host` header through `requestOnHost`, since `fetch` refuses to, and checks each reply against `operator.yaml`), and `runScript()` for the `src/scripts/` scripts.
 - Tests hash every password at a cheap scrypt cost (2^10, about 1 ms) instead of production's 2^17 (about 230 ms): `testDeps` sets `PASSWORD_LOG2_N=10`, which the commands use for new hashes and for the dummy a missing account is checked against, and test users share one hash at that cost.
   One setting for both keeps the dummy at the cost of real hashes, so a missing email never answers faster than a real one; config refuses the setting outside development and test.
   Why: at full cost, five logins as a missing email took 1.2 s quietly and over 5 s beside the frontend's suite (bugfix, 2026-12-02).
