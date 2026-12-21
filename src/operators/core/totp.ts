@@ -25,7 +25,11 @@ export function base32Encode(bytes: Buffer): string {
   return out;
 }
 
+/** Our secrets are 20 bytes, which is 32 base32 characters with no padding. */
+const SECRET_TEXT_LENGTH = 32;
+
 export function base32Decode(text: string): Buffer {
+  if (text.length !== SECRET_TEXT_LENGTH) throw new Error('A secret is 32 base32 characters');
   let bits = 0;
   let value = 0;
   const out: number[] = [];

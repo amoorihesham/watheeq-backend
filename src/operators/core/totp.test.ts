@@ -31,10 +31,21 @@ describe('codeAt', () => {
 describe('base32', () => {
   it('round-trips and matches the RFC 4648 example', () => {
     expect(base32Encode(Buffer.from('foobar'))).toBe('MZXW6YTBOI');
-    expect(base32Decode('MZXW6YTBOI').toString()).toBe('foobar');
+    expect(base32Decode(rfcSecret).toString()).toBe('12345678901234567890');
     const secret = newSecret(randomBytes(20));
     expect(secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(base32Encode(base32Decode(secret))).toBe(secret);
+  });
+
+  it('refuses the empty string and any length other than 32 characters', () => {
+    expect(() => base32Decode('')).toThrow();
+    expect(() => base32Decode('MZXW6YTBOI')).toThrow();
+    expect(() => base32Decode(`${rfcSecret}A`)).toThrow();
+    expect(() => base32Decode(rfcSecret.slice(1))).toThrow();
+  });
+
+  it('refuses a secret of the wrong length', () => {
+    expect(() => newSecret(Buffer.alloc(10))).toThrow();
   });
 });
 
@@ -89,10 +100,6 @@ describe('checkCode', () => {
     expect(
       checkCode({ hmac, secret: rfcSecret, code: 'abcdefgh', now, lastStep: null, digits: 8 }),
     ).toBeNull();
-  });
-
-  it('refuses a secret of the wrong length', () => {
-    expect(() => newSecret(Buffer.alloc(10))).toThrow();
   });
 
   it('uses 6 digits by default', () => {

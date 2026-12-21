@@ -1,8 +1,7 @@
 import type { Deps } from '../deps.ts';
 import type { OperatorEmailRef } from './commands/send-operator-email.ts';
 import type { EmailRef } from './commands/send-outbox-email.ts';
-import { selectDueOperatorEmailIds } from './operator-queries.ts';
-import { selectDueEmailIds } from './queries.ts';
+import { selectDueEmailIds, selectDueOperatorEmailIds } from './queries.ts';
 
 /** The most emails one sweep pass sends; a longer backlog drains over the next passes. */
 const BATCH_SIZE = 100;

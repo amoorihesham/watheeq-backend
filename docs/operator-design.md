@@ -52,6 +52,7 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 
 - No operator table carries `tenant_id` as a key: operators belong to no tenant (FR-O0.1).
 - `operators.email` is not checked against `users.email`: the two sign-ins never look in each other's table, so the same address in both is two separate accounts.
+- `operator_events.data` follows ADR 0005: no person's name, no email, and no request text. A tenant's name and domain are allowed (they are not personal data). Migration 0034's header says "never names or text"; it is an applied file and stays, and this line is the rule.
 - `operator_events.tenant_id` has no foreign key, so the record outlives a deleted tenant and can hold events with no tenant.
 - A tenant's state is derived from its own rows (`setting_up` until it has a domain and a GC, then `ready`), never stored.
 - An operator action that changes a tenant writes a tenant `audit_events` row in the same transaction with `actor_kind` `watheeq` and `actor_id` null, so the tenant sees "Watheeq" and never which operator.

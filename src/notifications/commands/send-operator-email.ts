@@ -6,7 +6,7 @@ import {
   markOperatorEmailFailed,
   markOperatorEmailRetry,
   markOperatorEmailSent,
-} from '../operator-queries.ts';
+} from '../queries.ts';
 import { deliverEmail, type SendOutcome } from './deliver-email.ts';
 
 const LINK_PURPOSE = { operator_invited: 'enrol', operator_relink: 'relink' } as const;

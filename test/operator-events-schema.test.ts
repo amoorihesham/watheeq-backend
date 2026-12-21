@@ -101,7 +101,7 @@ describe('audit_events.actor_kind', () => {
     ]);
   });
 
-  it('refuses a user with no actor, and a watheeq or system event with an actor', async () => {
+  it('refuses a user with no actor, and a watheeq event with an actor', async () => {
     const acme = await makeTenant(t.deps, { domain: `kind-${randomUUID()}.sa` });
     const insert = (actorId: string | null, kind: 'user' | 'system' | 'watheeq') =>
       t.deps.db
