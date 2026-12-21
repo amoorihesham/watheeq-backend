@@ -223,6 +223,7 @@ Each slice is one branch and one PR into `dev`, reviewed as a whole.
 - Restricting the operator host to office IPs or a VPN: a proxy rule (ADR 0014); trigger, a customer security review asks.
 - Rotating `OPERATOR_SECRET_KEY` without every operator relinking: trigger, the first planned rotation.
 - Recovery codes for a lost authenticator, instead of an Owner reset: trigger, more than three Owners, or a reset needed when no other Owner is reachable.
+- A production proxy must forward the browser's `Host` unchanged: `X-Forwarded-Host` is ignored and `trustProxy` is off by design (ADR 0014), so a proxy that rewrites `Host` turns every call into 404. Trigger: the first production deploy behind a proxy.
 - An e2e profile operator with a fixed authenticator secret: trigger, the frontend starts operator screens.
 
 ## Notes for the retro
