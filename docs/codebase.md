@@ -10,7 +10,7 @@ Decision: [ADR 0011](decisions/0011-layering.md).
 Code is grouped by feature, and each feature has the same three roles around a shared pure core.
 
 ```
- HTTP (Fastify)        sweep loop        operator scripts
+ HTTP (Fastify)        sweep loop        command-line scripts
        │                    │                    │
        ▼                    │                    │
    routes ─────────────────►├◄───────────────────┘
@@ -44,7 +44,7 @@ File names are fixed in section 3.
   Why: `clock`, its `null` for requesters, and `allowedActions` are built in one function for all thirteen endpoints that return `RequestDetail`.
   `createRequest` returns `{ id, reference }` because the reference is allocated inside its transaction, and reading it back afterwards would be a read outside `visibility.ts`.
 - A command never sees `reply`, a status code, or a Fastify type.
-  Why: the sweep loop and operator scripts call the same commands.
+  Why: the sweep loop and command-line scripts call the same commands.
 
 ## 3. Folder structure
 
@@ -57,7 +57,7 @@ src/
   core/                   business rules used by two or more features
     clock-engine/ calendar/ permissions.ts refusal.ts
   sweep/                  the every-minute loop; calls feature commands
-  scripts/                operator entry points (migrate, seed, create-owner), each building its own deps
+  scripts/                command-line entry points (migrate, seed, create-owner), each building its own deps
   auth/ requests/ attachments/ notifications/ oversight/
   organization/ legal-team/ users/ privacy/ audit/
   operators/              operator accounts, sign-in, and sessions (the operator side, ADR 0014 and 0015)
@@ -310,7 +310,7 @@ New starter files:
 - [x] `src/core/refusal.ts`: `Refusal` with kind, code, and field errors; pure, so `core` may throw it.
 - [x] `src/core/permissions.ts`: the role-to-permission map of ADR 0008.
 - [x] `src/sweep/sweep.ts`: start and stop, one pass under an advisory lock; each pass fires due escalations, sends due emails, then deletes dead sessions, login counters past their window, and unlinked uploads older than 24 hours with their stored file.
-- [x] `src/scripts/`: operator entry points (migrate, seed), each building its own `deps`.
+- [x] `src/scripts/`: command-line entry points (migrate, seed), each building its own `deps`.
 - [x] `biome.json`: import rules for `core`, `platform`, and private feature files, plus `noProcessEnv` outside config; if Biome cannot express a rule, an import-scanning test does.
 - [x] `test/contract-coverage.test.ts` and `test/tenant-isolation.test.ts`, empty-safe until the first feature.
 - [x] `CLAUDE.md` links this file.
