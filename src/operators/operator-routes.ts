@@ -2,10 +2,13 @@ import type { FastifyInstance } from 'fastify';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
-import { type FinishEnrolmentInput, finishOperatorEnrolment } from './commands/finish-enrolment.ts';
+import {
+  type FinishEnrolmentInput,
+  finishOperatorEnrolment,
+} from './commands/finish-operator-enrolment.ts';
 import { type OperatorLoginInput, operatorLogin } from './commands/login.ts';
 import { operatorLogout } from './commands/logout.ts';
-import { startOperatorEnrolment } from './commands/start-enrolment.ts';
+import { startOperatorEnrolment } from './commands/start-operator-enrolment.ts';
 import { type ListOperatorEventsQuery, listOperatorEvents } from './list-operator-events.ts';
 import { findOperatorMe } from './queries.ts';
 import { OPERATOR_SESSION_COOKIE, operatorSessionCookieOptions } from './session-cookie.ts';

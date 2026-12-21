@@ -6,6 +6,8 @@ import {
   addOperatorWithLink,
   authenticatorCode,
   clearOperators,
+  operatorFailureCount,
+  operatorSnapshot,
   secretOfUri,
 } from '../../../test/support/operators.ts';
 import { TEST_PASSWORD } from '../../../test/support/tenant.ts';
@@ -13,10 +15,12 @@ import { verifyPassword } from '../../auth/password.ts';
 import { hashToken } from '../../auth/verification-token.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { open } from '../../platform/crypto/seal.ts';
+import { createDb, type Db } from '../../platform/db/db.ts';
 import { stepAt } from '../core/totp.ts';
-import { finishOperatorEnrolment } from './finish-enrolment.ts';
+import { lockOperatorLoginCountsOf, lockOperatorStatus } from '../queries.ts';
+import { finishOperatorEnrolment } from './finish-operator-enrolment.ts';
 import { OPERATOR_ACCOUNT_FAILURE_LIMIT } from './reserve-operator-attempt.ts';
-import { startOperatorEnrolment } from './start-enrolment.ts';
+import { startOperatorEnrolment } from './start-operator-enrolment.ts';
 
 let current = DEMO_INSTANT;
 const t = useTestDeps({ now: () => current });
@@ -28,33 +32,8 @@ beforeEach(async () => {
   await clearOperators(t.deps.db);
 });
 
-/** Every operator-side row a refusal must leave as it was, and the audit rows it must not add. */
-async function snapshot() {
-  const { db } = t.deps;
-  const rows = async (table: 'operators' | 'operator_links' | 'operator_sessions') =>
-    db.selectFrom(table).selectAll().orderBy(sql`1`).execute();
-  const count = async (table: 'operator_events' | 'audit_events' | 'operator_outbox_emails') =>
-    Number(
-      (await db.selectFrom(table).select(sql<number>`count(*)`.as('n')).executeTakeFirstOrThrow())
-        .n,
-    );
-  return JSON.stringify({
-    operators: await rows('operators'),
-    links: await rows('operator_links'),
-    sessions: await rows('operator_sessions'),
-    operatorEvents: await count('operator_events'),
-    auditEvents: await count('audit_events'),
-    outbox: await count('operator_outbox_emails'),
-  });
-}
-
-async function failureCount() {
-  const row = await t.deps.db
-    .selectFrom('operator_login_failures')
-    .select(sql<number>`count(*)`.as('n'))
-    .executeTakeFirstOrThrow();
-  return Number(row.n);
-}
+const snapshot = () => operatorSnapshot(t.deps.db);
+const failureCount = () => operatorFailureCount(t.deps.db);
 
 async function start(token: string) {
   const reply = await startOperatorEnrolment(t.deps, { token });
@@ -72,50 +51,6 @@ async function refusal(run: Promise<unknown>) {
   if (!(error instanceof Refusal)) throw new Error(`expected a Refusal, got ${String(error)}`);
   return error;
 }
-
-describe('startOperatorEnrolment', () => {
-  it('returns the purpose, the email, and a URI whose secret is held sealed on the link', async () => {
-    const { token, email } = await addOperatorWithLink(t.deps.db, {
-      purpose: 'enrol',
-      at: DEMO_INSTANT,
-    });
-    const first = await start(token);
-    expect(first).toMatchObject({ purpose: 'enrol', email });
-    expect(first.otpauthUri).toMatch(/^otpauth:\/\/totp\/Watheeq:/);
-
-    const held = await t.deps.db
-      .selectFrom('operator_links')
-      .select('pending_secret')
-      .executeTakeFirstOrThrow();
-    expect(held.pending_secret).not.toContain(first.secret);
-    expect(open(held.pending_secret ?? '', t.deps.config.OPERATOR_SECRET_KEY)).toBe(first.secret);
-
-    const second = await start(token);
-    expect(second.secret).not.toBe(first.secret);
-  });
-
-  it('answers token_invalid for an unknown, expired, or deactivated operator link, and writes nothing', async () => {
-    const live = await addOperatorWithLink(t.deps.db, { purpose: 'enrol', at: DEMO_INSTANT });
-    const relinkOfDeactivated = await addOperatorWithLink(t.deps.db, {
-      purpose: 'relink',
-      at: DEMO_INSTANT,
-      status: 'deactivated',
-    });
-    const enrolOfDeactivated = await addOperatorWithLink(t.deps.db, {
-      purpose: 'enrol',
-      at: DEMO_INSTANT,
-      status: 'deactivated',
-    });
-    const before = await snapshot();
-
-    for (const token of ['unknown', relinkOfDeactivated.token, enrolOfDeactivated.token]) {
-      expect(await refusal(start(token))).toMatchObject({ code: 'token_invalid' });
-    }
-    current = new Date(DEMO_INSTANT.getTime() + 7 * 24 * 3_600_000 + 1);
-    expect(await refusal(start(live.token))).toMatchObject({ code: 'token_invalid' });
-    expect(await snapshot()).toBe(before);
-  });
-});
 
 describe('finishOperatorEnrolment: first invite', () => {
   it('makes the operator active with the password, the sealed secret, and one session', async () => {
@@ -248,6 +183,22 @@ describe('finishOperatorEnrolment: first invite', () => {
     expect(await snapshot()).toBe(before);
     expect(await failureCount()).toBe(0);
   });
+
+  it('is token_invalid for an active operator holding an enrol link, and sets no password (guard: the invited condition of the write)', async () => {
+    const { token } = await addOperatorWithLink(t.deps.db, {
+      purpose: 'enrol',
+      at: DEMO_INSTANT,
+      status: 'active',
+    });
+    const { secret } = await start(token);
+    const code = authenticatorCode(secret, DEMO_INSTANT);
+    const before = await snapshot();
+
+    expect(await refusal(finish(token, NEW_PASSWORD, code))).toMatchObject({
+      code: 'token_invalid',
+    });
+    expect(await snapshot()).toBe(before);
+  });
 });
 
 describe('finishOperatorEnrolment: relink', () => {
@@ -345,29 +296,124 @@ describe('finishOperatorEnrolment: races', () => {
     expect(await t.deps.db.selectFrom('operator_sessions').selectAll().execute()).toEqual([]);
   });
 
-  it('ends with one session when two finishes use one link at once (guard: the link take)', async () => {
+  it.each(['enrol', 'relink'] as const)(
+    'ends with one session when two %s finishes use one link at once (guard: the link take)',
+    async (purpose) => {
+      const { token, operatorId } = await addOperatorWithLink(t.deps.db, {
+        purpose,
+        at: DEMO_INSTANT,
+      });
+      const { secret } = await start(token);
+      const code = authenticatorCode(secret, DEMO_INSTANT);
+      const password = purpose === 'enrol' ? NEW_PASSWORD : TEST_PASSWORD;
+      // Holding the operator row parks both finishes at their first lock, so they certainly overlap.
+      const holder = await heldOpen(t.deps.db, (tx) => lockOperatorStatus(tx, operatorId));
+      const racing = Promise.allSettled([
+        finish(token, password, code),
+        finish(token, password, code),
+      ]);
+      const where = await blockedOrSettled(t.deps.db, 2, racing);
+      holder.release();
+      await holder.done;
+      const results = await racing;
+
+      expect(where).toBe('blocked');
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.filter((r) => r.status === 'rejected');
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]?.reason).toMatchObject({ code: 'token_invalid' });
+      const sessions = await t.deps.db
+        .selectFrom('operator_sessions')
+        .selectAll()
+        .where('operator_id', '=', operatorId)
+        .execute();
+      expect(sessions).toHaveLength(1);
+    },
+  );
+
+  // Stands in for deactivateOperator, which locks the operator row and then deletes the link.
+  // T12 switches this test to the real command.
+  it('waits for a deactivation that holds the operator row, then finds the link gone (guard: the operator-row lock)', async () => {
     const { token, operatorId } = await addOperatorWithLink(t.deps.db, {
       purpose: 'enrol',
       at: DEMO_INSTANT,
     });
     const { secret } = await start(token);
     const code = authenticatorCode(secret, DEMO_INSTANT);
+    let deactivation!: Db;
+    const holder = await heldOpen(t.deps.db, async (tx) => {
+      deactivation = tx;
+      await lockOperatorStatus(tx, operatorId);
+    });
+    const racing = refusal(finish(token, NEW_PASSWORD, code));
+    const where = await blockedOrSettled(t.deps.db, 1, racing);
+    await deactivation.deleteFrom('operator_links').where('operator_id', '=', operatorId).execute();
+    holder.release();
+    await holder.done;
 
-    const results = await Promise.allSettled([
-      finish(token, NEW_PASSWORD, code),
-      finish(token, NEW_PASSWORD, code),
-    ]);
+    expect(where).toBe('blocked');
+    expect(await racing).toMatchObject({ code: 'token_invalid' });
+    expect(await t.deps.db.selectFrom('operator_sessions').selectAll().execute()).toEqual([]);
+    const operator = await t.deps.db
+      .selectFrom('operators')
+      .select(['status', 'password_hash'])
+      .where('id', '=', operatorId)
+      .executeTakeFirstOrThrow();
+    expect(operator).toEqual({ status: 'invited', password_hash: null });
+  });
 
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const rejected = results.filter((r) => r.status === 'rejected');
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0]?.reason).toMatchObject({ code: 'token_invalid' });
-    const sessions = await t.deps.db
-      .selectFrom('operator_sessions')
-      .selectAll()
-      .where('operator_id', '=', operatorId)
-      .execute();
-    expect(sessions).toHaveLength(1);
+  it('answers invalid_credentials when a start replaced the secret after the code was read', async () => {
+    const { token } = await addOperatorWithLink(t.deps.db, { purpose: 'enrol', at: DEMO_INSTANT });
+    const { secret } = await start(token);
+    const code = authenticatorCode(secret, DEMO_INSTANT);
+    // The new start has written but not committed: the finish's plain reads still see the old secret.
+    const replacement = await heldOpen(t.deps.db, (tx) =>
+      startOperatorEnrolment({ ...t.deps, db: tx }, { token }),
+    );
+    const racing = refusal(finish(token, NEW_PASSWORD, code));
+    const where = await blockedOrSettled(t.deps.db, 1, racing);
+    replacement.release();
+    await replacement.done;
+
+    expect(where).toBe('blocked');
+    expect(await racing).toMatchObject({ kind: 'unauthenticated', code: 'invalid_credentials' });
+    expect(await t.deps.db.selectFrom('operator_sessions').selectAll().execute()).toEqual([]);
+    expect(await t.deps.db.selectFrom('operator_links').selectAll().execute()).toHaveLength(1);
+  });
+
+  it('counts exactly 5 of 10 simultaneous wrong codes and refuses the rest (guard: the login-count lock)', async () => {
+    const { token, email } = await addOperatorWithLink(t.deps.db, {
+      purpose: 'enrol',
+      at: DEMO_INSTANT,
+    });
+    const { secret } = await start(token);
+    const right = authenticatorCode(secret, DEMO_INSTANT);
+    const wrong = right === '000000' ? '000001' : '000000';
+    // Holding the counts' lock parks all ten attempts before any of them counts. The holder and the
+    // observer use their own pool, since the ten attempts take every connection of the test's pool.
+    const holderDb = createDb({ DATABASE_URL: t.url });
+    const holder = await heldOpen(holderDb, (tx) => lockOperatorLoginCountsOf(tx, email, IP));
+    const racing = Promise.allSettled(
+      Array.from({ length: 10 }, () => finish(token, NEW_PASSWORD, wrong)),
+    );
+    const where = await blockedOrSettled(holderDb, 10, racing);
+    holder.release();
+    await holder.done;
+    await holderDb.destroy();
+    const results = await racing;
+
+    expect(where).toBe('blocked');
+    const codes = results.map((r) =>
+      r.status === 'rejected' ? (r.reason as Refusal).code : 'fulfilled',
+    );
+    expect(codes.filter((c) => c === 'invalid_credentials')).toHaveLength(5);
+    expect(codes.filter((c) => c === 'too_many_attempts')).toHaveLength(5);
+    const counted = await t.deps.db
+      .selectFrom('operator_login_failures')
+      .select(sql<number>`count(*)`.as('n'))
+      .where('email', '=', email)
+      .executeTakeFirstOrThrow();
+    expect(Number(counted.n)).toBe(OPERATOR_ACCOUNT_FAILURE_LIMIT);
   });
 });
 

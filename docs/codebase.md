@@ -88,7 +88,8 @@ Why: `platform` holds plumbing and `core` holds rules shared by two or more feat
 - No `utils`, `helpers`, `common`, or `shared`; a file or folder is named for what it does.
   Why: a name that admits anything ends up holding everything.
 - A rule starts in its feature's `core/` and moves to `src/core/` when a second feature needs it.
-- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`, `section-membership.ts`, `users/tenant-gc.ts`); `queries.ts` and `routes.ts` are private.
+- A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`, `section-membership.ts`, `users/tenant-gc.ts`, `operators/operator-input.ts`); `queries.ts` and `routes.ts` are private.
+  `operator-input.ts` is the operator email and name check, shared by the first-Owner script and `inviteOperator`; it reads the contract, so it cannot sit in `core/`, which imports nothing.
 - Only the owning feature writes its tables; any feature may read through the visibility builder.
 - `auth` writes a new account and everything made with it (the user row, its invitation, the roles given in that step, as in `createInvitedAccount`); `users` writes every later role change (grant, remove, appoint).
   Why: the account must be created whole in one transaction, and the permission rules for changing roles live in one place.
@@ -190,6 +191,9 @@ Why this shape: the transaction boundary is the action, and it is written where 
   Sign-up spends its slot only after it has locked the user row and judged the account (`checkResendSlot`, then `insertResend`), so a row cleared meanwhile costs the address nothing.
   An active user's tenant-admin guard counts only active admins, in a second statement after the grant locks.
   `deleteRequest` locks the request `FOR UPDATE` (it removes the row), then deletes children; `changeRequester` and `reassignRequest` read the request without a lock, take the new requester's or handler's user row `FOR SHARE`, and only then lock the request `FOR NO KEY UPDATE` and judge again on the locked row: users before requests, so the GC handover (which holds the appointee's user row and waits for the old GC's requests) never meets them in a circle.
+- Operator lock order: the operator row (`FOR NO KEY UPDATE`, `lockOperatorStatus`), then its link, then its sessions.
+  The callers: `finishOperatorEnrolment` now; `deactivateOperator` and `resetOperatorFactor` in T12 (phase 10).
+  A call that turns a link into a change on an operator locks the row before it takes the link, the order deactivation takes them in; the other order meets it in a circle.
 - One GC read: `findTenantGcId` and `lockLiveGcGrant` live in `users/tenant-gc.ts`, a public read file of `users`, so the outgoing-GC rule is one query and every caller imports it.
 - A row lock taken through a `WHERE` on a column that changes (`stage_key = 'approval'`) does not wait for a row about to match: Postgres checks the row's visible version and skips it, so such a lock cannot guard against a concurrent move into the set.
 - A clean-up of rows shared by unrelated callers (old rate-limit counts) deletes with `FOR UPDATE SKIP LOCKED`, so a caller never waits on rows another caller is already removing, and its own count filters by time instead of trusting the clean-up.
