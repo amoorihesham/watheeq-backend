@@ -11,7 +11,7 @@ import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
 import { makeTenant } from './support/tenant.ts';
 
 /**
- * Migrations 0032 to 0034 (phase 10): the operator record is append-only like a tenant's audit
+ * Migrations 0032 to 0035 (phase 10): the operator record is append-only like a tenant's audit
  * events, and `audit_events.actor_kind` always agrees with `actor_id`.
  */
 
@@ -83,13 +83,13 @@ describe('audit_events.actor_kind', () => {
     ...extra,
   });
 
-  it('reads back user for an insert that names an actor and system for one that does not', async () => {
+  it('reads back the kind each insert names', async () => {
     const acme = await makeTenant(t.deps, { domain: `kind-${randomUUID()}.sa` });
     const rows = await t.deps.db
       .insertInto('audit_events')
       .values([
-        { tenant_id: acme.tenantId, ...event(acme.gc.id, {}) },
-        { tenant_id: acme.tenantId, ...event(null, {}) },
+        { tenant_id: acme.tenantId, ...event(acme.gc.id, { actor_kind: 'user' }) },
+        { tenant_id: acme.tenantId, ...event(null, { actor_kind: 'system' }) },
         { tenant_id: acme.tenantId, ...event(null, { actor_kind: 'watheeq' }) },
       ])
       .returning(['actor_id', 'actor_kind'])
@@ -110,6 +110,26 @@ describe('audit_events.actor_kind', () => {
         .execute();
     await expect(insert(null, 'user')).rejects.toMatchObject(CHECK_VIOLATION);
     await expect(insert(acme.gc.id, 'watheeq')).rejects.toMatchObject(CHECK_VIOLATION);
+  });
+
+  it('refuses an insert that names an actor and leaves the kind out', async () => {
+    const acme = await makeTenant(t.deps, { domain: `kind-${randomUUID()}.sa` });
+    await expect(
+      t.deps.db
+        .insertInto('audit_events')
+        .values({ tenant_id: acme.tenantId, ...event(acme.gc.id, {}) })
+        .execute(),
+    ).rejects.toMatchObject(CHECK_VIOLATION);
+  });
+
+  it('refuses a system event that names an actor', async () => {
+    const acme = await makeTenant(t.deps, { domain: `kind-${randomUUID()}.sa` });
+    await expect(
+      t.deps.db
+        .insertInto('audit_events')
+        .values({ tenant_id: acme.tenantId, ...event(acme.gc.id, { actor_kind: 'system' }) })
+        .execute(),
+    ).rejects.toMatchObject(CHECK_VIOLATION);
   });
 });
 
@@ -172,7 +192,7 @@ describe('the backfill of 0034', () => {
   });
 });
 
-describe('migrations 0032 to 0034 apply', () => {
+describe('migrations 0032 to 0035 apply', () => {
   it('create every operator table, none keyed by tenant', async () => {
     const tables = await sql<{ table_name: string }>`
       SELECT table_name FROM information_schema.columns

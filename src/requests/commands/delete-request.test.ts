@@ -328,6 +328,7 @@ describe('deleteRequest', () => {
         id: expect.any(String),
         action: 'request.deleted',
         actor: { id: gc.userId, name: expect.any(String), erased: false },
+        actorKind: 'user',
         targetType: 'deleted_request',
         targetId: request.id,
         data: { reference: request.reference, serviceType: 'legal_opinion' },

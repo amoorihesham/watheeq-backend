@@ -376,3 +376,58 @@ describe('listAuditEvents of section changes', () => {
     });
   });
 });
+
+describe('listAuditEvents actorKind', () => {
+  it('reads user, system, and a watheeq event with no actor, and resolves a watheeq invite change', async () => {
+    const own = await makeTenantWithoutSection(t.deps);
+    const invitee = await addUser(t.deps, own, 'Invitee', 'requester');
+    const write = (
+      event: ({ actorId: string } | { actorId: null; actorKind?: 'watheeq' }) & {
+        action: string;
+        targetId: string;
+        data: Record<string, string>;
+      },
+    ) =>
+      t.deps.db
+        .transaction()
+        .execute((tx) =>
+          recordAuditEvent(
+            { db: tx, now: t.deps.now },
+            { tenantId: own.tenantId, targetType: 'user', ...event },
+          ),
+        );
+    await write({
+      actorId: own.tenantAdmin.id,
+      action: 'role.granted',
+      targetId: invitee.id,
+      data: { userId: invitee.id, role: 'handler' },
+    });
+    await write({
+      actorId: null,
+      action: 'user.deactivated',
+      targetId: invitee.id,
+      data: { userId: invitee.id },
+    });
+    await write({
+      actorId: null,
+      actorKind: 'watheeq',
+      action: 'user.invite_changed',
+      targetId: invitee.id,
+      data: { userId: invitee.id },
+    });
+
+    const { items } = await listAuditEvents(t.deps, adminOf(own), { limit: 100 });
+
+    const kinds = Object.fromEntries(
+      items.map((event) => [event.action, [event.actorKind, event.actor === null]]),
+    );
+    expect(kinds).toEqual({
+      'role.granted': ['user', false],
+      'user.deactivated': ['system', true],
+      'user.invite_changed': ['watheeq', true],
+    });
+    expect(items.find((event) => event.action === 'user.invite_changed')?.data).toEqual({
+      user: { id: invitee.id, name: invitee.name, erased: false },
+    });
+  });
+});

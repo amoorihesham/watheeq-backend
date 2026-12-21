@@ -94,6 +94,7 @@ describe('composite foreign keys', () => {
       .values({
         tenant_id: acme.tenantId,
         actor_id: globex.userId,
+        actor_kind: 'user',
         action: 'role.granted',
         target_type: 'user',
         target_id: acme.userId,
@@ -222,6 +223,7 @@ describe('audit events are append-only', () => {
       .values({
         tenant_id: acme.tenantId,
         actor_id: acme.userId,
+        actor_kind: 'user',
         action: 'role.granted',
         target_type: 'user',
         target_id: acme.userId,
