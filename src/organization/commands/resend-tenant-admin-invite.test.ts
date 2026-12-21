@@ -194,6 +194,22 @@ describe('resendTenantAdminInvite', () => {
     expect(await writesOf(tenantId)).toBe(before);
   });
 
+  it('refuses a Billing actor before any lock, though the stored row is an Owner (guard: requireOperatorPermission in resendTenantAdminInvite)', async () => {
+    const { tenantId, operator } = await makeInvitedTenant(t.deps);
+    const before = await writesOf(tenantId);
+
+    const refused = await refusal(
+      resendTenantAdminInvite(
+        t.deps,
+        { operatorId: operator.operatorId, role: 'billing' },
+        tenantId,
+      ),
+    );
+
+    expect(refused).toMatchObject({ kind: 'forbidden' });
+    expect(await writesOf(tenantId)).toBe(before);
+  });
+
   it.each([
     ['deactivated', 'unauthenticated'],
     ['moved_to_billing', 'forbidden'],
