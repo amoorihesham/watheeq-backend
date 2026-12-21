@@ -1,7 +1,7 @@
 # Phase 10 - Operator access and tenant creation (backend)
 
 Inputs: [roadmap.md](../roadmap.md) phase 10 (the first of the four operator phases, split 2026-12-20), [operator-prd.md](../operator-prd.md) O1, O2, FR-O0.1 to FR-O0.5, FR-O1.1 to FR-O1.6, FR-O2.1 to FR-O2.5, NFR-O1 to NFR-O3, NFR-O5a, [operator-design.md](../operator-design.md), [design.md](../design.md), [codebase.md](../codebase.md) (sections 4 and 7), [decisions/](../decisions/) (ADR 0002, 0005, 0007, 0009, 0014 most), [phase-9.md](phase-9.md) retro, contract [openapi.yaml](../../contracts/openapi.yaml) v0.18.15 at `a363c47`.
-Status: split and goal approved at gate 1 on 2026-12-20, Q1 to Q5 resolved the same day, Q6 open (needed before T17); away mode not set.
+Status: split and goal approved at gate 1 on 2026-12-20, Q1 to Q5 resolved the same day, Q6 resolved 2026-12-21; away mode not set.
 
 ## Goal
 
@@ -84,7 +84,7 @@ Each one shapes the system; the owner writes the resolution under each.
   (b) Neither writes a tenant event; only the operator record has them. Cost: FR-O0.4 is not met for invites.
   Pick: (a); the tenant sees every invite Watheeq sent in its name.
   Resolution: none yet; needed before T17.
-
+  Resolution (2026-12-21): (a). A resend writes `user.invited` again and a change of address writes `user.invite_changed`, both with `actorKind` `watheeq` and `actor: null`; T14 adds `user.invite_changed` to the tenant contract with the other event codes.
 ## Defaults taken in this plan (override any of them)
 
 - The operator contract is its own file, `contracts/operator.yaml`, starting at v0.1.0; the tenant contract keeps its one server. Why: a separate server, session scheme, and reader, and the tenant contract's coverage and isolation tests stay as they are.
