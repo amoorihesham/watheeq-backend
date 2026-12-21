@@ -2,7 +2,30 @@ import type { EmailContent } from './email-templates.ts';
 
 export type OperatorTemplate = 'operator_invited' | 'operator_relink';
 
-type Text = { subject: string; text: (link: string) => string };
+type Text = { subject: string; text: (link: string, lifetime: string) => string };
+
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** The lifetime in days when it is two or more whole days, else in hours, per language. */
+function lifetimeWords(ms: number): { en: string; ar: string } {
+  const days = ms / DAY_MS;
+  if (Number.isInteger(days) && days >= 2) {
+    const ar =
+      days === 1 ? 'يوم واحد' : days === 2 ? 'يومان' : days <= 10 ? `${days} أيام` : `${days} يومًا`;
+    return { en: days === 1 ? '1 day' : `${days} days`, ar };
+  }
+  const hours = Math.ceil(ms / HOUR_MS);
+  const ar =
+    hours === 1
+      ? 'ساعة واحدة'
+      : hours === 2
+        ? 'ساعتان'
+        : hours <= 10
+          ? `${hours} ساعات`
+          : `${hours} ساعة`;
+  return { en: hours === 1 ? '1 hour' : `${hours} hours`, ar };
+}
 
 /**
  * Operators have no language setting, so each email carries both languages, English first, as one
@@ -12,33 +35,38 @@ const TEXTS: Record<OperatorTemplate, { en: Text; ar: Text }> = {
   operator_invited: {
     en: {
       subject: 'You are invited to the Watheeq operator console',
-      text: (link) =>
-        `You were invited to the Watheeq operator console. Set your password and link your authenticator here:\n${link}\n\nThe link works once and expires in 7 days.`,
+      text: (link, lifetime) =>
+        `You were invited to the Watheeq operator console. Set your password and link your authenticator here:\n${link}\n\nThe link works once and expires in ${lifetime}.`,
     },
     ar: {
       subject: 'دعوة إلى لوحة مشغّلي وثيق',
-      text: (link) =>
-        `تمت دعوتك إلى لوحة مشغّلي وثيق. عيّن كلمة مرورك واربط تطبيق المصادقة من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد 7 أيام.`,
+      text: (link, lifetime) =>
+        `تمت دعوتك إلى لوحة مشغّلي وثيق. عيّن كلمة مرورك واربط تطبيق المصادقة من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد ${lifetime}.`,
     },
   },
   operator_relink: {
     en: {
       subject: 'Link your authenticator again - Watheeq operators',
-      text: (link) =>
-        `The authenticator of your Watheeq operator account was reset. Link a new one here:\n${link}\n\nThe link works once and expires in 24 hours.`,
+      text: (link, lifetime) =>
+        `The authenticator of your Watheeq operator account was reset. Link a new one here:\n${link}\n\nThe link works once and expires in ${lifetime}.`,
     },
     ar: {
       subject: 'اربط تطبيق المصادقة من جديد - مشغّلو وثيق',
-      text: (link) =>
-        `أُعيد تعيين تطبيق المصادقة لحسابك في لوحة مشغّلي وثيق. اربط تطبيقًا جديدًا من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد 24 ساعة.`,
+      text: (link, lifetime) =>
+        `أُعيد تعيين تطبيق المصادقة لحسابك في لوحة مشغّلي وثيق. اربط تطبيقًا جديدًا من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد ${lifetime}.`,
     },
   },
 };
 
-export function renderOperatorEmail(template: OperatorTemplate, link: string): EmailContent {
+export function renderOperatorEmail(
+  template: OperatorTemplate,
+  link: string,
+  lifetimeMs: number,
+): EmailContent {
   const { en, ar } = TEXTS[template];
+  const words = lifetimeWords(lifetimeMs);
   return {
     subject: `${en.subject} / ${ar.subject}`,
-    text: `${en.text(link)}\n\n----\n\n${ar.text(link)}`,
+    text: `${en.text(link, words.en)}\n\n----\n\n${ar.text(link, words.ar)}`,
   };
 }

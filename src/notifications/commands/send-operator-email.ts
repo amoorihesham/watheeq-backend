@@ -1,4 +1,5 @@
 import type { Deps } from '../../deps.ts';
+import { OPERATOR_LINK_LIFETIME_MS } from '../../operators/core/link-lifetime.ts';
 import { type OperatorTemplate, renderOperatorEmail } from '../core/operator-email-templates.ts';
 import {
   findOperatorEmail,
@@ -7,6 +8,8 @@ import {
   markOperatorEmailSent,
 } from '../operator-queries.ts';
 import { deliverEmail, type SendOutcome } from './deliver-email.ts';
+
+const LINK_PURPOSE = { operator_invited: 'enrol', operator_relink: 'relink' } as const;
 
 export type OperatorEmailRef = { id: string };
 
@@ -28,7 +31,11 @@ export async function sendOperatorEmail(
   }
 
   const link = new URL(email.linkPath, config.OPERATOR_APP_BASE_URL).toString();
-  const content = renderOperatorEmail(email.template as OperatorTemplate, link);
+  const content = renderOperatorEmail(
+    email.template as OperatorTemplate,
+    link,
+    OPERATOR_LINK_LIFETIME_MS[LINK_PURPOSE[email.template as OperatorTemplate]],
+  );
   return deliverEmail(
     { now, mail },
     { to: email.email, content, previousAttempts: email.attempts },
