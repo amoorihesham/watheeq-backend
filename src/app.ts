@@ -1,15 +1,17 @@
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
-import type { FastifyInstance, FastifyServerOptions } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyServerOptions } from 'fastify';
 import { registerAttachmentsRoutes } from './attachments/routes.ts';
 import { registerAuditRoutes } from './audit/routes.ts';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
+import { Refusal } from './core/refusal.ts';
 import type { Deps } from './deps.ts';
 import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
 import { registerOversightRoutes } from './oversight/routes.ts';
+import { constrainRoutesToHost, hostNameOf, registerOperatorScope } from './platform/http/hosts.ts';
 import { createHttpApp } from './platform/http/http-app.ts';
 import { registerPrivacyRoutes } from './privacy/routes.ts';
 import { registerRequestsRoutes } from './requests/routes.ts';
@@ -24,11 +26,27 @@ export type AppOptions = {
 export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): FastifyInstance {
   const app = createHttpApp({ now: deps.now, logger });
 
-  app.register(cors, {
-    origin: deps.config.APP_BASE_URL,
-    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    credentials: true,
+  const { API_HOST, OPERATOR_API_HOST } = deps.config;
+  const tenantOrigin = new URL(deps.config.APP_BASE_URL).origin;
+  const operatorOrigin = new URL(deps.config.OPERATOR_APP_BASE_URL).origin;
+
+  // A host that is neither API host gets 404 for everything, a CORS preflight included.
+  app.addHook('onRequest', async (request) => {
+    const host = hostNameOf(request.headers.host);
+    if (host !== API_HOST && host !== OPERATOR_API_HOST)
+      throw new Refusal('not_found', 'not_found');
   });
+  // Each host allows only its own web origin.
+  app.register(cors, {
+    delegator: async (request: FastifyRequest) => ({
+      origin:
+        hostNameOf(request.headers.host) === OPERATOR_API_HOST ? operatorOrigin : tenantOrigin,
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      credentials: true,
+    }),
+  });
+  // Every route below is a tenant route; the operator scope narrows its own routes to its host.
+  constrainRoutesToHost(app, API_HOST);
   app.register(cookie);
   registerSessionHook(app, deps);
   registerAuthRoutes(app, deps);
@@ -41,6 +59,10 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerAuditRoutes(app, deps);
   registerLegalTeamRoutes(app, deps);
   registerPrivacyRoutes(app, deps);
+  registerOperatorScope(app, {
+    operatorHost: OPERATOR_API_HOST,
+    operatorOrigin,
+  });
 
   return app;
 }

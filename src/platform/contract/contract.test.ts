@@ -34,6 +34,22 @@ describe('public operations', () => {
   });
 });
 
+describe('the operator contract', () => {
+  const operator = loadContract('operator');
+
+  it('loads contracts/operator.yaml, apart from the tenant contract', () => {
+    expect(operator.operationIds).toContain('operatorLogin');
+    expect(operator.operationIds).not.toContain('login');
+    expect(contract.operationIds).not.toContain('operatorLogin');
+  });
+
+  it('reads the same marks: sign-in is public, the operator list is not', () => {
+    expect(operator.operation('operatorLogin').public).toBe(true);
+    expect(operator.operation('listOperators').public).toBe(false);
+    expect(operator.operation('operatorLogin').planned).toBe(true);
+  });
+});
+
 describe('operationIds', () => {
   it('lists every operation once, in document order', () => {
     const declared = JSON.stringify(document()).match(/"operationId":/g) ?? [];

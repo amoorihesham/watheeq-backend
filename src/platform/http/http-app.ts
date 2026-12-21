@@ -4,6 +4,7 @@ import { type Contract, loadContract } from '../contract/contract.ts';
 import { inputValidatorOptions } from '../contract/register-operation.ts';
 import type { Now } from '../time/now.ts';
 import { clientErrorHandler, frameworkErrors, registerErrorHandler } from './error-handler.ts';
+import { HOST_CONSTRAINT, hostConstraintStrategy } from './hosts.ts';
 import { withLogRules } from './logging.ts';
 
 declare module 'fastify' {
@@ -12,6 +13,8 @@ declare module 'fastify' {
     now: Now;
     /** The loaded `contracts/openapi.yaml`; routes take their input schemas from it by operationId. */
     contract: Contract;
+    /** The loaded `contracts/operator.yaml`, for the routes of the operator scope. */
+    operatorContract: Contract;
   }
   interface FastifyContextConfig {
     public?: boolean;
@@ -38,10 +41,12 @@ export function createHttpApp({
     frameworkErrors,
     clientErrorHandler,
     ajv: inputValidatorOptions,
+    routerOptions: { constraints: { [HOST_CONSTRAINT]: hostConstraintStrategy } },
   });
 
   app.decorate('now', now);
   app.decorate('contract', loadContract());
+  app.decorate('operatorContract', loadContract('operator'));
   // Every JSON operation reads only application/json; a text body is unreadable, not a string to validate.
   app.removeContentTypeParser('text/plain');
   registerErrorHandler(app);

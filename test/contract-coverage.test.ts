@@ -31,10 +31,43 @@ afterAll(() => app.close());
 
 const hasRoute = (operationId: string) => {
   const { method, url } = contract.operation(operationId);
-  return app.hasRoute({ method, url });
+  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } });
 };
 
+const operator = loadContract('operator');
+const hasOperatorRoute = (operationId: string) => {
+  const { method, url } = operator.operation(operationId);
+  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } });
+};
+
+describe('operator routes', () => {
+  it.each(operator.operationIds.filter((id) => !operator.operation(id).planned))(
+    '%s has a route on the operator host at its contract method and path',
+    (operationId) => {
+      expect(hasOperatorRoute(operationId)).toBe(true);
+    },
+  );
+
+  // Fails the moment a route lands for a planned operation, so the mark comes off as we build.
+  it.each(operator.operationIds.filter((id) => operator.operation(id).planned))(
+    '%s, marked x-status: planned, has no route yet',
+    (operationId) => {
+      expect(hasOperatorRoute(operationId)).toBe(false);
+    },
+  );
+});
+
 describe('routes', () => {
+  it('hasRoute tells the hosts apart: a tenant operation is not on the operator host', () => {
+    const { method, url } = contract.operation(built[0] as string);
+    expect(app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } })).toBe(
+      true,
+    );
+    expect(
+      app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } }),
+    ).toBe(false);
+  });
+
   it.each(built)('%s has a route at its contract method and path', (operationId) => {
     expect(hasRoute(operationId)).toBe(true);
   });
@@ -80,7 +113,14 @@ const validatedInRouteTests = new Set(
   ),
 );
 
+const operatorBuilt = operator.operationIds.filter((id) => !operator.operation(id).planned);
+
 describe('route tests', () => {
+  // Empty until an operator operation is built, then it bites.
+  it.each(operatorBuilt)('%s has a route test that validates its response', (operationId) => {
+    expect(validatedInRouteTests).toContain(operationId);
+  });
+
   it.each(built)('%s has a route test that validates its response', (operationId) => {
     expect(validatedInRouteTests).toContain(operationId);
   });

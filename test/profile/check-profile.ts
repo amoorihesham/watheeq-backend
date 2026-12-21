@@ -13,7 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { SESSION_COOKIE } from '../../src/auth/session-cookie.ts';
 
-const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:3000';
+const API = process.env.E2E_API_URL ?? 'http://localhost:3000';
 const MAIL = process.env.E2E_MAIL_URL ?? 'http://127.0.0.1:58125';
 const ORIGIN = process.env.E2E_APP_BASE_URL ?? 'http://localhost:5173';
 

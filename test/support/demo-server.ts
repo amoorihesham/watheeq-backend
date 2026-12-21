@@ -98,7 +98,7 @@ export async function startDemoServer(
     clearTimeout(timer);
   }
 
-  return { base: `http://127.0.0.1:${port}`, log: () => log, stop };
+  return { base: `http://localhost:${port}`, log: () => log, stop };
 }
 
 /**
