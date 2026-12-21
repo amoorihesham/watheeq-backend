@@ -14,6 +14,7 @@ import {
 } from '../../../test/support/tenant-admin-invite.ts';
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { fixedNow } from '../../platform/time/now.ts';
 import { resendTenantAdminInvite } from './resend-tenant-admin-invite.ts';
 
 const asOwner = (operatorId: string) => ({ operatorId, role: 'owner' as const });
@@ -113,6 +114,19 @@ describe('resendTenantAdminInvite', () => {
   it('works again after the link expired and was purged', async () => {
     const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
     await t.deps.db.deleteFrom('invitations').where('user_id', '=', adminId).execute();
+
+    await resendTenantAdminInvite(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      tenantId,
+    );
+
+    await accept(await newestInviteToken(t.deps.db, adminId));
+  });
+
+  it('still works when the app clock is behind the stored link, so skew cannot make it fail', async () => {
+    const ahead = { ...t.deps, now: fixedNow(new Date(DEMO_INSTANT.getTime() + 3_600_000)) };
+    const { tenantId, adminId, operator } = await makeInvitedTenant(ahead);
 
     await resendTenantAdminInvite(
       t.deps,

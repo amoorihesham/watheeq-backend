@@ -724,7 +724,9 @@ export async function insertInvitedUser(
  * The replace happens only when the stored invitation is not newer than this one, judged inside
  * the upsert so a logging that waited on the row lock sees what the winner committed. Returns
  * whether this invitation is now the live one; false means a newer logging already holds it, and
- * the caller must not send a link to a token that was never stored.
+ * the caller must not send a link to a token that was never stored. A caller that holds the user's
+ * row and so knows no logging races it passes `replaceNewer`: the replace then always happens, so
+ * a clock that runs behind the stored invitation's cannot make it fail.
  */
 export async function replaceInvitation(
   db: Db,
@@ -734,6 +736,7 @@ export async function replaceInvitation(
     tokenHash: Buffer;
     expiresAt: Date;
     at: Date;
+    replaceNewer?: boolean;
   },
 ): Promise<boolean> {
   const stored = await db
@@ -745,16 +748,16 @@ export async function replaceInvitation(
       expires_at: invitation.expiresAt,
       created_at: invitation.at,
     })
-    .onConflict((conflict) =>
-      conflict
-        .columns(['tenant_id', 'user_id'])
-        .doUpdateSet({
-          token_hash: invitation.tokenHash,
-          expires_at: invitation.expiresAt,
-          created_at: invitation.at,
-        })
-        .where('invitations.created_at', '<=', invitation.at),
-    )
+    .onConflict((conflict) => {
+      const update = conflict.columns(['tenant_id', 'user_id']).doUpdateSet({
+        token_hash: invitation.tokenHash,
+        expires_at: invitation.expiresAt,
+        created_at: invitation.at,
+      });
+      return invitation.replaceNewer
+        ? update
+        : update.where('invitations.created_at', '<=', invitation.at);
+    })
     .returning('user_id')
     .executeTakeFirst();
   return stored !== undefined;

@@ -22,8 +22,12 @@ export async function reissueInvitation(
   if (input.moveTo && !(await moveInvitedUser(db, input.tenantId, input.userId, input.moveTo))) {
     return 'email_taken';
   }
-  const token = await issueInvitation({ db, now }, input);
-  // The caller holds the account's row and reads the clock after taking it, so no newer link exists.
-  if (!token) throw new Error('reissueInvitation: a newer invitation already exists');
+  const token = await issueInvitation(
+    { db, now },
+    { tenantId: input.tenantId, userId: input.userId, replaceNewer: true },
+  );
+  // The caller holds the account's row, so no other logging races this one and the replace is
+  // unconditional: an app clock behind the stored link's is no reason to fail.
+  if (!token) throw new Error('reissueInvitation: the invitation was not replaced');
   return { token };
 }
