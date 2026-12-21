@@ -120,6 +120,37 @@ describe('changeTenantAdminInvite', () => {
     ]);
   });
 
+  it("treats a change to the person's current address as a resend: user.invited and tenant.admin_invite_resent, no change events", async () => {
+    const { tenantId, adminId, adminEmail, operator } = await makeInvitedTenant(t.deps);
+    const oldToken = await newestInviteToken(t.deps.db, adminId);
+
+    await changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+      adminEmail: adminEmail.toUpperCase(),
+    });
+
+    const actionsOf = async (table: 'audit_events' | 'operator_events') =>
+      (
+        await t.deps.db
+          .selectFrom(table)
+          .select('action')
+          .where('tenant_id', '=', tenantId)
+          .orderBy('id')
+          .execute()
+      ).map((row) => row.action);
+    expect(await actionsOf('audit_events')).toEqual([
+      'tenant.created',
+      'user.invited',
+      'user.invited',
+    ]);
+    expect(await actionsOf('operator_events')).toEqual([
+      'tenant.created',
+      'tenant.admin_invite_resent',
+    ]);
+    expect(await userRow(adminId)).toMatchObject({ email: adminEmail, status: 'invited' });
+    expect(await refusal(accept(oldToken))).toMatchObject({ code: 'token_invalid' });
+    await accept(await newestInviteToken(t.deps.db, adminId));
+  });
+
   it('queues one email, to the new address only: the unsent one of the old link is dropped', async () => {
     const { tenantId, adminId, domain, operator } = await makeInvitedTenant(t.deps);
 

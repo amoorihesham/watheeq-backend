@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.4.1
+  version: 0.4.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -526,6 +526,7 @@ paths:
         The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `validation_failed` with the field code `domain_not_registered` on `adminEmail`, as for `createTenant`.
         Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
         Writes `user.invite_changed` (the person's ID only, no address) to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_changed` to the operator record.
+        Except that a change to the address the person already has is a resend: it writes what `resendTenantAdminInvite` writes, not `user.invite_changed` or `tenant.admin_invite_changed`.
       requestBody:
         required: true
         content:

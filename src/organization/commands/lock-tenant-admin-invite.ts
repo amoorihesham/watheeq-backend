@@ -26,5 +26,5 @@ export async function lockTenantAdminInvite(
   });
   if (!account) throw new Refusal('not_found', 'not_found');
   if (!account.invited) throw new Refusal('conflict', 'invite_accepted');
-  return { userId: admin.user_id, outsideDomains: account.outsideDomains };
+  return { userId: admin.user_id, email: account.email, outsideDomains: account.outsideDomains };
 }

@@ -1,3 +1,4 @@
+import type { Transaction } from 'kysely';
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import { reissueInvitation } from '../../auth/commands/reissue-invitation.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
@@ -7,6 +8,7 @@ import { cancelPendingInviteEmails } from '../../notifications/commands/cancel-p
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { lockOperatorCaller } from '../../operators/commands/lock-operator-caller.ts';
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
+import type { DB } from '../../platform/db/schema.ts';
 import { lockTenantAdminInvite } from './lock-tenant-admin-invite.ts';
 
 /**
@@ -28,44 +30,60 @@ export async function resendTenantAdminInvite(
   await db.transaction().execute(async (tx) => {
     await lockOperatorCaller(tx, actor, 'manage_tenants');
     const admin = await lockTenantAdminInvite(tx, tenantId, { movesAddress: false });
-    const issued = await reissueInvitation({ db: tx, now }, { tenantId, userId: admin.userId });
-    if (issued === 'email_taken') throw new Error('a resend moves no address');
-
-    await recordAuditEvent(
-      { db: tx, now },
-      {
-        tenantId,
-        actorId: null,
-        actorKind: 'watheeq',
-        action: 'user.invited',
-        targetType: 'user',
-        targetId: admin.userId,
-        data: {
-          userId: admin.userId,
-          roles: ['tenant_admin'],
-          outsideDomains: admin.outsideDomains,
-        },
-      },
-    );
-    await cancelPendingInviteEmails(tx, { tenantId, userId: admin.userId });
-    await queueEmail(
-      { db: tx, now },
-      {
-        tenantId,
-        userId: admin.userId,
-        template: 'user_invited',
-        linkPath: `/accept-invite?token=${issued.token}`,
-      },
-    );
-    await recordOperatorEvent(
-      { db: tx, now },
-      {
-        operatorId: actor.operatorId,
-        tenantId,
-        action: 'tenant.admin_invite_resent',
-        targetType: 'user',
-        targetId: admin.userId,
-      },
-    );
+    await sendNewInviteLink(tx, now, actor, tenantId, admin);
   });
+}
+
+/**
+ * The steps of a resend once the Tenant-Admin's row is locked and still `invited`: replace the
+ * link, record `user.invited` and `tenant.admin_invite_resent`, and queue the email. A change to
+ * the person's current address ends here too, so the tenant's record never claims a change that
+ * did not happen.
+ */
+export async function sendNewInviteLink(
+  tx: Transaction<DB>,
+  now: Deps['now'],
+  actor: OperatorActor,
+  tenantId: string,
+  admin: { userId: string; outsideDomains: boolean },
+): Promise<void> {
+  const issued = await reissueInvitation({ db: tx, now }, { tenantId, userId: admin.userId });
+  if (issued === 'email_taken') throw new Error('a resend moves no address');
+
+  await recordAuditEvent(
+    { db: tx, now },
+    {
+      tenantId,
+      actorId: null,
+      actorKind: 'watheeq',
+      action: 'user.invited',
+      targetType: 'user',
+      targetId: admin.userId,
+      data: {
+        userId: admin.userId,
+        roles: ['tenant_admin'],
+        outsideDomains: admin.outsideDomains,
+      },
+    },
+  );
+  await cancelPendingInviteEmails(tx, { tenantId, userId: admin.userId });
+  await queueEmail(
+    { db: tx, now },
+    {
+      tenantId,
+      userId: admin.userId,
+      template: 'user_invited',
+      linkPath: `/accept-invite?token=${issued.token}`,
+    },
+  );
+  await recordOperatorEvent(
+    { db: tx, now },
+    {
+      operatorId: actor.operatorId,
+      tenantId,
+      action: 'tenant.admin_invite_resent',
+      targetType: 'user',
+      targetId: admin.userId,
+    },
+  );
 }

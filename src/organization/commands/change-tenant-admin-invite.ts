@@ -11,6 +11,7 @@ import { recordOperatorEvent } from '../../operators/commands/record-operator-ev
 import { isOperatorEmail } from '../../operators/operator-input.ts';
 import { findTenantIdByDomain } from '../queries.ts';
 import { lockTenantAdminInvite } from './lock-tenant-admin-invite.ts';
+import { sendNewInviteLink } from './resend-tenant-admin-invite.ts';
 
 /**
  * Moves the unaccepted first Tenant-Admin invite to another address (FR-O2.3): the person keeps
@@ -18,6 +19,8 @@ import { lockTenantAdminInvite } from './lock-tenant-admin-invite.ts';
  * (the person's ID only, no address, ADR 0005) to the tenant's record as Watheeq and
  * `tenant.admin_invite_changed` to the operator record, and queues the `user_invited` email, in
  * one transaction.
+ * A change to the person's current address is a resend (`user.invited` and
+ * `tenant.admin_invite_resent`), so the tenant's record never claims a change that did not happen.
  * Refuses in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`; a refusal writes
  * nothing. The address follows `inviteUser`'s domain rules: on the tenant's own domain it is
  * inside, on no registered domain it is outside (`outsideDomains`), and on another tenant's domain
@@ -40,6 +43,7 @@ export async function changeTenantAdminInvite(
     const admin = await lockTenantAdminInvite(tx, tenantId, { movesAddress: true });
 
     if (!isOperatorEmail(email)) throw invalidEmail('invalid_format');
+    if (email === admin.email) return sendNewInviteLink(tx, now, actor, tenantId, admin);
     const owner = await findTenantIdByDomain(tx, email.slice(email.lastIndexOf('@') + 1));
     if (owner !== null && owner !== tenantId) throw invalidEmail('domain_not_registered');
 
