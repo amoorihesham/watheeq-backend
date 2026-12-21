@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
-import { addUser, makeBareTenant } from '../../test/support/tenant.ts';
+import {
+  addUser,
+  makeBareTenant,
+  makeTenant,
+  makeTenantWithoutGc,
+} from '../../test/support/tenant.ts';
+import { makeInvitedTenant } from '../../test/support/tenant-admin-invite.ts';
 import { Refusal } from '../core/refusal.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { appointGc } from '../users/commands/appoint-gc.ts';
@@ -112,6 +118,41 @@ describe('listTenants', () => {
     ]);
     expect(ours.map((tenant) => tenant.domains)).toEqual([[], ['page-b.sa'], []]);
     expect(pages).toBeGreaterThan(1);
+  });
+
+  it('gives each tenant of a page its own user counts, state, and Tenant-Admin invite', async () => {
+    const ready = await makeTenant(clockAt(30), { name: 'Mix Ready' });
+    await t.deps.db
+      .updateTable('users')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('id', '=', ready.commercialHandler.id)
+      .execute();
+    const settingUp = await makeTenantWithoutGc(clockAt(31), { name: 'Mix Setting Up' });
+    const invited = await makeInvitedTenant(clockAt(32));
+
+    const page = await listTenants(clockAt(32), { limit: 3 });
+
+    expect(page.items.map((tenant) => tenant.id)).toEqual([
+      invited.tenantId,
+      settingUp.tenantId,
+      ready.tenantId,
+    ]);
+    const [invitedView, settingUpView, readyView] = page.items;
+    expect(readyView).toMatchObject({
+      state: 'ready',
+      userCounts: { prepared: 0, invited: 0, pendingVerification: 0, active: 6, deactivated: 1 },
+      adminInvite: null,
+    });
+    expect(settingUpView).toMatchObject({
+      state: 'setting_up',
+      userCounts: { prepared: 0, invited: 0, pendingVerification: 0, active: 4, deactivated: 0 },
+      adminInvite: null,
+    });
+    expect(invitedView).toMatchObject({
+      state: 'setting_up',
+      userCounts: { prepared: 0, invited: 1, pendingVerification: 0, active: 0, deactivated: 0 },
+      adminInvite: { email: invited.adminEmail, state: 'pending' },
+    });
   });
 
   it('refuses a cursor from another list with 422', async () => {
