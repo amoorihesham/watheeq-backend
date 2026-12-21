@@ -113,7 +113,14 @@ const validatedInRouteTests = new Set(
   ),
 );
 
+const operatorBuilt = operator.operationIds.filter((id) => !operator.operation(id).planned);
+
 describe('route tests', () => {
+  // Empty until an operator operation is built, then it bites.
+  it.each(operatorBuilt)('%s has a route test that validates its response', (operationId) => {
+    expect(validatedInRouteTests).toContain(operationId);
+  });
+
   it.each(built)('%s has a route test that validates its response', (operationId) => {
     expect(validatedInRouteTests).toContain(operationId);
   });
