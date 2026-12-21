@@ -76,4 +76,18 @@ describe('the operator session hook', () => {
       .executeTakeFirstOrThrow();
     expect(row.last_seen_at).toEqual(current);
   });
+
+  it('never moves last_seen_at back when a slower request carries an earlier clock reading', async () => {
+    const cookies = await signIn();
+    at(5 * MINUTE);
+    await me(cookies);
+    const later = current;
+    at(2 * MINUTE);
+    await me(cookies);
+    const row = await t.deps.db
+      .selectFrom('operator_sessions')
+      .select('last_seen_at')
+      .executeTakeFirstOrThrow();
+    expect(row.last_seen_at).toEqual(later);
+  });
 });

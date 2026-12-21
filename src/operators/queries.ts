@@ -401,11 +401,11 @@ export async function findOperatorSessionByHash(db: Db, idHash: Buffer) {
     : null;
 }
 
-/** Records that a session was used at `at`, which restarts its idle limit. */
+/** Records that a session was used at `at`, which restarts its idle limit; never moves it back. */
 export async function touchOperatorSession(db: Db, idHash: Buffer, at: Date) {
   await db
     .updateTable('operator_sessions')
-    .set({ last_seen_at: at })
+    .set({ last_seen_at: sql`greatest(last_seen_at, ${at})` })
     .where('id_hash', '=', idHash)
     .execute();
 }
