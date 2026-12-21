@@ -17,6 +17,8 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
   : ColumnType<T, T | undefined, T>;
 
+export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
+
 export type Json = JsonValue;
 
 export type JsonArray = JsonValue[];
@@ -70,6 +72,7 @@ export interface Attachments {
 export interface AuditEvents {
   action: string;
   actor_id: string | null;
+  actor_kind: Generated<string>;
   at: Timestamp;
   data: Generated<Json>;
   id: Generated<string>;
@@ -169,6 +172,66 @@ export interface Notifications {
   request_id: string | null;
   tenant_id: string;
   user_id: string;
+}
+
+export interface OperatorEvents {
+  action: string;
+  at: Timestamp;
+  data: Generated<Json>;
+  id: Generated<string>;
+  operator_id: string | null;
+  target_id: string;
+  target_type: string;
+  tenant_id: string | null;
+}
+
+export interface OperatorLinks {
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  operator_id: string;
+  pending_secret: string | null;
+  purpose: string;
+  token_hash: Buffer;
+}
+
+export interface OperatorLoginFailures {
+  email: string;
+  failed_at: Timestamp;
+  id: Generated<string>;
+  ip: string;
+}
+
+export interface OperatorOutboxEmails {
+  attempts: Generated<number>;
+  created_at: Timestamp;
+  id: Generated<string>;
+  last_error_code: string | null;
+  link_path: string | null;
+  next_attempt_at: Timestamp;
+  operator_id: string;
+  sent_at: Timestamp | null;
+  status: Generated<OutboxStatus>;
+  template: string;
+}
+
+export interface Operators {
+  created_at: Timestamp;
+  deactivated_at: Timestamp | null;
+  email: string;
+  id: Generated<string>;
+  name: string;
+  password_hash: string | null;
+  role: string;
+  status: Generated<string>;
+  totp_last_step: Int8 | null;
+  totp_secret: string | null;
+}
+
+export interface OperatorSessions {
+  created_at: Timestamp;
+  id_hash: Buffer;
+  last_seen_at: Timestamp;
+  operator_id: string;
 }
 
 export interface OutboxEmails {
@@ -330,6 +393,12 @@ export interface DB {
   login_failures: LoginFailures;
   messages: Messages;
   notifications: Notifications;
+  operator_events: OperatorEvents;
+  operator_links: OperatorLinks;
+  operator_login_failures: OperatorLoginFailures;
+  operator_outbox_emails: OperatorOutboxEmails;
+  operator_sessions: OperatorSessions;
+  operators: Operators;
   outbox_emails: OutboxEmails;
   password_resets: PasswordResets;
   request_counters: RequestCounters;

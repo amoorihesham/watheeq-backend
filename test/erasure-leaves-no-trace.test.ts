@@ -143,6 +143,10 @@ describe('the column walk', () => {
     await login(t.deps, { email, password: 'wrong-password-entirely', ip: '10.0.0.9' }).catch(
       () => undefined,
     );
+    await t.deps.db
+      .insertInto('operator_login_failures')
+      .values({ email, ip: '10.0.0.9', failed_at: t.deps.now() })
+      .execute();
     const itAdmin = testActor(tn.tenantId, tn.itAdmin.id, ['it_admin']);
     return { tn, userId, name, email, itAdmin, gc };
   }

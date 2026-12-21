@@ -47,6 +47,16 @@ const ALLOWED: Allowed[] = [
     reason: 'SKIP LOCKED clean-up of rate-limit rows',
   },
   {
+    file: 'src/operators/queries.ts',
+    fragment: 'export async function deleteOperatorLoginFailuresOfEmail',
+    reason: 'SKIP LOCKED clean-up of rate-limit rows',
+  },
+  {
+    file: 'src/operators/queries.ts',
+    fragment: 'export async function deleteOldOperatorLoginFailures',
+    reason: 'SKIP LOCKED clean-up of rate-limit rows',
+  },
+  {
     file: 'src/auth/queries.ts',
     fragment: 'export async function deleteResendsOfEmail',
     reason: 'SKIP LOCKED clean-up of rate-limit rows',
