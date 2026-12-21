@@ -11,7 +11,7 @@ import {
   operatorSnapshot,
   secretOfUri,
 } from './support/operators.ts';
-import { TEST_PASSWORD } from './support/tenant.ts';
+import { makeBareTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
  * FR-O1.6 as a table, one real HTTP call per cell, on the operator host. The rows are keyed by the
@@ -139,6 +139,13 @@ const ROWS: Record<string, Row> = {
   listTenants: {
     allowed: 'any',
     call: () => ({ method: 'GET', url: '/tenants' }),
+  },
+  getTenant: {
+    allowed: 'any',
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return { method: 'GET', url: `/tenants/${tenantId}` };
+    },
   },
   listOperatorEvents: {
     allowed: ownerOnly,

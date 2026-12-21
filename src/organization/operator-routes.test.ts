@@ -144,3 +144,29 @@ describe('GET /tenants', () => {
     assertMatchesContract('listTenants', limit, contract);
   });
 });
+
+describe('GET /tenants/{id}', () => {
+  it('answers 200 with the tenant to every role, 404 for a stranger, 401 with no session', async () => {
+    const made = await makeBareTenant(t.deps, { name: 'One Route' });
+    for (const role of ['owner', 'support', 'billing'] as const) {
+      const operator = await signedIn(role);
+      const res = await get(`/tenants/${made.tenantId}`, operator.headers);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('getTenant', res, contract);
+      expect(reply(res)).toMatchObject({
+        id: made.tenantId,
+        name: 'One Route',
+        state: 'setting_up',
+        adminInvite: { email: made.tenantAdmin.email, state: 'accepted' },
+      });
+    }
+    const owner = await signedIn('owner');
+    const missing = await get('/tenants/00000000-0000-7000-8000-000000000000', owner.headers);
+    expect([missing.statusCode, reply(missing).code]).toEqual([404, 'not_found']);
+    assertMatchesContract('getTenant', missing, contract);
+    const anonymous = await get(`/tenants/${made.tenantId}`);
+    expect(anonymous.statusCode).toBe(401);
+    assertMatchesContract('getTenant', anonymous, contract);
+  });
+});

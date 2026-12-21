@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.10
+  version: 0.2.11
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -441,7 +441,6 @@ paths:
     get:
       tags: [tenants]
       operationId: getTenant
-      x-status: planned
       summary: One tenant (FR-O2.4)
       description: |
         Roles: Owner, Support, Billing.

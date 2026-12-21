@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { operatorOf } from '../operators/session-hook.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
@@ -31,6 +32,18 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     scope,
     'listTenants',
     async (request) => listTenants(deps, request.query as ListTenantsQuery),
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'getTenant',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      const tenant = await getTenantView(deps, id);
+      if (!tenant) throw new Refusal('not_found', 'not_found');
+      return tenant;
+    },
     contract,
   );
 }
