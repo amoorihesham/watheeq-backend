@@ -1,0 +1,111 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import { newToken } from '../../src/auth/verification-token.ts';
+import { OPERATOR_LINK_LIFETIME_MS } from '../../src/operators/core/link-lifetime.ts';
+import { codeAt, stepAt } from '../../src/operators/core/totp.ts';
+import { insertOperatorLink } from '../../src/operators/queries.ts';
+import { hmacSha1 } from '../../src/platform/crypto/hmac.ts';
+import type { Db } from '../../src/platform/db/db.ts';
+import { testPasswordHashOf } from './tenant.ts';
+
+/**
+ * Empties every operator table, for tests that need to start with no operators (the first-Owner
+ * script) or that share one database between cases. `operator_events` is append-only, so the
+ * delete lifts its trigger for this one transaction; no production code does this, and the
+ * trigger is back on before the transaction ends.
+ */
+export async function clearOperators(db: Db) {
+  await db.transaction().execute(async (tx) => {
+    await sql`ALTER TABLE operator_events DISABLE TRIGGER operator_events_append_only`.execute(tx);
+    await tx.deleteFrom('operator_events').execute();
+    await sql`ALTER TABLE operator_events ENABLE TRIGGER operator_events_append_only`.execute(tx);
+    await tx.deleteFrom('operator_outbox_emails').execute();
+    await tx.deleteFrom('operator_sessions').execute();
+    await tx.deleteFrom('operator_links').execute();
+    await tx.deleteFrom('operator_login_failures').execute();
+    await tx.deleteFrom('operators').execute();
+  });
+}
+
+/**
+ * An operator holding one live link, and the token that opens it. `enrol` makes an `invited`
+ * operator with no credentials; `relink` an `active` one with TEST_PASSWORD and no authenticator
+ * (the state after an Owner's reset). Expiry follows the product's lifetimes from `at`.
+ */
+export async function addOperatorWithLink(
+  db: Db,
+  options: {
+    purpose: 'enrol' | 'relink';
+    at: Date;
+    email?: string;
+    status?: 'invited' | 'active' | 'deactivated';
+  },
+) {
+  const { purpose, at } = options;
+  const email = options.email ?? `op-${randomUUID()}@watheeq.sa`;
+  const status = options.status ?? (purpose === 'enrol' ? 'invited' : 'active');
+  const { token, hash } = newToken();
+  const operator = await db
+    .insertInto('operators')
+    .values({
+      email,
+      name: 'Reem',
+      role: 'support',
+      status,
+      password_hash: status === 'invited' ? null : await testPasswordHashOf(),
+      created_at: at,
+      deactivated_at: status === 'deactivated' ? at : null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  // Deactivation deletes the operator's links, so a deactivated operator's link is the case where
+  // that delete did not happen (a link that outlived it).
+  await insertOperatorLink(db, {
+    operatorId: operator.id,
+    purpose,
+    tokenHash: hash,
+    expiresAt: new Date(at.getTime() + OPERATOR_LINK_LIFETIME_MS[purpose]),
+    at,
+  });
+  return { operatorId: operator.id, email, token };
+}
+
+/** The base32 secret inside an `otpauth://` URI. */
+export function secretOfUri(uri: string): string {
+  const secret = new URL(uri).searchParams.get('secret');
+  if (!secret) throw new Error('The URI holds no secret');
+  return secret;
+}
+
+/** The code an authenticator holding `secret` shows at `at`, moved by `steps` 30-second steps. */
+export function authenticatorCode(secret: string, at: Date, steps = 0): string {
+  return codeAt(hmacSha1, secret, stepAt(at) + steps);
+}
+
+/** Every operator-side row a refusal must leave as it was, and the audit rows it must not add. */
+export async function operatorSnapshot(db: Db) {
+  const rows = async (table: 'operators' | 'operator_links' | 'operator_sessions') =>
+    db.selectFrom(table).selectAll().orderBy(sql`1`).execute();
+  const count = async (table: 'operator_events' | 'audit_events' | 'operator_outbox_emails') =>
+    Number(
+      (await db.selectFrom(table).select(sql<number>`count(*)`.as('n')).executeTakeFirstOrThrow())
+        .n,
+    );
+  return JSON.stringify({
+    operators: await rows('operators'),
+    links: await rows('operator_links'),
+    sessions: await rows('operator_sessions'),
+    operatorEvents: await count('operator_events'),
+    auditEvents: await count('audit_events'),
+    outbox: await count('operator_outbox_emails'),
+  });
+}
+
+/** How many failed operator sign-in attempts are counted now. */
+export async function operatorFailureCount(db: Db) {
+  const row = await db
+    .selectFrom('operator_login_failures')
+    .select(sql<number>`count(*)`.as('n'))
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}

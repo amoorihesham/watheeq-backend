@@ -32,6 +32,22 @@ export async function insertOutboxEmail(
     .execute();
 }
 
+export async function insertOperatorOutboxEmail(
+  db: Db,
+  email: { operatorId: string; template: string; linkPath: string; at: Date },
+) {
+  await db
+    .insertInto('operator_outbox_emails')
+    .values({
+      operator_id: email.operatorId,
+      template: email.template,
+      link_path: email.linkPath,
+      next_attempt_at: email.at,
+      created_at: email.at,
+    })
+    .execute();
+}
+
 export async function insertNotification(
   db: Db,
   notification: {

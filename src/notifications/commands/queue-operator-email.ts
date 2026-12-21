@@ -1,0 +1,23 @@
+import type { Transaction } from 'kysely';
+import type { Deps } from '../../deps.ts';
+import type { DB } from '../../platform/db/schema.ts';
+import { insertOperatorOutboxEmail } from '../queries.ts';
+
+export type QueuedOperatorEmail = {
+  operatorId: string;
+  template: 'operator_invited' | 'operator_relink';
+  /** Path and query on the operator app, such as `/enrol?token=...`. */
+  linkPath: string;
+};
+
+/**
+ * Writes an operator email to its outbox; the sweep sends it later.
+ * Like `queueEmail`, it opens no transaction: `db` is the caller's open transaction, so the email
+ * exists if and only if the change that caused it commits. The type refuses the pool.
+ */
+export async function queueOperatorEmail(
+  { db, now }: { db: Transaction<DB>; now: Deps['now'] },
+  email: QueuedOperatorEmail,
+): Promise<void> {
+  await insertOperatorOutboxEmail(db, { ...email, at: now() });
+}

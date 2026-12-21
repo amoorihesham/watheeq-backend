@@ -100,16 +100,17 @@ describe('CORS', () => {
 });
 
 /**
- * Route tests live beside each feature's `routes.ts` (codebase.md section 8). Read as text, not
+ * Route tests live beside each feature's `routes.ts` or `operator-routes.ts` (codebase.md section 8). Read as text, not
  * run: test files run in separate workers, so no test can watch another file's calls. Only a
  * literal operation ID counts, because a variable one cannot be traced to an endpoint.
  */
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const validatedInRouteTests = new Set(
-  globSync('src/**/routes.test.ts', { cwd: ROOT }).flatMap((file) =>
-    [...readFileSync(`${ROOT}${file}`, 'utf8').matchAll(/assertMatchesContract\(\s*'(\w+)'/g)].map(
-      (match) => match[1],
-    ),
+  globSync(['src/**/routes.test.ts', 'src/**/operator-routes.test.ts'], { cwd: ROOT }).flatMap(
+    (file) =>
+      [
+        ...readFileSync(`${ROOT}${file}`, 'utf8').matchAll(/assertMatchesContract\(\s*'(\w+)'/g),
+      ].map((match) => match[1]),
   ),
 );
 

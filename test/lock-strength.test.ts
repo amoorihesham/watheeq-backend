@@ -53,6 +53,11 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: 'src/operators/queries.ts',
+    fragment: 'export async function recentOperatorLoginFailures',
+    reason: 'SKIP LOCKED clean-up of rate-limit rows',
+  },
+  {
+    file: 'src/operators/queries.ts',
     fragment: 'export async function deleteOldOperatorLoginFailures',
     reason: 'SKIP LOCKED clean-up of rate-limit rows',
   },
