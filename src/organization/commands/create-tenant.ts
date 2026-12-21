@@ -29,7 +29,8 @@ export type CreateTenantInput = {
  * never learns which operator) and `tenant.created` to the operator record, in one transaction.
  * Returns the new tenant's ID.
  * Refuses in the order 403, 422, 409. The caller's row is locked and judged again inside the
- * transaction; nothing else is waited on, because the rows are new. A domain or an address that
+ * transaction; the rows it inserts are new, so it waits only on the unique keys of the domain and
+ * the address. A domain or an address that
  * another call took first is 409 from the unique constraint (the inserts skip the taken value
  * instead of failing), so two creates racing for one of them end with one tenant.
  */
@@ -42,12 +43,18 @@ export async function createTenant(
   const errors: FieldError[] = [];
   const name = input.name.trim();
   if (name === '') errors.push({ field: 'name', code: 'invalid_format' });
-  const admin = parseOperatorInput({ email: input.adminEmail, name: input.adminName });
-  if (!admin.ok)
-    errors.push({
-      field: `admin${admin.field === 'email' ? 'Email' : 'Name'}`,
-      code: 'invalid_format',
-    });
+  const admin = parseOperatorInput(
+    { email: input.adminEmail, name: input.adminName },
+    { operationId: 'createTenant', nameField: 'adminName' },
+  );
+  if (!admin.ok) {
+    for (const field of admin.fields) {
+      errors.push({
+        field: field === 'email' ? 'adminEmail' : 'adminName',
+        code: 'invalid_format',
+      });
+    }
+  }
   let domain: string | null = null;
   if (input.domain !== null) {
     const checked = normaliseEmailDomain(input.domain);

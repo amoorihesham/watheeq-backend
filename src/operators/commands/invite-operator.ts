@@ -29,7 +29,7 @@ export async function inviteOperator(
   const parsed = parseOperatorInput(input);
   if (!parsed.ok) {
     throw new Refusal('invalid', 'validation_failed', {
-      errors: [{ field: parsed.field, code: 'invalid_format' }],
+      errors: parsed.fields.map((field) => ({ field, code: 'invalid_format' })),
     });
   }
   return db.transaction().execute(async (tx) => {

@@ -89,7 +89,7 @@ Why: `platform` holds plumbing and `core` holds rules shared by two or more feat
   Why: a name that admits anything ends up holding everything.
 - A rule starts in its feature's `core/` and moves to `src/core/` when a second feature needs it.
 - A feature's public surface is its `commands/`, its `core/`, and its read files (`request-detail.ts`, `live-requests.ts`, `visibility.ts`, `section-membership.ts`, `users/tenant-gc.ts`, `operators/operator-input.ts`); `queries.ts` and `routes.ts` are private.
-  `operator-input.ts` is the operator email and name check, shared by the first-Owner script and `inviteOperator`; it reads the contract, so it cannot sit in `core/`, which imports nothing.
+  `operator-input.ts` is the operator email and name check, shared by the first-Owner script, `inviteOperator`, and `createTenant` (which names its own operation, so the name's rules are read from the body that carries it); it reads the contract, so it cannot sit in `core/`, which imports nothing.
 - Only the owning feature writes its tables; any feature may read through the visibility builder.
 - `auth` writes a new account and everything made with it (the user row, its invitation, the roles given in that step, as in `createInvitedAccount`); `users` writes every later role change (grant, remove, appoint).
   Why: the account must be created whole in one transaction, and the permission rules for changing roles live in one place.

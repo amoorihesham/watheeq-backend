@@ -276,6 +276,28 @@ describe('createTenant', () => {
     expect(await writes(t.deps.db)).toEqual(before);
   });
 
+  it('reports both admin fields when both are invalid, writing nothing', async () => {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+    const before = await writes(t.deps.db);
+
+    const refused = await refusal(
+      createTenant(
+        t.deps,
+        asSupport(operator.operatorId),
+        input({ adminEmail: 'not-an-email', adminName: 'a\nb' }),
+      ),
+    );
+
+    expect(refused).toMatchObject({
+      code: 'validation_failed',
+      errors: [
+        { field: 'adminEmail', code: 'invalid_format' },
+        { field: 'adminName', code: 'invalid_format' },
+      ],
+    });
+    expect(await writes(t.deps.db)).toEqual(before);
+  });
+
   it('is 409 domain_taken for a domain another tenant holds, writing nothing', async () => {
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
     const other = await makeTenant(t.deps, { domain: 'held.sa' });

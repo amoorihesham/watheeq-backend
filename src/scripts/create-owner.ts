@@ -13,7 +13,7 @@ if (email === undefined || name === undefined || extra.length > 0) {
 }
 const input = parseOperatorInput({ email, name });
 if (!input.ok) {
-  console.error(`The ${input.field} is not valid.`);
+  console.error(`The ${input.fields.join(' and ')} is not valid.`);
   process.exit(2);
 }
 
