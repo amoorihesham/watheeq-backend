@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 
 /**
  * Host routing (ADR 0014): a route answers only on the host name it is given. The name of the
- * constraint is `apiHost`; a route with no constraint answers on any host.
+ * constraint is `apiHost`; a route with no constraint answers on no host.
  */
 export const HOST_CONSTRAINT = 'apiHost';
 
@@ -19,7 +19,7 @@ export function hostNameOf(header: string | undefined): string | undefined {
  */
 export const hostConstraintStrategy = {
   name: HOST_CONSTRAINT,
-  mustMatchWhenDerived: false,
+  mustMatchWhenDerived: true,
   storage() {
     // Fastify hands in its own route handler type, which the package does not export.
     const routes = new Map<string, never>();
