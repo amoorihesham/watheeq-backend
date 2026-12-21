@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { addActiveOperator, operatorFailureCount } from '../../test/support/operators.ts';
 import {
   addRequester,
   addUser,
@@ -400,6 +401,42 @@ describe('POST /auth/login', () => {
     expect(res.json()).toMatchObject({ code: 'invalid_credentials' });
     expect(res.cookies).toEqual([]);
     assertMatchesContract('login', res);
+  });
+
+  it("refuses an operator's email and password exactly as an unknown account", async () => {
+    const operator = await addActiveOperator(t.deps, {
+      at: DEMO_INSTANT,
+      email: `operator-${randomUUID()}@${domain}`,
+    });
+    const countSessions = async () =>
+      Number(
+        (
+          await t.deps.db
+            .selectFrom('sessions')
+            .select((eb) => eb.fn.countAll().as('n'))
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+    const sessionsBefore = await countSessions();
+    const operatorFailuresBefore = await operatorFailureCount(t.deps.db);
+
+    const asOperator = await logIn(operator.email);
+    const asUnknown = await logIn(`nobody-${randomUUID()}@${domain}`);
+
+    expect(asOperator.statusCode).toBe(401);
+    expect(asOperator.statusCode).toBe(asUnknown.statusCode);
+    expect(asOperator.json()).toEqual(asUnknown.json());
+    expect(asOperator.json()).toMatchObject({ code: 'invalid_credentials' });
+    expect(asOperator.cookies).toEqual([]);
+    assertMatchesContract('login', asOperator);
+    expect(await countSessions()).toBe(sessionsBefore);
+    expect(await operatorFailureCount(t.deps.db)).toBe(operatorFailuresBefore);
+    const failures = await t.deps.db
+      .selectFrom('login_failures')
+      .select('email')
+      .where('email', '=', operator.email)
+      .execute();
+    expect(failures).toHaveLength(1);
   });
 
   it('answers 422 validation_failed for a body without a password', async () => {
