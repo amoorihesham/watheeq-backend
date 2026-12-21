@@ -11,14 +11,16 @@ function enumOf(file: string): string[] {
 
 describe('the problem code list', () => {
   it('is the tenant contract ProblemCode enum plus the operator-only codes, so the code cannot throw a code the frontend has no text for', () => {
-    expect([...PROBLEM_CODES]).toEqual([...enumOf('openapi.yaml'), 'is_last_owner']);
+    expect([...PROBLEM_CODES]).toEqual([
+      ...enumOf('openapi.yaml'),
+      'is_last_owner',
+      'invite_accepted',
+    ]);
   });
 
-  it('holds every code of the operator contract except those no operation throws yet', () => {
-    const notThrownYet = ['invite_accepted'];
+  it('holds every code of the operator contract', () => {
     const missing = enumOf('operator.yaml').filter(
-      (code) =>
-        !(PROBLEM_CODES as readonly string[]).includes(code) && !notThrownYet.includes(code),
+      (code) => !(PROBLEM_CODES as readonly string[]).includes(code),
     );
     expect(missing).toEqual([]);
   });

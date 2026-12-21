@@ -1,0 +1,288 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
+import {
+  addActiveOperator,
+  clearOperators,
+  runWhileActorChanges,
+} from '../../../test/support/operators.ts';
+import { makeBareTenant } from '../../../test/support/tenant.ts';
+import {
+  ACCEPT_PASSWORD,
+  makeInvitedTenant,
+  newestInviteToken,
+} from '../../../test/support/tenant-admin-invite.ts';
+import { acceptInvite } from '../../auth/commands/accept-invite.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { resendTenantAdminInvite } from './resend-tenant-admin-invite.ts';
+
+const t = useTestDeps();
+beforeEach(() => clearOperators(t.deps.db));
+
+async function refusal(run: Promise<unknown>) {
+  const error = await run.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  if (!(error instanceof Refusal)) throw new Error(`expected a Refusal, got ${String(error)}`);
+  return error;
+}
+
+const accept = (token: string) =>
+  acceptInvite(t.deps, { token, name: 'Layla', password: ACCEPT_PASSWORD, locale: 'en' });
+
+async function writesOf(tenantId: string) {
+  const count = async (table: 'audit_events' | 'operator_events' | 'outbox_emails') =>
+    (await t.deps.db.selectFrom(table).select('id').where('tenant_id', '=', tenantId).execute())
+      .length;
+  const invitations = await t.deps.db
+    .selectFrom('invitations')
+    .select(['user_id', 'token_hash'])
+    .where('tenant_id', '=', tenantId)
+    .execute();
+  return JSON.stringify([
+    await count('audit_events'),
+    await count('operator_events'),
+    await count('outbox_emails'),
+    invitations.map((i) => [i.user_id, i.token_hash.toString('hex')]),
+  ]);
+}
+
+const inviteEvents = (tenantId: string) =>
+  t.deps.db
+    .selectFrom('audit_events')
+    .select(['action', 'actor_id', 'actor_kind', 'target_type', 'target_id', 'data'])
+    .where('tenant_id', '=', tenantId)
+    .where('action', '=', 'user.invited')
+    .orderBy('id')
+    .execute();
+
+describe('resendTenantAdminInvite', () => {
+  it('sends a new link to the same address, kills the old one, and writes both records', async () => {
+    const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+    const oldToken = await newestInviteToken(t.deps.db, adminId);
+
+    await resendTenantAdminInvite(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      tenantId,
+    );
+
+    const newToken = await newestInviteToken(t.deps.db, adminId);
+    expect(newToken).not.toBe(oldToken);
+    expect(await refusal(accept(oldToken))).toMatchObject({
+      kind: 'bad_request',
+      code: 'token_invalid',
+    });
+    await accept(newToken);
+    const status = await t.deps.db
+      .selectFrom('users')
+      .select('status')
+      .where('id', '=', adminId)
+      .executeTakeFirstOrThrow();
+    expect(status.status).toBe('active');
+
+    const [first, again] = await inviteEvents(tenantId);
+    expect(first?.target_id).toBe(adminId);
+    expect(again).toEqual({
+      action: 'user.invited',
+      actor_id: null,
+      actor_kind: 'watheeq',
+      target_type: 'user',
+      target_id: adminId,
+      data: { userId: adminId, roles: ['tenant_admin'], outsideDomains: false },
+    });
+    const events = await t.deps.db
+      .selectFrom('operator_events')
+      .select(['action', 'operator_id', 'target_type', 'target_id', 'data'])
+      .where('tenant_id', '=', tenantId)
+      .where('action', '=', 'tenant.admin_invite_resent')
+      .execute();
+    expect(events).toEqual([
+      {
+        action: 'tenant.admin_invite_resent',
+        operator_id: operator.operatorId,
+        target_type: 'user',
+        target_id: adminId,
+        data: {},
+      },
+    ]);
+  });
+
+  it('works again after the link expired and was purged', async () => {
+    const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+    await t.deps.db.deleteFrom('invitations').where('user_id', '=', adminId).execute();
+
+    await resendTenantAdminInvite(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      tenantId,
+    );
+
+    await accept(await newestInviteToken(t.deps.db, adminId));
+  });
+
+  it('drops the unsent email of the dead link, so one email waits', async () => {
+    const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+
+    await resendTenantAdminInvite(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      tenantId,
+    );
+
+    const pending = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select('id')
+      .where('user_id', '=', adminId)
+      .where('status', '=', 'pending')
+      .execute();
+    expect(pending).toHaveLength(1);
+  });
+
+  it('is 409 invite_accepted once the invite is accepted, writing nothing', async () => {
+    const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+    await accept(await newestInviteToken(t.deps.db, adminId));
+    const before = await writesOf(tenantId);
+
+    const refused = await refusal(
+      resendTenantAdminInvite(t.deps, { operatorId: operator.operatorId, role: 'owner' }, tenantId),
+    );
+
+    expect(refused).toMatchObject({ kind: 'conflict', code: 'invite_accepted' });
+    expect(await writesOf(tenantId)).toBe(before);
+  });
+
+  it('is 409 invite_accepted for a tenant whose Tenant-Admin is active from the start', async () => {
+    const { tenantId } = await makeBareTenant(t.deps);
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+
+    const refused = await refusal(
+      resendTenantAdminInvite(
+        t.deps,
+        { operatorId: operator.operatorId, role: 'support' },
+        tenantId,
+      ),
+    );
+
+    expect(refused).toMatchObject({ code: 'invite_accepted' });
+  });
+
+  it('is 403 for Billing and 404 for no tenant, writing nothing', async () => {
+    const { tenantId } = await makeInvitedTenant(t.deps);
+    const billing = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'billing' });
+    const support = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+    const before = await writesOf(tenantId);
+
+    const forbidden = await refusal(
+      resendTenantAdminInvite(
+        t.deps,
+        { operatorId: billing.operatorId, role: 'billing' },
+        tenantId,
+      ),
+    );
+    const missing = await refusal(
+      resendTenantAdminInvite(
+        t.deps,
+        { operatorId: support.operatorId, role: 'support' },
+        '00000000-0000-7000-8000-000000000000',
+      ),
+    );
+
+    expect(forbidden).toMatchObject({ kind: 'forbidden' });
+    expect(missing).toMatchObject({ kind: 'not_found' });
+    expect(await writesOf(tenantId)).toBe(before);
+  });
+
+  it.each([
+    ['deactivated', 'unauthenticated'],
+    ['moved_to_billing', 'forbidden'],
+  ] as const)(
+    'refuses a caller %s while the resend waits, writing nothing (guard: lockOperatorCaller in resendTenantAdminInvite)',
+    async (change, kind) => {
+      const { tenantId } = await makeInvitedTenant(t.deps);
+      const before = await writesOf(tenantId);
+
+      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
+        resendTenantAdminInvite(t.deps, actor, tenantId),
+      );
+
+      expect(where).toBe('blocked');
+      expect(error).toMatchObject({ kind });
+      expect(await writesOf(tenantId)).toBe(before);
+    },
+  );
+
+  describe('against the Tenant-Admin accepting the old link at the same moment', () => {
+    /** Holds the Tenant-Admin's invitation row, so each side waits on it with its own locks held. */
+    const holdInvitation = (adminId: string) =>
+      heldOpen(t.deps.db, (tx) =>
+        tx
+          .selectFrom('invitations')
+          .select('user_id')
+          .where('user_id', '=', adminId)
+          .forUpdate()
+          .execute(),
+      );
+
+    it('accept first: the accept succeeds and the resend is 409 invite_accepted (guard: lockInvitedAccount in lockTenantAdminInvite)', async () => {
+      const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+      const token = await newestInviteToken(t.deps.db, adminId);
+      const holder = await holdInvitation(adminId);
+
+      const accepting = accept(token).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(await blockedOrSettled(t.deps.db, 1, accepting)).toBe('blocked');
+      const resending = resendTenantAdminInvite(
+        t.deps,
+        { operatorId: operator.operatorId, role: 'owner' },
+        tenantId,
+      ).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(await blockedOrSettled(t.deps.db, 2, resending)).toBe('blocked');
+      holder.release();
+      await holder.done;
+
+      expect(await accepting).toBeNull();
+      expect(await resending).toMatchObject({ code: 'invite_accepted' });
+      const live = await t.deps.db
+        .selectFrom('invitations')
+        .select('user_id')
+        .where('user_id', '=', adminId)
+        .execute();
+      expect(live).toEqual([]);
+      expect(await inviteEvents(tenantId)).toHaveLength(1);
+    });
+
+    it('resend first: the resend kills the link and the accept fails with token_invalid', async () => {
+      const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+      const token = await newestInviteToken(t.deps.db, adminId);
+      const holder = await holdInvitation(adminId);
+
+      const resending = resendTenantAdminInvite(
+        t.deps,
+        { operatorId: operator.operatorId, role: 'owner' },
+        tenantId,
+      ).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(await blockedOrSettled(t.deps.db, 1, resending)).toBe('blocked');
+      const accepting = accept(token).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(await blockedOrSettled(t.deps.db, 2, accepting)).toBe('blocked');
+      holder.release();
+      await holder.done;
+
+      expect(await resending).toBeNull();
+      expect(await accepting).toMatchObject({ code: 'token_invalid' });
+      await accept(await newestInviteToken(t.deps.db, adminId));
+    });
+  });
+});
