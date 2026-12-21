@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.2
+  version: 0.2.7
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -207,7 +207,6 @@ paths:
     get:
       tags: [operator-accounts]
       operationId: listOperators
-      x-status: planned
       summary: List the operators (FR-O1.1)
       description: |
         Roles: Owner. Support and Billing are 403.
@@ -229,7 +228,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: inviteOperator
-      x-status: planned
       summary: Create an operator account and email its enrolment link (FR-O1.1)
       description: |
         Roles: Owner.
@@ -265,7 +263,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: changeOperatorRole
-      x-status: planned
       summary: Give an operator another role (FR-O1.5)
       description: |
         Roles: Owner.
@@ -299,7 +296,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: deactivateOperator
-      x-status: planned
       summary: Deactivate an operator and end their sessions at once (FR-O1.4, FR-O1.5)
       description: |
         Roles: Owner.
@@ -327,7 +323,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: resetOperatorFactor
-      x-status: planned
       summary: Reset an operator's authenticator and email a relink link (FR-O1.3)
       description: |
         Roles: Owner.

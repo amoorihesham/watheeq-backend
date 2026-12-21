@@ -23,8 +23,9 @@ export type OperatorLoginInput = { email: string; password: string; code: string
  * The attempt is counted as a failure before anything is checked (and can be 429); a success takes
  * its count back. The password is checked outside the transaction so scrypt holds no pooled
  * connection. The transaction records the code's step (a step already used is refused, also
- * against a simultaneous sign-in with the same code) and starts the session, which exists only if
- * the operator is still `active` at that moment.
+ * against a simultaneous sign-in with the same code; so is a code of a secret an Owner's reset
+ * cleared meanwhile) and starts the session, which exists only if the operator is still `active`
+ * at that moment.
  */
 export async function operatorLogin(
   { db, now, config }: Pick<Deps, 'db' | 'now' | 'config'>,
@@ -49,13 +50,19 @@ export async function operatorLogin(
         lastStep: account.lastStep,
       })
     : null;
-  if (account?.status !== 'active' || !passwordOk || step === null) {
+  if (
+    account?.status !== 'active' ||
+    !passwordOk ||
+    step === null ||
+    account.sealedSecret === null
+  ) {
     throw new Refusal('unauthenticated', 'invalid_credentials');
   }
 
+  const { sealedSecret } = account;
   // Every refusal below leaves the reserved row in place: that is the failure count.
   return db.transaction().execute(async (tx) => {
-    if (!(await useOperatorStep(tx, account.operatorId, step))) {
+    if (!(await useOperatorStep(tx, account.operatorId, step, sealedSecret))) {
       throw new Refusal('unauthenticated', 'invalid_credentials');
     }
     // A deactivation that committed while the password was being checked leaves no session.

@@ -192,8 +192,10 @@ Why this shape: the transaction boundary is the action, and it is written where 
   An active user's tenant-admin guard counts only active admins, in a second statement after the grant locks.
   `deleteRequest` locks the request `FOR UPDATE` (it removes the row), then deletes children; `changeRequester` and `reassignRequest` read the request without a lock, take the new requester's or handler's user row `FOR SHARE`, and only then lock the request `FOR NO KEY UPDATE` and judge again on the locked row: users before requests, so the GC handover (which holds the appointee's user row and waits for the old GC's requests) never meets them in a circle.
 - Operator lock order: the operator row (`FOR NO KEY UPDATE`, `lockOperatorStatus`), then its link, then its sessions.
-  The callers: `finishOperatorEnrolment` now; `deactivateOperator` and `resetOperatorFactor` in T12 (phase 10).
+  The callers: `finishOperatorEnrolment`, `deactivateOperator`, and `resetOperatorFactor`.
   A call that turns a link into a change on an operator locks the row before it takes the link, the order deactivation takes them in; the other order meets it in a circle.
+- Owner commands (`deactivateOperator`, `changeOperatorRole`) take one statement, `lockOwnerCommandRows`: the target row and every Owner row `FOR NO KEY UPDATE`, in ID order, and judge "last active Owner" on the rows it returns.
+  Locking the target first and the Owner rows after would put two Owners acting on each other in a circle (each holds its target and waits for the other's), so the target is not locked on its own when it may be an Owner.
 - One GC read: `findTenantGcId` and `lockLiveGcGrant` live in `users/tenant-gc.ts`, a public read file of `users`, so the outgoing-GC rule is one query and every caller imports it.
 - A row lock taken through a `WHERE` on a column that changes (`stage_key = 'approval'`) does not wait for a row about to match: Postgres checks the row's visible version and skips it, so such a lock cannot guard against a concurrent move into the set.
 - A clean-up of rows shared by unrelated callers (old rate-limit counts) deletes with `FOR UPDATE SKIP LOCKED`, so a caller never waits on rows another caller is already removing, and its own count filters by time instead of trusting the clean-up.

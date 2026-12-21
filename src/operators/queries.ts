@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import type { OperatorRole } from '../core/operator-actor.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { JsonObject } from '../platform/db/schema.ts';
 import type { OperatorLinkPurpose } from './core/link-lifetime.ts';
@@ -369,14 +370,21 @@ export async function findOperatorLoginAccount(db: Db, email: string) {
 
 /**
  * Records the step of a code that was just accepted; false when that step, or a later one, is
- * already recorded. The test is in the write, so of two sign-ins using one code at once, the second
- * waits on the row, then finds the step used.
+ * already recorded, or when the secret it was checked against is no longer the operator's (an
+ * Owner's reset cleared it). The tests are in the write, so of two sign-ins using one code at once,
+ * the second waits on the row, then finds the step used.
  */
-export async function useOperatorStep(db: Db, operatorId: string, step: number) {
+export async function useOperatorStep(
+  db: Db,
+  operatorId: string,
+  step: number,
+  sealedSecret: string,
+) {
   const result = await db
     .updateTable('operators')
     .set({ totp_last_step: step })
     .where('id', '=', operatorId)
+    .where('totp_secret', '=', sealedSecret)
     .where((eb) =>
       eb.or([eb('totp_last_step', 'is', null), eb('totp_last_step', '<', String(step))]),
     )
@@ -474,4 +482,118 @@ export async function findOperatorEvents(
     rows = rows.where((eb) => eb(eb.refTuple('e.at', 'e.id'), '<', eb.tuple(after.at, after.id)));
   }
   return rows.orderBy('e.at', 'desc').orderBy('e.id', 'desc').limit(query.limit).execute();
+}
+
+const OPERATOR_COLUMNS = [
+  'id',
+  'email',
+  'name',
+  'role',
+  'status',
+  'totp_secret',
+  'created_at',
+  'deactivated_at',
+] as const;
+
+type OperatorRow = {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  status: string;
+  totp_secret: string | null;
+  created_at: Date;
+  deactivated_at: Date | null;
+};
+
+/** An operator as the contract's `Operator` shows it; no secret or hash leaves the database layer. */
+export function operatorView(row: OperatorRow) {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    status: row.status,
+    authenticatorLinked: row.totp_secret !== null,
+    createdAt: row.created_at.toISOString(),
+    deactivatedAt: row.deactivated_at === null ? null : row.deactivated_at.toISOString(),
+  };
+}
+
+export async function findOperatorView(db: Db, operatorId: string) {
+  const row = await db
+    .selectFrom('operators')
+    .select(OPERATOR_COLUMNS)
+    .where('id', '=', operatorId)
+    .executeTakeFirst();
+  return row ? operatorView(row) : null;
+}
+
+/** One page of operators, oldest first; the ID breaks a tie between accounts made at one instant. */
+export async function findOperatorPage(
+  db: Db,
+  query: { after: { at: Date; id: string } | null; limit: number },
+) {
+  let rows = db.selectFrom('operators').select(OPERATOR_COLUMNS);
+  const { after } = query;
+  if (after) {
+    rows = rows.where((eb) =>
+      eb(eb.refTuple('created_at', 'id'), '>', eb.tuple(after.at, after.id)),
+    );
+  }
+  const found = await rows.orderBy('created_at').orderBy('id').limit(query.limit).execute();
+  return found.map((row) => ({ ...operatorView(row), createdAtDate: row.created_at }));
+}
+
+/**
+ * Locks the target operator and every Owner row `FOR NO KEY UPDATE` in one statement, in ID order,
+ * and returns the locked rows (ID order). One statement in one order is what lets two Owner
+ * commands aimed at each other wait in a line instead of in a circle, and what makes the count of
+ * active Owners read from these rows one nobody can change until this transaction ends. The
+ * target is among the rows, or absent when no such operator exists.
+ */
+export async function lockOwnerCommandRows(db: Db, targetId: string) {
+  const rows = await db
+    .selectFrom('operators')
+    .select(['id', 'role', 'status'])
+    .where((eb) => eb.or([eb('role', '=', 'owner'), eb('id', '=', targetId)]))
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute();
+  const target = rows.find((row) => row.id === targetId);
+  return {
+    target: target ? { role: target.role, status: target.status } : null,
+    activeOwnersOtherThanTarget: rows.filter(
+      (row) => row.id !== targetId && row.role === 'owner' && row.status === 'active',
+    ).length,
+  };
+}
+
+export async function setOperatorRole(db: Db, operatorId: string, role: OperatorRole) {
+  await db.updateTable('operators').set({ role }).where('id', '=', operatorId).execute();
+}
+
+export async function markOperatorDeactivated(db: Db, operatorId: string, at: Date) {
+  await db
+    .updateTable('operators')
+    .set({ status: 'deactivated', deactivated_at: at })
+    .where('id', '=', operatorId)
+    .execute();
+}
+
+/** Clears the authenticator secret and the used step; the password stays for the relink. */
+export async function clearOperatorFactor(db: Db, operatorId: string) {
+  await db
+    .updateTable('operators')
+    .set({ totp_secret: null, totp_last_step: null })
+    .where('id', '=', operatorId)
+    .execute();
+}
+
+export async function deleteOperatorLinksOf(db: Db, operatorId: string) {
+  await db.deleteFrom('operator_links').where('operator_id', '=', operatorId).execute();
+}
+
+export async function deleteOperatorSessionsOf(db: Db, operatorId: string) {
+  await db.deleteFrom('operator_sessions').where('operator_id', '=', operatorId).execute();
 }

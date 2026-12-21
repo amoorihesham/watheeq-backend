@@ -6,6 +6,7 @@ import {
   addOperatorWithLink,
   authenticatorCode,
   clearOperators,
+  operatorSnapshot,
   secretOfUri,
 } from '../../test/support/operators.ts';
 import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
@@ -35,6 +36,8 @@ const post = (url: string, payload: object, headers: Record<string, string> = {}
     payload,
     headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
   });
+const ownerCookie = (operator: { cookies: Record<string, string> }) =>
+  `watheeq_ops_session=${operator.cookies.watheeq_ops_session}`;
 const reply = (res: { body: string }) => JSON.parse(res.body) as Record<string, unknown>;
 const counts = async () => ({
   sessions: (await t.deps.db.selectFrom('operator_sessions').selectAll().execute()).length,
@@ -304,13 +307,15 @@ describe('GET /me and POST /auth/logout', () => {
     }
   });
 
-  it('is 401 for a deactivated operator whose session row is still there', async () => {
+  it('is 401 on the next call after an Owner deactivates the operator', async () => {
     const { operatorId, cookies } = await signedIn();
-    await t.deps.db
-      .updateTable('operators')
-      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
-      .where('id', '=', operatorId)
-      .execute();
+    const owner = await signedIn();
+    const res = await post(
+      `/operators/${operatorId}/deactivate`,
+      {},
+      { cookie: ownerCookie(owner) },
+    );
+    expect(res.statusCode).toBe(200);
     expect((await get(cookies)).statusCode).toBe(401);
   });
 
@@ -544,5 +549,222 @@ describe('GET /operator-events', () => {
     assertMatchesContract('listOperatorEvents', badCursor, contract);
     expect((await list('?colour=red', cookies)).statusCode).toBe(422);
     expect((await list('?tenantId=not-a-uuid', cookies)).statusCode).toBe(422);
+  });
+});
+
+describe('operator management', () => {
+  async function signedIn(role: 'owner' | 'support' | 'billing') {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
+    const res = await post('/auth/login', {
+      email: operator.email,
+      password: TEST_PASSWORD,
+      code: authenticatorCode(operator.secret, DEMO_INSTANT),
+    });
+    const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value ?? '';
+    return { ...operator, headers: { cookie: `watheeq_ops_session=${cookie}` } };
+  }
+  const get = (url: string, headers: Record<string, string> = {}) =>
+    app.inject({ method: 'GET', url, headers: { host: 'ops.localhost', ...headers } });
+  const idOf = (res: { body: string }) => reply(res).id as string;
+  const unchanged = async (run: () => Promise<unknown>) => {
+    const before = await operatorSnapshot(t.deps.db);
+    await run();
+    expect(await operatorSnapshot(t.deps.db)).toBe(before);
+  };
+
+  it('lists the operators oldest first with a cursor, for an Owner only', async () => {
+    const owner = await signedIn('owner');
+    const support = await addActiveOperator(t.deps, {
+      at: new Date(DEMO_INSTANT.getTime() + 1_000),
+    });
+
+    const first = await get('/operators?limit=1', owner.headers);
+    expect(first.statusCode).toBe(200);
+    assertMatchesContract('listOperators', first, contract);
+    const page = reply(first) as {
+      items: { id: string; authenticatorLinked: boolean }[];
+      nextCursor: string;
+    };
+    expect(page.items.map((o) => o.id)).toEqual([owner.operatorId]);
+    expect(page.items[0]?.authenticatorLinked).toBe(true);
+    const second = await get(`/operators?limit=1&cursor=${page.nextCursor}`, owner.headers);
+    assertMatchesContract('listOperators', second, contract);
+    expect(reply(second)).toMatchObject({
+      items: [{ id: support.operatorId }],
+      nextCursor: null,
+    });
+
+    for (const role of ['support', 'billing'] as const) {
+      const other = await signedIn(role);
+      const denied = await get('/operators', other.headers);
+      expect(denied.statusCode).toBe(403);
+      assertMatchesContract('listOperators', denied, contract);
+    }
+    const anonymous = await get('/operators');
+    expect(anonymous.statusCode).toBe(401);
+    assertMatchesContract('listOperators', anonymous, contract);
+    const bad = await get('/operators?limit=0', owner.headers);
+    expect(bad.statusCode).toBe(422);
+    assertMatchesContract('listOperators', bad, contract);
+  });
+
+  it('invites: 201 with the operator, 409 email_taken, 422, and 403 for Support', async () => {
+    const owner = await signedIn('owner');
+    const body = { email: 'reem@watheeq.sa', name: 'Reem Al-Harbi', role: 'support' };
+
+    const created = await post('/operators', body, owner.headers);
+    expect(created.statusCode).toBe(201);
+    assertMatchesContract('inviteOperator', created, contract);
+    expect(reply(created)).toMatchObject({ email: 'reem@watheeq.sa', status: 'invited' });
+
+    const refusals = [
+      { res: await post('/operators', body, owner.headers), status: 409, code: 'email_taken' },
+      {
+        res: await post(
+          '/operators',
+          { ...body, email: 'x@watheeq.sa', name: 'a\u0007' },
+          owner.headers,
+        ),
+        status: 422,
+        code: 'validation_failed',
+      },
+      {
+        res: await post('/operators', { ...body, role: 'admin' }, owner.headers),
+        status: 422,
+        code: 'validation_failed',
+      },
+    ];
+    for (const { res, status, code } of refusals) {
+      expect(res.statusCode).toBe(status);
+      expect(reply(res).code).toBe(code);
+      assertMatchesContract('inviteOperator', res, contract);
+    }
+    const support = await signedIn('support');
+    await unchanged(async () => {
+      const denied = await post('/operators', { ...body, email: 'y@watheeq.sa' }, support.headers);
+      expect(denied.statusCode).toBe(403);
+      assertMatchesContract('inviteOperator', denied, contract);
+    });
+    await unchanged(async () => {
+      const taken = await post('/operators', body, owner.headers);
+      expect(taken.statusCode).toBe(409);
+    });
+  });
+
+  it('changes a role: 200, the same role again 200 with no event, 409 for the last Owner and a deactivated operator', async () => {
+    const owner = await signedIn('owner');
+    const target = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const change = (id: string, role: string, headers = owner.headers) =>
+      post(`/operators/${id}/change-role`, { role }, headers);
+
+    const changed = await change(target.operatorId, 'billing');
+    expect(changed.statusCode).toBe(200);
+    assertMatchesContract('changeOperatorRole', changed, contract);
+    expect(reply(changed).role).toBe('billing');
+
+    await unchanged(async () => {
+      const same = await change(target.operatorId, 'billing');
+      expect(same.statusCode).toBe(200);
+      assertMatchesContract('changeOperatorRole', same, contract);
+    });
+    const last = await change(owner.operatorId, 'support');
+    expect(last.statusCode).toBe(409);
+    expect(reply(last).code).toBe('is_last_owner');
+    assertMatchesContract('changeOperatorRole', last, contract);
+
+    await post(`/operators/${target.operatorId}/deactivate`, {}, owner.headers);
+    await unchanged(async () => {
+      const gone = await change(target.operatorId, 'support');
+      expect(gone.statusCode).toBe(409);
+      expect(reply(gone).code).toBe('invalid_transition');
+      assertMatchesContract('changeOperatorRole', gone, contract);
+      const unknown = await change('019e0000-0000-7000-8000-000000000000', 'support');
+      expect(unknown.statusCode).toBe(404);
+      assertMatchesContract('changeOperatorRole', unknown, contract);
+      const malformed = await change('not-a-uuid', 'support');
+      expect(malformed.statusCode).toBe(404);
+      const invalid = await change(owner.operatorId, 'admin');
+      expect(invalid.statusCode).toBe(422);
+      assertMatchesContract('changeOperatorRole', invalid, contract);
+    });
+    const billing = await signedIn('billing');
+    await unchanged(async () => {
+      const denied = await change(owner.operatorId, 'support', billing.headers);
+      expect(denied.statusCode).toBe(403);
+      assertMatchesContract('changeOperatorRole', denied, contract);
+    });
+  });
+
+  it('deactivates: 200, the operator next call is 401, a repeat is 200 with no event, the last Owner is 409', async () => {
+    const owner = await signedIn('owner');
+    const target = await signedIn('support');
+    const deactivate = (id: string, headers = owner.headers) =>
+      post(`/operators/${id}/deactivate`, {}, headers);
+
+    const done = await deactivate(target.operatorId);
+    expect(done.statusCode).toBe(200);
+    assertMatchesContract('deactivateOperator', done, contract);
+    expect(reply(done)).toMatchObject({ status: 'deactivated' });
+    expect((await get('/me', target.headers)).statusCode).toBe(401);
+
+    await unchanged(async () => {
+      const again = await deactivate(target.operatorId);
+      expect(again.statusCode).toBe(200);
+      assertMatchesContract('deactivateOperator', again, contract);
+      const last = await deactivate(owner.operatorId);
+      expect(last.statusCode).toBe(409);
+      expect(reply(last).code).toBe('is_last_owner');
+      assertMatchesContract('deactivateOperator', last, contract);
+      const unknown = await deactivate('019e0000-0000-7000-8000-000000000000');
+      expect(unknown.statusCode).toBe(404);
+      assertMatchesContract('deactivateOperator', unknown, contract);
+    });
+    const billing = await signedIn('billing');
+    await unchanged(async () => {
+      const denied = await deactivate(owner.operatorId, billing.headers);
+      expect(denied.statusCode).toBe(403);
+      assertMatchesContract('deactivateOperator', denied, contract);
+    });
+  });
+
+  it('resets a factor: 200, the operator session ends, 409 for an operator who is not active', async () => {
+    const owner = await signedIn('owner');
+    const target = await signedIn('support');
+    const invited = await post(
+      '/operators',
+      { email: 'new@watheeq.sa', name: 'New', role: 'support' },
+      owner.headers,
+    );
+    const reset = (id: string, headers = owner.headers) =>
+      post(`/operators/${id}/reset-factor`, {}, headers);
+
+    const done = await reset(target.operatorId);
+    expect(done.statusCode).toBe(200);
+    assertMatchesContract('resetOperatorFactor', done, contract);
+    expect(reply(done)).toMatchObject({ authenticatorLinked: false, status: 'active' });
+    expect((await get('/me', target.headers)).statusCode).toBe(401);
+    expect(
+      await t.deps.db
+        .selectFrom('operator_outbox_emails')
+        .select('template')
+        .where('operator_id', '=', target.operatorId)
+        .execute(),
+    ).toEqual([{ template: 'operator_relink' }]);
+
+    await unchanged(async () => {
+      const notActive = await reset(idOf(invited));
+      expect(notActive.statusCode).toBe(409);
+      expect(reply(notActive).code).toBe('invalid_transition');
+      assertMatchesContract('resetOperatorFactor', notActive, contract);
+      const unknown = await reset('019e0000-0000-7000-8000-000000000000');
+      expect(unknown.statusCode).toBe(404);
+      assertMatchesContract('resetOperatorFactor', unknown, contract);
+    });
+    const support = await signedIn('support');
+    await unchanged(async () => {
+      const denied = await reset(owner.operatorId, support.headers);
+      expect(denied.statusCode).toBe(403);
+      assertMatchesContract('resetOperatorFactor', denied, contract);
+    });
   });
 });

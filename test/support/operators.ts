@@ -90,7 +90,11 @@ export function authenticatorCode(secret: string, at: Date, steps = 0): string {
  */
 export async function addActiveOperator(
   deps: Pick<Deps, 'db' | 'config'>,
-  options: { at: Date; email?: string; role?: 'owner' | 'support' | 'billing' },
+  options: {
+    at: Date;
+    email?: string;
+    role?: 'owner' | 'support' | 'billing';
+  },
 ) {
   const email = options.email ?? `op-${randomUUID()}@watheeq.sa`;
   const secret = newSecret(randomSecretBytes());
@@ -108,6 +112,28 @@ export async function addActiveOperator(
     .returning('id')
     .executeTakeFirstOrThrow();
   return { operatorId: operator.id, email, secret };
+}
+
+/**
+ * An `invited` Owner with a fixed ID that sorts after any generated one: a row a race test can
+ * hold locked (an Owner command locks every Owner row in ID order, so it takes its target first
+ * and waits here), and an actor ID for commands that write the event under it. It counts as no
+ * active Owner.
+ */
+export const LAST_ID = 'ffffffff-ffff-7fff-bfff-ffffffffffff';
+export async function addInvitedOwnerLast(db: Db, at: Date) {
+  await db
+    .insertInto('operators')
+    .values({
+      id: LAST_ID,
+      email: 'parked-owner@watheeq.sa',
+      name: 'Parked',
+      role: 'owner',
+      status: 'invited',
+      created_at: at,
+    })
+    .execute();
+  return LAST_ID;
 }
 
 /** Every operator-side row a refusal must leave as it was, and the audit rows it must not add. */

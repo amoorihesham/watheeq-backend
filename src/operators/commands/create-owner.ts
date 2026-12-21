@@ -1,13 +1,6 @@
-import { newToken } from '../../auth/verification-token.ts';
 import type { Deps } from '../../deps.ts';
-import { queueOperatorEmail } from '../../notifications/commands/queue-operator-email.ts';
-import { OPERATOR_LINK_LIFETIME_MS } from '../core/link-lifetime.ts';
-import {
-  anyOwnerExists,
-  insertInvitedOperator,
-  insertOperatorLink,
-  lockFirstOwnerCreation,
-} from '../queries.ts';
+import { anyOwnerExists, lockFirstOwnerCreation } from '../queries.ts';
+import { issueOperatorInvite } from './issue-operator-invite.ts';
 import { recordOperatorEvent } from './record-operator-event.ts';
 
 export type CreateOwnerResult =
@@ -28,25 +21,8 @@ export async function createFirstOwner(
   return db.transaction().execute(async (tx) => {
     await lockFirstOwnerCreation(tx);
     if (await anyOwnerExists(tx)) return { created: false, reason: 'owner_exists' };
-    const at = now();
-    const operatorId = await insertInvitedOperator(tx, { ...input, role: 'owner', at });
+    const operatorId = await issueOperatorInvite({ db: tx, now }, { ...input, role: 'owner' });
     if (!operatorId) return { created: false, reason: 'email_taken' };
-    const { token, hash } = newToken();
-    await insertOperatorLink(tx, {
-      operatorId,
-      purpose: 'enrol',
-      tokenHash: hash,
-      expiresAt: new Date(at.getTime() + OPERATOR_LINK_LIFETIME_MS.enrol),
-      at,
-    });
-    await queueOperatorEmail(
-      { db: tx, now },
-      {
-        operatorId,
-        template: 'operator_invited',
-        linkPath: `/enrol?token=${encodeURIComponent(token)}`,
-      },
-    );
     await recordOperatorEvent(
       { db: tx, now },
       {
