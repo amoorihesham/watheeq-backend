@@ -81,14 +81,21 @@ describe('POST /tenants', () => {
     const owner = await signedIn('owner');
     const other = await makeTenant(t.deps, { domain: 'held-route.sa' });
     const billing = await signedIn('billing');
+    const outside = { ...body, adminEmail: 'dup@dup-route.sa', domain: null };
+    expect((await post('/tenants', outside, owner.headers)).statusCode).toBe(201);
     const before = await writes();
     const attempts = [
       { payload: { ...body, domain: 'gmail.com' }, status: 422, code: 'validation_failed' },
-      { payload: { ...body, domain: 'held-route.sa' }, status: 409, code: 'domain_taken' },
+      {
+        payload: { ...body, adminEmail: 'a@held-route.sa', domain: 'held-route.sa' },
+        status: 409,
+        code: 'domain_taken',
+      },
+      { payload: outside, status: 409, code: 'email_taken' },
       {
         payload: { ...body, adminEmail: other.tenantAdmin.email, domain: null },
-        status: 409,
-        code: 'email_taken',
+        status: 422,
+        code: 'validation_failed',
       },
       { payload: { name: 'Only a name' }, status: 422, code: 'validation_failed' },
     ];
@@ -99,6 +106,12 @@ describe('POST /tenants', () => {
     }
     const gmail = await post('/tenants', { ...body, domain: 'gmail.com' }, owner.headers);
     expect(reply(gmail).errors).toEqual([{ field: 'domain', code: 'public_email_domain' }]);
+    const theirs = await post(
+      '/tenants',
+      { ...body, adminEmail: other.tenantAdmin.email, domain: null },
+      owner.headers,
+    );
+    expect(reply(theirs).errors).toEqual([{ field: 'adminEmail', code: 'domain_not_registered' }]);
 
     const denied = await post('/tenants', body, billing.headers);
     expect(denied.statusCode).toBe(403);

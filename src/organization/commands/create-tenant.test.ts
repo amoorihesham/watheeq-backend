@@ -304,7 +304,11 @@ describe('createTenant', () => {
     const before = await writes(t.deps.db);
 
     const refused = await refusal(
-      createTenant(t.deps, asSupport(operator.operatorId), input({ domain: 'held.sa' })),
+      createTenant(
+        t.deps,
+        asSupport(operator.operatorId),
+        input({ adminEmail: 'a@held.sa', domain: 'held.sa' }),
+      ),
     );
 
     expect(refused).toMatchObject({ kind: 'conflict', code: 'domain_taken' });
@@ -312,16 +316,62 @@ describe('createTenant', () => {
     expect(other.domain).toBe('held.sa');
   });
 
-  it('is 409 email_taken for an address that has an account, in another tenant, writing nothing', async () => {
+  it.each([
+    ['no first domain', null, 'theirs-a.sa'],
+    ['a different first domain', 'mine.sa', 'theirs-b.sa'],
+  ])(
+    "is 422 domain_not_registered on adminEmail for another tenant's domain, with %s, writing nothing",
+    async (_, domain, theirs) => {
+      const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+      await makeTenant(t.deps, { domain: theirs });
+      const before = await writes(t.deps.db);
+
+      const refused = await refusal(
+        createTenant(
+          t.deps,
+          asSupport(operator.operatorId),
+          input({ adminEmail: `Someone@${theirs.toUpperCase()}`, domain }),
+        ),
+      );
+
+      expect(refused).toMatchObject({
+        kind: 'invalid',
+        code: 'validation_failed',
+        errors: [{ field: 'adminEmail', code: 'domain_not_registered' }],
+      });
+      expect(await writes(t.deps.db)).toEqual(before);
+    },
+  );
+
+  it('is 409 domain_taken, not 422, when the admin address is on the domain being created', async () => {
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
-    const other = await makeTenant(t.deps);
+    await makeTenant(t.deps, { domain: 'held2.sa' });
+
+    const refused = await refusal(
+      createTenant(
+        t.deps,
+        asSupport(operator.operatorId),
+        input({ adminEmail: 'x@held2.sa', domain: 'held2.sa' }),
+      ),
+    );
+
+    expect(refused).toMatchObject({ kind: 'conflict', code: 'domain_taken' });
+  });
+
+  it('is 409 email_taken for an address that has an account outside every domain, writing nothing', async () => {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+    await createTenant(
+      t.deps,
+      asSupport(operator.operatorId),
+      input({ name: 'Has Account', adminEmail: 'dup@dup.sa', domain: null }),
+    );
     const before = await writes(t.deps.db);
 
     const refused = await refusal(
       createTenant(
         t.deps,
         asSupport(operator.operatorId),
-        input({ adminEmail: other.tenantAdmin.email.toUpperCase(), domain: null }),
+        input({ adminEmail: 'DUP@dup.sa', domain: null }),
       ),
     );
 

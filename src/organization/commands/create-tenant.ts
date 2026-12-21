@@ -10,7 +10,7 @@ import { recordOperatorEvent } from '../../operators/commands/record-operator-ev
 import { parseOperatorInput } from '../../operators/operator-input.ts';
 import { normaliseEmailDomain } from '../core/email-domain-rules.ts';
 import { tenantCreated } from '../core/tenant-events.ts';
-import { insertEmailDomainIfFree } from '../queries.ts';
+import { findTenantIdByDomain, insertEmailDomainIfFree } from '../queries.ts';
 import { buildTenant } from './build-tenant.ts';
 
 /** The `CreateTenantInput` body, already checked against the operator contract's schema. */
@@ -29,10 +29,11 @@ export type CreateTenantInput = {
  * never learns which operator) and `tenant.created` to the operator record, in one transaction.
  * Returns the new tenant's ID.
  * Refuses in the order 403, 422, 409. The caller's row is locked and judged again inside the
- * transaction; the rows it inserts are new, so it waits only on the unique keys of the domain and
- * the address. A domain or an address that
- * another call took first is 409 from the unique constraint (the inserts skip the taken value
- * instead of failing), so two creates racing for one of them end with one tenant.
+ * transaction; an admin address on another tenant's domain is a 422 found right after, before
+ * anything is written. The rows it inserts are new, so it waits only on the unique keys of the
+ * domain and the address. A domain or an address that another call took first is 409 from the
+ * unique constraint (the inserts skip the taken value instead of failing), so two creates racing
+ * for one of them end with one tenant.
  */
 export async function createTenant(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -69,6 +70,14 @@ export async function createTenant(
     await lockOperatorCaller(tx, actor, 'manage_tenants');
     const at = now();
     const outsideDomains = domain === null || !admin.email.endsWith(`@${domain}`);
+    // The domain being created is left to the 409 below; any other domain another tenant holds
+    // keeps its people, as `inviteUser` refuses.
+    const emailDomain = admin.email.slice(admin.email.lastIndexOf('@') + 1);
+    if (emailDomain !== domain && (await findTenantIdByDomain(tx, emailDomain)) !== null) {
+      throw new Refusal('invalid', 'validation_failed', {
+        errors: [{ field: 'adminEmail', code: 'domain_not_registered' }],
+      });
+    }
     const tenantId = await buildTenant(tx, name, at);
     if (domain !== null && !(await insertEmailDomainIfFree(tx, tenantId, domain, at))) {
       throw new Refusal('conflict', 'domain_taken');
