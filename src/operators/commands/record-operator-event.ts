@@ -12,7 +12,7 @@ export type OperatorEvent = {
   tenantId?: string | null;
   targetType: string;
   targetId: string;
-  /** IDs, codes, numbers, and dates only; never a name, an email, or free text (ADR 0005). */
+  /** IDs, codes, numbers, and dates, plus a tenant's name and domain; never a person's name, an email, or free text (operator-design.md section 4, ADR 0005). */
   data?: JsonObject;
 };
 

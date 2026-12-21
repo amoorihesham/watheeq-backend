@@ -349,6 +349,7 @@ export interface Tenants {
   created_at: Timestamp;
   id: Generated<string>;
   name: string;
+  watheeq_admin_id: string | null;
 }
 
 export interface Users {

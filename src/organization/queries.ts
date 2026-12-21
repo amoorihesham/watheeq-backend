@@ -404,3 +404,50 @@ export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId:
   if (exceptId) query = query.where('id', '<>', exceptId);
   return query.execute();
 }
+
+/** A tenant's own row, or null. */
+export async function findTenantRow(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('tenants')
+      .select(['id', 'name', 'created_at'])
+      .where('id', '=', tenantId)
+      .executeTakeFirst()) ?? null
+  );
+}
+
+/** How many users the tenant holds in each status; a status with none is absent. */
+export async function countUsersByStatus(db: Db, tenantId: string) {
+  return db
+    .selectFrom('users')
+    .select(['status', (eb) => eb.fn.countAll<string>().as('n')])
+    .where('tenant_id', '=', tenantId)
+    .groupBy('status')
+    .execute();
+}
+
+/** Records the account an operator invited as the tenant's Tenant-Admin (see `createTenant`). */
+export async function setTenantWatheeqAdmin(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ watheeq_admin_id: userId })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+/**
+ * The account an operator invited when creating the tenant, or null for a tenant made without
+ * one. An erased account has no address (email null).
+ */
+export async function findWatheeqAdminInvite(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('tenants as t')
+      .innerJoin('users as u', (join) =>
+        join.onRef('u.tenant_id', '=', 't.id').onRef('u.id', '=', 't.watheeq_admin_id'),
+      )
+      .select(['u.email', 'u.status'])
+      .where('t.id', '=', tenantId)
+      .executeTakeFirst()) ?? null
+  );
+}

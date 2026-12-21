@@ -1,0 +1,28 @@
+import type { FastifyInstance } from 'fastify';
+import type { Deps } from '../deps.ts';
+import { operatorOf } from '../operators/session-hook.ts';
+import { registerOperation } from '../platform/contract/register-operation.ts';
+import { type CreateTenantInput, createTenant } from './commands/create-tenant.ts';
+import { getTenantView } from './tenant-view.ts';
+
+/**
+ * The tenant operations of the operator API, on the operator host's scope. The operator session
+ * hook is registered by `operators/operator-routes.ts`, which `app.ts` registers first.
+ */
+export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps: Deps) {
+  const contract = scope.operatorContract;
+
+  registerOperation(
+    scope,
+    'createTenant',
+    async (request, reply) => {
+      const tenantId = await createTenant(
+        deps,
+        operatorOf(request),
+        request.body as CreateTenantInput,
+      );
+      return reply.code(201).send(await getTenantView(deps, tenantId));
+    },
+    contract,
+  );
+}

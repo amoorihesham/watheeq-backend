@@ -682,7 +682,7 @@ export async function insertInvitedUser(
     name: string;
     outsideDomains: boolean;
     roles: readonly Role[];
-    grantedBy: string;
+    grantedBy: string | null;
   },
   at: Date,
 ): Promise<string | null> {

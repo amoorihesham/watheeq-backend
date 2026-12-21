@@ -1,3 +1,5 @@
+import { toOperatorRole } from '../../core/operator-actor.ts';
+import { type OperatorPermission, roleCan } from '../../core/operator-permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 
 /**
@@ -9,4 +11,18 @@ import { Refusal } from '../../core/refusal.ts';
 export function requireActorStillOwner(actor: { role: string; status: string } | null): void {
   if (actor?.status !== 'active') throw new Refusal('unauthenticated', 'unauthenticated');
   if (actor.role !== 'owner') throw new Refusal('forbidden', 'forbidden');
+}
+
+/**
+ * The same judgement for a permission that more than one role holds: a caller no longer `active`
+ * is 401, one whose role no longer holds the permission is 403.
+ */
+export function requireActorStillPermitted(
+  actor: { role: string; status: string } | null,
+  permission: OperatorPermission,
+): void {
+  if (actor?.status !== 'active') throw new Refusal('unauthenticated', 'unauthenticated');
+  if (!roleCan(toOperatorRole(actor.role), permission)) {
+    throw new Refusal('forbidden', 'forbidden');
+  }
 }

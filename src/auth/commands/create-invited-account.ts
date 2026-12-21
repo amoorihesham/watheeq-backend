@@ -8,6 +8,7 @@ import { issueInvitation } from './prepare-requester.ts';
  * Makes the `invited` account an administrator's invitation creates (FR-2.2): the user, the roles
  * the invitation carries (granted by the inviter), and its one live invitation, so the account and
  * everything made with it exist together or not at all (Q7). Later role changes belong to `users`.
+ * `grantedBy` is null when Watheeq invites (a new tenant's first Tenant-Admin), as for a seeded user.
  * Returns the new ID and the raw token for the email's link, or null when the address already has
  * an account, in this tenant or another: the caller answers 409 `email_taken`.
  * Like `prepareRequester`, it opens no transaction, so the account exists only if the caller's
@@ -21,7 +22,7 @@ export async function createInvitedAccount(
     name: string;
     outsideDomains: boolean;
     roles: readonly Role[];
-    grantedBy: string;
+    grantedBy: string | null;
   },
 ): Promise<{ userId: string; token: string } | null> {
   const userId = await insertInvitedUser(db, input.tenantId, input, now());
