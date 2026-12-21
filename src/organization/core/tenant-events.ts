@@ -1,0 +1,25 @@
+/**
+ * The event for a tenant-level change by Watheeq, written to the tenant's record of changes and
+ * to the operator record with the same keys. A tenant's name and domain are not personal data
+ * (ADR 0005), so they may sit in `data`; no person's name or address may.
+ */
+export type TenantEvent = {
+  action: string;
+  targetType: 'tenant';
+  targetId: string;
+  data: { [key: string]: string | null };
+};
+
+/** `domain` is the first domain, null when the tenant was created without one. */
+export function tenantCreated(tenant: {
+  id: string;
+  name: string;
+  domain: string | null;
+}): TenantEvent {
+  return {
+    action: 'tenant.created',
+    targetType: 'tenant',
+    targetId: tenant.id,
+    data: { name: tenant.name, domain: tenant.domain },
+  };
+}

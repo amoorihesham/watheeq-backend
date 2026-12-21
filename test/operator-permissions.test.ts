@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
@@ -121,6 +122,19 @@ const ROWS: Record<string, Row> = {
   resetOperatorFactor: {
     allowed: ownerOnly,
     call: (targetId) => ({ method: 'POST', url: `/operators/${targetId}/reset-factor` }),
+  },
+  createTenant: {
+    allowed: ['owner', 'support'],
+    call: () => ({
+      method: 'POST',
+      url: '/tenants',
+      payload: {
+        name: 'Role Table Tenant',
+        adminEmail: `admin-${randomUUID()}@role-table.sa`,
+        adminName: 'Layla',
+        domain: null,
+      },
+    }),
   },
   listOperatorEvents: {
     allowed: ownerOnly,

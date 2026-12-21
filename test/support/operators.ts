@@ -171,13 +171,13 @@ export async function operatorFailureCount(db: Db) {
 
 /**
  * Runs a command for a new active Owner whose row another transaction holds, changed but not yet
- * committed (deactivated, or moved to Support), so the command certainly waits for the row. The
+ * committed (deactivated, moved to Support, or moved to Billing), so the command certainly waits for the row. The
  * change then commits and the command finishes; returns what it threw (null if nothing) and
  * whether it was seen waiting. The caller creates every other operator before calling.
  */
 export async function runWhileActorChanges(
   deps: Pick<Deps, 'db' | 'config'>,
-  change: 'deactivated' | 'demoted',
+  change: 'deactivated' | 'demoted' | 'moved_to_billing',
   at: Date,
   run: (actor: { operatorId: string; role: 'owner' }) => Promise<unknown>,
 ) {
@@ -185,7 +185,7 @@ export async function runWhileActorChanges(
   const holder = await heldOpen(deps.db, (tx) =>
     change === 'deactivated'
       ? markOperatorDeactivated(tx, operatorId, at)
-      : setOperatorRole(tx, operatorId, 'support'),
+      : setOperatorRole(tx, operatorId, change === 'demoted' ? 'support' : 'billing'),
   );
   const running = run({ operatorId, role: 'owner' }).then(
     () => null,

@@ -10,6 +10,7 @@ import type { Deps } from './deps.ts';
 import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { registerOperatorRoutes } from './operators/operator-routes.ts';
+import { registerOrganizationOperatorRoutes } from './organization/operator-routes.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
 import { registerOversightRoutes } from './oversight/routes.ts';
 import { constrainRoutesToHost, hostNameOf, registerOperatorScope } from './platform/http/hosts.ts';
@@ -62,6 +63,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerPrivacyRoutes(app, deps);
   registerOperatorScope(app, { operatorHost: OPERATOR_API_HOST, operatorOrigin }, (scope) => {
     registerOperatorRoutes(scope, deps);
+    registerOrganizationOperatorRoutes(scope, deps);
   });
 
   return app;

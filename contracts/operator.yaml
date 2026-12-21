@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.8
+  version: 0.2.9
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -406,7 +406,6 @@ paths:
     post:
       tags: [tenants]
       operationId: createTenant
-      x-status: planned
       summary: Create a tenant and invite its first Tenant-Admin (FR-O2.1, FR-O2.2)
       description: |
         Roles: Owner, Support. Billing is 403.

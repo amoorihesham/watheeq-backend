@@ -7,15 +7,19 @@ import { Refusal } from './refusal.ts';
  * operation open to every signed-in operator, or to no one, needs no entry here.
  */
 
-export const OPERATOR_PERMISSIONS = ['manage_operators', 'read_operator_events'] as const;
+export const OPERATOR_PERMISSIONS = [
+  'manage_operators',
+  'read_operator_events',
+  'manage_tenants',
+] as const;
 
 export type OperatorPermission = (typeof OPERATOR_PERMISSIONS)[number];
 
 export const OPERATOR_ROLE_PERMISSIONS: Readonly<
   Record<OperatorRole, readonly OperatorPermission[]>
 > = {
-  owner: ['manage_operators', 'read_operator_events'],
-  support: [],
+  owner: ['manage_operators', 'read_operator_events', 'manage_tenants'],
+  support: ['manage_tenants'],
   billing: [],
 };
 

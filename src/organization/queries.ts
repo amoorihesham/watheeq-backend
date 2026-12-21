@@ -404,3 +404,40 @@ export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId:
   if (exceptId) query = query.where('id', '<>', exceptId);
   return query.execute();
 }
+
+/** A tenant's own row, or null. */
+export async function findTenantRow(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('tenants')
+      .select(['id', 'name', 'created_at'])
+      .where('id', '=', tenantId)
+      .executeTakeFirst()) ?? null
+  );
+}
+
+/** How many users the tenant holds in each status; a status with none is absent. */
+export async function countUsersByStatus(db: Db, tenantId: string) {
+  return db
+    .selectFrom('users')
+    .select(['status', (eb) => eb.fn.countAll<string>().as('n')])
+    .where('tenant_id', '=', tenantId)
+    .groupBy('status')
+    .execute();
+}
+
+/** The tenant's first Tenant-Admin, the oldest account holding that role, or null. */
+export async function findFirstTenantAdmin(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('role_grants as g')
+      .innerJoin('users as u', 'u.id', 'g.user_id')
+      .select(['u.email', 'u.status'])
+      .where('g.tenant_id', '=', tenantId)
+      .where('g.role', '=', 'tenant_admin')
+      .orderBy('u.created_at')
+      .orderBy('u.id')
+      .limit(1)
+      .executeTakeFirst()) ?? null
+  );
+}
