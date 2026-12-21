@@ -2,12 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import {
+  addActiveOperator,
   addOperatorWithLink,
   authenticatorCode,
   clearOperators,
   secretOfUri,
 } from '../../test/support/operators.ts';
-import { TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
 import { OPERATOR_ACCOUNT_FAILURE_LIMIT } from './commands/reserve-operator-attempt.ts';
@@ -182,5 +183,167 @@ describe('POST /auth/enrol/finish', () => {
     expect(res.headers['retry-after']).toBe('900');
     assertMatchesContract('finishOperatorEnrolment', res, contract);
     expect(await counts()).toEqual(before);
+  });
+});
+
+describe('POST /auth/login', () => {
+  const login = (email: string, password: string, code: string) =>
+    post('/auth/login', { email, password, code });
+
+  it('answers 200 with the operator and a host-only, strict session cookie', async () => {
+    const { operatorId, email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+
+    const res = await login(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT));
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('operatorLogin', res, contract);
+    expect(reply(res)).toEqual({ id: operatorId, email, name: 'Reem', role: 'support' });
+    const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session');
+    expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Strict', path: '/' });
+    expect(cookie?.domain).toBeUndefined();
+    expect((await counts()).sessions).toBe(1);
+  });
+
+  it('answers 401 invalid_credentials for a wrong code, a reused code, and a wrong password, writing no session or event', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const right = authenticatorCode(secret, DEMO_INSTANT);
+    expect((await login(email, TEST_PASSWORD, right)).statusCode).toBe(200);
+    const before = await counts();
+    const wrong = right === '000000' ? '000001' : '000000';
+
+    for (const attempt of [
+      login(email, TEST_PASSWORD, wrong),
+      login(email, TEST_PASSWORD, right),
+      login(email, 'not-the-password-at-all', authenticatorCode(secret, DEMO_INSTANT, 1)),
+    ]) {
+      const res = await attempt;
+      expect(res.statusCode).toBe(401);
+      expect(reply(res).code).toBe('invalid_credentials');
+      assertMatchesContract('operatorLogin', res, contract);
+      expect(res.cookies).toEqual([]);
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it('answers 422 for a body with no code field', async () => {
+    const res = await post('/auth/login', { email: 'a@watheeq.sa', password: TEST_PASSWORD });
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('operatorLogin', res, contract);
+  });
+
+  it('answers 429 with Retry-After on the sixth failure for one email', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    for (let i = 0; i < OPERATOR_ACCOUNT_FAILURE_LIMIT; i++) {
+      await login(email, 'not-the-password-at-all', '000000');
+    }
+    const before = await counts();
+
+    const res = await login(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT));
+
+    expect(res.statusCode).toBe(429);
+    expect(reply(res).code).toBe('too_many_attempts');
+    expect(res.headers['retry-after']).toBe('900');
+    assertMatchesContract('operatorLogin', res, contract);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('refuses a tenant user here, and an operator at the tenant API (FR-O0.1)', async () => {
+    const tenant = await makeTenant(t.deps);
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const before = await counts();
+
+    const tenantAtOperator = await login(tenant.gc.email, TEST_PASSWORD, '123456');
+    const operatorAtTenant = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: operator.email, password: TEST_PASSWORD },
+      headers: { host: 'localhost', origin: t.deps.config.APP_BASE_URL },
+    });
+
+    expect(tenantAtOperator.statusCode).toBe(401);
+    expect(reply(tenantAtOperator).code).toBe('invalid_credentials');
+    expect(operatorAtTenant.statusCode).toBe(401);
+    expect(reply(operatorAtTenant).code).toBe('invalid_credentials');
+    expect(await counts()).toEqual(before);
+  });
+});
+
+describe('GET /me and POST /auth/logout', () => {
+  async function signedIn() {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const res = await post('/auth/login', {
+      email: operator.email,
+      password: TEST_PASSWORD,
+      code: authenticatorCode(operator.secret, DEMO_INSTANT),
+    });
+    const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value ?? '';
+    return { ...operator, cookies: { watheeq_ops_session: cookie } };
+  }
+  const get = (cookies: Record<string, string> = {}) =>
+    app.inject({ method: 'GET', url: '/me', headers: { host: 'ops.localhost' }, cookies });
+
+  it('answers /me with the signed-in operator', async () => {
+    const { operatorId, email, cookies } = await signedIn();
+
+    const res = await get(cookies);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getOperatorMe', res, contract);
+    expect(reply(res)).toEqual({ id: operatorId, email, name: 'Reem', role: 'owner' });
+  });
+
+  it('answers /me 401 with no cookie, an unknown cookie, and a tenant cookie', async () => {
+    await signedIn();
+    for (const cookies of [undefined, { watheeq_ops_session: 'nope' }, { watheeq_session: 'x' }]) {
+      const res = await get(cookies);
+      expect(res.statusCode).toBe(401);
+      expect(reply(res).code).toBe('unauthenticated');
+      assertMatchesContract('getOperatorMe', res, contract);
+    }
+  });
+
+  it('is 401 for a deactivated operator whose session row is still there', async () => {
+    const { operatorId, cookies } = await signedIn();
+    await t.deps.db
+      .updateTable('operators')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('id', '=', operatorId)
+      .execute();
+    expect((await get(cookies)).statusCode).toBe(401);
+  });
+
+  it('does not take the operator cookie on the tenant host', async () => {
+    const { cookies } = await signedIn();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/me',
+      headers: { host: 'localhost' },
+      cookies,
+    });
+    expect(res.statusCode).toBe(401);
+    expect(reply(res).code).toBe('unauthenticated');
+  });
+
+  it('logs out: 204, the cookie cleared, the session row gone, the next call 401', async () => {
+    const { cookies } = await signedIn();
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+      cookies,
+    });
+
+    expect(res.statusCode).toBe(204);
+    assertMatchesContract('operatorLogout', res, contract);
+    expect(res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value).toBe('');
+    expect((await counts()).sessions).toBe(0);
+    expect((await get(cookies)).statusCode).toBe(401);
+  });
+
+  it('answers logout 401 with no session', async () => {
+    const res = await post('/auth/logout', {});
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('operatorLogout', res, contract);
   });
 });

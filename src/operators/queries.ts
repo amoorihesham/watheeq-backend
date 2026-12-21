@@ -347,3 +347,70 @@ export async function findOperatorMe(db: Db, operatorId: string) {
     .where('id', '=', operatorId)
     .executeTakeFirst();
 }
+
+/** The operator a sign-in email belongs to, with what the password and code checks need. */
+export async function findOperatorLoginAccount(db: Db, email: string) {
+  const row = await db
+    .selectFrom('operators')
+    .select(['id', 'status', 'password_hash', 'totp_secret', 'totp_last_step'])
+    .where('email', '=', email)
+    .executeTakeFirst();
+  if (!row) return null;
+  return {
+    operatorId: row.id,
+    status: row.status,
+    passwordHash: row.password_hash,
+    sealedSecret: row.totp_secret,
+    lastStep: row.totp_last_step === null ? null : Number(row.totp_last_step),
+  };
+}
+
+/**
+ * Records the step of a code that was just accepted; false when that step, or a later one, is
+ * already recorded. The test is in the write, so of two sign-ins using one code at once, the second
+ * waits on the row, then finds the step used.
+ */
+export async function useOperatorStep(db: Db, operatorId: string, step: number) {
+  const result = await db
+    .updateTable('operators')
+    .set({ totp_last_step: step })
+    .where('id', '=', operatorId)
+    .where((eb) =>
+      eb.or([eb('totp_last_step', 'is', null), eb('totp_last_step', '<', String(step))]),
+    )
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
+
+/** The session a cookie's ID hash belongs to, with its operator's status and role. */
+export async function findOperatorSessionByHash(db: Db, idHash: Buffer) {
+  const row = await db
+    .selectFrom('operator_sessions as s')
+    .innerJoin('operators as o', 'o.id', 's.operator_id')
+    .select(['s.operator_id', 's.created_at', 's.last_seen_at', 'o.status', 'o.role'])
+    .where('s.id_hash', '=', idHash)
+    .executeTakeFirst();
+  return row
+    ? {
+        operatorId: row.operator_id,
+        createdAt: row.created_at,
+        lastSeenAt: row.last_seen_at,
+        operatorStatus: row.status,
+        role: row.role,
+      }
+    : null;
+}
+
+/** Records that a session was used at `at`, which restarts its idle limit. */
+export async function touchOperatorSession(db: Db, idHash: Buffer, at: Date) {
+  await db
+    .updateTable('operator_sessions')
+    .set({ last_seen_at: at })
+    .where('id_hash', '=', idHash)
+    .execute();
+}
+
+/** Ends one session (sign-out). */
+export async function deleteOperatorSession(db: Db, idHash: Buffer) {
+  await db.deleteFrom('operator_sessions').where('id_hash', '=', idHash).execute();
+}

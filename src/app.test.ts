@@ -53,8 +53,9 @@ describe('host routing', () => {
   it('answers a tenant path on the operator host with 404 not_found', async () => {
     const a = appWithOperatorRoutes();
 
+    // `/me` is a path of both APIs, so a path only the tenant API has stands in.
     for (const host of ['ops.localhost', 'ops.localhost:3000']) {
-      const res = await a.inject({ method: 'GET', url: '/me', headers: { host } });
+      const res = await a.inject({ method: 'GET', url: '/requests', headers: { host } });
       expect(res.statusCode, host).toBe(404);
       expect(res.headers['content-type']).toMatch(/application\/problem\+json/);
       expect(res.json()).toMatchObject({ status: 404, code: 'not_found' });

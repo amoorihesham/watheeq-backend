@@ -1,0 +1,252 @@
+import { sql } from 'kysely';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
+import {
+  addActiveOperator,
+  authenticatorCode,
+  clearOperators,
+} from '../../../test/support/operators.ts';
+import { TEST_PASSWORD } from '../../../test/support/tenant.ts';
+import { hashToken } from '../../auth/verification-token.ts';
+import { Refusal } from '../../core/refusal.ts';
+import { stepAt } from '../core/totp.ts';
+import { operatorLogin } from './login.ts';
+import {
+  OPERATOR_ACCOUNT_FAILURE_LIMIT,
+  OPERATOR_IP_FAILURE_LIMIT,
+} from './reserve-operator-attempt.ts';
+
+let current = DEMO_INSTANT;
+const t = useTestDeps({ now: () => current });
+const IP = '203.0.113.7';
+
+beforeEach(async () => {
+  current = DEMO_INSTANT;
+  await clearOperators(t.deps.db);
+});
+
+const signIn = (email: string, password: string, code: string, ip = IP) =>
+  operatorLogin(t.deps, { email, password, code, ip });
+
+async function refusal(run: Promise<unknown>) {
+  const error = await run.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  if (!(error instanceof Refusal)) throw new Error(`expected a Refusal, got ${String(error)}`);
+  return error;
+}
+
+/** Every row a refused sign-in must not add; the failure count is the one thing it does write. */
+async function written() {
+  const count = async (table: 'operator_sessions' | 'operator_events' | 'audit_events') =>
+    Number(
+      (
+        await t.deps.db
+          .selectFrom(table)
+          .select(sql<number>`count(*)`.as('n'))
+          .executeTakeFirstOrThrow()
+      ).n,
+    );
+  return {
+    sessions: await count('operator_sessions'),
+    operatorEvents: await count('operator_events'),
+    auditEvents: await count('audit_events'),
+  };
+}
+
+async function failureCount() {
+  const row = await t.deps.db
+    .selectFrom('operator_login_failures')
+    .select(sql<number>`count(*)`.as('n'))
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+const NOTHING = { sessions: 0, operatorEvents: 0, auditEvents: 0 };
+const wrongCodeFor = (secret: string, at = DEMO_INSTANT) => {
+  const near = [-1, 0, 1].map((n) => authenticatorCode(secret, at, n));
+  return ['000000', '000001', '000002'].find((c) => !near.includes(c)) ?? '999999';
+};
+
+describe('operatorLogin', () => {
+  it('starts one session and returns the operator, taking back its failure count', async () => {
+    const { operatorId, email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+
+    const done = await signIn(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT));
+
+    expect(done.operator).toEqual({ id: operatorId, email, name: 'Reem', role: 'support' });
+    const sessions = await t.deps.db.selectFrom('operator_sessions').selectAll().execute();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.id_hash.equals(hashToken(done.sessionId))).toBe(true);
+    expect(sessions[0]).toMatchObject({ operator_id: operatorId, created_at: DEMO_INSTANT });
+    expect(await failureCount()).toBe(0);
+    const row = await t.deps.db
+      .selectFrom('operators')
+      .select('totp_last_step')
+      .executeTakeFirstOrThrow();
+    expect(Number(row.totp_last_step)).toBe(stepAt(DEMO_INSTANT));
+  });
+
+  it('matches the email whatever its case', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const done = await signIn(
+      email.toUpperCase(),
+      TEST_PASSWORD,
+      authenticatorCode(secret, DEMO_INSTANT),
+    );
+    expect(done.sessionId).not.toBe('');
+  });
+
+  it('refuses a password without a code, a wrong code, and a wrong password, all as invalid_credentials', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const right = authenticatorCode(secret, DEMO_INSTANT);
+
+    for (const [password, code] of [
+      [TEST_PASSWORD, ''],
+      [TEST_PASSWORD, wrongCodeFor(secret)],
+      ['not-the-password-at-all', right],
+    ] as const) {
+      expect(await refusal(signIn(email, password, code))).toMatchObject({
+        code: 'invalid_credentials',
+      });
+    }
+    expect(await written()).toEqual(NOTHING);
+    expect(await failureCount()).toBe(3);
+  });
+
+  it('refuses a code already used, and a code from before the last used step', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const code = authenticatorCode(secret, DEMO_INSTANT);
+    await signIn(email, TEST_PASSWORD, code);
+
+    expect(await refusal(signIn(email, TEST_PASSWORD, code))).toMatchObject({
+      code: 'invalid_credentials',
+    });
+    expect(
+      await refusal(signIn(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT, -1))),
+    ).toMatchObject({ code: 'invalid_credentials' });
+    expect((await written()).sessions).toBe(1);
+    expect(await failureCount()).toBe(2);
+    // The next step's code is still good.
+    const next = await signIn(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT, 1));
+    expect(next.sessionId).not.toBe('');
+  });
+
+  it('refuses an unknown email, an invited operator, and a deactivated one the same way, writing nothing', async () => {
+    const active = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const code = authenticatorCode(active.secret, DEMO_INSTANT);
+    await t.deps.db
+      .insertInto('operators')
+      .values({
+        email: 'invited@watheeq.sa',
+        name: 'I',
+        role: 'support',
+        status: 'invited',
+        created_at: DEMO_INSTANT,
+      })
+      .execute();
+    const gone = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    await t.deps.db
+      .updateTable('operators')
+      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+      .where('id', '=', gone.operatorId)
+      .execute();
+
+    for (const email of ['nobody@watheeq.sa', 'invited@watheeq.sa', gone.email]) {
+      expect(await refusal(signIn(email, TEST_PASSWORD, code))).toMatchObject({
+        code: 'invalid_credentials',
+      });
+    }
+    expect(await written()).toEqual(NOTHING);
+  });
+
+  it('refuses the sixth failure for one email in 15 minutes, even with the right password and code', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    for (let i = 0; i < OPERATOR_ACCOUNT_FAILURE_LIMIT; i++) {
+      await refusal(signIn(email, 'not-the-password-at-all', '000000'));
+    }
+
+    const locked = await refusal(
+      signIn(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT)),
+    );
+
+    expect(locked).toMatchObject({ code: 'too_many_attempts' });
+    expect(await written()).toEqual(NOTHING);
+    current = new Date(DEMO_INSTANT.getTime() + 15 * 60_000 + 1);
+    const later = await signIn(email, TEST_PASSWORD, authenticatorCode(secret, current));
+    expect(later.sessionId).not.toBe('');
+  });
+
+  it('refuses the thirty-first failure from one IP across emails', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    for (let i = 0; i < OPERATOR_IP_FAILURE_LIMIT; i++) {
+      await refusal(signIn(`nobody-${i}@watheeq.sa`, 'x', '000000'));
+    }
+
+    expect(
+      await refusal(signIn(email, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT))),
+    ).toMatchObject({ code: 'too_many_attempts' });
+    const otherIp = await signIn(
+      email,
+      TEST_PASSWORD,
+      authenticatorCode(secret, DEMO_INSTANT),
+      '203.0.113.99',
+    );
+    expect(otherIp.sessionId).not.toBe('');
+  });
+
+  it('refuses a tenant user, whose email and password are not an operator', async () => {
+    const { makeTenant } = await import('../../../test/support/tenant.ts');
+    const tenant = await makeTenant(t.deps);
+    expect(await refusal(signIn(tenant.gc.email, TEST_PASSWORD, '123456'))).toMatchObject({
+      code: 'invalid_credentials',
+    });
+    expect(await written()).toEqual(NOTHING);
+  });
+});
+
+describe('operatorLogin: races', () => {
+  it('leaves a deactivated operator with no session (guard: the status condition of the session write)', async () => {
+    const { operatorId, email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const code = authenticatorCode(secret, DEMO_INSTANT);
+    // The deactivation has written but not committed: the sign-in's plain reads still see `active`.
+    const deactivation = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .updateTable('operators')
+        .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
+        .where('id', '=', operatorId)
+        .execute(),
+    );
+    const racing = refusal(signIn(email, TEST_PASSWORD, code));
+    const where = await blockedOrSettled(t.deps.db, 1, racing);
+    deactivation.release();
+    await deactivation.done;
+
+    expect(where).toBe('blocked');
+    expect(await racing).toMatchObject({ code: 'invalid_credentials' });
+    expect(await written()).toEqual(NOTHING);
+    const row = await t.deps.db
+      .selectFrom('operators')
+      .select(['status', 'totp_last_step'])
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ status: 'deactivated', totp_last_step: null });
+  });
+
+  it('ends with one session when two sign-ins use one code at once (guard: the step test of the step write)', async () => {
+    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const code = authenticatorCode(secret, DEMO_INSTANT);
+
+    const results = await Promise.allSettled([
+      signIn(email, TEST_PASSWORD, code),
+      signIn(email, TEST_PASSWORD, code),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: { code: 'invalid_credentials' },
+    });
+    expect((await written()).sessions).toBe(1);
+  });
+});
