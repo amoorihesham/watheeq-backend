@@ -149,7 +149,7 @@ describe('changeTenantAdminInvite', () => {
     );
     expect(refused).toMatchObject({
       kind: 'invalid',
-      errors: [{ field: 'adminEmail', code: 'invalid_value' }],
+      errors: [{ field: 'adminEmail', code: 'domain_not_registered' }],
     });
     expect(await writesOf(tenantId, adminId)).toBe(before);
 

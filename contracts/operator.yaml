@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.4.0
+  version: 0.4.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -523,7 +523,7 @@ paths:
         Roles: Owner, Support. Billing is 403.
         Moves the unaccepted invite to a new address: the old link fails (400 `token_invalid` on the tenant API's `POST /auth/accept-invite`) and the new address receives a working one.
         Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`.
-        The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `invalid_value` on `adminEmail`.
+        The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `validation_failed` with the field code `domain_not_registered` on `adminEmail`, as for `createTenant`.
         Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
         Writes `user.invite_changed` (the person's ID only, no address) to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_changed` to the operator record.
       requestBody:
@@ -756,7 +756,7 @@ components:
       description: |
         The closed list of field codes inside `validation_failed`; the API never sends any other.
         Schema rules: `required`, `too_short`, `too_long`, `too_small`, `too_large`, `invalid_format`, `invalid_value`, `invalid_type`, `unknown_field`, with the tenant API's meanings.
-        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain), `domain_not_registered` (on `createTenant`'s `adminEmail`: the address is on a domain another tenant holds).
+        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain), `domain_not_registered` (on `createTenant`'s and `changeTenantAdminInvite`'s `adminEmail`: the address is on a domain another tenant holds).
       enum:
         - required
         - too_short

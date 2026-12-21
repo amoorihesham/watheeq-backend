@@ -21,8 +21,8 @@ import { lockTenantAdminInvite } from './lock-tenant-admin-invite.ts';
  * Refuses in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`; a refusal writes
  * nothing. The address follows `inviteUser`'s domain rules: on the tenant's own domain it is
  * inside, on no registered domain it is outside (`outsideDomains`), and on another tenant's domain
- * it is 422 `invalid_value` on `adminEmail`, before the 409, so the 409 does not say that such an address has an
- * account. Locks the caller's operator row, then the Tenant-Admin's user row, then moves the
+ * it is 422 `domain_not_registered` on `adminEmail` (as `createTenant`), before the 409, so the 409
+ * does not say that such an address has an account. Locks the caller's operator row, then the Tenant-Admin's user row, then moves the
  * address (the unique index decides two moves to one address) and replaces the link; two changes
  * at once queue on the user row, and the later one moves the account again.
  */
@@ -41,7 +41,7 @@ export async function changeTenantAdminInvite(
 
     if (!isOperatorEmail(email)) throw invalidEmail('invalid_format');
     const owner = await findTenantIdByDomain(tx, email.slice(email.lastIndexOf('@') + 1));
-    if (owner !== null && owner !== tenantId) throw invalidEmail('invalid_value');
+    if (owner !== null && owner !== tenantId) throw invalidEmail('domain_not_registered');
 
     const issued = await reissueInvitation(
       { db: tx, now },
@@ -84,7 +84,7 @@ export async function changeTenantAdminInvite(
   });
 }
 
-function invalidEmail(code: 'invalid_format' | 'invalid_value') {
+function invalidEmail(code: 'invalid_format' | 'domain_not_registered') {
   return new Refusal('invalid', 'validation_failed', {
     errors: [{ field: 'adminEmail', code }],
   });
