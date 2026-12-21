@@ -155,6 +155,25 @@ describe('listTenants', () => {
     });
   });
 
+  it('pages tenants created at one instant once each, in descending ID order (guard: the ID in the cursor of findTenantRowsPage)', async () => {
+    const same = clockAt(40);
+    const made = [
+      await makeBareTenant(same, { name: 'Tie A' }),
+      await makeBareTenant(same, { name: 'Tie B' }),
+      await makeBareTenant(same, { name: 'Tie C' }),
+    ];
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 3; page++) {
+      const result = await listTenants(same, { limit: 1, ...(cursor ? { cursor } : {}) });
+      seen.push(...result.items.map((tenant) => tenant.id));
+      cursor = result.nextCursor ?? undefined;
+    }
+
+    expect(seen).toEqual(made.map((tenant) => tenant.tenantId).sort((a, b) => b.localeCompare(a)));
+  });
+
   it('refuses a cursor from another list with 422', async () => {
     const error = await listTenants(t.deps, { cursor: 'bm90LWEtY3Vyc29y' }).catch(
       (e: unknown) => e,
