@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { hashToken } from '../auth/verification-token.ts';
-import type { OperatorActor, OperatorRole } from '../core/operator-actor.ts';
+import { type OperatorActor, toOperatorRole } from '../core/operator-actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { isOperatorSessionAlive } from './core/session-expiry.ts';
@@ -18,7 +18,7 @@ async function resumeOperatorSession(
   if (session.operatorStatus !== 'active') return null;
   if (!isOperatorSessionAlive(session, at)) return null;
   await touchOperatorSession(db, idHash, at);
-  return { operatorId: session.operatorId, role: session.role as OperatorRole };
+  return { operatorId: session.operatorId, role: toOperatorRole(session.role) };
 }
 
 /**
