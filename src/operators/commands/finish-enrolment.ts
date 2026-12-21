@@ -14,6 +14,7 @@ import {
   lockOperatorStatus,
   takeOperatorLink,
 } from '../queries.ts';
+import { recordOperatorEvent } from './record-operator-event.ts';
 import { reserveOperatorAttempt } from './reserve-operator-attempt.ts';
 import { startOperatorSession } from './start-operator-session.ts';
 
@@ -97,6 +98,15 @@ export async function finishOperatorEnrolment(
     const sessionId = await startOperatorSession({ db: tx, now }, link.operatorId);
     if (!sessionId) throw new Refusal('bad_request', 'token_invalid');
     await deleteOperatorLoginFailuresOfEmailBefore(tx, link.email, attemptId);
+    await recordOperatorEvent(
+      { db: tx, now },
+      {
+        operatorId: link.operatorId,
+        action: link.purpose === 'enrol' ? 'operator.enrolled' : 'operator.relinked',
+        targetType: 'operator',
+        targetId: link.operatorId,
+      },
+    );
     const operator = await findOperatorMe(tx, link.operatorId);
     if (!operator) throw new Error('An operator who just enrolled has no row'); // defect, not a refusal
     return { sessionId, operator };

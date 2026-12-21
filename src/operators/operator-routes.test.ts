@@ -339,6 +339,22 @@ describe('GET /me and POST /auth/logout', () => {
     expect(res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value).toBe('');
     expect((await counts()).sessions).toBe(0);
     expect((await get(cookies)).statusCode).toBe(401);
+    const actions = await t.deps.db
+      .selectFrom('operator_events')
+      .select('action')
+      .orderBy('at')
+      .orderBy('id')
+      .execute();
+    expect(actions.map((e) => e.action)).toEqual(['operator.signed_in', 'operator.signed_out']);
+
+    // A second logout with the same cookie ends nothing and records nothing.
+    await app.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+      cookies,
+    });
+    expect((await counts()).events).toBe(2);
   });
 
   it('answers logout 401 with no session', async () => {

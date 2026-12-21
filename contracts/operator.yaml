@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.1.5
+  version: 0.2.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -864,9 +864,10 @@ components:
         - `operator.invited`: `role`. `targetType` `operator`, `targetId` the invited operator's ID.
         - `operator.role_changed`: `fromRole`, `toRole`. `targetType` `operator`.
         - `operator.deactivated`, `operator.factor_reset`: no keys. `targetType` `operator`.
+        - `operator.enrolled` (a first invite finished), `operator.relinked` (a relink finished), `operator.signed_in`, `operator.signed_out`: no keys. `targetType` `operator`, `targetId` and `operator` the person themselves. A failed sign-in is not an event; it is only counted toward the limits.
         - `tenant.created`: `name`, `domain` (null when none was given). `tenantId` and `targetId` are the tenant's ID, `targetType` `tenant`.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`.
-        Later tasks add codes (sign-in management, tenant invite fixes); a client shows an unknown code as its raw text.
+        Later tasks add codes (tenant invite fixes); a client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }

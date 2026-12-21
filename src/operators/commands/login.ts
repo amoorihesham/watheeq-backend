@@ -10,6 +10,7 @@ import {
   findOperatorMe,
   useOperatorStep,
 } from '../queries.ts';
+import { recordOperatorEvent } from './record-operator-event.ts';
 import { reserveOperatorAttempt } from './reserve-operator-attempt.ts';
 import { startOperatorSession } from './start-operator-session.ts';
 
@@ -61,6 +62,15 @@ export async function operatorLogin(
     const sessionId = await startOperatorSession({ db: tx, now }, account.operatorId);
     if (!sessionId) throw new Refusal('unauthenticated', 'invalid_credentials');
     await deleteOperatorLoginFailuresOfEmailBefore(tx, email, attemptId);
+    await recordOperatorEvent(
+      { db: tx, now },
+      {
+        operatorId: account.operatorId,
+        action: 'operator.signed_in',
+        targetType: 'operator',
+        targetId: account.operatorId,
+      },
+    );
     const operator = await findOperatorMe(tx, account.operatorId);
     if (!operator) throw new Error('An operator who just signed in has no row'); // defect, not a refusal
     return { sessionId, operator };

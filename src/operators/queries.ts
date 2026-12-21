@@ -410,7 +410,12 @@ export async function touchOperatorSession(db: Db, idHash: Buffer, at: Date) {
     .execute();
 }
 
-/** Ends one session (sign-out). */
+/** Ends one session (sign-out); returns the operator it belonged to, or null when it was gone. */
 export async function deleteOperatorSession(db: Db, idHash: Buffer) {
-  await db.deleteFrom('operator_sessions').where('id_hash', '=', idHash).execute();
+  const row = await db
+    .deleteFrom('operator_sessions')
+    .where('id_hash', '=', idHash)
+    .returning('operator_id')
+    .executeTakeFirst();
+  return row?.operator_id ?? null;
 }

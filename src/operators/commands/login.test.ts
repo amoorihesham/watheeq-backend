@@ -82,6 +82,16 @@ describe('operatorLogin', () => {
     expect(sessions[0]?.id_hash.equals(hashToken(done.sessionId))).toBe(true);
     expect(sessions[0]).toMatchObject({ operator_id: operatorId, created_at: DEMO_INSTANT });
     expect(await failureCount()).toBe(0);
+    const events = await t.deps.db.selectFrom('operator_events').selectAll().execute();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operator_id: operatorId,
+      action: 'operator.signed_in',
+      target_type: 'operator',
+      target_id: operatorId,
+      tenant_id: null,
+      at: DEMO_INSTANT,
+    });
     const row = await t.deps.db
       .selectFrom('operators')
       .select('totp_last_step')

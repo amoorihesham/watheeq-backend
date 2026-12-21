@@ -107,6 +107,7 @@ Each one shapes the system; the owner writes the resolution under each.
 - A wrong code, or a wrong password on a relink, at `finishOperatorEnrolment` is 401 `invalid_credentials`, counts toward the sign-in limits for that email, and can answer 429. Why: the link holder could otherwise guess a password or code without limit.
 - A first-invite enrol link lives 7 days and a relink link 24 hours (Q4), on pages `/enrol` and `/relink`. Why: the tenant invite's 7 days, and the short window Q4 chose for a reset.
 - Operator commands are command-style paths such as `/operators/{id}/change-role` and `/tenants/{id}/rename`. Why: ADR 0006.
+- Enrolment and sessions are operator events: `operator.enrolled` (a first invite finished), `operator.relinked`, `operator.signed_in`, and `operator.signed_out`, written in the same transaction as the change, by the operator on themselves; a failed sign-in is not an event (`operator_login_failures` holds it). Why: FR-O0.3 says every operator action is in the operator record; operator contract 0.2.0.
 - `tenant.created` carries `{ name, domain }` and `tenant.renamed` carries `{ fromName, toName }`, in both records; they land with T14 and T15. Why: a tenant's name and domain are not personal data (ADR 0005 already allows section names and domains).
 
 ## Mini design
