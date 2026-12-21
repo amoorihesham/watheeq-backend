@@ -253,7 +253,10 @@ export async function setPendingSecret(db: Db, tokenHash: Buffer, now: Date, sea
 /**
  * Locks one operator row `FOR NO KEY UPDATE` and returns its status; null for an unknown ID. Every
  * command that turns a link into a change on the operator takes this before it touches the link,
- * the order deactivation takes them in: the operator row, then the links.
+ * the order deactivation takes them in: the operator row, then the links, then the sessions.
+ * Sign-in takes the same order (the operator row through its step write, then the session).
+ * `deactivateOperator` and `resetOperatorFactor` lock through `lockOwnerCommandRows` and
+ * `lockOperatorRows`, which lock the same row first.
  */
 export async function lockOperatorStatus(db: Db, operatorId: string) {
   const row = await db
@@ -546,27 +549,50 @@ export async function findOperatorPage(
 }
 
 /**
- * Locks the target operator and every Owner row `FOR NO KEY UPDATE` in one statement, in ID order,
- * and returns the locked rows (ID order). One statement in one order is what lets two Owner
- * commands aimed at each other wait in a line instead of in a circle, and what makes the count of
- * active Owners read from these rows one nobody can change until this transaction ends. The
- * target is among the rows, or absent when no such operator exists.
+ * Locks the acting operator, the target operator, and every Owner row `FOR NO KEY UPDATE` in one
+ * statement, in ID order, and returns the three facts a command judges on. One statement in one
+ * order is what lets two Owner commands aimed at each other wait in a line instead of in a circle,
+ * and what makes the actor's right to act and the count of active Owners read from these rows ones
+ * nobody can change until this transaction ends. The actor and the target are each null when no
+ * such operator exists (the actor is an Owner row unless it was demoted meanwhile).
  */
-export async function lockOwnerCommandRows(db: Db, targetId: string) {
+export async function lockOwnerCommandRows(db: Db, ids: { actorId: string; targetId: string }) {
+  const { actorId, targetId } = ids;
   const rows = await db
     .selectFrom('operators')
     .select(['id', 'role', 'status'])
-    .where((eb) => eb.or([eb('role', '=', 'owner'), eb('id', '=', targetId)]))
+    .where((eb) => eb.or([eb('role', '=', 'owner'), eb('id', 'in', [actorId, targetId])]))
     .orderBy('id')
     .forNoKeyUpdate()
     .execute();
-  const target = rows.find((row) => row.id === targetId);
+  const stateOf = (id: string) => {
+    const row = rows.find((candidate) => candidate.id === id);
+    return row ? { role: row.role, status: row.status } : null;
+  };
   return {
-    target: target ? { role: target.role, status: target.status } : null,
+    actor: stateOf(actorId),
+    target: stateOf(targetId),
     activeOwnersOtherThanTarget: rows.filter(
       (row) => row.id !== targetId && row.role === 'owner' && row.status === 'active',
     ).length,
   };
+}
+
+/**
+ * Locks the given operator rows `FOR NO KEY UPDATE` in one statement, in ID order, and returns the
+ * role and status of each that exists. A command that needs its actor and one target locks them
+ * together here: taking the actor on its own first would meet an Owner command (which locks every
+ * Owner row in ID order) in a circle.
+ */
+export async function lockOperatorRows(db: Db, ids: readonly string[]) {
+  const rows = await db
+    .selectFrom('operators')
+    .select(['id', 'role', 'status'])
+    .where('id', 'in', [...ids])
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute();
+  return new Map(rows.map((row) => [row.id, { role: row.role, status: row.status }]));
 }
 
 export async function setOperatorRole(db: Db, operatorId: string, role: OperatorRole) {

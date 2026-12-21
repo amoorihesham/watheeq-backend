@@ -4,6 +4,7 @@ import { requireOperatorPermission } from '../../core/operator-permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueOperatorEmail } from '../../notifications/commands/queue-operator-email.ts';
+import { requireActorStillOwner } from '../core/actor-recheck.ts';
 import { OPERATOR_LINK_LIFETIME_MS } from '../core/link-lifetime.ts';
 import {
   clearOperatorFactor,
@@ -11,16 +12,18 @@ import {
   deleteOperatorSessionsOf,
   findOperatorView,
   insertOperatorLink,
-  lockOperatorStatus,
+  lockOperatorRows,
 } from '../queries.ts';
 import { recordOperatorEvent } from './record-operator-event.ts';
 
 /**
  * Clears an active operator's authenticator secret and used step, replaces any live link with a
  * 24-hour relink link, ends their sessions, queues the `operator_relink` email, and records
- * `operator.factor_reset`, in one transaction. The operator row is locked first, then the link,
- * then the sessions (codebase.md section 7). Any operator who is not `active` is 409
- * `invalid_transition`. The link's token goes to the outbox and nowhere else.
+ * `operator.factor_reset`, in one transaction. The caller and the operator rows are locked first
+ * (one statement, ID order), then the link, then the sessions (codebase.md section 7); a caller no
+ * longer an active Owner is refused. Any operator who is not `active` is 409
+ * `invalid_transition`. The link's token goes to the outbox and
+ * nowhere else.
  */
 export async function resetOperatorFactor(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -29,8 +32,10 @@ export async function resetOperatorFactor(
 ) {
   requireOperatorPermission(actor, 'manage_operators');
   return db.transaction().execute(async (tx) => {
-    const status = await lockOperatorStatus(tx, operatorId);
-    if (status === null) throw new Refusal('not_found', 'not_found');
+    const locked = await lockOperatorRows(tx, [actor.operatorId, operatorId]);
+    requireActorStillOwner(locked.get(actor.operatorId) ?? null);
+    const status = locked.get(operatorId)?.status;
+    if (status === undefined) throw new Refusal('not_found', 'not_found');
     if (status !== 'active') throw new Refusal('conflict', 'invalid_transition');
     const at = now();
     await clearOperatorFactor(tx, operatorId);

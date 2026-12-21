@@ -7,6 +7,7 @@ import {
   addOperatorWithLink,
   clearOperators,
   operatorSnapshot,
+  runWhileActorChanges,
 } from '../../../test/support/operators.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -76,6 +77,16 @@ describe('deactivateOperator', () => {
     expect(await operatorSnapshot(t.deps.db)).toBe(before);
   });
 
+  it('lets an Owner deactivate their own account while another active Owner remains', async () => {
+    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+
+    const reply = await deactivateOperator(t.deps, asOwner(a.operatorId), a.operatorId);
+
+    expect(reply.status).toBe('deactivated');
+    expect(await actions()).toEqual(['operator.deactivated']);
+  });
+
   it('refuses the last active Owner, even beside an Owner who is not active, writing nothing', async () => {
     const only = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
@@ -115,19 +126,31 @@ describe('deactivateOperator', () => {
 });
 
 describe('deactivateOperator: races', () => {
-  it('ends with one active Owner when two Owners are deactivated at once (guard: the Owner-rows lock of deactivateOperator)', async () => {
+  // Holding the parked Owner row with FOR UPDATE parks every command that locks the Owner rows
+  // after the two active Owners: both queue behind it holding or awaiting the active Owners' rows.
+  async function parkedOwners() {
     const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     const parked = await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
-    // Holding the third Owner row with FOR UPDATE parks both commands: with the Owner rows locked
-    // they wait for it before counting; without that lock they count, write, and wait for it at the
-    // event's foreign key, so both would have counted the other as still active.
     const holder = await heldOpen(t.deps.db, (tx) =>
       tx.selectFrom('operators').select('id').where('id', '=', parked).forUpdate().execute(),
     );
+    return { a: a.operatorId, b: b.operatorId, holder };
+  }
+
+  const activeOwners = () =>
+    t.deps.db
+      .selectFrom('operators')
+      .select('id')
+      .where('status', '=', 'active')
+      .where('role', '=', 'owner')
+      .execute();
+
+  it('ends with one active Owner when two Owners deactivate themselves at once (guard: the Owner-rows lock of deactivateOperator)', async () => {
+    const { a, b, holder } = await parkedOwners();
     const racing = Promise.allSettled([
-      deactivateOperator(t.deps, asOwner(parked), a.operatorId),
-      deactivateOperator(t.deps, asOwner(parked), b.operatorId),
+      deactivateOperator(t.deps, asOwner(a), a),
+      deactivateOperator(t.deps, asOwner(b), b),
     ]);
     const where = await blockedOrSettled(t.deps.db, 2, racing);
     holder.release();
@@ -139,12 +162,53 @@ describe('deactivateOperator: races', () => {
     const rejected = results.filter((r) => r.status === 'rejected');
     expect(rejected).toHaveLength(1);
     expect(rejected[0]?.reason).toMatchObject({ code: 'is_last_owner' });
-    const active = await t.deps.db
-      .selectFrom('operators')
-      .select('id')
-      .where('status', '=', 'active')
-      .execute();
-    expect(active).toHaveLength(1);
+    expect(await activeOwners()).toHaveLength(1);
     expect(await actions()).toEqual(['operator.deactivated']);
   });
+
+  it('refuses the Owner deactivated by the other while both deactivate each other (guard: the actor check of deactivateOperator)', async () => {
+    const { a, b, holder } = await parkedOwners();
+    const racing = Promise.allSettled([
+      deactivateOperator(t.deps, asOwner(b), a),
+      deactivateOperator(t.deps, asOwner(a), b),
+    ]);
+    const where = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
+    const results = await racing;
+
+    expect(where).toBe('blocked');
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toMatchObject({ kind: 'unauthenticated' });
+    expect(await activeOwners()).toHaveLength(1);
+    expect(await actions()).toEqual(['operator.deactivated']);
+  });
+
+  it.each([
+    ['deactivated', 'unauthenticated'],
+    ['demoted', 'forbidden'],
+  ] as const)(
+    'refuses a caller %s while the command waits, writing nothing (guard: the actor check of deactivateOperator)',
+    async (change, kind) => {
+      await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+      const target = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+
+      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
+        deactivateOperator(t.deps, actor, target.operatorId),
+      );
+
+      expect(where).toBe('blocked');
+      expect(error).toMatchObject({ kind });
+      expect(
+        await t.deps.db
+          .selectFrom('operators')
+          .select('status')
+          .where('id', '=', target.operatorId)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: 'active' });
+      expect(await actions()).toEqual([]);
+    },
+  );
 });

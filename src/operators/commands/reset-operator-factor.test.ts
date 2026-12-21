@@ -8,6 +8,7 @@ import {
   authenticatorCode,
   clearOperators,
   operatorSnapshot,
+  runWhileActorChanges,
   secretOfUri,
 } from '../../../test/support/operators.ts';
 import { TEST_PASSWORD } from '../../../test/support/tenant.ts';
@@ -186,10 +187,11 @@ describe('resetOperatorFactor', () => {
 describe('resetOperatorFactor: races', () => {
   it('waits for a deactivation of the same operator, then refuses (guard: the operator-row lock of resetOperatorFactor)', async () => {
     const target = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
-    const actor = await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
+    const actor = (await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' })).operatorId;
+    const parked = await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
     // The deactivation locks its target, then waits for the parked Owner row: it holds the target
     // row while the reset arrives, so the reset certainly overlaps it.
-    const holder = await heldOpen(t.deps.db, (tx) => lockOperatorStatus(tx, actor));
+    const holder = await heldOpen(t.deps.db, (tx) => lockOperatorStatus(tx, parked));
     const deactivation = deactivateOperator(t.deps, asOwner(actor), target.operatorId);
     const first = await blockedOrSettled(t.deps.db, 1, deactivation);
     const reset = refusal(resetOperatorFactor(t.deps, asOwner(actor), target.operatorId));
@@ -208,4 +210,31 @@ describe('resetOperatorFactor: races', () => {
       ),
     ).toEqual(['operator.deactivated']);
   });
+
+  it.each([
+    ['deactivated', 'unauthenticated'],
+    ['demoted', 'forbidden'],
+  ] as const)(
+    'refuses a caller %s while the reset waits, writing nothing (guard: the actor check of resetOperatorFactor)',
+    async (change, kind) => {
+      const target = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+
+      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
+        resetOperatorFactor(t.deps, actor, target.operatorId),
+      );
+
+      expect(where).toBe('blocked');
+      expect(error).toMatchObject({ kind });
+      expect(
+        await t.deps.db
+          .selectFrom('operators')
+          .select('totp_secret')
+          .where('id', '=', target.operatorId)
+          .executeTakeFirstOrThrow(),
+      ).not.toEqual({ totp_secret: null });
+      expect(await t.deps.db.selectFrom('operator_links').selectAll().execute()).toEqual([]);
+      expect(await outbox()).toEqual([]);
+      expect(await t.deps.db.selectFrom('operator_events').selectAll().execute()).toEqual([]);
+    },
+  );
 });

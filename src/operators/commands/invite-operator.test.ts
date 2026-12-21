@@ -4,6 +4,7 @@ import {
   addActiveOperator,
   clearOperators,
   operatorSnapshot,
+  runWhileActorChanges,
 } from '../../../test/support/operators.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -133,4 +134,30 @@ describe('inviteOperator', () => {
       1,
     );
   });
+
+  it.each([
+    ['deactivated', 'unauthenticated'],
+    ['demoted', 'forbidden'],
+  ] as const)(
+    'refuses a caller %s while the invitation waits, writing nothing (guard: the actor check of inviteOperator)',
+    async (change, kind) => {
+      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
+        inviteOperator(t.deps, actor, { email: 'late@watheeq.sa', name: 'Late', role: 'support' }),
+      );
+
+      expect(where).toBe('blocked');
+      expect(error).toMatchObject({ kind });
+      expect(
+        await t.deps.db
+          .selectFrom('operators')
+          .select('id')
+          .where('email', '=', 'late@watheeq.sa')
+          .execute(),
+      ).toEqual([]);
+      expect(await t.deps.db.selectFrom('operator_outbox_emails').selectAll().execute()).toEqual(
+        [],
+      );
+      expect(await t.deps.db.selectFrom('operator_events').selectAll().execute()).toEqual([]);
+    },
+  );
 });

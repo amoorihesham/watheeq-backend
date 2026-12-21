@@ -2,8 +2,9 @@ import type { OperatorActor } from '../../core/operator-actor.ts';
 import { requireOperatorPermission } from '../../core/operator-permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { requireActorStillOwner } from '../core/actor-recheck.ts';
 import { parseOperatorInput } from '../operator-input.ts';
-import { findOperatorView } from '../queries.ts';
+import { findOperatorView, lockOperatorRows } from '../queries.ts';
 import { issueOperatorInvite } from './issue-operator-invite.ts';
 import { recordOperatorEvent } from './record-operator-event.ts';
 
@@ -15,7 +16,8 @@ export type InviteOperatorInput = {
 
 /**
  * Creates an `invited` operator, its enrol link, and the invitation email, and records
- * `operator.invited`, in one transaction. A duplicate email is 409 `email_taken` (the table's
+ * `operator.invited`, in one transaction. The caller's row is locked first and the caller refused
+ * if no longer an active Owner. A duplicate email is 409 `email_taken` (the table's
  * unique constraint decides, so two invitations at once end with one account).
  */
 export async function inviteOperator(
@@ -31,6 +33,9 @@ export async function inviteOperator(
     });
   }
   return db.transaction().execute(async (tx) => {
+    requireActorStillOwner(
+      (await lockOperatorRows(tx, [actor.operatorId])).get(actor.operatorId) ?? null,
+    );
     const operatorId = await issueOperatorInvite(
       { db: tx, now },
       { email: parsed.email, name: parsed.name, role: input.role },

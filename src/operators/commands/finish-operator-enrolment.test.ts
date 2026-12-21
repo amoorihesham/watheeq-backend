@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
+  addActiveOperator,
   addInvitedOwnerLast,
   addOperatorWithLink,
   authenticatorCode,
@@ -340,15 +341,16 @@ describe('finishOperatorEnrolment: races', () => {
     });
     const { secret } = await start(token);
     const code = authenticatorCode(secret, DEMO_INSTANT);
-    const actor = await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
+    const actor = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const parked = await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
     // The real deactivation locks the operator row, then waits for the parked Owner row: it holds
     // the operator row while the finish runs. Without the finish's own lock on that row, the
     // finish takes the link first and waits for the row, and the deactivation then waits for the
     // link: a circle (40P01).
-    const holder = await heldOpen(t.deps.db, (tx) => lockOperatorStatus(tx, actor));
+    const holder = await heldOpen(t.deps.db, (tx) => lockOperatorStatus(tx, parked));
     const deactivation = deactivateOperator(
       t.deps,
-      { operatorId: actor, role: 'owner' },
+      { operatorId: actor.operatorId, role: 'owner' },
       operatorId,
     );
     const deactivationParked = await blockedOrSettled(t.deps.db, 1, deactivation);

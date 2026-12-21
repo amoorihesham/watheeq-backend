@@ -4,10 +4,15 @@ import { newToken } from '../../src/auth/verification-token.ts';
 import type { Deps } from '../../src/deps.ts';
 import { OPERATOR_LINK_LIFETIME_MS } from '../../src/operators/core/link-lifetime.ts';
 import { codeAt, newSecret, stepAt } from '../../src/operators/core/totp.ts';
-import { insertOperatorLink } from '../../src/operators/queries.ts';
+import {
+  insertOperatorLink,
+  markOperatorDeactivated,
+  setOperatorRole,
+} from '../../src/operators/queries.ts';
 import { hmacSha1, randomSecretBytes } from '../../src/platform/crypto/hmac.ts';
 import { seal } from '../../src/platform/crypto/seal.ts';
 import type { Db } from '../../src/platform/db/db.ts';
+import { blockedOrSettled, heldOpen } from './lock-waiters.ts';
 import { testPasswordHashOf } from './tenant.ts';
 
 /**
@@ -162,4 +167,32 @@ export async function operatorFailureCount(db: Db) {
     .select(sql<number>`count(*)`.as('n'))
     .executeTakeFirstOrThrow();
   return Number(row.n);
+}
+
+/**
+ * Runs a command for a new active Owner whose row another transaction holds, changed but not yet
+ * committed (deactivated, or moved to Support), so the command certainly waits for the row. The
+ * change then commits and the command finishes; returns what it threw (null if nothing) and
+ * whether it was seen waiting. The caller creates every other operator before calling.
+ */
+export async function runWhileActorChanges(
+  deps: Pick<Deps, 'db' | 'config'>,
+  change: 'deactivated' | 'demoted',
+  at: Date,
+  run: (actor: { operatorId: string; role: 'owner' }) => Promise<unknown>,
+) {
+  const { operatorId } = await addActiveOperator(deps, { at, role: 'owner' });
+  const holder = await heldOpen(deps.db, (tx) =>
+    change === 'deactivated'
+      ? markOperatorDeactivated(tx, operatorId, at)
+      : setOperatorRole(tx, operatorId, 'support'),
+  );
+  const running = run({ operatorId, role: 'owner' }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  const where = await blockedOrSettled(deps.db, 1, running);
+  holder.release();
+  await holder.done;
+  return { where, error: await running };
 }
