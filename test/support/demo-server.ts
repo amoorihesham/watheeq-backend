@@ -59,7 +59,11 @@ export async function startDemoServer(
     SWEEP_ENABLED: String(sweep),
   };
 
-  if (seed) await promisify(execFile)(process.execPath, ['src/scripts/seed-demo.ts'], { env });
+  if (seed)
+    await promisify(execFile)(process.execPath, ['src/scripts/seed-demo.ts'], {
+      env,
+      timeout: 20_000,
+    });
 
   let log = '';
   const server: ChildProcess = spawn(process.execPath, ['src/server.ts'], { env });
@@ -156,6 +160,10 @@ export function requestOnHost(
     init.headers?.forEach((value, key) => {
       headers[key] = value;
     });
+    const deadline = setTimeout(
+      () => req.destroy(new Error(`no complete answer from ${url} in 30 s`)),
+      30_000,
+    );
     const req = httpRequest(
       url,
       { method: init.method ?? 'GET', headers, timeout: 10_000 },
@@ -165,7 +173,12 @@ export function requestOnHost(
         res.on('data', (chunk) => {
           text += chunk;
         });
+        res.on('error', (error) => {
+          clearTimeout(deadline);
+          reject(error);
+        });
         res.on('end', () => {
+          clearTimeout(deadline);
           const replyHeaders = new Headers();
           for (const [key, value] of Object.entries(res.headers)) {
             for (const one of [value ?? []].flat()) replyHeaders.append(key, one);
@@ -175,7 +188,10 @@ export function requestOnHost(
       },
     );
     req.on('timeout', () => req.destroy(new Error(`no answer from ${url} in 10 s`)));
-    req.on('error', reject);
+    req.on('error', (error) => {
+      clearTimeout(deadline);
+      reject(error);
+    });
     req.end(init.body);
   });
 }

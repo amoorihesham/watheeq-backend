@@ -40,7 +40,7 @@ let server: DemoServer | undefined;
 beforeAll(async () => {
   await Promise.all([OWNER_EMAIL, SUPPORT_EMAIL, ADMIN_EMAIL].map(clearMailTo));
   server = await startDemoServer(t.url, PINNED, { sweep: false, seed: false });
-});
+}, 30_000);
 afterAll(() => server?.stop());
 
 function base() {
@@ -60,7 +60,8 @@ async function sweepOnce() {
 async function tokenEmailedTo(address: string, origin: string, path: string): Promise<string> {
   const mails = (await mailTo(address)).sort((a, b) => b.created.localeCompare(a.created));
   const text = mails.map((m) => m.text).find((body) => body.includes(`${origin}${path}?token=`));
-  const token = text?.match(new RegExp(`${origin}${path}\\?token=([^\\s&"<>]+)`))?.[1];
+  const link = text?.split(/[\s"<>]+/).find((part) => part.startsWith(`${origin}${path}?token=`));
+  const token = link ? new URL(link).searchParams.get('token') : null;
   if (!token) throw new Error(`No ${path} link emailed to ${address}`);
   return token;
 }
