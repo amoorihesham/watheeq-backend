@@ -11,11 +11,19 @@ import { findWatheeqAdminsOf } from '../queries.ts';
  * is no longer `invited`, judged on the locked row. The id is set once when the tenant is created,
  * so it cannot change under the lock.
  */
-export async function lockTenantAdminInvite(tx: Transaction<DB>, tenantId: string) {
+export async function lockTenantAdminInvite(
+  tx: Transaction<DB>,
+  tenantId: string,
+  lock: { movesAddress: boolean },
+) {
   const [admin] = await findWatheeqAdminsOf(tx, [tenantId]);
   if (!admin || admin.email === null || admin.status === 'deactivated')
     throw new Refusal('not_found', 'not_found');
-  const account = await lockInvitedAccount(tx, { tenantId, userId: admin.user_id });
+  const account = await lockInvitedAccount(tx, {
+    tenantId,
+    userId: admin.user_id,
+    movesAddress: lock.movesAddress,
+  });
   if (!account) throw new Refusal('not_found', 'not_found');
   if (!account.invited) throw new Refusal('conflict', 'invite_accepted');
   return { userId: admin.user_id, outsideDomains: account.outsideDomains };

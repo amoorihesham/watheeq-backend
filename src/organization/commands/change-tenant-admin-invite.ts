@@ -37,7 +37,7 @@ export async function changeTenantAdminInvite(
 
   await db.transaction().execute(async (tx) => {
     await lockOperatorCaller(tx, actor, 'manage_tenants');
-    const admin = await lockTenantAdminInvite(tx, tenantId);
+    const admin = await lockTenantAdminInvite(tx, tenantId, { movesAddress: true });
 
     if (!isOperatorEmail(email)) throw invalidEmail('invalid_format');
     const owner = await findTenantIdByDomain(tx, email.slice(email.lastIndexOf('@') + 1));

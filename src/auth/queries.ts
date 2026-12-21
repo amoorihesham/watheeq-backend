@@ -871,19 +871,28 @@ export async function lockUserStatus(db: Db, tenantId: string, userId: string) {
 }
 
 /**
- * Locks one user row `FOR NO KEY UPDATE` and returns whether it is still `invited`, and whether its
- * address is outside the tenant's domains; none for an unknown ID. Like `lockUserStatus`, taken
- * before the user's invitation, so a resend or an address change queues with an accept the way
- * every command that touches the link does.
+ * Locks one user row and returns whether it is still `invited`, and whether its address is outside
+ * the tenant's domains; none for an unknown ID. Like `lockUserStatus`, taken before the user's
+ * invitation, so a resend or an address change queues with an accept the way every command that
+ * touches the link does. The lock is `FOR NO KEY UPDATE`, and `FOR UPDATE` when the caller will
+ * move the address: `email` is under a unique index, so updating it takes `FOR UPDATE` anyway, and
+ * asking for it first avoids a lock upgrade that waits on a concurrent `FOR KEY SHARE`.
  */
-export async function lockInvitedUser(db: Db, tenantId: string, userId: string) {
-  const row = await db
+export async function lockInvitedUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  lock: { movesAddress: boolean },
+) {
+  const query = db
     .selectFrom('users')
     .select(['status', 'outside_domains'])
     .where('tenant_id', '=', tenantId)
-    .where('id', '=', userId)
-    .forNoKeyUpdate()
-    .executeTakeFirst();
+    .where('id', '=', userId);
+  const row = await (lock.movesAddress
+    ? query.forUpdate()
+    : query.forNoKeyUpdate()
+  ).executeTakeFirst();
   return row ? { invited: row.status === 'invited', outsideDomains: row.outside_domains } : null;
 }
 

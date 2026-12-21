@@ -116,6 +116,11 @@ const ALLOWED: Allowed[] = [
     fragment: 'export function lockSectionForDelete',
     reason: 'the write removes the row, which changes its key',
   },
+  {
+    file: 'src/auth/queries.ts',
+    fragment: 'export async function lockInvitedUser',
+    reason: 'the write moves users.email, a unique column, which changes the row key',
+  },
 ];
 
 const ROOT = join(import.meta.dirname, '..');

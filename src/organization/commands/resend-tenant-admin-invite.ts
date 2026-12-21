@@ -27,7 +27,7 @@ export async function resendTenantAdminInvite(
 
   await db.transaction().execute(async (tx) => {
     await lockOperatorCaller(tx, actor, 'manage_tenants');
-    const admin = await lockTenantAdminInvite(tx, tenantId);
+    const admin = await lockTenantAdminInvite(tx, tenantId, { movesAddress: false });
     const issued = await reissueInvitation({ db: tx, now }, { tenantId, userId: admin.userId });
     if (issued === 'email_taken') throw new Error('a resend moves no address');
 
