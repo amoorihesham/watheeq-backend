@@ -10,7 +10,9 @@ import {
 import { TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { hashToken } from '../../auth/verification-token.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { createDb } from '../../platform/db/db.ts';
 import { stepAt } from '../core/totp.ts';
+import { lockOperatorLoginCountsOf } from '../queries.ts';
 import { operatorLogin } from './login.ts';
 import {
   OPERATOR_ACCOUNT_FAILURE_LIMIT,
@@ -245,18 +247,58 @@ describe('operatorLogin: races', () => {
   });
 
   it('ends with one session when two sign-ins use one code at once (guard: the step test of the step write)', async () => {
-    const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const { operatorId, email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
     const code = authenticatorCode(secret, DEMO_INSTANT);
-
-    const results = await Promise.allSettled([
+    // Both sign-ins pass every check, then queue on the operator row at the step write.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('operators')
+        .select('id')
+        .where('id', '=', operatorId)
+        .forNoKeyUpdate()
+        .execute(),
+    );
+    const racing = Promise.allSettled([
       signIn(email, TEST_PASSWORD, code),
       signIn(email, TEST_PASSWORD, code),
     ]);
+    const where = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
+    const results = await racing;
 
+    expect(where).toBe('blocked');
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(results.find((r) => r.status === 'rejected')).toMatchObject({
       reason: { code: 'invalid_credentials' },
     });
     expect((await written()).sessions).toBe(1);
+  });
+
+  it('counts exactly five of ten simultaneous wrong passwords (guard: lockOperatorLoginCountsOf)', async () => {
+    const { email } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    // Holder and observer have their own pool: the ten sign-ins each hold a connection of the
+    // test pool while they wait.
+    const side = createDb({ DATABASE_URL: t.url });
+    try {
+      const holder = await heldOpen(side, (tx) => lockOperatorLoginCountsOf(tx, email, IP));
+      const racing = Promise.allSettled(
+        Array.from({ length: 10 }, () => signIn(email, 'not-the-password-at-all', '000000')),
+      );
+      const where = await blockedOrSettled(side, 10, racing);
+      holder.release();
+      await holder.done;
+      const results = await racing;
+
+      expect(where).toBe('blocked');
+      const codes = results.map((r) =>
+        r.status === 'rejected' && r.reason instanceof Refusal ? r.reason.code : 'other',
+      );
+      expect(codes.filter((c) => c === 'invalid_credentials')).toHaveLength(5);
+      expect(codes.filter((c) => c === 'too_many_attempts')).toHaveLength(5);
+      expect(await failureCount()).toBe(OPERATOR_ACCOUNT_FAILURE_LIMIT);
+    } finally {
+      await side.destroy();
+    }
   });
 });
