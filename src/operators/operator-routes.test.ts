@@ -11,6 +11,7 @@ import {
 import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
+import { createFirstOwner } from './commands/create-owner.ts';
 import { recordOperatorEvent } from './commands/record-operator-event.ts';
 import { OPERATOR_ACCOUNT_FAILURE_LIMIT } from './commands/reserve-operator-attempt.ts';
 
@@ -348,13 +349,14 @@ describe('GET /me and POST /auth/logout', () => {
       .execute();
     expect(actions.map((e) => e.action)).toEqual(['operator.signed_in', 'operator.signed_out']);
 
-    // A second logout with the same cookie ends nothing and records nothing.
-    await app.inject({
+    // A second logout with the same cookie is refused by the session hook and records nothing.
+    const again = await app.inject({
       method: 'POST',
       url: '/auth/logout',
       headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
       cookies,
     });
+    expect(again.statusCode).toBe(401);
     expect((await counts()).events).toBe(2);
   });
 
@@ -410,7 +412,9 @@ describe('GET /operator-events', () => {
       (e) => e.action,
     );
 
-  it('lists what enrolment, and sign-in wrote, newest first, for an Owner', async () => {
+  it('lists what the script, enrolment, relink, sign-in, and sign-out wrote, newest first, for an Owner', async () => {
+    const created = await createFirstOwner(t.deps, { email: 'first@watheeq.sa', name: 'First' });
+    expect(created).toMatchObject({ created: true });
     const { token } = await addOperatorWithLink(t.deps.db, { purpose: 'enrol', at: DEMO_INSTANT });
     const started = await post('/auth/enrol/start', { token });
     const done = await post('/auth/enrol/finish', {
@@ -419,19 +423,69 @@ describe('GET /operator-events', () => {
       code: authenticatorCode(secretOfUri(String(reply(started).otpauthUri)), DEMO_INSTANT),
     });
     expect(done.statusCode).toBe(200);
+    const relink = await addOperatorWithLink(t.deps.db, { purpose: 'relink', at: DEMO_INSTANT });
+    const relinkStarted = await post('/auth/enrol/start', { token: relink.token });
+    const relinked = await post('/auth/enrol/finish', {
+      token: relink.token,
+      password: TEST_PASSWORD,
+      code: authenticatorCode(secretOfUri(String(reply(relinkStarted).otpauthUri)), DEMO_INSTANT),
+    });
+    expect(relinked.statusCode).toBe(200);
     const owner = await signedIn('owner');
     const again = await signedIn('owner');
+    const loggedOut = await app.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+      cookies: again.cookies,
+    });
+    expect(loggedOut.statusCode).toBe(204);
 
-    const res = await list('', again.cookies);
+    const res = await list('', owner.cookies);
 
     expect(res.statusCode).toBe(200);
     assertMatchesContract('listOperatorEvents', res, contract);
     expect(items(res).toSorted()).toEqual(
-      ['operator.enrolled', 'operator.signed_in', 'operator.signed_in'].toSorted(),
+      [
+        'operator.created',
+        'operator.enrolled',
+        'operator.relinked',
+        'operator.signed_in',
+        'operator.signed_in',
+        'operator.signed_out',
+      ].toSorted(),
     );
-    const first = (reply(res).items as { operator: { id: string; name: string } }[])[0];
-    expect(first?.operator).toEqual({ id: again.operatorId, name: 'Reem' });
+    const listed = reply(res).items as { action: string; operator: unknown }[];
+    expect(listed[0]).toMatchObject({
+      action: 'operator.signed_out',
+      operator: { id: again.operatorId, name: 'Reem' },
+    });
+    expect(listed.find((e) => e.action === 'operator.created')?.operator).toBeNull();
     expect(owner.operatorId).not.toBe(again.operatorId);
+  });
+
+  it('pages events recorded at one instant once each, newest id first', async () => {
+    const owner = await signedIn('owner');
+    for (const action of ['b.one', 'b.two', 'b.three']) {
+      await record(owner.operatorId, action, minute(90));
+    }
+    const ids = (
+      await t.deps.db
+        .selectFrom('operator_events')
+        .select('id')
+        .where('at', '=', minute(90))
+        .orderBy('id', 'desc')
+        .execute()
+    ).map((e) => e.id);
+    expect(ids).toHaveLength(3);
+
+    const first = await list('?limit=2', owner.cookies);
+    const second = await list(`?limit=2&cursor=${String(reply(first).nextCursor)}`, owner.cookies);
+
+    const idsOf = (res: { body: string }) =>
+      (reply(res).items as { id: string }[]).map((e) => e.id);
+    expect(idsOf(first)).toEqual(ids.slice(0, 2));
+    expect(idsOf(second)[0]).toBe(ids[2]);
   });
 
   it('orders newest first and pages by a cursor without a repeat or a gap', async () => {

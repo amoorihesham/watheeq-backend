@@ -4,8 +4,9 @@ import { deleteOperatorSession } from '../queries.ts';
 import { recordOperatorEvent } from './record-operator-event.ts';
 
 /**
- * Ends the session a cookie's ID belongs to and records it; never refuses, since a session already
- * gone is the outcome asked for (and a session that was not there ends nothing, so records nothing).
+ * Ends the session a cookie's ID belongs to and records it. It refuses nothing itself: the session
+ * hook has already answered 401 for a session that is gone, so a session that is not there here
+ * (it ended between the hook and this call) ends nothing and records nothing.
  */
 export async function operatorLogout(
   { db, now }: Pick<Deps, 'db' | 'now'>,
