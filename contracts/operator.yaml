@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.1.2
+  version: 0.2.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -138,11 +138,11 @@ paths:
     post:
       tags: [operator-auth]
       operationId: operatorLogin
-      x-status: planned
       summary: Sign in with email, password, and authenticator code (FR-O1.2)
       description: |
         One call carries all three; there is no half-signed-in state.
-        A wrong email, a wrong password, a missing or wrong code, a code already used by that operator, an operator who has not finished enrolment, and a deactivated operator all answer the same 401 `invalid_credentials`, so the answer never says which part was wrong.
+        No code, or a code that is not six digits, is 422 `validation_failed`.
+        A wrong email, a wrong password, a well-formed wrong code, a code already used by that operator, an operator who has not finished enrolment, and a deactivated operator all answer the same 401 `invalid_credentials`, so the answer never says which part was wrong.
         A code is accepted for the current 30-second step and one step either side; a step at or before the last one used by that operator is refused.
         A tenant user's email and password are refused here, and an operator's at the tenant API's `POST /auth/login` (FR-O0.1).
         5 failed attempts for one email within 15 minutes lock that email's sign-in for 15 minutes, even with the right password and code; 30 failed attempts from one IP address within 15 minutes block sign-in from that address for 15 minutes.
@@ -175,7 +175,6 @@ paths:
     post:
       tags: [operator-auth]
       operationId: operatorLogout
-      x-status: planned
       summary: End the current operator session
       description: 'Roles: any signed-in operator.'
       responses:
@@ -192,7 +191,6 @@ paths:
     get:
       tags: [operator-auth]
       operationId: getOperatorMe
-      x-status: planned
       summary: The signed-in operator
       description: 'Roles: any signed-in operator.'
       responses:
@@ -353,7 +351,6 @@ paths:
     get:
       tags: [operator-accounts]
       operationId: listOperatorEvents
-      x-status: planned
       summary: The operator record of changes (FR-O0.3)
       description: |
         Roles: Owner. Support and Billing are 403.
@@ -867,9 +864,10 @@ components:
         - `operator.invited`: `role`. `targetType` `operator`, `targetId` the invited operator's ID.
         - `operator.role_changed`: `fromRole`, `toRole`. `targetType` `operator`.
         - `operator.deactivated`, `operator.factor_reset`: no keys. `targetType` `operator`.
+        - `operator.enrolled` (a first invite finished), `operator.relinked` (a relink finished), `operator.signed_in`, `operator.signed_out`: no keys. `targetType` `operator`, `targetId` and `operator` the person themselves. A failed sign-in is not an event; it is only counted toward the limits.
         - `tenant.created`: `name`, `domain` (null when none was given). `tenantId` and `targetId` are the tenant's ID, `targetType` `tenant`.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`.
-        Later tasks add codes (sign-in management, tenant invite fixes); a client shows an unknown code as its raw text.
+        Later tasks add codes (tenant invite fixes); a client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }

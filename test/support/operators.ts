@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { newToken } from '../../src/auth/verification-token.ts';
+import type { Deps } from '../../src/deps.ts';
 import { OPERATOR_LINK_LIFETIME_MS } from '../../src/operators/core/link-lifetime.ts';
-import { codeAt, stepAt } from '../../src/operators/core/totp.ts';
+import { codeAt, newSecret, stepAt } from '../../src/operators/core/totp.ts';
 import { insertOperatorLink } from '../../src/operators/queries.ts';
-import { hmacSha1 } from '../../src/platform/crypto/hmac.ts';
+import { hmacSha1, randomSecretBytes } from '../../src/platform/crypto/hmac.ts';
+import { seal } from '../../src/platform/crypto/seal.ts';
 import type { Db } from '../../src/platform/db/db.ts';
 import { testPasswordHashOf } from './tenant.ts';
 
@@ -80,6 +82,32 @@ export function secretOfUri(uri: string): string {
 /** The code an authenticator holding `secret` shows at `at`, moved by `steps` 30-second steps. */
 export function authenticatorCode(secret: string, at: Date, steps = 0): string {
   return codeAt(hmacSha1, secret, stepAt(at) + steps);
+}
+
+/**
+ * An `active` operator who has finished enrolment: TEST_PASSWORD, a linked authenticator, and no
+ * code used yet. Returns the base32 secret so a test can type the code the authenticator shows.
+ */
+export async function addActiveOperator(
+  deps: Pick<Deps, 'db' | 'config'>,
+  options: { at: Date; email?: string; role?: 'owner' | 'support' | 'billing' },
+) {
+  const email = options.email ?? `op-${randomUUID()}@watheeq.sa`;
+  const secret = newSecret(randomSecretBytes());
+  const operator = await deps.db
+    .insertInto('operators')
+    .values({
+      email,
+      name: 'Reem',
+      role: options.role ?? 'support',
+      status: 'active',
+      password_hash: await testPasswordHashOf(),
+      totp_secret: seal(secret, deps.config.OPERATOR_SECRET_KEY),
+      created_at: options.at,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return { operatorId: operator.id, email, secret };
 }
 
 /** Every operator-side row a refusal must leave as it was, and the audit rows it must not add. */

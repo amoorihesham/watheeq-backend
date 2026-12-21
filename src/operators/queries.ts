@@ -349,3 +349,129 @@ export async function findOperatorMe(db: Db, operatorId: string) {
     .where('id', '=', operatorId)
     .executeTakeFirst();
 }
+
+/** The operator a sign-in email belongs to, with what the password and code checks need. */
+export async function findOperatorLoginAccount(db: Db, email: string) {
+  const row = await db
+    .selectFrom('operators')
+    .select(['id', 'status', 'password_hash', 'totp_secret', 'totp_last_step'])
+    .where('email', '=', email)
+    .executeTakeFirst();
+  if (!row) return null;
+  return {
+    operatorId: row.id,
+    status: row.status,
+    passwordHash: row.password_hash,
+    sealedSecret: row.totp_secret,
+    lastStep: row.totp_last_step === null ? null : Number(row.totp_last_step),
+  };
+}
+
+/**
+ * Records the step of a code that was just accepted; false when that step, or a later one, is
+ * already recorded. The test is in the write, so of two sign-ins using one code at once, the second
+ * waits on the row, then finds the step used.
+ */
+export async function useOperatorStep(db: Db, operatorId: string, step: number) {
+  const result = await db
+    .updateTable('operators')
+    .set({ totp_last_step: step })
+    .where('id', '=', operatorId)
+    .where((eb) =>
+      eb.or([eb('totp_last_step', 'is', null), eb('totp_last_step', '<', String(step))]),
+    )
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
+
+/** The session a cookie's ID hash belongs to, with its operator's status and role. */
+export async function findOperatorSessionByHash(db: Db, idHash: Buffer) {
+  const row = await db
+    .selectFrom('operator_sessions as s')
+    .innerJoin('operators as o', 'o.id', 's.operator_id')
+    .select(['s.operator_id', 's.created_at', 's.last_seen_at', 'o.status', 'o.role'])
+    .where('s.id_hash', '=', idHash)
+    .executeTakeFirst();
+  return row
+    ? {
+        operatorId: row.operator_id,
+        createdAt: row.created_at,
+        lastSeenAt: row.last_seen_at,
+        operatorStatus: row.status,
+        role: row.role,
+      }
+    : null;
+}
+
+/** Records that a session was used at `at`, which restarts its idle limit; never moves it back. */
+export async function touchOperatorSession(db: Db, idHash: Buffer, at: Date) {
+  await db
+    .updateTable('operator_sessions')
+    .set({ last_seen_at: sql`greatest(last_seen_at, ${at})` })
+    .where('id_hash', '=', idHash)
+    .execute();
+}
+
+/** Deletes sessions idle since `idleBefore` or older, or created at `createdBefore` or older; returns the count. */
+export async function deleteDeadOperatorSessions(db: Db, idleBefore: Date, createdBefore: Date) {
+  const result = await db
+    .deleteFrom('operator_sessions')
+    .where('id_hash', 'in', (eb) =>
+      eb
+        .selectFrom('operator_sessions')
+        .select('id_hash')
+        .where((w) =>
+          w.or([w('last_seen_at', '<=', idleBefore), w('created_at', '<=', createdBefore)]),
+        )
+        .forUpdate()
+        .skipLocked(),
+    )
+    .executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
+/** Ends one session (sign-out); returns the operator it belonged to, or null when it was gone. */
+export async function deleteOperatorSession(db: Db, idHash: Buffer) {
+  const row = await db
+    .deleteFrom('operator_sessions')
+    .where('id_hash', '=', idHash)
+    .returning('operator_id')
+    .executeTakeFirst();
+  return row?.operator_id ?? null;
+}
+
+/**
+ * One page of the operator record, newest first. The ID breaks a tie between events at the same
+ * instant, so the `(at, id)` keyset neither drops nor repeats one at a page boundary.
+ */
+export async function findOperatorEvents(
+  db: Db,
+  query: {
+    operatorId: string | null;
+    tenantId: string | null;
+    after: { at: Date; id: string } | null;
+    limit: number;
+  },
+) {
+  let rows = db
+    .selectFrom('operator_events as e')
+    .leftJoin('operators as o', 'o.id', 'e.operator_id')
+    .select([
+      'e.id',
+      'e.action',
+      'e.operator_id',
+      'o.name as operator_name',
+      'e.tenant_id',
+      'e.target_type',
+      'e.target_id',
+      'e.data',
+      'e.at',
+    ]);
+  if (query.operatorId) rows = rows.where('e.operator_id', '=', query.operatorId);
+  if (query.tenantId) rows = rows.where('e.tenant_id', '=', query.tenantId);
+  const { after } = query;
+  if (after) {
+    rows = rows.where((eb) => eb(eb.refTuple('e.at', 'e.id'), '<', eb.tuple(after.at, after.id)));
+  }
+  return rows.orderBy('e.at', 'desc').orderBy('e.id', 'desc').limit(query.limit).execute();
+}

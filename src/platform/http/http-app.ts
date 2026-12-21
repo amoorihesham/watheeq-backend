@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { Actor } from '../../core/actor.ts';
+import type { OperatorActor } from '../../core/operator-actor.ts';
 import { type Contract, loadContract } from '../contract/contract.ts';
 import { inputValidatorOptions } from '../contract/register-operation.ts';
 import type { Now } from '../time/now.ts';
@@ -21,6 +22,8 @@ declare module 'fastify' {
   }
   interface FastifyRequest {
     actor: Actor | null;
+    /** The signed-in operator on the operator host; null until that scope's session hook sets it. */
+    operator: OperatorActor | null;
   }
 }
 

@@ -416,3 +416,45 @@ describe('finishOperatorEnrolment: races', () => {
     expect(Number(counted.n)).toBe(OPERATOR_ACCOUNT_FAILURE_LIMIT);
   });
 });
+
+describe('the operator record of a finished enrolment', () => {
+  const eventsOf = () =>
+    t.deps.db
+      .selectFrom('operator_events')
+      .select(['operator_id', 'action', 'target_type', 'target_id', 'tenant_id', 'data', 'at'])
+      .execute();
+
+  it('writes operator.enrolled for a first invite, by the operator on themselves', async () => {
+    const { token, operatorId } = await addOperatorWithLink(t.deps.db, {
+      purpose: 'enrol',
+      at: DEMO_INSTANT,
+    });
+    const { secret } = await start(token);
+    await finish(token, NEW_PASSWORD, authenticatorCode(secret, DEMO_INSTANT));
+
+    expect(await eventsOf()).toEqual([
+      {
+        operator_id: operatorId,
+        action: 'operator.enrolled',
+        target_type: 'operator',
+        target_id: operatorId,
+        tenant_id: null,
+        data: {},
+        at: DEMO_INSTANT,
+      },
+    ]);
+  });
+
+  it('writes operator.relinked for a relink', async () => {
+    const { token, operatorId } = await addOperatorWithLink(t.deps.db, {
+      purpose: 'relink',
+      at: DEMO_INSTANT,
+    });
+    const { secret } = await start(token);
+    await finish(token, TEST_PASSWORD, authenticatorCode(secret, DEMO_INSTANT));
+
+    const events = await eventsOf();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ operator_id: operatorId, action: 'operator.relinked' });
+  });
+});

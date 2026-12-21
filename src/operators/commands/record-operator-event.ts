@@ -17,7 +17,7 @@ export type OperatorEvent = {
 };
 
 /**
- * Appends an event to the operator record, the one writer of `operator_events`.
+ * Appends an event to the operator record, the one writer of the operator record's table.
  * Like `recordAuditEvent`, it opens no transaction: `db` is the caller's open transaction, so the
  * event exists if and only if the change it records commits. The type refuses the pool.
  */

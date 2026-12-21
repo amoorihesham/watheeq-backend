@@ -46,7 +46,7 @@ describe('the operator contract', () => {
   it('reads the same marks: sign-in is public, the operator list is not', () => {
     expect(operator.operation('operatorLogin').public).toBe(true);
     expect(operator.operation('listOperators').public).toBe(false);
-    expect(operator.operation('operatorLogin').planned).toBe(true);
+    expect(operator.operation('listOperators').planned).toBe(true);
   });
 });
 

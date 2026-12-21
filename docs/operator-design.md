@@ -64,7 +64,7 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
   A wrong code leaves the link usable; an unknown, used, or expired link, and any link of a deactivated operator (deactivation deletes them), is 400 `token_invalid`; finish never activates a deactivated operator.
 - **Sign-in:** `operatorLogin { email, password, code }` is one call.
   It checks the failure counters, the password hash, the code for the current step and one either side, and that the step is later than `totp_last_step`, then writes the step and the session in one transaction that also requires `status = 'active'`, so a deactivation committed during the password check leaves no session.
-  Every failure is the same 401 `invalid_credentials`.
+  No code, or a code that is not six digits, is 422 `validation_failed`; every other failure, including a well-formed wrong or reused code, is the same 401 `invalid_credentials`.
 - **Session:** the operator hook turns `watheeq_ops_session` into an operator actor or 401; idle 15 minutes or 8 hours total ends it.
 - **Reset:** an Owner clears the secret, deletes the operator's sessions, and queues a `operator_relink` email with a 24-hour link.
 - **Locks:** an Owner command locks the target operator row, then counts active Owners with every Owner row locked `FOR NO KEY UPDATE` in ID order.
