@@ -32,6 +32,7 @@ export const PROBLEM_CODES = [
   'internal_error',
   // Operator API only (contracts/operator.yaml).
   'is_last_owner',
+  'invite_accepted',
 ] as const;
 
 export type ProblemCode = (typeof PROBLEM_CODES)[number];

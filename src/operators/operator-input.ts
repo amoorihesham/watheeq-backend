@@ -30,6 +30,11 @@ export type OperatorInputResult =
   | { ok: true; email: string; name: string }
   | { ok: false; fields: ('email' | 'name')[] };
 
+/** Whether an address passes the contract's email rules. */
+export function isOperatorEmail(email: string): boolean {
+  return email.length <= EMAIL_MAX_LENGTH && EMAIL_FORMAT.test(email);
+}
+
 /**
  * Checks an operator's email and name by the contract's rules, the name's from `source` (the
  * `inviteOperator` body unless the caller names another operation); the email comes back
@@ -40,9 +45,7 @@ export function parseOperatorInput(
   source: OperatorInputSource = INVITE_OPERATOR,
 ): OperatorInputResult {
   const fields: ('email' | 'name')[] = [];
-  if (input.email.length > EMAIL_MAX_LENGTH || !EMAIL_FORMAT.test(input.email)) {
-    fields.push('email');
-  }
+  if (!isOperatorEmail(input.email)) fields.push('email');
   const rules = nameRules(source);
   const length = [...input.name].length;
   if (

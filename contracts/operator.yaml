@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.3.1
+  version: 0.4.3
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -381,7 +381,6 @@ paths:
     get:
       tags: [tenants]
       operationId: listTenants
-      x-status: planned
       summary: List the tenants with their setup state (FR-O2.4)
       description: |
         Roles: Owner, Support, Billing.
@@ -443,7 +442,6 @@ paths:
     get:
       tags: [tenants]
       operationId: getTenant
-      x-status: planned
       summary: One tenant (FR-O2.4)
       description: |
         Roles: Owner, Support, Billing.
@@ -466,7 +464,6 @@ paths:
     post:
       tags: [tenants]
       operationId: renameTenant
-      x-status: planned
       summary: Change a tenant's name (FR-O2.5)
       description: |
         Roles: Owner, Support. Billing is 403.
@@ -497,13 +494,13 @@ paths:
     post:
       tags: [tenants]
       operationId: resendTenantAdminInvite
-      x-status: planned
       summary: Send the first Tenant-Admin a new invitation link (FR-O2.3)
       description: |
         Roles: Owner, Support. Billing is 403.
         Sends a new link to the same address and kills the old one.
         Once the invite is accepted this is 409 `invite_accepted` and nothing is sent.
-        Writes to the operator record.
+        A tenant whose first Tenant-Admin Watheeq did not invite (made another way), or whose invited account was erased or deactivated, is 404 `not_found`.
+        Writes `user.invited` again to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_resent` to the operator record.
       responses:
         '200':
           description: The tenant; a new invitation email is queued.
@@ -522,14 +519,16 @@ paths:
     post:
       tags: [tenants]
       operationId: changeTenantAdminInvite
-      x-status: planned
       summary: Change the address of the unaccepted first Tenant-Admin invite (FR-O2.3)
       description: |
         Roles: Owner, Support. Billing is 403.
         Moves the unaccepted invite to a new address: the old link fails (400 `token_invalid` on the tenant API's `POST /auth/accept-invite`) and the new address receives a working one.
         Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`.
-        Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`; a refusal writes nothing.
-        Writes to the operator record.
+        A tenant whose first Tenant-Admin Watheeq did not invite (made another way), or whose invited account was erased or deactivated, is 404 `not_found`.
+        The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `validation_failed` with the field code `domain_not_registered` on `adminEmail`, as for `createTenant`.
+        Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
+        Writes `user.invite_changed` (the person's ID only, no address) to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_changed` to the operator record.
+        Except that a change to the address the person already has is a resend: it writes what `resendTenantAdminInvite` writes, not `user.invite_changed` or `tenant.admin_invite_changed`.
       requestBody:
         required: true
         content:
@@ -760,7 +759,7 @@ components:
       description: |
         The closed list of field codes inside `validation_failed`; the API never sends any other.
         Schema rules: `required`, `too_short`, `too_long`, `too_small`, `too_large`, `invalid_format`, `invalid_value`, `invalid_type`, `unknown_field`, with the tenant API's meanings.
-        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain), `domain_not_registered` (on `createTenant`'s `adminEmail`: the address is on a domain another tenant holds).
+        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain), `domain_not_registered` (on `createTenant`'s and `changeTenantAdminInvite`'s `adminEmail`: the address is on a domain another tenant holds).
       enum:
         - required
         - too_short
@@ -864,7 +863,8 @@ components:
         - `operator.enrolled` (a first invite finished), `operator.relinked` (a relink finished), `operator.signed_in`, `operator.signed_out`: no keys. `targetType` `operator`, `targetId` and `operator` the person themselves. A failed sign-in is not an event; it is only counted toward the limits.
         - `tenant.created`: `name`, `domain` (null when none was given). `tenantId` and `targetId` are the tenant's ID, `targetType` `tenant`.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`.
-        Later tasks add codes (tenant invite fixes); a client shows an unknown code as its raw text.
+        - `tenant.admin_invite_resent`, `tenant.admin_invite_changed`: no keys. `targetType` `user`, `targetId` the ID of the Tenant-Admin account `createTenant` invited. No address is recorded (ADR 0005).
+        A client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }

@@ -23,3 +23,16 @@ export function tenantCreated(tenant: {
     data: { name: tenant.name, domain: tenant.domain },
   };
 }
+
+export function tenantRenamed(tenant: {
+  id: string;
+  fromName: string;
+  toName: string;
+}): TenantEvent {
+  return {
+    action: 'tenant.renamed',
+    targetType: 'tenant',
+    targetId: tenant.id,
+    data: { fromName: tenant.fromName, toName: tenant.toName },
+  };
+}

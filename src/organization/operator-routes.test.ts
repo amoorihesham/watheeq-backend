@@ -6,7 +6,12 @@ import {
   authenticatorCode,
   clearOperators,
 } from '../../test/support/operators.ts';
-import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { makeBareTenant, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import {
+  ACCEPT_PASSWORD,
+  makeInvitedTenant,
+  newestInviteToken,
+} from '../../test/support/tenant-admin-invite.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
 
@@ -28,6 +33,8 @@ const post = (url: string, payload: object, headers: Record<string, string> = {}
     payload,
     headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
   });
+const get = (url: string, headers: Record<string, string> = {}) =>
+  app.inject({ method: 'GET', url, headers: { host: 'ops.localhost', ...headers } });
 const reply = (res: { body: string }) => JSON.parse(res.body) as Record<string, unknown>;
 
 async function signedIn(role: 'owner' | 'support' | 'billing') {
@@ -121,5 +128,264 @@ describe('POST /tenants', () => {
     assertMatchesContract('createTenant', anonymous, contract);
 
     expect(await writes()).toBe(before);
+  });
+});
+
+describe('GET /tenants', () => {
+  it('answers 200 with the contract shape to every role, and 401 with no session', async () => {
+    const made = await makeBareTenant(t.deps, { name: 'Listed Route' });
+    for (const role of ['owner', 'support', 'billing'] as const) {
+      const operator = await signedIn(role);
+      const res = await get('/tenants?limit=100', operator.headers);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('listTenants', res, contract);
+      const items = (reply(res).items as { id: string; name: string; state: string }[]) ?? [];
+      expect(items.find((tenant) => tenant.id === made.tenantId)).toMatchObject({
+        name: 'Listed Route',
+        state: 'setting_up',
+      });
+    }
+    const anonymous = await get('/tenants');
+    expect(anonymous.statusCode).toBe(401);
+    assertMatchesContract('listTenants', anonymous, contract);
+  });
+
+  it('refuses a bad cursor with 422 and a limit of 0 with 400, in the contract shape', async () => {
+    const owner = await signedIn('owner');
+
+    const cursor = await get('/tenants?cursor=nope', owner.headers);
+    expect([cursor.statusCode, reply(cursor).code]).toEqual([422, 'validation_failed']);
+    assertMatchesContract('listTenants', cursor, contract);
+    const limit = await get('/tenants?limit=0', owner.headers);
+    expect(limit.statusCode).toBeGreaterThanOrEqual(400);
+    assertMatchesContract('listTenants', limit, contract);
+  });
+});
+
+describe('GET /tenants/{id}', () => {
+  it('answers 200 with the tenant to every role, 404 for a stranger, 401 with no session', async () => {
+    const made = await makeBareTenant(t.deps, { name: 'One Route' });
+    for (const role of ['owner', 'support', 'billing'] as const) {
+      const operator = await signedIn(role);
+      const res = await get(`/tenants/${made.tenantId}`, operator.headers);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('getTenant', res, contract);
+      expect(reply(res)).toMatchObject({
+        id: made.tenantId,
+        name: 'One Route',
+        state: 'setting_up',
+        adminInvite: null,
+      });
+    }
+    const owner = await signedIn('owner');
+    const missing = await get('/tenants/00000000-0000-7000-8000-000000000000', owner.headers);
+    expect([missing.statusCode, reply(missing).code]).toEqual([404, 'not_found']);
+    assertMatchesContract('getTenant', missing, contract);
+    const anonymous = await get(`/tenants/${made.tenantId}`);
+    expect(anonymous.statusCode).toBe(401);
+    assertMatchesContract('getTenant', anonymous, contract);
+  });
+});
+
+describe('POST /tenants/{id}/rename', () => {
+  it('answers 200 with the renamed tenant, and the same name again 200 writing nothing', async () => {
+    const support = await signedIn('support');
+    const made = await makeBareTenant(t.deps, { name: 'Before Route' });
+
+    const res = await post(
+      `/tenants/${made.tenantId}/rename`,
+      { name: 'After Route' },
+      support.headers,
+    );
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('renameTenant', res, contract);
+    expect(reply(res)).toMatchObject({ id: made.tenantId, name: 'After Route' });
+    const afterFirst = await writes();
+
+    const again = await post(
+      `/tenants/${made.tenantId}/rename`,
+      { name: 'After Route' },
+      support.headers,
+    );
+
+    expect(again.statusCode).toBe(200);
+    assertMatchesContract('renameTenant', again, contract);
+    expect(await writes()).toBe(afterFirst);
+  });
+
+  it('refuses with the contract shape: 403 for Billing, 404, 422, 401, writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const made = await makeBareTenant(t.deps, { name: 'Refused Route' });
+    const before = await writes();
+    const url = `/tenants/${made.tenantId}/rename`;
+    const attempts = [
+      { url, payload: { name: 'Nope' }, headers: billing.headers, status: 403, code: 'forbidden' },
+      {
+        url: '/tenants/00000000-0000-7000-8000-000000000000/rename',
+        payload: { name: 'Nope' },
+        headers: owner.headers,
+        status: 404,
+        code: 'not_found',
+      },
+      {
+        url,
+        payload: { name: '   ' },
+        headers: owner.headers,
+        status: 422,
+        code: 'validation_failed',
+      },
+      { url, payload: {}, headers: owner.headers, status: 422, code: 'validation_failed' },
+      { url, payload: { name: 'Nope' }, headers: {}, status: 401, code: 'unauthenticated' },
+    ];
+    for (const { url: target, payload, headers, status, code } of attempts) {
+      const res = await post(target, payload, headers);
+      expect([res.statusCode, reply(res).code]).toEqual([status, code]);
+      assertMatchesContract('renameTenant', res, contract);
+    }
+
+    expect(await writes()).toBe(before);
+  });
+});
+
+describe('the Tenant-Admin invite fixes', () => {
+  const accept = (token: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/auth/accept-invite',
+      payload: { token, name: 'Layla', password: ACCEPT_PASSWORD, locale: 'en' },
+      headers: { origin: t.deps.config.APP_BASE_URL },
+    });
+
+  async function inviteWrites() {
+    const count = async (table: 'audit_events' | 'operator_events' | 'outbox_emails') =>
+      (await t.deps.db.selectFrom(table).select('id').execute()).length;
+    const invitations = await t.deps.db.selectFrom('invitations').select('token_hash').execute();
+    const emails = await t.deps.db.selectFrom('users').select('email').orderBy('email').execute();
+    return JSON.stringify([
+      await count('audit_events'),
+      await count('operator_events'),
+      await count('outbox_emails'),
+      invitations.map((i) => i.token_hash.toString('hex')).sort(),
+      emails,
+    ]);
+  }
+
+  it('resend answers 200 with the tenant, the old link is 400 token_invalid on the tenant API and the new one works', async () => {
+    const support = await signedIn('support');
+    const made = await makeInvitedTenant(t.deps);
+    const oldToken = await newestInviteToken(t.deps.db, made.adminId);
+
+    const res = await post(`/tenants/${made.tenantId}/admin-invite/resend`, {}, support.headers);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('resendTenantAdminInvite', res, contract);
+    expect(reply(res)).toMatchObject({
+      id: made.tenantId,
+      adminInvite: { email: made.adminEmail, state: 'pending' },
+    });
+    const old = await accept(oldToken);
+    expect([old.statusCode, old.json().code]).toEqual([400, 'token_invalid']);
+    expect((await accept(await newestInviteToken(t.deps.db, made.adminId))).statusCode).toBe(204);
+  });
+
+  it('change answers 200 with the tenant at the new address; the old link is 400 token_invalid and the new one works', async () => {
+    const owner = await signedIn('owner');
+    const made = await makeInvitedTenant(t.deps);
+    const oldToken = await newestInviteToken(t.deps.db, made.adminId);
+
+    const res = await post(
+      `/tenants/${made.tenantId}/admin-invite/change`,
+      { adminEmail: `fixed@${made.domain}` },
+      owner.headers,
+    );
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('changeTenantAdminInvite', res, contract);
+    expect(reply(res)).toMatchObject({
+      adminInvite: { email: `fixed@${made.domain}`, state: 'pending' },
+    });
+    const old = await accept(oldToken);
+    expect([old.statusCode, old.json().code]).toEqual([400, 'token_invalid']);
+    expect((await accept(await newestInviteToken(t.deps.db, made.adminId))).statusCode).toBe(204);
+  });
+
+  it('refuses with the contract shape and writes nothing: 403, 404, 401, 422, 409 email_taken, then 409 invite_accepted', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const made = await makeInvitedTenant(t.deps);
+    const other = await makeBareTenant(t.deps);
+    const taken = await t.deps.db
+      .selectFrom('users')
+      .select('email')
+      .where('id', '=', other.tenantAdmin.id)
+      .executeTakeFirstOrThrow();
+    const before = await inviteWrites();
+    const resend = `/tenants/${made.tenantId}/admin-invite/resend`;
+    const change = `/tenants/${made.tenantId}/admin-invite/change`;
+    const missing = '/tenants/00000000-0000-7000-8000-000000000000/admin-invite';
+    const attempts = [
+      ['resendTenantAdminInvite', resend, {}, billing.headers, 403, 'forbidden'],
+      ['resendTenantAdminInvite', `${missing}/resend`, {}, owner.headers, 404, 'not_found'],
+      ['resendTenantAdminInvite', resend, {}, {}, 401, 'unauthenticated'],
+      [
+        'changeTenantAdminInvite',
+        change,
+        { adminEmail: 'x@y.sa' },
+        billing.headers,
+        403,
+        'forbidden',
+      ],
+      [
+        'changeTenantAdminInvite',
+        `${missing}/change`,
+        { adminEmail: 'x@y.sa' },
+        owner.headers,
+        404,
+        'not_found',
+      ],
+      [
+        'changeTenantAdminInvite',
+        change,
+        { adminEmail: 'nope' },
+        owner.headers,
+        422,
+        'validation_failed',
+      ],
+      ['changeTenantAdminInvite', change, {}, owner.headers, 422, 'validation_failed'],
+      [
+        'changeTenantAdminInvite',
+        change,
+        { adminEmail: taken.email },
+        owner.headers,
+        409,
+        'email_taken',
+      ],
+    ] as const;
+    for (const [operationId, url, payload, headers, status, code] of attempts) {
+      const res = await post(url, payload, headers);
+      expect([operationId, res.statusCode, reply(res).code]).toEqual([operationId, status, code]);
+      assertMatchesContract(operationId, res, contract);
+    }
+    expect(await inviteWrites()).toBe(before);
+
+    await accept(await newestInviteToken(t.deps.db, made.adminId));
+    const afterAccept = await inviteWrites();
+    for (const [operationId, url, payload] of [
+      ['resendTenantAdminInvite', resend, {}],
+      ['changeTenantAdminInvite', change, { adminEmail: `late@${made.domain}` }],
+    ] as const) {
+      const res = await post(url, payload, owner.headers);
+      expect([operationId, res.statusCode, reply(res).code]).toEqual([
+        operationId,
+        409,
+        'invite_accepted',
+      ]);
+      assertMatchesContract(operationId, res, contract);
+    }
+    expect(await inviteWrites()).toBe(afterAccept);
   });
 });

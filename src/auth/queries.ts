@@ -724,7 +724,9 @@ export async function insertInvitedUser(
  * The replace happens only when the stored invitation is not newer than this one, judged inside
  * the upsert so a logging that waited on the row lock sees what the winner committed. Returns
  * whether this invitation is now the live one; false means a newer logging already holds it, and
- * the caller must not send a link to a token that was never stored.
+ * the caller must not send a link to a token that was never stored. A caller that holds the user's
+ * row and so knows no logging races it passes `replaceNewer`: the replace then always happens, so
+ * a clock that runs behind the stored invitation's cannot make it fail.
  */
 export async function replaceInvitation(
   db: Db,
@@ -734,6 +736,7 @@ export async function replaceInvitation(
     tokenHash: Buffer;
     expiresAt: Date;
     at: Date;
+    replaceNewer?: boolean;
   },
 ): Promise<boolean> {
   const stored = await db
@@ -745,16 +748,16 @@ export async function replaceInvitation(
       expires_at: invitation.expiresAt,
       created_at: invitation.at,
     })
-    .onConflict((conflict) =>
-      conflict
-        .columns(['tenant_id', 'user_id'])
-        .doUpdateSet({
-          token_hash: invitation.tokenHash,
-          expires_at: invitation.expiresAt,
-          created_at: invitation.at,
-        })
-        .where('invitations.created_at', '<=', invitation.at),
-    )
+    .onConflict((conflict) => {
+      const update = conflict.columns(['tenant_id', 'user_id']).doUpdateSet({
+        token_hash: invitation.tokenHash,
+        expires_at: invitation.expiresAt,
+        created_at: invitation.at,
+      });
+      return invitation.replaceNewer
+        ? update
+        : update.where('invitations.created_at', '<=', invitation.at);
+    })
     .returning('user_id')
     .executeTakeFirst();
   return stored !== undefined;
@@ -868,6 +871,63 @@ export async function lockUserStatus(db: Db, tenantId: string, userId: string) {
     .forNoKeyUpdate()
     .executeTakeFirst();
   return row?.status ?? null;
+}
+
+/**
+ * Locks one user row and returns whether it is still `invited`, its address, and whether that is
+ * outside the tenant's domains; none for an unknown ID. Like `lockUserStatus`, taken before the user's
+ * invitation, so a resend or an address change queues with an accept the way every command that
+ * touches the link does. The lock is `FOR NO KEY UPDATE`, and `FOR UPDATE` when the caller will
+ * move the address: `email` is under a unique index, so updating it takes `FOR UPDATE` anyway, and
+ * asking for it first avoids a lock upgrade that waits on a concurrent `FOR KEY SHARE`.
+ */
+export async function lockInvitedUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  lock: { movesAddress: boolean },
+) {
+  const query = db
+    .selectFrom('users')
+    .select(['status', 'email', 'outside_domains'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId);
+  const row = await (lock.movesAddress
+    ? query.forUpdate()
+    : query.forNoKeyUpdate()
+  ).executeTakeFirst();
+  return row
+    ? { invited: row.status === 'invited', email: row.email, outsideDomains: row.outside_domains }
+    : null;
+}
+
+/**
+ * Moves an `invited` account to another address. False when the address already has an account
+ * (the unique index decides, so two moves to one address end with one winner). The caller holds
+ * the user row from `lockInvitedUser`, so an account that is no longer `invited` is a bug and throws.
+ */
+export async function moveInvitedUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  move: { email: string; outsideDomains: boolean },
+): Promise<boolean> {
+  try {
+    const result = await db
+      .updateTable('users')
+      .set({ email: move.email, outside_domains: move.outsideDomains })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', userId)
+      .where('status', '=', 'invited')
+      .executeTakeFirst();
+    if (result.numUpdatedRows !== 1n)
+      throw new Error('moveInvitedUser: the account was not invited');
+    return true;
+  } catch (error) {
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code === '23505' && constraint === 'users_email_key') return false;
+    throw error;
+  }
 }
 
 /**
