@@ -1,7 +1,7 @@
 # Phase 10 - Operator access and tenant creation (backend)
 
 Inputs: [roadmap.md](../roadmap.md) phase 10 (the first of the four operator phases, split 2026-12-20), [operator-prd.md](../operator-prd.md) O1, O2, FR-O0.1 to FR-O0.5, FR-O1.1 to FR-O1.6, FR-O2.1 to FR-O2.5, NFR-O1 to NFR-O3, NFR-O5a, [operator-design.md](../operator-design.md), [design.md](../design.md), [codebase.md](../codebase.md) (sections 4 and 7), [decisions/](../decisions/) (ADR 0002, 0005, 0007, 0009, 0014 most), [phase-9.md](phase-9.md) retro, contract [openapi.yaml](../../contracts/openapi.yaml) v0.18.15 at `a363c47`.
-Status: split and goal approved at gate 1 on 2026-12-20, Q1 to Q5 resolved the same day, Q6 resolved 2026-12-21; away mode not set.
+Status: split and goal approved at gate 1 on 2026-12-20, Q1 to Q5 resolved the same day, Q6 resolved 2026-12-21; away mode not set; done, retro 2026-12-21.
 
 ## Goal
 
@@ -298,3 +298,70 @@ Each slice is one branch and one PR into `dev`, reviewed as a whole.
   Rendered emails are not checked, only the outbox rows they are rendered from.
   Mutation, one run each: putting the latest request subject in `getTenant`'s `name`, cut to its first 20 characters, fails "getTenant > no reply holds request content" (1 of 42); the same upper-cased fails it too (1 of 42); skipping the triage edit fails the seeded-column check for `requests.confirmed_subject`.
   The three public operations are called without a session cookie; `operatorLogin` signs the Owner in and `operatorLogout` is last.
+
+## Retro (2026-12-21)
+
+### Exit criteria
+
+- Demo: met. `test/demo/phase-10.test.ts` runs every step against a listening server at full password cost, in CI.
+  It runs `src/scripts/create-owner.ts` directly instead of `pnpm operator:create-owner`; the pnpm script only adds the `.env` file, so the behaviour is the same.
+- Lock order: met, with two listed exceptions instead of one.
+  `test/lock-order.test.ts` found `reassignRequest` during T1; both exceptions carry a written reason in the test.
+- Hosts answer apart, including preflight and unknown hosts: met.
+- Sign-in with no code, a wrong code, or a used code is refused, and an idle session is refused: met.
+- Each side refuses the other's credentials (FR-O0.1): met at the retro.
+  Operator sign-in refusing a tenant user was tested in T10; tenant sign-in refusing an operator had no test until `src/auth/routes.test.ts` "refuses an operator's email and password exactly as an unknown account", added in this retro.
+  No mutation applies: tenant sign-in reads only `users`, and letting it pass would need a new operator path, not a removed guard.
+- Role table cell by cell (FR-O1.6): met, `test/operator-permissions.test.ts`.
+- Operator record complete and append-only: met, `test/operator-record-writer.test.ts` and `test/operator-events-schema.test.ts`.
+- Last active Owner, including two Owners acting on each other at once: met.
+- No request content for operators: met, `test/operator-no-content.test.ts`.
+- Contract-valid replies: met.
+
+### Changes versus plan
+
+- Slices B, C and E each went past 40 files and were cut into B1 and B2, C1 and C2, and E1, E2 and E3.
+  E was cut after it was built, which cost three merges with conflicts and settling two rules across E2 and E3 (another tenant's domain, a change to the same address).
+- T2's `actorKind` moved to T14 (Q5), so the tenant contract changed only with the code that sends it.
+- The e2e profile reaches the API as `localhost` and also publishes `[::1]` (Q7).
+- `adminInvite` keys on `tenants.watheeq_admin_id` (migration 0036) instead of the oldest Tenant-Admin, found by E2's review.
+- The operator contract went 0.1.0 to 0.4.3; three of its steps were minor (0.2.0 events, 0.3.0 field code, 0.4.0 event actions).
+
+### Decisions taken during the build
+
+- Operator events `operator.enrolled`, `operator.relinked`, `operator.signed_in`, `operator.signed_out` are recorded (contract 0.2.0).
+- An Owner resetting their own factor is 409 `invalid_transition`; a dead operator link is 400 `token_invalid`.
+- A caller deactivated mid-command gets 401, one demoted gets 403.
+- Operator emails are in Arabic and English.
+- `user.invite_changed` stores the person's ID only.
+- A Tenant-Admin address on another tenant's domain is 422 `domain_not_registered` at create and at change.
+- A change of the invite to the address the person already has is a resend.
+
+### What the build taught us
+
+- The plan's contract arithmetic counted an added event action or field code as a patch twice.
+  It was reasonable to read "one patch per operation going live" as covering what rides with it; the signal was a new enum value in the diff.
+  codebase.md section 9 now says such additions are minor and need a handoff.
+- Slice estimates near 30 files missed by about a third each time, because every command brings its own test file and often a route test.
+- A shared guard (an `ON CONFLICT` clause in a shared insert) is proven only by a mutation at each caller; codebase.md section 8 already said so, and the reviews held to it.
+- Node's `fetch` drops a custom `Host` header; tests on the operator host go through `node:http` (`requestOnHost`), as codebase.md section 8 now records.
+
+### Promoted lessons (global, applied with the owner's yes)
+
+- `~/agentic/scripts/check-commits.sh <base>` checks every commit alone in a clean worktree; the delivery skill runs it before each push.
+  Why: a commit that did not pass alone happened twice (C1's hook-refused commit, `e7314d4` without its allow-list entry).
+- The task skill and the implementer agent record each guard's mutation result in the plan's notes before ticking.
+  Why: slices D, E1, E2 and E3 each reached review with a guard never proven at its caller.
+- The planner agent and the phase skill estimate a slice as source files, plus one test file per command or query, plus docs and contracts, and cut near 30 before building.
+
+### Issues
+
+- From the frontend: none newer than #41.
+- Opened: watheeq-front #68 (tenant contract 0.19.0, `actorKind`) and watheeq-front #69 (operator contract 0.1.0 to 0.4.3, all operations live); #67 (operator contract 0.1.0) earlier in the phase.
+- Closed: none; the handoffs are for the frontend to close.
+
+### Carry-overs
+
+- Next phase: an operator in the e2e profile with a fixed authenticator secret, once the frontend starts operator screens (its trigger, likely now; asked in watheeq-front #69).
+- Later, each with its trigger above: the unnamed T8 failure, failure IDs made in one millisecond by two connections, the unproven `ORDER BY id` in the operator row locks, and every item under Deferred hardening.
+- Most likely to repeat: a guard ticked without its mutation proof; the task skill's record-before-tick step is the check.
