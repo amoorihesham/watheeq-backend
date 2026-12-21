@@ -410,6 +410,24 @@ export async function touchOperatorSession(db: Db, idHash: Buffer, at: Date) {
     .execute();
 }
 
+/** Deletes sessions idle since `idleBefore` or older, or created at `createdBefore` or older; returns the count. */
+export async function deleteDeadOperatorSessions(db: Db, idleBefore: Date, createdBefore: Date) {
+  const result = await db
+    .deleteFrom('operator_sessions')
+    .where('id_hash', 'in', (eb) =>
+      eb
+        .selectFrom('operator_sessions')
+        .select('id_hash')
+        .where((w) =>
+          w.or([w('last_seen_at', '<=', idleBefore), w('created_at', '<=', createdBefore)]),
+        )
+        .forUpdate()
+        .skipLocked(),
+    )
+    .executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
 /** Ends one session (sign-out); returns the operator it belonged to, or null when it was gone. */
 export async function deleteOperatorSession(db: Db, idHash: Buffer) {
   const row = await db
