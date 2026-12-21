@@ -4,7 +4,7 @@ import { Refusal } from '../../core/refusal.ts';
 
 /**
  * Host routing (ADR 0014): a route answers only on the host name it is given. The name of the
- * constraint is `apiHost`; a route with no constraint answers on any host.
+ * constraint is `apiHost`; a route with no constraint answers on no host.
  */
 export const HOST_CONSTRAINT = 'apiHost';
 
@@ -19,7 +19,7 @@ export function hostNameOf(header: string | undefined): string | undefined {
  */
 export const hostConstraintStrategy = {
   name: HOST_CONSTRAINT,
-  mustMatchWhenDerived: false,
+  mustMatchWhenDerived: true,
   storage() {
     // Fastify hands in its own route handler type, which the package does not export.
     const routes = new Map<string, never>();
@@ -38,18 +38,10 @@ export const hostConstraintStrategy = {
   },
 };
 
-declare module 'fastify' {
-  interface FastifyContextConfig {
-    /** Set on every route of the operator scope, so the tenant session check skips it. */
-    operator?: boolean;
-  }
-}
-
 /** Every route registered after this, in this scope and below, answers only on `host`. */
-export function constrainRoutesToHost(app: FastifyInstance, host: string, config = {}) {
+export function constrainRoutesToHost(app: FastifyInstance, host: string) {
   app.addHook('onRoute', (route) => {
     route.constraints = { ...route.constraints, [HOST_CONSTRAINT]: host };
-    if (Object.keys(config).length > 0) route.config = { ...route.config, ...config };
   });
 }
 
@@ -65,7 +57,7 @@ export function registerOperatorScope(
 ) {
   const allowedOrigin = new URL(options.operatorOrigin).origin;
   app.register(async (scope) => {
-    constrainRoutesToHost(scope, options.operatorHost, { operator: true });
+    constrainRoutesToHost(scope, options.operatorHost);
     scope.addHook('onRequest', async (request: FastifyRequest) => {
       if (request.routeOptions.url === undefined) return;
       if (STATE_CHANGING.has(request.method) && request.headers.origin !== allowedOrigin)

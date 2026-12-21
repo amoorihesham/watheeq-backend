@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { testDeps } from '../../../test/support/deps.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { constrainRoutesToHost } from './hosts.ts';
 import { createHttpApp } from './http-app.ts';
 
 const apps: ReturnType<typeof createHttpApp>[] = [];
 function app() {
   const instance = createHttpApp(testDeps());
+  constrainRoutesToHost(instance, testDeps().config.API_HOST);
   apps.push(instance);
   return instance;
 }

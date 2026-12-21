@@ -69,7 +69,7 @@ function allowsNull(schema: Schema): boolean {
  * The only `oneOf` allowed is "null or one other typed shape", because its errors map cleanly:
  * the null branch's failure is noise, and the other branch's errors are the real ones.
  */
-export function assertMappable(schema: unknown, at: string, codes?: ReadonlySet<string>): void {
+export function assertMappable(schema: unknown, at: string, codes: ReadonlySet<string>): void {
   if (typeof schema !== 'object' || schema === null) return;
   const node = schema as Schema;
   for (const keyword of Object.keys(node)) {
@@ -77,7 +77,7 @@ export function assertMappable(schema: unknown, at: string, codes?: ReadonlySet<
       throw new Error(`${at}: keyword "${keyword}" has no FieldErrorCode`);
     }
     const code = KEYWORD_CODES[keyword];
-    if (codes && code !== undefined && !codes.has(code)) {
+    if (code !== undefined && !codes.has(code)) {
       throw new Error(
         `${at}: keyword "${keyword}" answers "${code}", which the contract does not list`,
       );

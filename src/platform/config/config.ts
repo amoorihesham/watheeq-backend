@@ -144,7 +144,7 @@ function reader(env: Env, problems: string[]) {
     /** A host name as the `Host` header carries it, without the port: `localhost`, `ops.watheeq.sa`. */
     hostName(name: string, fallback: string): string {
       const value = (read(name, fallback) ?? '').toLowerCase();
-      if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(value)) {
+      if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(value)) {
         problems.push(`${name} must be a host name without a port or scheme, got "${value}"`);
       }
       return value;
@@ -239,6 +239,14 @@ export function loadConfig(env: Env = process.env): Config {
 
   if (config.API_HOST === config.OPERATOR_API_HOST) {
     problems.push('API_HOST and OPERATOR_API_HOST must differ, or one host answers both APIs');
+  }
+
+  if (
+    URL.canParse(config.APP_BASE_URL) &&
+    URL.canParse(config.OPERATOR_APP_BASE_URL) &&
+    new URL(config.APP_BASE_URL).origin === new URL(config.OPERATOR_APP_BASE_URL).origin
+  ) {
+    problems.push('OPERATOR_APP_BASE_URL and APP_BASE_URL must be different origins');
   }
 
   if (problems.length > 0) {

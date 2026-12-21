@@ -58,6 +58,16 @@ describe('operator routes', () => {
 });
 
 describe('routes', () => {
+  it('hasRoute tells the hosts apart: a tenant operation is not on the operator host', () => {
+    const { method, url } = contract.operation(built[0] as string);
+    expect(app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } })).toBe(
+      true,
+    );
+    expect(
+      app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } }),
+    ).toBe(false);
+  });
+
   it.each(built)('%s has a route at its contract method and path', (operationId) => {
     expect(hasRoute(operationId)).toBe(true);
   });
@@ -103,7 +113,14 @@ const validatedInRouteTests = new Set(
   ),
 );
 
+const operatorBuilt = operator.operationIds.filter((id) => !operator.operation(id).planned);
+
 describe('route tests', () => {
+  // Empty until an operator operation is built, then it bites.
+  it.each(operatorBuilt)('%s has a route test that validates its response', (operationId) => {
+    expect(validatedInRouteTests).toContain(operationId);
+  });
+
   it.each(built)('%s has a route test that validates its response', (operationId) => {
     expect(validatedInRouteTests).toContain(operationId);
   });

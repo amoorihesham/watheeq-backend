@@ -55,6 +55,20 @@ describe('loadConfig', () => {
     ]);
   });
 
+  it('refuses a host name with an empty label', () => {
+    for (const bad of ['a..b', '.localhost', 'localhost.']) {
+      expect(problemsOf({ ...valid, API_HOST: bad }), bad).toEqual([
+        `API_HOST must be a host name without a port or scheme, got "${bad}"`,
+      ]);
+    }
+  });
+
+  it('refuses one web origin for both hosts, however the URL is written', () => {
+    expect(problemsOf({ ...valid, OPERATOR_APP_BASE_URL: `${valid.APP_BASE_URL}/ops/` })).toEqual([
+      'OPERATOR_APP_BASE_URL and APP_BASE_URL must be different origins',
+    ]);
+  });
+
   it('requires OPERATOR_APP_BASE_URL to be an http(s) URL', () => {
     expect(problemsOf({ ...valid, OPERATOR_APP_BASE_URL: undefined })).toEqual([
       'OPERATOR_APP_BASE_URL is required',
