@@ -495,7 +495,7 @@ export async function findFirstTenantAdminsOf(db: Db, tenantIds: readonly string
   return db
     .selectFrom('role_grants as g')
     .innerJoin('users as u', 'u.id', 'g.user_id')
-    .select(['g.tenant_id', 'u.email', 'u.status'])
+    .select(['g.tenant_id', 'u.id as user_id', 'u.email', 'u.status'])
     .distinctOn('g.tenant_id')
     .where('g.tenant_id', 'in', tenantIds)
     .where('g.role', '=', 'tenant_admin')

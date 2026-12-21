@@ -871,6 +871,52 @@ export async function lockUserStatus(db: Db, tenantId: string, userId: string) {
 }
 
 /**
+ * Locks one user row `FOR NO KEY UPDATE` and returns whether it is still `invited`, and whether its
+ * address is outside the tenant's domains; none for an unknown ID. Like `lockUserStatus`, taken
+ * before the user's invitation, so a resend or an address change queues with an accept the way
+ * every command that touches the link does.
+ */
+export async function lockInvitedUser(db: Db, tenantId: string, userId: string) {
+  const row = await db
+    .selectFrom('users')
+    .select(['status', 'outside_domains'])
+    .where('tenant_id', '=', tenantId)
+    .where('id', '=', userId)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+  return row ? { invited: row.status === 'invited', outsideDomains: row.outside_domains } : null;
+}
+
+/**
+ * Moves an `invited` account to another address. False when the address already has an account
+ * (the unique index decides, so two moves to one address end with one winner). The caller holds
+ * the user row from `lockInvitedUser`, so an account that is no longer `invited` is a bug and throws.
+ */
+export async function moveInvitedUser(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  move: { email: string; outsideDomains: boolean },
+): Promise<boolean> {
+  try {
+    const result = await db
+      .updateTable('users')
+      .set({ email: move.email, outside_domains: move.outsideDomains })
+      .where('tenant_id', '=', tenantId)
+      .where('id', '=', userId)
+      .where('status', '=', 'invited')
+      .executeTakeFirst();
+    if (result.numUpdatedRows !== 1n)
+      throw new Error('moveInvitedUser: the account was not invited');
+    return true;
+  } catch (error) {
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code === '23505' && constraint === 'users_email_key') return false;
+    throw error;
+  }
+}
+
+/**
  * Whose live invitation a token is, without using it up or locking it: the caller locks the user
  * first and takes the invitation after. System-wide: the token hash identifies the tenant.
  */

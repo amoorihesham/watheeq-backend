@@ -20,11 +20,14 @@ export type OperatorInputResult =
   | { ok: true; email: string; name: string }
   | { ok: false; field: 'email' | 'name' };
 
+/** Whether an address passes the contract's email rules. */
+export function isOperatorEmail(email: string): boolean {
+  return email.length <= EMAIL_MAX_LENGTH && EMAIL_FORMAT.test(email);
+}
+
 /** Checks an operator's email and name by the contract's rules; the email comes back lowercase. */
 export function parseOperatorInput(input: { email: string; name: string }): OperatorInputResult {
-  if (input.email.length > EMAIL_MAX_LENGTH || !EMAIL_FORMAT.test(input.email)) {
-    return { ok: false, field: 'email' };
-  }
+  if (!isOperatorEmail(input.email)) return { ok: false, field: 'email' };
   const rules = nameRules();
   const length = [...input.name].length;
   if (

@@ -349,3 +349,14 @@ export async function markOperatorEmailFailed(
     .where('id', '=', id)
     .execute();
 }
+
+/** Deletes the person's invitation emails still waiting to be sent; a sent one stays. */
+export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, userId: string) {
+  await db
+    .deleteFrom('outbox_emails')
+    .where('tenant_id', '=', tenantId)
+    .where('user_id', '=', userId)
+    .where('template', '=', 'user_invited')
+    .where('status', '=', 'pending')
+    .execute();
+}
