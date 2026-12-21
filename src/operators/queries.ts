@@ -287,25 +287,27 @@ export async function takeOperatorLink(
 
 /**
  * Makes an operator `active` with a sealed secret and the step of the code that proved it, and
- * sets the password when one is given (a first invite; a relink keeps its own). False for a
- * deactivated operator: the status test is in the write itself, so a deactivation that committed
- * while the finish ran is read again here and nothing is written.
+ * sets the password when one is given (a first invite; a relink keeps its own). The status test is
+ * in the write itself, so a deactivation that committed while the finish ran is read again here
+ * and nothing is written: a password is only ever set on an `invited` operator, anything else
+ * but `deactivated` may take a new authenticator. False when no row matched.
  */
 export async function activateOperator(
   db: Db,
   operatorId: string,
   credentials: { passwordHash: string | null; sealedSecret: string; step: number },
 ) {
+  const settingPassword = credentials.passwordHash !== null;
   const result = await db
     .updateTable('operators')
     .set({
       status: 'active',
       totp_secret: credentials.sealedSecret,
       totp_last_step: credentials.step,
-      ...(credentials.passwordHash === null ? {} : { password_hash: credentials.passwordHash }),
+      ...(settingPassword ? { password_hash: credentials.passwordHash } : {}),
     })
     .where('id', '=', operatorId)
-    .where('status', '<>', 'deactivated')
+    .where('status', settingPassword ? '=' : '<>', settingPassword ? 'invited' : 'deactivated')
     .executeTakeFirst();
   return result.numUpdatedRows === 1n;
 }

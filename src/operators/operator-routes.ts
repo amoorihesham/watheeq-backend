@@ -1,8 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
-import { type FinishEnrolmentInput, finishOperatorEnrolment } from './commands/finish-enrolment.ts';
-import { startOperatorEnrolment } from './commands/start-enrolment.ts';
+import {
+  type FinishEnrolmentInput,
+  finishOperatorEnrolment,
+} from './commands/finish-operator-enrolment.ts';
+import { startOperatorEnrolment } from './commands/start-operator-enrolment.ts';
 import { OPERATOR_SESSION_COOKIE, operatorSessionCookieOptions } from './session-cookie.ts';
 
 /**

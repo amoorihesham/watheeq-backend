@@ -85,6 +85,11 @@ export async function finishOperatorEnrolment(
       throw new Refusal('bad_request', 'token_invalid');
     }
     if (!(await takeOperatorLink(tx, tokenHash, now(), pending))) {
+      // The link is still there but holds another secret: a start replaced it after the code was
+      // read, so the code was checked against an old secret.
+      if (await findLiveOperatorLink(tx, tokenHash, now())) {
+        throw new Refusal('unauthenticated', 'invalid_credentials');
+      }
       throw new Refusal('bad_request', 'token_invalid');
     }
     // A deactivation that committed while the password was being hashed leaves it deactivated.

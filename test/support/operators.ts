@@ -81,3 +81,31 @@ export function secretOfUri(uri: string): string {
 export function authenticatorCode(secret: string, at: Date, steps = 0): string {
   return codeAt(hmacSha1, secret, stepAt(at) + steps);
 }
+
+/** Every operator-side row a refusal must leave as it was, and the audit rows it must not add. */
+export async function operatorSnapshot(db: Db) {
+  const rows = async (table: 'operators' | 'operator_links' | 'operator_sessions') =>
+    db.selectFrom(table).selectAll().orderBy(sql`1`).execute();
+  const count = async (table: 'operator_events' | 'audit_events' | 'operator_outbox_emails') =>
+    Number(
+      (await db.selectFrom(table).select(sql<number>`count(*)`.as('n')).executeTakeFirstOrThrow())
+        .n,
+    );
+  return JSON.stringify({
+    operators: await rows('operators'),
+    links: await rows('operator_links'),
+    sessions: await rows('operator_sessions'),
+    operatorEvents: await count('operator_events'),
+    auditEvents: await count('audit_events'),
+    outbox: await count('operator_outbox_emails'),
+  });
+}
+
+/** How many failed operator sign-in attempts are counted now. */
+export async function operatorFailureCount(db: Db) {
+  const row = await db
+    .selectFrom('operator_login_failures')
+    .select(sql<number>`count(*)`.as('n'))
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
