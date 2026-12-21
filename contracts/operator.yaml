@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.2
+  version: 0.2.8
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -207,7 +207,6 @@ paths:
     get:
       tags: [operator-accounts]
       operationId: listOperators
-      x-status: planned
       summary: List the operators (FR-O1.1)
       description: |
         Roles: Owner. Support and Billing are 403.
@@ -229,7 +228,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: inviteOperator
-      x-status: planned
       summary: Create an operator account and email its enrolment link (FR-O1.1)
       description: |
         Roles: Owner.
@@ -265,7 +263,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: changeOperatorRole
-      x-status: planned
       summary: Give an operator another role (FR-O1.5)
       description: |
         Roles: Owner.
@@ -299,7 +296,6 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: deactivateOperator
-      x-status: planned
       summary: Deactivate an operator and end their sessions at once (FR-O1.4, FR-O1.5)
       description: |
         Roles: Owner.
@@ -327,13 +323,13 @@ paths:
     post:
       tags: [operator-accounts]
       operationId: resetOperatorFactor
-      x-status: planned
       summary: Reset an operator's authenticator and email a relink link (FR-O1.3)
       description: |
         Roles: Owner.
         Clears the operator's authenticator secret, ends their sessions, and emails them a relink link (`operator_relink`) valid 24 hours; any earlier link of theirs stops working.
         The old authenticator's codes are refused from this moment, and the operator's password alone never opens a session: they link a new authenticator through `POST /auth/enrol/finish`, which needs the emailed token and the existing password.
         An operator who is not `active` (still `invited`, or deactivated) is 409 `invalid_transition`; an invited operator already holds an enrolment link.
+        An Owner's reset of their own factor is 409 `invalid_transition` too: it would end the only session able to undo it, so another Owner resets it.
         Writes `operator.factor_reset` to the operator record.
       responses:
         '200':
@@ -621,7 +617,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     OperatorConflict:
-      description: 'The action breaks a state rule. Codes: `is_last_owner` (deactivating, or changing the role of, the only active Owner), `invalid_transition` (acting on an operator whose status does not allow it: a role change on a deactivated operator, a reset on one who is not active).'
+      description: 'The action breaks a state rule. Codes: `is_last_owner` (deactivating, or changing the role of, the only active Owner), `invalid_transition` (acting on an operator whose status does not allow it: a role change on a deactivated operator, a reset on one who is not active, a reset of the caller''s own factor).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

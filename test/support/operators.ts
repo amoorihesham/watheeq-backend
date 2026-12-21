@@ -4,10 +4,15 @@ import { newToken } from '../../src/auth/verification-token.ts';
 import type { Deps } from '../../src/deps.ts';
 import { OPERATOR_LINK_LIFETIME_MS } from '../../src/operators/core/link-lifetime.ts';
 import { codeAt, newSecret, stepAt } from '../../src/operators/core/totp.ts';
-import { insertOperatorLink } from '../../src/operators/queries.ts';
+import {
+  insertOperatorLink,
+  markOperatorDeactivated,
+  setOperatorRole,
+} from '../../src/operators/queries.ts';
 import { hmacSha1, randomSecretBytes } from '../../src/platform/crypto/hmac.ts';
 import { seal } from '../../src/platform/crypto/seal.ts';
 import type { Db } from '../../src/platform/db/db.ts';
+import { blockedOrSettled, heldOpen } from './lock-waiters.ts';
 import { testPasswordHashOf } from './tenant.ts';
 
 /**
@@ -90,7 +95,11 @@ export function authenticatorCode(secret: string, at: Date, steps = 0): string {
  */
 export async function addActiveOperator(
   deps: Pick<Deps, 'db' | 'config'>,
-  options: { at: Date; email?: string; role?: 'owner' | 'support' | 'billing' },
+  options: {
+    at: Date;
+    email?: string;
+    role?: 'owner' | 'support' | 'billing';
+  },
 ) {
   const email = options.email ?? `op-${randomUUID()}@watheeq.sa`;
   const secret = newSecret(randomSecretBytes());
@@ -108,6 +117,28 @@ export async function addActiveOperator(
     .returning('id')
     .executeTakeFirstOrThrow();
   return { operatorId: operator.id, email, secret };
+}
+
+/**
+ * An `invited` Owner with a fixed ID that sorts after any generated one: a row a race test can
+ * hold locked (an Owner command locks every Owner row in ID order, so it takes its target first
+ * and waits here), and an actor ID for commands that write the event under it. It counts as no
+ * active Owner.
+ */
+export const LAST_ID = 'ffffffff-ffff-7fff-bfff-ffffffffffff';
+export async function addInvitedOwnerLast(db: Db, at: Date) {
+  await db
+    .insertInto('operators')
+    .values({
+      id: LAST_ID,
+      email: 'parked-owner@watheeq.sa',
+      name: 'Parked',
+      role: 'owner',
+      status: 'invited',
+      created_at: at,
+    })
+    .execute();
+  return LAST_ID;
 }
 
 /** Every operator-side row a refusal must leave as it was, and the audit rows it must not add. */
@@ -136,4 +167,32 @@ export async function operatorFailureCount(db: Db) {
     .select(sql<number>`count(*)`.as('n'))
     .executeTakeFirstOrThrow();
   return Number(row.n);
+}
+
+/**
+ * Runs a command for a new active Owner whose row another transaction holds, changed but not yet
+ * committed (deactivated, or moved to Support), so the command certainly waits for the row. The
+ * change then commits and the command finishes; returns what it threw (null if nothing) and
+ * whether it was seen waiting. The caller creates every other operator before calling.
+ */
+export async function runWhileActorChanges(
+  deps: Pick<Deps, 'db' | 'config'>,
+  change: 'deactivated' | 'demoted',
+  at: Date,
+  run: (actor: { operatorId: string; role: 'owner' }) => Promise<unknown>,
+) {
+  const { operatorId } = await addActiveOperator(deps, { at, role: 'owner' });
+  const holder = await heldOpen(deps.db, (tx) =>
+    change === 'deactivated'
+      ? markOperatorDeactivated(tx, operatorId, at)
+      : setOperatorRole(tx, operatorId, 'support'),
+  );
+  const running = run({ operatorId, role: 'owner' }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  const where = await blockedOrSettled(deps.db, 1, running);
+  holder.release();
+  await holder.done;
+  return { where, error: await running };
 }

@@ -12,12 +12,14 @@ import { hashToken } from '../../auth/verification-token.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { createDb } from '../../platform/db/db.ts';
 import { stepAt } from '../core/totp.ts';
-import { lockOperatorLoginCountsOf } from '../queries.ts';
+import { insertOperatorSession, lockOperatorLoginCountsOf } from '../queries.ts';
+import { deactivateOperator } from './deactivate-operator.ts';
 import { operatorLogin } from './login.ts';
 import {
   OPERATOR_ACCOUNT_FAILURE_LIMIT,
   OPERATOR_IP_FAILURE_LIMIT,
 } from './reserve-operator-attempt.ts';
+import { resetOperatorFactor } from './reset-operator-factor.ts';
 
 let current = DEMO_INSTANT;
 const t = useTestDeps({ now: () => current });
@@ -160,18 +162,21 @@ describe('operatorLogin', () => {
       })
       .execute();
     const gone = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
-    await t.deps.db
-      .updateTable('operators')
-      .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
-      .where('id', '=', gone.operatorId)
-      .execute();
+    const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    await deactivateOperator(
+      t.deps,
+      { operatorId: owner.operatorId, role: 'owner' },
+      gone.operatorId,
+    );
+    const before = await written();
 
     for (const email of ['nobody@watheeq.sa', 'invited@watheeq.sa', gone.email]) {
       expect(await refusal(signIn(email, TEST_PASSWORD, code))).toMatchObject({
         code: 'invalid_credentials',
       });
     }
-    expect(await written()).toEqual(NOTHING);
+    expect(before).toEqual({ ...NOTHING, operatorEvents: 1 });
+    expect(await written()).toEqual(before);
   });
 
   it('refuses the sixth failure for one email in 15 minutes, even with the right password and code', async () => {
@@ -222,28 +227,75 @@ describe('operatorLogin', () => {
 describe('operatorLogin: races', () => {
   it('leaves a deactivated operator with no session (guard: the status condition of the session write)', async () => {
     const { operatorId, email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     const code = authenticatorCode(secret, DEMO_INSTANT);
-    // The deactivation has written but not committed: the sign-in's plain reads still see `active`.
-    const deactivation = await heldOpen(t.deps.db, (tx) =>
+    const idHash = Buffer.alloc(32, 7);
+    await insertOperatorSession(t.deps.db, { idHash, operatorId, at: DEMO_INSTANT });
+    // The real deactivation marks the operator, then waits to delete the session row the holder
+    // has locked: it holds the operator row uncommitted while the sign-in's plain reads still see
+    // `active`, and the sign-in then waits on the operator row.
+    const holder = await heldOpen(t.deps.db, (tx) =>
       tx
-        .updateTable('operators')
-        .set({ status: 'deactivated', deactivated_at: DEMO_INSTANT })
-        .where('id', '=', operatorId)
+        .selectFrom('operator_sessions')
+        .select('id_hash')
+        .where('id_hash', '=', idHash)
+        .forUpdate()
         .execute(),
     );
+    const deactivation = deactivateOperator(
+      t.deps,
+      { operatorId: owner.operatorId, role: 'owner' },
+      operatorId,
+    );
+    const deactivationParked = await blockedOrSettled(t.deps.db, 1, deactivation);
     const racing = refusal(signIn(email, TEST_PASSWORD, code));
-    const where = await blockedOrSettled(t.deps.db, 1, racing);
-    deactivation.release();
-    await deactivation.done;
+    const bothParked = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
 
-    expect(where).toBe('blocked');
+    expect([deactivationParked, bothParked]).toEqual(['blocked', 'blocked']);
+    expect((await deactivation).status).toBe('deactivated');
     expect(await racing).toMatchObject({ code: 'invalid_credentials' });
-    expect(await written()).toEqual(NOTHING);
+    expect(await written()).toEqual({ ...NOTHING, operatorEvents: 1 });
     const row = await t.deps.db
       .selectFrom('operators')
       .select(['status', 'totp_last_step'])
+      .where('id', '=', operatorId)
       .executeTakeFirstOrThrow();
     expect(row).toEqual({ status: 'deactivated', totp_last_step: null });
+  });
+
+  it('refuses a code of a secret an Owner reset meanwhile (guard: the secret test of the step write)', async () => {
+    const { operatorId, email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
+    const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const code = authenticatorCode(secret, DEMO_INSTANT);
+    const idHash = Buffer.alloc(32, 7);
+    await insertOperatorSession(t.deps.db, { idHash, operatorId, at: DEMO_INSTANT });
+    // The real reset clears the secret, then waits to delete the session row the holder has
+    // locked: the sign-in has read the old secret and waits on the operator row at its step write.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('operator_sessions')
+        .select('id_hash')
+        .where('id_hash', '=', idHash)
+        .forUpdate()
+        .execute(),
+    );
+    const reset = resetOperatorFactor(
+      t.deps,
+      { operatorId: owner.operatorId, role: 'owner' },
+      operatorId,
+    );
+    const resetParked = await blockedOrSettled(t.deps.db, 1, reset);
+    const racing = refusal(signIn(email, TEST_PASSWORD, code));
+    const bothParked = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
+
+    expect([resetParked, bothParked]).toEqual(['blocked', 'blocked']);
+    expect((await reset).authenticatorLinked).toBe(false);
+    expect(await racing).toMatchObject({ code: 'invalid_credentials' });
+    expect(await written()).toEqual({ ...NOTHING, operatorEvents: 1 });
   });
 
   it('ends with one session when two sign-ins use one code at once (guard: the step test of the step write)', async () => {

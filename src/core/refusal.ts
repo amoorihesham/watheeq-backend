@@ -30,6 +30,8 @@ export const PROBLEM_CODES = [
   'validation_failed',
   'too_many_attempts',
   'internal_error',
+  // Operator API only (contracts/operator.yaml).
+  'is_last_owner',
 ] as const;
 
 export type ProblemCode = (typeof PROBLEM_CODES)[number];

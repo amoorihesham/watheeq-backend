@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
+  addActiveOperator,
+  addInvitedOwnerLast,
   addOperatorWithLink,
   authenticatorCode,
   clearOperators,
@@ -15,9 +17,10 @@ import { verifyPassword } from '../../auth/password.ts';
 import { hashToken } from '../../auth/verification-token.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { open } from '../../platform/crypto/seal.ts';
-import { createDb, type Db } from '../../platform/db/db.ts';
+import { createDb } from '../../platform/db/db.ts';
 import { stepAt } from '../core/totp.ts';
 import { lockOperatorLoginCountsOf, lockOperatorStatus } from '../queries.ts';
+import { deactivateOperator } from './deactivate-operator.ts';
 import { finishOperatorEnrolment } from './finish-operator-enrolment.ts';
 import { OPERATOR_ACCOUNT_FAILURE_LIMIT } from './reserve-operator-attempt.ts';
 import { startOperatorEnrolment } from './start-operator-enrolment.ts';
@@ -331,8 +334,6 @@ describe('finishOperatorEnrolment: races', () => {
     },
   );
 
-  // Stands in for deactivateOperator, which locks the operator row and then deletes the link.
-  // T12 switches this test to the real command.
   it('waits for a deactivation that holds the operator row, then finds the link gone (guard: the operator-row lock)', async () => {
     const { token, operatorId } = await addOperatorWithLink(t.deps.db, {
       purpose: 'enrol',
@@ -340,18 +341,26 @@ describe('finishOperatorEnrolment: races', () => {
     });
     const { secret } = await start(token);
     const code = authenticatorCode(secret, DEMO_INSTANT);
-    let deactivation!: Db;
-    const holder = await heldOpen(t.deps.db, async (tx) => {
-      deactivation = tx;
-      await lockOperatorStatus(tx, operatorId);
-    });
+    const actor = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const parked = await addInvitedOwnerLast(t.deps.db, DEMO_INSTANT);
+    // The real deactivation locks the operator row, then waits for the parked Owner row: it holds
+    // the operator row while the finish runs. Without the finish's own lock on that row, the
+    // finish takes the link first and waits for the row, and the deactivation then waits for the
+    // link: a circle (40P01).
+    const holder = await heldOpen(t.deps.db, (tx) => lockOperatorStatus(tx, parked));
+    const deactivation = deactivateOperator(
+      t.deps,
+      { operatorId: actor.operatorId, role: 'owner' },
+      operatorId,
+    );
+    const deactivationParked = await blockedOrSettled(t.deps.db, 1, deactivation);
     const racing = refusal(finish(token, NEW_PASSWORD, code));
-    const where = await blockedOrSettled(t.deps.db, 1, racing);
-    await deactivation.deleteFrom('operator_links').where('operator_id', '=', operatorId).execute();
+    const bothParked = await blockedOrSettled(t.deps.db, 2, racing);
     holder.release();
     await holder.done;
 
-    expect(where).toBe('blocked');
+    expect([deactivationParked, bothParked]).toEqual(['blocked', 'blocked']);
+    expect((await deactivation).status).toBe('deactivated');
     expect(await racing).toMatchObject({ code: 'token_invalid' });
     expect(await t.deps.db.selectFrom('operator_sessions').selectAll().execute()).toEqual([]);
     const operator = await t.deps.db
@@ -359,7 +368,7 @@ describe('finishOperatorEnrolment: races', () => {
       .select(['status', 'password_hash'])
       .where('id', '=', operatorId)
       .executeTakeFirstOrThrow();
-    expect(operator).toEqual({ status: 'invited', password_hash: null });
+    expect(operator).toEqual({ status: 'deactivated', password_hash: null });
   });
 
   it('answers invalid_credentials when a start replaced the secret after the code was read', async () => {
