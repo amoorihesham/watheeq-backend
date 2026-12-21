@@ -40,6 +40,7 @@ Five wrong passwords lock an account, and with a frozen clock that lock would ne
 - Everything is published on the loopback addresses only: 127.0.0.1, and for the API also `[::1]`, so the name `localhost` works whichever address a client tries first.
 - The API answers only to the host name `localhost` (`API_HOST`, ADR 0014): a call to `127.0.0.1:3000`, or under any other host name, gets 404 `not_found` on every path.
   A proxy that forwards the browser's `Host` header (Vite's `changeOrigin: false`) is fine when the browser used `localhost`; one that rewrites it to `127.0.0.1` is not.
+- The operator API (`OPERATOR_API_HOST`, default `ops.localhost`) is not part of the profile yet: the profile only sets `OPERATOR_APP_BASE_URL` and `OPERATOR_SECRET_KEY` so the config check passes.
 - Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
 - The frontend's proxy forwards `/api/*` to the API with the prefix stripped (frontend ADR 0001).
 - `E2E_APP_BASE_URL` is the only `Origin` accepted on state-changing requests (any other gets 403) and the base of every link in an email.

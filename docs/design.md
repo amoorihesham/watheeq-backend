@@ -107,6 +107,9 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 
 ## 5. Cross-cutting
 
+The operator side (operator accounts, their second-factor sign-in, and tenant creation) has its own host, cookie, and contract; it is described in [operator-design.md](operator-design.md).
+The items below are the tenant side's.
+
 - **Sessions** (ADR 0007): a Postgres session row, its random ID in an `HttpOnly`, `SameSite=Lax` cookie; 30 minutes idle, 12 hours total; deleted on deactivation and password reset.
   Cross-site forgery is blocked by `SameSite` plus an `Origin` check on state-changing calls.
 - **Login protection** (ADR 0007): passwords 12 to 128 characters, no composition rules, common-password list; 5 failures per account in 15 minutes lock login for 15 minutes, plus a per-IP limit.
