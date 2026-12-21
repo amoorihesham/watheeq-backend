@@ -437,3 +437,39 @@ export async function deleteOperatorSession(db: Db, idHash: Buffer) {
     .executeTakeFirst();
   return row?.operator_id ?? null;
 }
+
+/**
+ * One page of the operator record, newest first. The ID breaks a tie between events at the same
+ * instant, so the `(at, id)` keyset neither drops nor repeats one at a page boundary.
+ */
+export async function findOperatorEvents(
+  db: Db,
+  query: {
+    operatorId: string | null;
+    tenantId: string | null;
+    after: { at: Date; id: string } | null;
+    limit: number;
+  },
+) {
+  let rows = db
+    .selectFrom('operator_events as e')
+    .leftJoin('operators as o', 'o.id', 'e.operator_id')
+    .select([
+      'e.id',
+      'e.action',
+      'e.operator_id',
+      'o.name as operator_name',
+      'e.tenant_id',
+      'e.target_type',
+      'e.target_id',
+      'e.data',
+      'e.at',
+    ]);
+  if (query.operatorId) rows = rows.where('e.operator_id', '=', query.operatorId);
+  if (query.tenantId) rows = rows.where('e.tenant_id', '=', query.tenantId);
+  const { after } = query;
+  if (after) {
+    rows = rows.where((eb) => eb(eb.refTuple('e.at', 'e.id'), '<', eb.tuple(after.at, after.id)));
+  }
+  return rows.orderBy('e.at', 'desc').orderBy('e.id', 'desc').limit(query.limit).execute();
+}

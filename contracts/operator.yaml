@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.0
+  version: 0.2.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -350,7 +350,6 @@ paths:
     get:
       tags: [operator-accounts]
       operationId: listOperatorEvents
-      x-status: planned
       summary: The operator record of changes (FR-O0.3)
       description: |
         Roles: Owner. Support and Billing are 403.

@@ -11,6 +11,7 @@ import {
 import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
+import { recordOperatorEvent } from './commands/record-operator-event.ts';
 import { OPERATOR_ACCOUNT_FAILURE_LIMIT } from './commands/reserve-operator-attempt.ts';
 
 const t = useTestDeps();
@@ -361,5 +362,133 @@ describe('GET /me and POST /auth/logout', () => {
     const res = await post('/auth/logout', {});
     expect(res.statusCode).toBe(401);
     assertMatchesContract('operatorLogout', res, contract);
+  });
+});
+
+describe('GET /operator-events', () => {
+  const TENANT_A = '11111111-1111-4111-8111-111111111111';
+  const TENANT_B = '22222222-2222-4222-8222-222222222222';
+  const minute = (n: number) => new Date(DEMO_INSTANT.getTime() + n * 60_000);
+
+  async function signedIn(role: 'owner' | 'support' | 'billing') {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
+    const res = await post('/auth/login', {
+      email: operator.email,
+      password: TEST_PASSWORD,
+      code: authenticatorCode(operator.secret, DEMO_INSTANT),
+    });
+    const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value ?? '';
+    return { ...operator, cookies: { watheeq_ops_session: cookie } };
+  }
+  const list = (query: string, cookies: Record<string, string> = {}) =>
+    app.inject({
+      method: 'GET',
+      url: `/operator-events${query}`,
+      headers: { host: 'ops.localhost' },
+      cookies,
+    });
+  const record = (
+    operatorId: string | null,
+    action: string,
+    at: Date,
+    tenantId: string | null = null,
+  ) =>
+    t.deps.db.transaction().execute((tx) =>
+      recordOperatorEvent(
+        { db: tx, now: () => at },
+        {
+          operatorId,
+          action,
+          tenantId,
+          targetType: tenantId ? 'tenant' : 'operator',
+          targetId: tenantId ?? operatorId ?? TENANT_A,
+        },
+      ),
+    );
+  const items = (res: { body: string }) =>
+    (reply(res).items as { action: string; operator: { id: string } | null }[]).map(
+      (e) => e.action,
+    );
+
+  it('lists what enrolment, and sign-in wrote, newest first, for an Owner', async () => {
+    const { token } = await addOperatorWithLink(t.deps.db, { purpose: 'enrol', at: DEMO_INSTANT });
+    const started = await post('/auth/enrol/start', { token });
+    const done = await post('/auth/enrol/finish', {
+      token,
+      password: NEW_PASSWORD,
+      code: authenticatorCode(secretOfUri(String(reply(started).otpauthUri)), DEMO_INSTANT),
+    });
+    expect(done.statusCode).toBe(200);
+    const owner = await signedIn('owner');
+    const again = await signedIn('owner');
+
+    const res = await list('', again.cookies);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('listOperatorEvents', res, contract);
+    expect(items(res).toSorted()).toEqual(
+      ['operator.enrolled', 'operator.signed_in', 'operator.signed_in'].toSorted(),
+    );
+    const first = (reply(res).items as { operator: { id: string; name: string } }[])[0];
+    expect(first?.operator).toEqual({ id: again.operatorId, name: 'Reem' });
+    expect(owner.operatorId).not.toBe(again.operatorId);
+  });
+
+  it('orders newest first and pages by a cursor without a repeat or a gap', async () => {
+    const owner = await signedIn('owner');
+    for (const [n, action] of ['a.one', 'a.two', 'a.three', 'a.four', 'a.five'].entries()) {
+      await record(owner.operatorId, action, minute(60 + n));
+    }
+
+    const first = await list('?limit=2', owner.cookies);
+    expect(first.statusCode).toBe(200);
+    assertMatchesContract('listOperatorEvents', first, contract);
+    expect(items(first)).toEqual(['a.five', 'a.four']);
+    const second = await list(`?limit=2&cursor=${String(reply(first).nextCursor)}`, owner.cookies);
+    expect(items(second)).toEqual(['a.three', 'a.two']);
+    const third = await list(`?limit=2&cursor=${String(reply(second).nextCursor)}`, owner.cookies);
+    expect(items(third)).toEqual(['a.one', 'operator.signed_in']);
+    expect(reply(third).nextCursor).toBeNull();
+  });
+
+  it('filters by operator and by tenant', async () => {
+    const owner = await signedIn('owner');
+    const other = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+    await record(owner.operatorId, 'tenant.created', minute(10), TENANT_A);
+    await record(other.operatorId, 'tenant.renamed', minute(11), TENANT_A);
+    await record(other.operatorId, 'tenant.created', minute(12), TENANT_B);
+
+    const byOperator = await list(`?operatorId=${other.operatorId}`, owner.cookies);
+    expect(items(byOperator)).toEqual(['tenant.created', 'tenant.renamed']);
+    const byTenant = await list(`?tenantId=${TENANT_A}`, owner.cookies);
+    expect(items(byTenant)).toEqual(['tenant.renamed', 'tenant.created']);
+    const both = await list(`?tenantId=${TENANT_A}&operatorId=${owner.operatorId}`, owner.cookies);
+    expect(items(both)).toEqual(['tenant.created']);
+    assertMatchesContract('listOperatorEvents', both, contract);
+  });
+
+  it('answers 403 to Support and Billing and writes nothing', async () => {
+    for (const role of ['support', 'billing'] as const) {
+      const { cookies } = await signedIn(role);
+      const before = await counts();
+      const res = await list('', cookies);
+      expect(res.statusCode).toBe(403);
+      expect(reply(res).code).toBe('forbidden');
+      assertMatchesContract('listOperatorEvents', res, contract);
+      expect(await counts()).toEqual(before);
+    }
+  });
+
+  it('answers 401 with no session, and 422 for a bad cursor or a stray key', async () => {
+    const unauthenticated = await list('');
+    expect(unauthenticated.statusCode).toBe(401);
+    assertMatchesContract('listOperatorEvents', unauthenticated, contract);
+
+    const { cookies } = await signedIn('owner');
+    const badCursor = await list('?cursor=nope', cookies);
+    expect(badCursor.statusCode).toBe(422);
+    assertMatchesContract('listOperatorEvents', badCursor, contract);
+    expect((await list('?colour=red', cookies)).statusCode).toBe(422);
+    expect((await list('?tenantId=not-a-uuid', cookies)).statusCode).toBe(422);
   });
 });

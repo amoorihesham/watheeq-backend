@@ -6,6 +6,7 @@ import { type FinishEnrolmentInput, finishOperatorEnrolment } from './commands/f
 import { type OperatorLoginInput, operatorLogin } from './commands/login.ts';
 import { operatorLogout } from './commands/logout.ts';
 import { startOperatorEnrolment } from './commands/start-enrolment.ts';
+import { type ListOperatorEventsQuery, listOperatorEvents } from './list-operator-events.ts';
 import { findOperatorMe } from './queries.ts';
 import { OPERATOR_SESSION_COOKIE, operatorSessionCookieOptions } from './session-cookie.ts';
 import { operatorOf, registerOperatorSessionHook } from './session-hook.ts';
@@ -78,6 +79,14 @@ export function registerOperatorRoutes(scope: FastifyInstance, deps: Deps) {
         .code(204)
         .send();
     },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'listOperatorEvents',
+    async (request) =>
+      listOperatorEvents(deps, operatorOf(request), request.query as ListOperatorEventsQuery),
     contract,
   );
 }
