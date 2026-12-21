@@ -1,7 +1,9 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { promisify } from 'node:util';
+import { loadContract } from '../../src/platform/contract/contract.ts';
 import { assertMatchesContract } from './contract-response.ts';
 import { localEnv } from './deps.ts';
 
@@ -135,4 +137,111 @@ export function browser(base: string) {
     body: JSON.stringify(payload),
   });
   return { call, json };
+}
+
+/** The operator API's host name, as the operator web app's browser sends it. */
+export const OPERATOR_HOST = 'ops.localhost';
+
+/**
+ * One HTTP call with a `Host` header of the caller's choosing, which `fetch` refuses to send.
+ * Fails when the server does not answer in 10 s.
+ */
+export function requestOnHost(
+  url: URL,
+  host: string,
+  init: { method?: string; headers?: Headers; body?: string },
+): Promise<{ status: number; headers: Headers; text: string }> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { host };
+    init.headers?.forEach((value, key) => {
+      headers[key] = value;
+    });
+    const req = httpRequest(
+      url,
+      { method: init.method ?? 'GET', headers, timeout: 10_000 },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          text += chunk;
+        });
+        res.on('end', () => {
+          const replyHeaders = new Headers();
+          for (const [key, value] of Object.entries(res.headers)) {
+            for (const one of [value ?? []].flat()) replyHeaders.append(key, one);
+          }
+          resolve({ status: res.statusCode ?? 0, headers: replyHeaders, text });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`no answer from ${url} in 10 s`)));
+    req.on('error', reject);
+    req.end(init.body);
+  });
+}
+
+/**
+ * A browser on the operator web app: the operator host name, the operator app's Origin, and the
+ * operator session cookie it was given. Every reply is checked against `operator.yaml`.
+ * The connection goes to the server's own address; only the `Host` header names the operator host.
+ */
+export function operatorBrowser(base: string) {
+  const contract = loadContract('operator');
+  const port = new URL(base).port;
+  let cookie: string | undefined;
+  async function call(
+    operationId: string,
+    path: string,
+    init: { method?: string; headers?: HeadersInit; body?: string } = {},
+  ) {
+    const headers = new Headers(init.headers);
+    headers.set('origin', localEnv.OPERATOR_APP_BASE_URL);
+    if (cookie) headers.set('cookie', cookie);
+    const res = await requestOnHost(new URL(`${base}${path}`), `${OPERATOR_HOST}:${port}`, {
+      ...init,
+      headers,
+    });
+    const session = res.headers
+      .getSetCookie()
+      .find((c) => c.startsWith('watheeq_ops_session='))
+      ?.split(';')[0];
+    if (session) cookie = session;
+    assertMatchesContract(
+      operationId,
+      { statusCode: res.status, headers: Object.fromEntries(res.headers), body: res.text },
+      contract,
+    );
+    return { status: res.status, json: () => JSON.parse(res.text) };
+  }
+  const json = (method: string, payload: object) => ({
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return { call, json };
+}
+
+/**
+ * Runs a `src/scripts/` script as `pnpm` would, on `databaseUrl` with the clock pinned, and
+ * returns what it printed; a script that exits non-zero rejects with its own words.
+ */
+export async function runScript(
+  databaseUrl: string,
+  pinned: string,
+  script: string,
+  args: string[],
+): Promise<string> {
+  const env = {
+    PATH: process.env.PATH,
+    ...localEnv,
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+    WATHEEQ_NOW: pinned,
+  };
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [`src/scripts/${script}.ts`, ...args],
+    { env, timeout: 20_000 },
+  );
+  return stdout;
 }
