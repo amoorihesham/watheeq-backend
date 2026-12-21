@@ -153,7 +153,7 @@ describe('resendTenantAdminInvite', () => {
     expect(await writesOf(tenantId)).toBe(before);
   });
 
-  it('is 409 invite_accepted for a tenant whose Tenant-Admin is active from the start', async () => {
+  it('is 404 for a tenant Watheeq did not create, whose Tenant-Admin it never invited', async () => {
     const { tenantId } = await makeBareTenant(t.deps);
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
 
@@ -165,7 +165,7 @@ describe('resendTenantAdminInvite', () => {
       ),
     );
 
-    expect(refused).toMatchObject({ code: 'invite_accepted' });
+    expect(refused).toMatchObject({ kind: 'not_found' });
   });
 
   it('is 403 for Billing and 404 for no tenant, writing nothing', async () => {

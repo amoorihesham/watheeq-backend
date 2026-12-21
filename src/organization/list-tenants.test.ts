@@ -27,7 +27,7 @@ describe('the tenant view', () => {
       domains: [],
       createdAt: DEMO_INSTANT.toISOString(),
       userCounts: { prepared: 0, invited: 0, pendingVerification: 0, active: 1, deactivated: 0 },
-      adminInvite: { state: 'accepted' },
+      adminInvite: null,
     });
 
     await insertEmailDomain(t.deps.db, tenant.tenantId, 'age-tenant.sa', DEMO_INSTANT);

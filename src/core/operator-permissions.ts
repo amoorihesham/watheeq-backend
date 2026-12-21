@@ -23,8 +23,12 @@ export const OPERATOR_ROLE_PERMISSIONS: Readonly<
   billing: [],
 };
 
+export function roleCan(role: OperatorRole, permission: OperatorPermission): boolean {
+  return OPERATOR_ROLE_PERMISSIONS[role].includes(permission);
+}
+
 export function operatorCan(actor: OperatorActor, permission: OperatorPermission): boolean {
-  return OPERATOR_ROLE_PERMISSIONS[actor.role].includes(permission);
+  return roleCan(actor.role, permission);
 }
 
 /** Throws the 403 `forbidden` refusal when the operator's role lacks the permission. */

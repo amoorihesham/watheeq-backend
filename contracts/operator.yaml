@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.14
+  version: 0.4.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -410,6 +410,7 @@ paths:
         Roles: Owner, Support. Billing is 403.
         Builds the tenant with the default calendar and the default deadlines, an optional first email domain, and an `invited` Tenant-Admin who receives the tenant `user_invited` email, whose link completes through the tenant API's `POST /auth/accept-invite`.
         `domain` applies the tenant API's rules for `addEmailDomain`: a public email provider such as gmail.com is 422 `validation_failed` with the field code `public_email_domain` on `domain`, and a domain any tenant already holds is 409 `domain_taken` (the reply never says whose).
+        An `adminEmail` on a domain another tenant holds is 422 `validation_failed` with the field code `domain_not_registered` on `adminEmail`, as the tenant API refuses an invitation on another tenant's domain; an address on no registered domain is accepted, and the Tenant-Admin is then outside every domain.
         An `adminEmail` that already has a tenant account, in any tenant, is 409 `email_taken`.
         Refusals come in the order 403, 422, 409; a refusal writes nothing.
         Writes `tenant.created` and `user.invited` to the tenant's record of changes as done by Watheeq (shown with the `actorKind: watheeq` field that tenant contract 0.19.0 adds, T14), and `tenant.created` to the operator record.
@@ -755,7 +756,7 @@ components:
       description: |
         The closed list of field codes inside `validation_failed`; the API never sends any other.
         Schema rules: `required`, `too_short`, `too_long`, `too_small`, `too_large`, `invalid_format`, `invalid_value`, `invalid_type`, `unknown_field`, with the tenant API's meanings.
-        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain).
+        Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain), `domain_not_registered` (on `createTenant`'s `adminEmail`: the address is on a domain another tenant holds).
       enum:
         - required
         - too_short
@@ -768,6 +769,7 @@ components:
         - unknown_field
         - password_too_common
         - public_email_domain
+        - domain_not_registered
 
     TokenInput:
       type: object
@@ -907,7 +909,7 @@ components:
             active: { type: integer, minimum: 0 }
             deactivated: { type: integer, minimum: 0 }
         adminInvite:
-          description: 'The first Tenant-Admin invite, or null for a tenant created without one.'
+          description: 'The invite `createTenant` sent to the first Tenant-Admin, kept even when the tenant later adds other Tenant-Admins; null for a tenant created without one, and once that account is erased or deactivated.'
           oneOf:
             - type: 'null'
             - type: object

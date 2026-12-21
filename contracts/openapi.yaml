@@ -3313,7 +3313,7 @@ components:
         - `request.court_wait_ended`: no keys, written by `POST /requests/{id}/court-resume`.
         - `request.requester_changed`: `fromRequester` and `toRequester` (both a `PersonRef`), written by `POST /requests/{id}/change-requester`. Example `data`: `{ fromRequester: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Ahmad, erased: false }, toRequester: { id: 01933b6e-0000-7000-8000-00000000a008, name: Noura Al-Saud, erased: false } }`.
         - `message.posted`: `kind` and `messageId`; `targetType` is `request` and `targetId` is the request's ID. It is written for every message posted through `POST /requests/{id}/messages`, including internal notes, questions (`kind` `question`), and answers (`kind` `answer`), which is why the requester is refused the history; a question or an answer is one event, with no separate pause event. A send-back note is recorded only by `request.sent_back`, whose data holds its `messageId`.
-        Tenant-level events, listed by `GET /audit-events`; every key is always present, and a value is only a date, an `HH:MM` time, a number, a boolean, a code, or a domain name, never a person's name or email (ADR 0005; a company domain is not personal data); a person is stored as an ID and resolved to a `PersonRef` at read time).
+        Tenant-level events, listed by `GET /audit-events`; every key is always present, and a value is only a date, an `HH:MM` time, a number, a boolean, a code, a domain name, or a section or tenant name (not personal data, operator-design.md section 4), never a person's name or email (ADR 0005; a company domain is not personal data); a person is stored as an ID and resolved to a `PersonRef` at read time).
         A settings event keeps the values before and after, so the record can settle a dispute after the setting has changed again (NFR-4); a key pair `fromX` and `toX` holds the old and the new value of `X`.
         - `email_domain.added`: `domain`. `targetType` `email_domain`, `targetId` the domain's ID.
         - `email_domain.removed`: `domain`. `targetType` `email_domain`, `targetId` the removed domain's ID, which no longer points at a row.
@@ -3322,7 +3322,7 @@ components:
         - `calendar_day.removed`: the same keys as `calendar_day.added`, holding the values removed.
         - `calendar_day.updated`: `fromKind`, `toKind`, `fromLabel`, `toLabel`, `fromStartDate`, `toStartDate`, `fromEndDate`, `toEndDate`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from ramadan to holiday has non-null `from` times and null `to` times).
         - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
-        - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID.
+        - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID. Also written by Watheeq (tenant creation, invite resend).
         - `role.granted`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user already held the role.
         - `role.removed`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user did not hold the role. The `request.reassigned` events of a handover are request events, read through `GET /requests/{id}/history`.
         - `gc.appointed`: `user` (a `PersonRef`, the new GC), `previousGc` (a `PersonRef`, the GC replaced, null for a first appointment). `targetType` `user`, `targetId` the new GC's ID. Written instead of `role.granted`. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a00a, name: Khalid Al-Mutairi, erased: false }, previousGc: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false } }`.
@@ -3331,16 +3331,16 @@ components:
         - `request.deleted`: `reference`, `serviceType`; never the subject or any text. `targetType` `deleted_request`, `targetId` the deleted request's ID, which no longer points at a row; it is listed by `GET /audit-events`. Example `data`: `{ reference: 2026-0042, serviceType: contract_review }`.
         - `privacy.erasure_carried_out`, `privacy.erasure_refused`: `user` (a `PersonRef`, the person; `erased: true` after a carry out). `targetType` `erasure`, `targetId` the ID of the decision in `listErasureRequests`. The reason of a refusal is never in the event. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a009, name: null, erased: true } }`.
         - `section.created`, `section.deleted`: `name`, `manager` (a `PersonRef`, null when the section had no manager), `handlers` (an array of `PersonRef`). `targetType` `section`, `targetId` the section's ID, which no longer points at a row after `section.deleted`.
+        - `section.updated`: `fromName`, `toName`, `fromManager`, `toManager` (each a `PersonRef`, or null), `fromHandlers`, `toHandlers` (arrays of `PersonRef`). `targetType` `section`, `targetId` the section's ID.
         - `tenant.created`: `name`, `domain` (the first domain, null when none was given). `targetType` `tenant`, `targetId` the tenant's ID. Written by Watheeq (`actorKind` `watheeq`, `actor` null) when it creates the tenant.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`, `targetId` the tenant's ID. Written by Watheeq.
         - `user.invite_changed`: `user` (a `PersonRef`, the invited Tenant-Admin). `targetType` `user`, `targetId` the user's ID. Written by Watheeq when it changes the address of an invite that was not yet accepted; neither address is in the record (ADR 0005). A resend by Watheeq writes `user.invited` again.
-        - `section.updated`: `fromName`, `toName`, `fromManager`, `toManager` (each a `PersonRef`, or null), `fromHandlers`, `toHandlers` (arrays of `PersonRef`). `targetType` `section`, `targetId` the section's ID.
         Later phases add codes; a client shows an unknown code as its raw text.
       required: [id, action, actor, actorKind, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         action: { type: string, example: request.moved }
-        actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: 'Null when `actorKind` is `system` (such as the sweep) or `watheeq`; read `actorKind` to tell which.' }
+        actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: 'Null when `actorKind` is `system` or `watheeq`; read `actorKind` to tell which.' }
         actorKind:
           type: string
           enum: [user, system, watheeq]
@@ -3353,7 +3353,7 @@ components:
         targetId: { $ref: '#/components/schemas/Id' }
         data:
           type: object
-          description: IDs, codes, numbers, dates, `HH:MM` times, booleans, arrays of these, domain names, and a `PersonRef` for each key that names a person; the stored value is an ID, resolved to a `PersonRef` at read time.
+          description: IDs, codes, numbers, dates, `HH:MM` times, booleans, arrays of these, domain names, a section or tenant name (not personal data, operator-design.md section 4), and a `PersonRef` for each key that names a person; the stored value is an ID, resolved to a `PersonRef` at read time.
           additionalProperties: true
           example: { fromStageKey: in_review, toStageKey: negotiation }
         at: { type: string, format: date-time }

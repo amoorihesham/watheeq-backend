@@ -431,6 +431,14 @@ export async function findTenantRowForUpdate(db: Db, tenantId: string) {
   );
 }
 
+/** Records the account an operator invited as the tenant's Tenant-Admin (see `createTenant`). */
+export async function setTenantWatheeqAdmin(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ watheeq_admin_id: userId })
+    .where('id', '=', tenantId)
+    .execute();
+}
 export async function updateTenantName(db: Db, tenantId: string, name: string) {
   await db.updateTable('tenants').set({ name }).where('id', '=', tenantId).execute();
 }
@@ -489,18 +497,18 @@ export async function findTenantIdsWithGc(db: Db, tenantIds: readonly string[], 
   return rows.map((row) => row.tenant_id);
 }
 
-/** Each given tenant's first Tenant-Admin, the oldest account holding that role; none is absent. */
-export async function findFirstTenantAdminsOf(db: Db, tenantIds: readonly string[]) {
+/**
+ * The account each given tenant's operator invited when creating it (`tenants.watheeq_admin_id`);
+ * a tenant made without one is absent. An erased account has no address (email null).
+ */
+export async function findWatheeqAdminsOf(db: Db, tenantIds: readonly string[]) {
   if (tenantIds.length === 0) return [];
   return db
-    .selectFrom('role_grants as g')
-    .innerJoin('users as u', 'u.id', 'g.user_id')
-    .select(['g.tenant_id', 'u.id as user_id', 'u.email', 'u.status'])
-    .distinctOn('g.tenant_id')
-    .where('g.tenant_id', 'in', tenantIds)
-    .where('g.role', '=', 'tenant_admin')
-    .orderBy('g.tenant_id')
-    .orderBy('u.created_at')
-    .orderBy('u.id')
+    .selectFrom('tenants as t')
+    .innerJoin('users as u', (join) =>
+      join.onRef('u.tenant_id', '=', 't.id').onRef('u.id', '=', 't.watheeq_admin_id'),
+    )
+    .select(['t.id as tenant_id', 'u.id as user_id', 'u.email', 'u.status'])
+    .where('t.id', 'in', tenantIds)
     .execute();
 }

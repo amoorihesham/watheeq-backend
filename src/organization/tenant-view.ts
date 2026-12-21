@@ -2,9 +2,9 @@ import type { Deps } from '../deps.ts';
 import {
   countUsersByStatusOf,
   findEmailDomainsOf,
-  findFirstTenantAdminsOf,
   findTenantIdsWithGc,
   findTenantRow,
+  findWatheeqAdminsOf,
 } from './queries.ts';
 
 const DAY_MS = 24 * 3_600_000;
@@ -15,6 +15,9 @@ type TenantRow = { id: string; name: string; created_at: Date };
  * Tenants as the operator API shows them (`Tenant` in `operator.yaml`): name, derived state,
  * domains, and counts, with no request content and no person's name (FR-O0.2). The state is not
  * stored: `setting_up` until the tenant has a domain and a live GC, then `ready` (FR-O2.4).
+ * `adminInvite` follows the account `createTenant` invited (`tenants.watheeq_admin_id`), not the
+ * oldest Tenant-Admin: null for a tenant made without an operator, and null once that account is
+ * erased (no address left) or deactivated (no invite left to fix).
  * Four queries however many tenants, each reading only the given tenants' rows.
  */
 export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, rows: TenantRow[]) {
@@ -24,7 +27,7 @@ export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, ro
     findEmailDomainsOf(db, ids),
     countUsersByStatusOf(db, ids),
     findTenantIdsWithGc(db, ids, at),
-    findFirstTenantAdminsOf(db, ids),
+    findWatheeqAdminsOf(db, ids),
   ]);
   return rows.map((tenant) => {
     const own = domains.filter((d) => d.tenant_id === tenant.id).map((d) => d.domain);
@@ -46,12 +49,13 @@ export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, ro
         active: countOf('active'),
         deactivated: countOf('deactivated'),
       },
-      adminInvite: admin
-        ? {
-            email: admin.email,
-            state: admin.status === 'invited' ? ('pending' as const) : ('accepted' as const),
-          }
-        : null,
+      adminInvite:
+        admin?.email != null && admin.status !== 'deactivated'
+          ? {
+              email: admin.email,
+              state: admin.status === 'invited' ? ('pending' as const) : ('accepted' as const),
+            }
+          : null,
     };
   });
 }

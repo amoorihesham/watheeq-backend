@@ -1,8 +1,5 @@
 import { toOperatorRole } from '../../core/operator-actor.ts';
-import {
-  OPERATOR_ROLE_PERMISSIONS,
-  type OperatorPermission,
-} from '../../core/operator-permissions.ts';
+import { type OperatorPermission, roleCan } from '../../core/operator-permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 
 /**
@@ -25,7 +22,7 @@ export function requireActorStillPermitted(
   permission: OperatorPermission,
 ): void {
   if (actor?.status !== 'active') throw new Refusal('unauthenticated', 'unauthenticated');
-  if (!OPERATOR_ROLE_PERMISSIONS[toOperatorRole(actor.role)].includes(permission)) {
+  if (!roleCan(toOperatorRole(actor.role), permission)) {
     throw new Refusal('forbidden', 'forbidden');
   }
 }
