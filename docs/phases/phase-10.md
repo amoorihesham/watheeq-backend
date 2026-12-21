@@ -83,8 +83,8 @@ Each one shapes the system; the owner writes the resolution under each.
   (a) A resend writes `user.invited` again, a change writes `user.invite_changed`, both `actorKind` `watheeq`.
   (b) Neither writes a tenant event; only the operator record has them. Cost: FR-O0.4 is not met for invites.
   Pick: (a); the tenant sees every invite Watheeq sent in its name.
-  Resolution: none yet; needed before T17.
   Resolution (2026-12-21): (a). A resend writes `user.invited` again and a change of address writes `user.invite_changed`, both with `actorKind` `watheeq` and `actor: null`; T14 adds `user.invite_changed` to the tenant contract with the other event codes.
+
 ## Defaults taken in this plan (override any of them)
 
 - The operator contract is its own file, `contracts/operator.yaml`, starting at v0.1.0; the tenant contract keeps its one server. Why: a separate server, session scheme, and reader, and the tenant contract's coverage and isolation tests stay as they are.
@@ -114,7 +114,7 @@ Each one shapes the system; the owner writes the resolution under each.
 
 ## Mini design
 
-### Data (migrations 0032 to 0034)
+### Data (migrations 0032 to 0035)
 
 ```
 operators            id, email (unique, lowercase), name, role (owner | support | billing),
