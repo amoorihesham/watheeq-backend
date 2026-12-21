@@ -99,6 +99,27 @@ describe('host routing', () => {
     expect(wrong.json()).toMatchObject({ code: 'origin_not_allowed' });
   });
 
+  it('does not let a tenant route skip the tenant checks by claiming to be an operator route', async () => {
+    const a = buildApp(testDeps());
+    apps.push(a);
+    const claim: Record<string, unknown> = { operator: true };
+    a.post('/claims-operator', { config: claim }, () => ({ ok: true }));
+
+    const wrongOrigin = await a.inject({
+      method: 'POST',
+      url: '/claims-operator',
+      headers: { host: 'localhost', origin: operatorOrigin() },
+    });
+    expect(wrongOrigin.statusCode).toBe(403);
+    expect(wrongOrigin.json()).toMatchObject({ code: 'origin_not_allowed' });
+    const noSession = await a.inject({
+      method: 'POST',
+      url: '/claims-operator',
+      headers: { host: 'localhost', origin: tenantOrigin() },
+    });
+    expect(noSession.statusCode).toBe(401);
+  });
+
   it('names only the operator origin in CORS on the operator host, and only the tenant one on the tenant host', async () => {
     const a = appWithOperatorRoutes();
     const get = (host: string, origin: string) =>
