@@ -426,18 +426,28 @@ export async function countUsersByStatus(db: Db, tenantId: string) {
     .execute();
 }
 
-/** The tenant's first Tenant-Admin, the oldest account holding that role, or null. */
-export async function findFirstTenantAdmin(db: Db, tenantId: string) {
+/** Records the account an operator invited as the tenant's Tenant-Admin (see `createTenant`). */
+export async function setTenantWatheeqAdmin(db: Db, tenantId: string, userId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ watheeq_admin_id: userId })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+/**
+ * The account an operator invited when creating the tenant, or null for a tenant made without
+ * one. An erased account has no address (email null).
+ */
+export async function findWatheeqAdminInvite(db: Db, tenantId: string) {
   return (
     (await db
-      .selectFrom('role_grants as g')
-      .innerJoin('users as u', 'u.id', 'g.user_id')
+      .selectFrom('tenants as t')
+      .innerJoin('users as u', (join) =>
+        join.onRef('u.tenant_id', '=', 't.id').onRef('u.id', '=', 't.watheeq_admin_id'),
+      )
       .select(['u.email', 'u.status'])
-      .where('g.tenant_id', '=', tenantId)
-      .where('g.role', '=', 'tenant_admin')
-      .orderBy('u.created_at')
-      .orderBy('u.id')
-      .limit(1)
+      .where('t.id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
 }

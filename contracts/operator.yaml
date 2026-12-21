@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.3.0
+  version: 0.3.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -912,7 +912,7 @@ components:
             active: { type: integer, minimum: 0 }
             deactivated: { type: integer, minimum: 0 }
         adminInvite:
-          description: 'The first Tenant-Admin invite, or null for a tenant created without one.'
+          description: 'The invite `createTenant` sent to the first Tenant-Admin, kept even when the tenant later adds other Tenant-Admins; null for a tenant created without one, and once that account is erased or deactivated.'
           oneOf:
             - type: 'null'
             - type: object

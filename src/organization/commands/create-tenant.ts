@@ -10,7 +10,11 @@ import { recordOperatorEvent } from '../../operators/commands/record-operator-ev
 import { parseOperatorInput } from '../../operators/operator-input.ts';
 import { normaliseEmailDomain } from '../core/email-domain-rules.ts';
 import { tenantCreated } from '../core/tenant-events.ts';
-import { findTenantIdByDomain, insertEmailDomainIfFree } from '../queries.ts';
+import {
+  findTenantIdByDomain,
+  insertEmailDomainIfFree,
+  setTenantWatheeqAdmin,
+} from '../queries.ts';
 import { buildTenant } from './build-tenant.ts';
 
 /** The `CreateTenantInput` body, already checked against the operator contract's schema. */
@@ -94,6 +98,7 @@ export async function createTenant(
       },
     );
     if (!made) throw new Refusal('conflict', 'email_taken');
+    await setTenantWatheeqAdmin(tx, tenantId, made.userId);
 
     const event = tenantCreated({ id: tenantId, name, domain });
     await recordAuditEvent(
