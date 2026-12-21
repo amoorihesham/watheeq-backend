@@ -382,7 +382,8 @@ describe('listAuditEvents actorKind', () => {
     const own = await makeTenantWithoutSection(t.deps);
     const invitee = await addUser(t.deps, own, 'Invitee', 'requester');
     const write = (
-      event: Pick<Parameters<typeof recordAuditEvent>[1], 'actorId' | 'actorKind' | 'action'> & {
+      event: ({ actorId: string } | { actorId: null; actorKind?: 'watheeq' }) & {
+        action: string;
         targetId: string;
         data: Record<string, string>;
       },

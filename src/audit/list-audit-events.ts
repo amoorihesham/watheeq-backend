@@ -1,4 +1,5 @@
 import type { Actor } from '../core/actor.ts';
+import { toAuditActorKind } from '../core/audit-actor-kind.ts';
 import { dataFor, type PersonKeys, personIdsIn } from '../core/audit-event-people.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
@@ -93,7 +94,7 @@ export async function listAuditEvents(
       id: row.id,
       action: row.action,
       actor: row.actor_id === null ? null : personRef(row.actor_id),
-      actorKind: row.actor_kind,
+      actorKind: toAuditActorKind(row.actor_kind),
       targetType: row.target_type,
       targetId: row.target_id,
       data: dataFor(PERSON_KEYS, row, personRef),
