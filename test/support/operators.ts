@@ -1,5 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
+import { newToken } from '../../src/auth/verification-token.ts';
+import { OPERATOR_LINK_LIFETIME_MS } from '../../src/operators/core/link-lifetime.ts';
+import { codeAt, stepAt } from '../../src/operators/core/totp.ts';
+import { insertOperatorLink } from '../../src/operators/queries.ts';
+import { hmacSha1 } from '../../src/platform/crypto/hmac.ts';
 import type { Db } from '../../src/platform/db/db.ts';
+import { testPasswordHashOf } from './tenant.ts';
 
 /**
  * Empties every operator table, for tests that need to start with no operators (the first-Owner
@@ -18,4 +25,59 @@ export async function clearOperators(db: Db) {
     await tx.deleteFrom('operator_login_failures').execute();
     await tx.deleteFrom('operators').execute();
   });
+}
+
+/**
+ * An operator holding one live link, and the token that opens it. `enrol` makes an `invited`
+ * operator with no credentials; `relink` an `active` one with TEST_PASSWORD and no authenticator
+ * (the state after an Owner's reset). Expiry follows the product's lifetimes from `at`.
+ */
+export async function addOperatorWithLink(
+  db: Db,
+  options: {
+    purpose: 'enrol' | 'relink';
+    at: Date;
+    email?: string;
+    status?: 'invited' | 'active' | 'deactivated';
+  },
+) {
+  const { purpose, at } = options;
+  const email = options.email ?? `op-${randomUUID()}@watheeq.sa`;
+  const status = options.status ?? (purpose === 'enrol' ? 'invited' : 'active');
+  const { token, hash } = newToken();
+  const operator = await db
+    .insertInto('operators')
+    .values({
+      email,
+      name: 'Reem',
+      role: 'support',
+      status,
+      password_hash: status === 'invited' ? null : await testPasswordHashOf(),
+      created_at: at,
+      deactivated_at: status === 'deactivated' ? at : null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  // Deactivation deletes the operator's links, so a deactivated operator's link is the case where
+  // that delete did not happen (a link that outlived it).
+  await insertOperatorLink(db, {
+    operatorId: operator.id,
+    purpose,
+    tokenHash: hash,
+    expiresAt: new Date(at.getTime() + OPERATOR_LINK_LIFETIME_MS[purpose]),
+    at,
+  });
+  return { operatorId: operator.id, email, token };
+}
+
+/** The base32 secret inside an `otpauth://` URI. */
+export function secretOfUri(uri: string): string {
+  const secret = new URL(uri).searchParams.get('secret');
+  if (!secret) throw new Error('The URI holds no secret');
+  return secret;
+}
+
+/** The code an authenticator holding `secret` shows at `at`, moved by `steps` 30-second steps. */
+export function authenticatorCode(secret: string, at: Date, steps = 0): string {
+  return codeAt(hmacSha1, secret, stepAt(at) + steps);
 }

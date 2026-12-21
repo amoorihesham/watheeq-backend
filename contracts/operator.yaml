@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.1.0
+  version: 0.1.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -75,7 +75,6 @@ paths:
     post:
       tags: [operator-auth]
       operationId: startOperatorEnrolment
-      x-status: planned
       summary: Check an enrolment or relink link and get a new authenticator secret (FR-O1.1, FR-O1.3)
       description: |
         Needs no session; the token from the emailed link is the credential.
@@ -103,7 +102,6 @@ paths:
     post:
       tags: [operator-auth]
       operationId: finishOperatorEnrolment
-      x-status: planned
       summary: Link the authenticator, set the password if it is a first invite, and sign in (FR-O1.2, FR-O1.3)
       description: |
         Needs no session.

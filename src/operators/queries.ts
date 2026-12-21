@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import type { Db } from '../platform/db/db.ts';
 import type { JsonObject } from '../platform/db/schema.ts';
+import type { OperatorLinkPurpose } from './core/link-lifetime.ts';
 
 /**
  * Deletes the failure rows typed with an email. Operator sign-in stores whatever address is typed,
@@ -124,4 +125,225 @@ export async function insertOperatorEvent(db: Db, event: NewOperatorEvent) {
       at: event.at,
     })
     .execute();
+}
+
+/** Names the per-email and per-IP operator sign-in locks (auth's login lock is 7_291_004). */
+const OPERATOR_LOGIN_LOCK_CLASS = 7_291_007;
+
+/**
+ * Holds, until the transaction ends, a lock on one email's and one IP's operator failure counts, so
+ * simultaneous attempts count one after the other. Email first, then IP, so two transactions never
+ * wait on each other in a circle.
+ */
+export async function lockOperatorLoginCountsOf(db: Db, email: string, ip: string) {
+  await sql`SELECT pg_advisory_xact_lock(${OPERATOR_LOGIN_LOCK_CLASS}, hashtext(${email}))`.execute(
+    db,
+  );
+  await sql`SELECT pg_advisory_xact_lock(${OPERATOR_LOGIN_LOCK_CLASS}, hashtext(${`ip:${ip}`}))`.execute(
+    db,
+  );
+}
+
+/**
+ * Forgets every failure from `since` or before, then returns the times of the email's and the IP's
+ * failures after `since`, oldest first. The prune skips rows another attempt is deleting.
+ */
+export async function recentOperatorLoginFailures(db: Db, email: string, ip: string, since: Date) {
+  await db
+    .deleteFrom('operator_login_failures')
+    .where('id', 'in', (eb) =>
+      eb
+        .selectFrom('operator_login_failures')
+        .select('id')
+        .where('failed_at', '<=', since)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .execute();
+  const rows = await db
+    .selectFrom('operator_login_failures')
+    .select(['email', 'ip', 'failed_at'])
+    .where((eb) => eb.or([eb('email', '=', email), eb('ip', '=', ip)]))
+    .where('failed_at', '>', since)
+    .orderBy('failed_at')
+    .execute();
+  return {
+    byEmail: rows.filter((r) => r.email === email).map((r) => r.failed_at),
+    byIp: rows.filter((r) => r.ip === ip).map((r) => r.failed_at),
+  };
+}
+
+/** Records an attempt as a failure until it is cleared; returns its row ID. */
+export async function insertOperatorLoginFailure(db: Db, email: string, ip: string, at: Date) {
+  const row = await db
+    .insertInto('operator_login_failures')
+    .values({ email, ip, failed_at: at })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/**
+ * A success clears the email's count, but only rows older than the success's own reserved row (IDs
+ * are time-ordered), so an attempt another request reserved meanwhile keeps its count.
+ */
+export async function deleteOperatorLoginFailuresOfEmailBefore(
+  db: Db,
+  email: string,
+  beforeId: string,
+) {
+  await db
+    .deleteFrom('operator_login_failures')
+    .where('email', '=', email)
+    .where('id', '<=', beforeId)
+    .execute();
+}
+
+/**
+ * The live link a token belongs to, with its operator: not expired, operator not deactivated.
+ * Reads without locking; the finish locks the operator first and takes the link after.
+ */
+export async function findLiveOperatorLink(db: Db, tokenHash: Buffer, now: Date) {
+  const row = await db
+    .selectFrom('operator_links as l')
+    .innerJoin('operators as o', 'o.id', 'l.operator_id')
+    .select([
+      'l.operator_id',
+      'l.purpose',
+      'l.pending_secret',
+      'o.email',
+      'o.password_hash',
+      'o.totp_last_step',
+    ])
+    .where('l.token_hash', '=', tokenHash)
+    .where('l.expires_at', '>', now)
+    .where('o.status', '<>', 'deactivated')
+    .executeTakeFirst();
+  if (!row) return null;
+  return {
+    operatorId: row.operator_id,
+    purpose: row.purpose as OperatorLinkPurpose,
+    pendingSecret: row.pending_secret,
+    email: row.email,
+    passwordHash: row.password_hash,
+    lastStep: row.totp_last_step === null ? null : Number(row.totp_last_step),
+  };
+}
+
+/**
+ * Holds a new sealed secret on the link a token belongs to, replacing any earlier one; returns the
+ * link's purpose and the operator's email, or null for a link that is dead or whose operator is
+ * deactivated.
+ */
+export async function setPendingSecret(db: Db, tokenHash: Buffer, now: Date, sealed: string) {
+  const row = await db
+    .updateTable('operator_links as l')
+    .from('operators as o')
+    .set({ pending_secret: sealed })
+    .whereRef('o.id', '=', 'l.operator_id')
+    .where('l.token_hash', '=', tokenHash)
+    .where('l.expires_at', '>', now)
+    .where('o.status', '<>', 'deactivated')
+    .returning(['l.purpose', 'o.email'])
+    .executeTakeFirst();
+  return row ? { purpose: row.purpose as OperatorLinkPurpose, email: row.email } : null;
+}
+
+/**
+ * Locks one operator row `FOR NO KEY UPDATE` and returns its status; null for an unknown ID. Every
+ * command that turns a link into a change on the operator takes this before it touches the link,
+ * the order deactivation takes them in: the operator row, then the links.
+ */
+export async function lockOperatorStatus(db: Db, operatorId: string) {
+  const row = await db
+    .selectFrom('operators')
+    .select('status')
+    .where('id', '=', operatorId)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+  return row?.status ?? null;
+}
+
+/**
+ * Deletes the link a token belongs to, if it has not expired and still holds the secret the code
+ * was checked against; true when it did. Deleting in the statement that finds it makes a link work
+ * once: of two finishes at once, the second waits on the row, then finds it gone.
+ */
+export async function takeOperatorLink(
+  db: Db,
+  tokenHash: Buffer,
+  now: Date,
+  pendingSecret: string,
+) {
+  const row = await db
+    .deleteFrom('operator_links')
+    .where('token_hash', '=', tokenHash)
+    .where('expires_at', '>', now)
+    .where('pending_secret', '=', pendingSecret)
+    .returning('operator_id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Makes an operator `active` with a sealed secret and the step of the code that proved it, and
+ * sets the password when one is given (a first invite; a relink keeps its own). False for a
+ * deactivated operator: the status test is in the write itself, so a deactivation that committed
+ * while the finish ran is read again here and nothing is written.
+ */
+export async function activateOperator(
+  db: Db,
+  operatorId: string,
+  credentials: { passwordHash: string | null; sealedSecret: string; step: number },
+) {
+  const result = await db
+    .updateTable('operators')
+    .set({
+      status: 'active',
+      totp_secret: credentials.sealedSecret,
+      totp_last_step: credentials.step,
+      ...(credentials.passwordHash === null ? {} : { password_hash: credentials.passwordHash }),
+    })
+    .where('id', '=', operatorId)
+    .where('status', '<>', 'deactivated')
+    .executeTakeFirst();
+  return result.numUpdatedRows === 1n;
+}
+
+/**
+ * Starts a session for an operator who is `active` now. `FOR SHARE` makes a deactivation that has
+ * changed the status but not yet committed hold this insert until it does, so the insert then sees
+ * `deactivated` and creates nothing. Only the hash of the cookie's ID is stored.
+ */
+export async function insertOperatorSession(
+  db: Db,
+  { idHash, operatorId, at }: { idHash: Buffer; operatorId: string; at: Date },
+): Promise<boolean> {
+  const result = await db
+    .insertInto('operator_sessions')
+    .columns(['id_hash', 'operator_id', 'created_at', 'last_seen_at'])
+    .expression(
+      db
+        .selectFrom('operators')
+        .select([
+          sql<Buffer>`${idHash}::bytea`.as('id_hash'),
+          'id',
+          sql<Date>`${at}::timestamptz`.as('created_at'),
+          sql<Date>`${at}::timestamptz`.as('last_seen_at'),
+        ])
+        .where('id', '=', operatorId)
+        .where('status', '=', 'active')
+        .forShare(),
+    )
+    .executeTakeFirst();
+  return result.numInsertedOrUpdatedRows === 1n;
+}
+
+/** The operator as the signed-in reply shows it. */
+export async function findOperatorMe(db: Db, operatorId: string) {
+  return db
+    .selectFrom('operators')
+    .select(['id', 'email', 'name', 'role'])
+    .where('id', '=', operatorId)
+    .executeTakeFirst();
 }
