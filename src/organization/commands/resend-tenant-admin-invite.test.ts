@@ -16,6 +16,7 @@ import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { resendTenantAdminInvite } from './resend-tenant-admin-invite.ts';
 
+const asOwner = (operatorId: string) => ({ operatorId, role: 'owner' as const });
 const t = useTestDeps();
 beforeEach(() => clearOperators(t.deps.db));
 
@@ -209,6 +210,25 @@ describe('resendTenantAdminInvite', () => {
     expect(refused).toMatchObject({ kind: 'forbidden' });
     expect(await writesOf(tenantId)).toBe(before);
   });
+
+  it.each([
+    ['was erased', { email: null, name: null, erased_at: DEMO_INSTANT }],
+    ['is deactivated', { status: 'deactivated', deactivated_at: DEMO_INSTANT }],
+  ] as const)(
+    'is 404 when the account Watheeq invited %s (guard: the erased and deactivated check of lockTenantAdminInvite)',
+    async (_name, change) => {
+      const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+      await t.deps.db.updateTable('users').set(change).where('id', '=', adminId).execute();
+      const before = await writesOf(tenantId);
+
+      const refused = await refusal(
+        resendTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId),
+      );
+
+      expect(refused).toMatchObject({ kind: 'not_found' });
+      expect(await writesOf(tenantId)).toBe(before);
+    },
+  );
 
   it.each([
     ['deactivated', 'unauthenticated'],

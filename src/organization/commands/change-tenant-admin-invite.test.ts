@@ -291,6 +291,43 @@ describe('changeTenantAdminInvite', () => {
   });
 
   it.each([
+    ['was erased', { email: null, name: null, erased_at: DEMO_INSTANT }],
+    ['is deactivated', { status: 'deactivated', deactivated_at: DEMO_INSTANT }],
+  ] as const)(
+    'is 404 when the account Watheeq invited %s (guard: the erased and deactivated check of lockTenantAdminInvite)',
+    async (_name, change) => {
+      const { tenantId, adminId, domain, operator } = await makeInvitedTenant(t.deps);
+      await t.deps.db.updateTable('users').set(change).where('id', '=', adminId).execute();
+      const before = await writesOf(tenantId, adminId);
+
+      const refused = await refusal(
+        changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+          adminEmail: `late@${domain}`,
+        }),
+      );
+
+      expect(refused).toMatchObject({ kind: 'not_found' });
+      expect(await writesOf(tenantId, adminId)).toBe(before);
+    },
+  );
+
+  it('is 404 for a tenant Watheeq did not create', async () => {
+    const { tenantId } = await makeBareTenant(t.deps);
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+
+    const refused = await refusal(
+      changeTenantAdminInvite(
+        t.deps,
+        { operatorId: operator.operatorId, role: 'support' },
+        tenantId,
+        { adminEmail: 'someone@unregistered-example.sa' },
+      ),
+    );
+
+    expect(refused).toMatchObject({ kind: 'not_found' });
+  });
+
+  it.each([
     ['deactivated', 'unauthenticated'],
     ['moved_to_billing', 'forbidden'],
   ] as const)(
