@@ -305,6 +305,10 @@ describe('deactivateUser', () => {
         .values({ email: lina.email, ip: '10.0.0.9', failed_at: t.deps.now() })
         .execute();
       await t.deps.db
+        .insertInto('operator_login_failures')
+        .values({ email: lina.email, ip: '10.0.0.9', failed_at: t.deps.now() })
+        .execute();
+      await t.deps.db
         .insertInto('notifications')
         .values({
           tenant_id: tn.tenantId,
@@ -350,7 +354,9 @@ describe('deactivateUser', () => {
       ] as const) {
         expect(await countOf(table, lina.id), table).toBe(0);
       }
-      const rate = async (table: 'verification_resends' | 'login_failures') =>
+      const rate = async (
+        table: 'verification_resends' | 'login_failures' | 'operator_login_failures',
+      ) =>
         (
           await t.deps.db
             .selectFrom(table)
@@ -360,6 +366,7 @@ describe('deactivateUser', () => {
         ).n;
       expect(await rate('verification_resends')).toBe(0);
       expect(await rate('login_failures')).toBe(0);
+      expect(await rate('operator_login_failures')).toBe(0);
       expect(await eventsOf(lina.id)).toEqual([
         {
           action: 'user.deactivated',

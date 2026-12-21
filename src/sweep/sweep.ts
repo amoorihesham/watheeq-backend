@@ -4,6 +4,7 @@ import type { Deps } from '../deps.ts';
 import { sendOperatorEmail } from '../notifications/commands/send-operator-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
 import { findDueEmails, findDueOperatorEmails } from '../notifications/due-emails.ts';
+import { purgeOperatorLoginFailures } from '../operators/commands/purge-expired.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { serializeError } from '../platform/http/logging.ts';
 import {
@@ -134,7 +135,7 @@ export function createSweep(
    * one failing never stops the others; whatever fails stays in its table and is tried next pass.
    */
   async function cleanUp() {
-    for (const purge of [purgeDeadSessions, purgeLoginFailures]) {
+    for (const purge of [purgeDeadSessions, purgeLoginFailures, purgeOperatorLoginFailures]) {
       try {
         await purge(deps);
       } catch (error) {

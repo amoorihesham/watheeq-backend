@@ -38,15 +38,16 @@ export const ERASURE_COLUMNS: Readonly<Record<string, ErasureClass>> = {
   'messages.body': 'erased',
   'messages.send_back_from_stage_key': 'never_personal',
   'messages.send_back_to_stage_key': 'never_personal',
-  // Operator tables (phase 10) hold Watheeq staff, not a tenant's people: a tenant erasure never
-  // reaches them, and nothing in them is a tenant person's data. An address or name there is the
-  // company's own record of its staff, so it is `company_record`; the rest are codes and tokens.
+  // Operator tables (phase 10) hold Watheeq staff, not a tenant's people: an address or name there
+  // is the company's own record of its staff, so it is `company_record`; the rest are codes and
+  // tokens. The exception is the sign-in failure log, which keeps whatever address anyone typed,
+  // so it is `erased` like `login_failures.email`.
   'operator_events.action': 'never_personal',
   'operator_events.data': 'never_personal',
   'operator_events.target_type': 'never_personal',
   'operator_links.pending_secret': 'never_personal',
   'operator_links.purpose': 'never_personal',
-  'operator_login_failures.email': 'company_record',
+  'operator_login_failures.email': 'erased',
   'operator_login_failures.ip': 'never_personal',
   'operator_outbox_emails.last_error_code': 'never_personal',
   'operator_outbox_emails.link_path': 'never_personal',

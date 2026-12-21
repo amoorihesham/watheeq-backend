@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
+import { purgeOperatorLoginFailures } from '../../operators/commands/purge-expired.ts';
 import { ABSOLUTE_MS, IDLE_MS } from '../core/session-expiry.ts';
 import { LOGIN_WINDOW_MS } from './login.ts';
 import { purgeDeadSessions, purgeLoginFailures } from './purge-expired.ts';
@@ -78,6 +79,27 @@ describe('expired sessions', () => {
     }
     await purgeDeadSessions(t.deps);
     expect(await sessionsLeft([held])).toBe(0);
+  });
+
+  it('deletes operator failures at or past the window and keeps newer ones', async () => {
+    const add = (agoMs: number) =>
+      t.deps.db
+        .insertInto('operator_login_failures')
+        .values({ email: `f-${randomUUID()}@x.sa`, ip: '10.0.0.1', failed_at: ago(agoMs) })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+        .then((row) => row.id);
+    const past = await add(LOGIN_WINDOW_MS);
+    const inside = await add(LOGIN_WINDOW_MS - 1_000);
+
+    expect(await purgeOperatorLoginFailures(t.deps)).toBeGreaterThanOrEqual(1);
+
+    const left = await t.deps.db
+      .selectFrom('operator_login_failures')
+      .select('id')
+      .where('id', 'in', [past, inside])
+      .execute();
+    expect(left.map((row) => row.id)).toEqual([inside]);
   });
 
   it('two purges at once delete each row exactly once', async () => {
