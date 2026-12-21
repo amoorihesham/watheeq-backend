@@ -43,11 +43,19 @@ describe('the operator contract', () => {
     expect(contract.operationIds).not.toContain('operatorLogin');
   });
 
-  it('reads the same marks: sign-in is public and built, the operator list is built, a tenant operation not built yet is planned', () => {
+  it('reads the same marks: sign-in is public, the operator list needs a session, and an operation is planned only when marked', () => {
     expect(operator.operation('operatorLogin').public).toBe(true);
     expect(operator.operation('listOperators').public).toBe(false);
     expect(operator.operation('listOperators').planned).toBe(false);
-    expect(operator.operation('resendTenantAdminInvite').planned).toBe(true);
+
+    const doc = parse(
+      readFileSync(new URL('../../../contracts/operator.yaml', import.meta.url), 'utf8'),
+    );
+    doc.paths['/operators'].get['x-status'] = 'planned';
+    const marked = contractFrom(doc);
+
+    expect(marked.operation('listOperators').planned).toBe(true);
+    expect(marked.operation('inviteOperator').planned).toBe(false);
   });
 });
 
