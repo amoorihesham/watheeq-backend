@@ -3,12 +3,8 @@ import type { Deps } from '../../deps.ts';
 import type { DB } from '../../platform/db/schema.ts';
 import { insertAuditEvent } from '../queries.ts';
 
-export type AuditEvent = {
+type AuditEventBase = {
   tenantId: string;
-  /** Null for system actions such as the sweep, and for Watheeq. */
-  actorId: string | null;
-  /** Only an operator action passes `watheeq`; otherwise `user` when `actorId` is set, else `system`. */
-  actorKind?: 'watheeq';
   /** A fixed code such as `request.submitted`. */
   action: string;
   targetType:
@@ -23,9 +19,13 @@ export type AuditEvent = {
     | 'erasure'
     | 'tenant';
   targetId: string;
-  /** IDs, codes, numbers, and dates only; never a name, an email, or free text (ADR 0005). */
+  /** IDs, codes, numbers, dates, and a section or tenant name (not personal data, operator-design.md section 4); never a person's name, an email, or free text (ADR 0005). */
   data: { [key: string]: string | number | boolean | null | string[] };
 };
+
+/** `user` when a person acted; only an operator action passes `watheeq`, with no actor; otherwise `system`. */
+export type AuditEvent = AuditEventBase &
+  ({ actorId: string; actorKind?: never } | { actorId: null; actorKind?: 'watheeq' });
 
 /**
  * Appends an event to the record of changes.
