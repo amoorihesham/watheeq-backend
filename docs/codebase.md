@@ -281,6 +281,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 
 - [ ] Contract: the operation in `openapi.yaml` with `operationId`, input, responses, and refusal codes, marked `x-status: planned` until it is built; a `handoff` issue for the new contract version.
 - [ ] Remove the operation's `x-status: planned` in the PR that builds it, and bump the contract's patch version; that is how the frontend learns it is live, so no issue is needed.
+- [ ] A value added to a list a client reads (an event action, a field code, a refusal code, an enum value) is a minor bump and needs a `handoff` issue, even when it rides with an operation going live.
+  Why: phase 10 counted these as patches twice, and operator contract 0.2.0 to 0.4.0 reached the frontend only at the retro (watheeq-front #69).
 - [ ] Migration, only if data changes: `migrations/NNNN_*.sql`, `pnpm db:migrate`, `pnpm db:types`.
 - [ ] Rule: the policy (`can<Action>`) and any stage rule in the feature's `core/`, with a row in the policy table test.
 - [ ] Queries: new SQL in the feature's `queries.ts`, `tenantId` required.
