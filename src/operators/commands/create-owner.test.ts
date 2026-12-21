@@ -78,7 +78,7 @@ describe('createFirstOwner', () => {
     expect(await counts()).toEqual(before);
   });
 
-  it('refuses while a deactivated or invited Owner exists, whatever the status', async () => {
+  it('refuses while a deactivated Owner exists, whatever the status', async () => {
     await clearOperators(t.deps.db);
     await t.deps.db
       .insertInto('operators')
