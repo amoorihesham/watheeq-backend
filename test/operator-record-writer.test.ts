@@ -26,13 +26,30 @@ const files = sourceFiles(join(ROOT, 'src')).map((path) => ({
   text: readFileSync(path, 'utf8'),
 }));
 
-const INSERTS_INTO_TABLE =
-  /insertInto\(\s*['"`]operator_events['"`]|insert\s+into\s+operator_events/i;
+const TABLE_NAME = /(?<![A-Za-z_])operator_events(?![A-Za-z_])/;
+/**
+ * The files that may name the table: the one query, the generated schema, and the erasure ledger,
+ * which classifies the table's columns and runs no SQL. Anything else naming it could be writing it.
+ */
+const MAY_NAME_TABLE = [
+  QUERY_FILE,
+  'src/platform/db/schema.ts',
+  'src/users/core/erasure-columns.ts',
+];
 
 describe('the operator record has one writer', () => {
-  it('inserts into operator_events only in the one query', () => {
-    const offenders = files.filter((f) => INSERTS_INTO_TABLE.test(f.text)).map((f) => f.path);
-    expect(offenders).toEqual([QUERY_FILE]);
+  it('names operator_events only in the one query, the schema, and the erasure ledger', () => {
+    const named = files.filter((f) => TABLE_NAME.test(f.text)).map((f) => f.path);
+    expect(named.toSorted()).toEqual(MAY_NAME_TABLE.toSorted());
+  });
+
+  it('inserts into it only in the one query', () => {
+    const inserts = files
+      .filter((f) =>
+        /insertInto\(\s*['"`]operator_events['"`]|insert\s+into\s+"?operator_events/i.test(f.text),
+      )
+      .map((f) => f.path);
+    expect(inserts).toEqual([QUERY_FILE]);
   });
 
   it('calls that query only from recordOperatorEvent', () => {
