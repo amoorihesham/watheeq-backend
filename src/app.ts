@@ -5,6 +5,7 @@ import { registerAttachmentsRoutes } from './attachments/routes.ts';
 import { registerAuditRoutes } from './audit/routes.ts';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
+import { Refusal } from './core/refusal.ts';
 import type { Deps } from './deps.ts';
 import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
@@ -25,15 +26,21 @@ export type AppOptions = {
 export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): FastifyInstance {
   const app = createHttpApp({ now: deps.now, logger });
 
-  const { API_HOST, OPERATOR_API_HOST, APP_BASE_URL, OPERATOR_APP_BASE_URL } = deps.config;
+  const { API_HOST, OPERATOR_API_HOST } = deps.config;
+  const tenantOrigin = new URL(deps.config.APP_BASE_URL).origin;
+  const operatorOrigin = new URL(deps.config.OPERATOR_APP_BASE_URL).origin;
 
+  // A host that is neither API host gets 404 for everything, a CORS preflight included.
+  app.addHook('onRequest', async (request) => {
+    const host = hostNameOf(request.headers.host);
+    if (host !== API_HOST && host !== OPERATOR_API_HOST)
+      throw new Refusal('not_found', 'not_found');
+  });
   // Each host allows only its own web origin.
   app.register(cors, {
     delegator: async (request: FastifyRequest) => ({
       origin:
-        hostNameOf(request.headers.host) === OPERATOR_API_HOST
-          ? OPERATOR_APP_BASE_URL
-          : APP_BASE_URL,
+        hostNameOf(request.headers.host) === OPERATOR_API_HOST ? operatorOrigin : tenantOrigin,
       methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
       credentials: true,
     }),
@@ -54,7 +61,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   registerPrivacyRoutes(app, deps);
   registerOperatorScope(app, {
     operatorHost: OPERATOR_API_HOST,
-    operatorOrigin: OPERATOR_APP_BASE_URL,
+    operatorOrigin,
   });
 
   return app;
