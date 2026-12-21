@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.11
+  version: 0.2.12
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -463,7 +463,6 @@ paths:
     post:
       tags: [tenants]
       operationId: renameTenant
-      x-status: planned
       summary: Change a tenant's name (FR-O2.5)
       description: |
         Roles: Owner, Support. Billing is 403.

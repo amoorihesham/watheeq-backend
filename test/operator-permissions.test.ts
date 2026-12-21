@@ -147,6 +147,13 @@ const ROWS: Record<string, Row> = {
       return { method: 'GET', url: `/tenants/${tenantId}` };
     },
   },
+  renameTenant: {
+    allowed: ['owner', 'support'],
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return { method: 'POST', url: `/tenants/${tenantId}/rename`, payload: { name: 'Renamed' } };
+    },
+  },
   listOperatorEvents: {
     allowed: ownerOnly,
     call: () => ({ method: 'GET', url: '/operator-events' }),

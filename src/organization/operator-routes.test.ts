@@ -170,3 +170,65 @@ describe('GET /tenants/{id}', () => {
     assertMatchesContract('getTenant', anonymous, contract);
   });
 });
+
+describe('POST /tenants/{id}/rename', () => {
+  it('answers 200 with the renamed tenant, and the same name again 200 writing nothing', async () => {
+    const support = await signedIn('support');
+    const made = await makeBareTenant(t.deps, { name: 'Before Route' });
+
+    const res = await post(
+      `/tenants/${made.tenantId}/rename`,
+      { name: 'After Route' },
+      support.headers,
+    );
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('renameTenant', res, contract);
+    expect(reply(res)).toMatchObject({ id: made.tenantId, name: 'After Route' });
+    const afterFirst = await writes();
+
+    const again = await post(
+      `/tenants/${made.tenantId}/rename`,
+      { name: 'After Route' },
+      support.headers,
+    );
+
+    expect(again.statusCode).toBe(200);
+    assertMatchesContract('renameTenant', again, contract);
+    expect(await writes()).toBe(afterFirst);
+  });
+
+  it('refuses with the contract shape: 403 for Billing, 404, 422, 401, writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const made = await makeBareTenant(t.deps, { name: 'Refused Route' });
+    const before = await writes();
+    const url = `/tenants/${made.tenantId}/rename`;
+    const attempts = [
+      { url, payload: { name: 'Nope' }, headers: billing.headers, status: 403, code: 'forbidden' },
+      {
+        url: '/tenants/00000000-0000-7000-8000-000000000000/rename',
+        payload: { name: 'Nope' },
+        headers: owner.headers,
+        status: 404,
+        code: 'not_found',
+      },
+      {
+        url,
+        payload: { name: '   ' },
+        headers: owner.headers,
+        status: 422,
+        code: 'validation_failed',
+      },
+      { url, payload: {}, headers: owner.headers, status: 422, code: 'validation_failed' },
+      { url, payload: { name: 'Nope' }, headers: {}, status: 401, code: 'unauthenticated' },
+    ];
+    for (const { url: target, payload, headers, status, code } of attempts) {
+      const res = await post(target, payload, headers);
+      expect([res.statusCode, reply(res).code]).toEqual([status, code]);
+      assertMatchesContract('renameTenant', res, contract);
+    }
+
+    expect(await writes()).toBe(before);
+  });
+});

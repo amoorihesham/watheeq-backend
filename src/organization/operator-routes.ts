@@ -4,6 +4,7 @@ import type { Deps } from '../deps.ts';
 import { operatorOf } from '../operators/session-hook.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { type CreateTenantInput, createTenant } from './commands/create-tenant.ts';
+import { renameTenant } from './commands/rename-tenant.ts';
 import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
 
@@ -40,6 +41,19 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     'getTenant',
     async (request) => {
       const { id } = request.params as { id: string };
+      const tenant = await getTenantView(deps, id);
+      if (!tenant) throw new Refusal('not_found', 'not_found');
+      return tenant;
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'renameTenant',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      await renameTenant(deps, operatorOf(request), id, request.body as { name: string });
       const tenant = await getTenantView(deps, id);
       if (!tenant) throw new Refusal('not_found', 'not_found');
       return tenant;
