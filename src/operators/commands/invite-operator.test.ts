@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
   addActiveOperator,
   clearOperators,
@@ -106,23 +107,37 @@ describe('inviteOperator', () => {
     expect(await operatorSnapshot(t.deps.db)).toBe(before);
   });
 
-  it('ends with one account when two invitations for one address run at once', async () => {
-    const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
-    const invite = () =>
+  it('ends with one account when two Owners invite one address at once (guard: the on-conflict clause of insertInvitedOperator)', async () => {
+    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    // Both callers' rows are held, so both invitations are certainly in flight before either runs.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('operators')
+        .select('id')
+        .where('id', 'in', [a.operatorId, b.operatorId])
+        .forUpdate()
+        .execute(),
+    );
+    const invite = (owner: { operatorId: string }) =>
       inviteOperator(t.deps, asOwner(owner.operatorId), {
         email: 'twice@watheeq.sa',
         name: 'Twice',
         role: 'support',
       });
+    const racing = Promise.allSettled([invite(a), invite(b)]);
+    const where = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
+    const results = await racing;
 
-    const results = await Promise.allSettled([invite(), invite()]);
-
+    expect(where).toBe('blocked');
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(
       results
         .filter((r) => r.status === 'rejected')
         .map((r) => (r as PromiseRejectedResult).reason),
-    ).toMatchObject([{ code: 'email_taken' }]);
+    ).toMatchObject([{ kind: 'conflict', code: 'email_taken' }]);
     expect(
       await t.deps.db
         .selectFrom('operators')
@@ -130,9 +145,13 @@ describe('inviteOperator', () => {
         .where('email', '=', 'twice@watheeq.sa')
         .execute(),
     ).toHaveLength(1);
+    expect(await t.deps.db.selectFrom('operator_links').selectAll().execute()).toHaveLength(1);
     expect(await t.deps.db.selectFrom('operator_outbox_emails').selectAll().execute()).toHaveLength(
       1,
     );
+    expect(await t.deps.db.selectFrom('operator_events').select('action').execute()).toEqual([
+      { action: 'operator.invited' },
+    ]);
   });
 
   it.each([
