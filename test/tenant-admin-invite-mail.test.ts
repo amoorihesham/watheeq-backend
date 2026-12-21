@@ -59,6 +59,20 @@ describe('the Tenant-Admin invite fixes, through the sweep and Mailpit', () => {
     expect(second.statusCode).toBe(400);
   });
 
+  it('a change before the first email is sent mails only the new address, with the working link', async () => {
+    const made = await makeInvitedTenant(t.deps);
+    const owner = { operatorId: made.operator.operatorId, role: 'owner' as const };
+    const newAddress = `early-${randomUUID()}@${made.domain}`;
+
+    await changeTenantAdminInvite(t.deps, owner, made.tenantId, { adminEmail: newAddress });
+    await send();
+
+    expect(await mailTo(made.adminEmail)).toEqual([]);
+    const [message, ...others] = await mailTo(newAddress);
+    expect(others).toEqual([]);
+    expect((await accept(tokenIn(message?.text))).statusCode).toBe(204);
+  });
+
   it('a resend before the first email is sent leaves one email, with the working link', async () => {
     const made = await makeInvitedTenant(t.deps);
     const owner = { operatorId: made.operator.operatorId, role: 'owner' as const };
