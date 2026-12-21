@@ -20,12 +20,15 @@ import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
  * FR-O0.2, NFR-O2: no operator reply carries request content. A full tenant is seeded so that
- * every place request text can live holds one marker string, then an Owner calls every operation
+ * every place request text can live holds one token, then an Owner calls every operation
  * of `operator.yaml` once, in an order that keeps the walk going. Every reply (body and headers),
  * every row the walk wrote to the operator record, the tenant audit record, and both email
- * outboxes is searched for the marker. Each call must succeed, so a refusal cannot hide a leak.
+ * outboxes is searched for the token (case-insensitive, so a truncated or recased copy is caught).
+ * Rendered emails are not checked, only the outbox rows that hold their template data: the sweep
+ * renders them from those rows alone, so a row without content cannot yield a mail with content.
+ * Each call must succeed, so a refusal cannot hide a leak.
  *
- * Places the marker is seeded (the free-text columns of the request tables):
+ * Places the token is seeded (the free-text columns of the request tables):
  * - requests.requested_subject, requested_description, requested_urgent_reason (the first
  *   submission) and confirmed_subject, confirmed_description, confirmed_urgent_reason (after a
  *   triage edit); the request reference and state are not text a requester writes;
@@ -35,13 +38,15 @@ import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
  * Not seeded: send_back_*_stage_key (stage keys, not free text), escalations, clock_pauses,
  * requester_lookups and invitations (no free-text column).
  *
- * Mutation (guard: the Tenant reply of `getTenant`): adding the latest request subject to the
- * reply fails the "getTenant > no reply holds request content" test (1 of 42).
+ * Mutation (guard: the Tenant reply of `getTenant`): putting the request subject, whole, cut to its
+ * first 20 characters, or upper-cased, in the reply `name` fails the "getTenant > no reply holds
+ * request content" test (1 of 42 each). Skipping the triage edit fails the seeded-column check of
+ * requests.confirmed_subject in `beforeAll`.
  */
 const t = useTestDeps();
 const contract = loadContract('operator');
-const MARKER = `REQUEST-CONTENT-${randomUUID()}`;
-const ENCODED = encodeURIComponent(MARKER);
+// Every seeded value starts with this token; hex digits survive URL encoding, and the match ignores case.
+const TOKEN = randomUUID().slice(0, 8);
 
 type Reply = { status: number; text: string; headers: string };
 const replies = new Map<string, Reply>();
@@ -104,33 +109,33 @@ async function seedTenant() {
     createRequest(t.deps, actor, {
       serviceType: 'legal_opinion',
       priority: 'urgent',
-      urgentReason: `${MARKER} urgent reason`,
+      urgentReason: `${TOKEN} urgent reason`,
       subject,
-      description: `${MARKER} description`,
+      description: `${TOKEN} description`,
       attachmentIds: [],
       onBehalfOf: null,
       acceptNow: null,
     });
 
-  const open = await submit(asRequester, `${MARKER} subject open`);
+  const open = await submit(asRequester, `${TOKEN} subject open`);
   await editRequestInTriage(t.deps, asGc, open.id, {
     serviceType: 'legal_opinion',
     priority: 'urgent',
-    urgentReason: `${MARKER} confirmed urgent reason`,
-    subject: `${MARKER} confirmed subject`,
-    description: `${MARKER} confirmed description`,
+    urgentReason: `${TOKEN} confirmed urgent reason`,
+    subject: `${TOKEN} confirmed subject`,
+    description: `${TOKEN} confirmed description`,
   });
   await acceptRequest(t.deps, asGc, open.id, { handlerId: tenant.handlerOne.id });
   await postMessage(t.deps, asHandler, open.id, {
     kind: 'thread',
-    body: `${MARKER} thread message`,
+    body: `${TOKEN} thread message`,
     attachmentIds: [],
     answersMessageId: null,
   });
   const file = await insertAttachment(t.deps.db, {
     tenantId: tenant.tenantId,
     uploadedBy: tenant.handlerOne.id,
-    filename: `${MARKER}.pdf`,
+    filename: `${TOKEN}.pdf`,
     contentType: 'application/pdf',
     sizeBytes: 12,
     storageKey: randomUUID(),
@@ -138,20 +143,22 @@ async function seedTenant() {
   });
   await postMessage(t.deps, asHandler, open.id, {
     kind: 'internal_note',
-    body: `${MARKER} internal note`,
+    body: `${TOKEN} internal note`,
     attachmentIds: [file.id],
     answersMessageId: null,
   });
   await postMessage(t.deps, asHandler, open.id, {
     kind: 'question',
-    body: `${MARKER} question`,
+    body: `${TOKEN} question`,
     attachmentIds: [],
     answersMessageId: null,
   });
-  const rejected = await submit(asRequester, `${MARKER} subject rejected`);
-  await rejectRequest(t.deps, asGc, rejected.id, { reason: `${MARKER} rejection reason` });
+  const rejected = await submit(asRequester, `${TOKEN} subject rejected`);
+  await rejectRequest(t.deps, asGc, rejected.id, { reason: `${TOKEN} rejection reason` });
   return tenant;
 }
+
+const holdsToken = (text: string) => text.toLowerCase().includes(TOKEN);
 
 const body = (res: { body: string }) => JSON.parse(res.body || '{}') as Record<string, unknown>;
 
@@ -160,16 +167,8 @@ beforeAll(async () => {
   await app.ready();
   const tenant = await seedTenant();
 
-  // Proves the marker is in every seeded place, so a clean reply means "not sent", not "not there".
-  const holds = async (table: string, columns: string[]) => {
-    const rows = await t.deps.db
-      .selectFrom(table as 'requests')
-      .select(columns as never[])
-      .where('tenant_id', '=', tenant.tenantId)
-      .execute();
-    expect(JSON.stringify(rows), table).toContain(MARKER);
-  };
-  await holds('requests', [
+  // Proves the token is in every seeded column, so a clean reply means "not sent", not "not there".
+  const requestColumns = [
     'requested_subject',
     'requested_description',
     'requested_urgent_reason',
@@ -177,9 +176,41 @@ beforeAll(async () => {
     'confirmed_description',
     'confirmed_urgent_reason',
     'rejection_reason',
-  ]);
-  await holds('messages', ['body', 'kind']);
-  await holds('attachments', ['filename']);
+  ] as const;
+  const requestRows = await t.deps.db
+    .selectFrom('requests')
+    .select([...requestColumns])
+    .where('tenant_id', '=', tenant.tenantId)
+    .execute();
+  // A request starts with confirmed_* copied from requested_*, so only the triage edit puts
+  // "confirmed" in them; the check fails if that step is skipped.
+  for (const column of requestColumns) {
+    const seeded = column.startsWith('confirmed_') ? `${TOKEN} confirmed` : TOKEN;
+    expect(
+      requestRows.some((row) => (row[column] ?? '').toLowerCase().includes(seeded)),
+      `requests.${column} holds the token`,
+    ).toBe(true);
+  }
+  const messageRows = await t.deps.db
+    .selectFrom('messages')
+    .select(['kind', 'body'])
+    .where('tenant_id', '=', tenant.tenantId)
+    .execute();
+  for (const kind of ['thread', 'internal_note', 'question']) {
+    expect(
+      messageRows.some((row) => row.kind === kind && holdsToken(row.body ?? '')),
+      `messages.body of a ${kind} holds the token`,
+    ).toBe(true);
+  }
+  const attachmentRows = await t.deps.db
+    .selectFrom('attachments')
+    .select('filename')
+    .where('tenant_id', '=', tenant.tenantId)
+    .execute();
+  expect(
+    attachmentRows.some((row) => holdsToken(row.filename)),
+    'attachments.filename holds the token',
+  ).toBe(true);
 
   const before = await snapshot();
   const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
@@ -270,8 +301,6 @@ beforeAll(async () => {
 });
 afterAll(() => app.close());
 
-const holdsMarker = (text: string) => text.includes(MARKER) || text.includes(ENCODED);
-
 describe('the walk covers the contract', () => {
   it('has no planned operation, so every operation of operator.yaml is called', () => {
     expect(contract.operationIds.filter((id) => contract.operation(id).planned)).toEqual([]);
@@ -282,10 +311,10 @@ describe('the walk covers the contract', () => {
     expect([...calledOrder].sort()).toEqual([...liveOperations].sort());
   });
 
-  it('is a walk over real data: the marker is a unique, long string', () => {
-    expect(MARKER.length).toBeGreaterThan(30);
-    expect(holdsMarker('plain reply')).toBe(false);
-    expect(holdsMarker(`x ${MARKER} y`)).toBe(true);
+  it('is a walk over real data: the token is distinct and matched whatever its case', () => {
+    expect(TOKEN).toMatch(/^[0-9a-f]{8}$/);
+    expect(holdsToken('plain reply')).toBe(false);
+    expect(holdsToken(`x ${TOKEN.toUpperCase()} y`)).toBe(true);
   });
 });
 
@@ -299,8 +328,8 @@ describe.each(liveOperations)('%s', (operationId) => {
 
   it('no reply holds request content', () => {
     const reply = replies.get(operationId);
-    expect(holdsMarker(reply?.text ?? ''), `${operationId}: body`).toBe(false);
-    expect(holdsMarker(reply?.headers ?? ''), `${operationId}: headers`).toBe(false);
+    expect(holdsToken(reply?.text ?? ''), `${operationId}: body`).toBe(false);
+    expect(holdsToken(reply?.headers ?? ''), `${operationId}: headers`).toBe(false);
   });
 });
 
@@ -309,21 +338,25 @@ describe('what the walk wrote', () => {
     expect(JSON.parse(written.events).length).toBeGreaterThanOrEqual(8);
     expect(JSON.parse(written.operatorOutbox).length).toBeGreaterThanOrEqual(1);
     expect(JSON.parse(written.outbox).length).toBeGreaterThanOrEqual(1);
+    const actions = (JSON.parse(written.audit) as { action: string }[]).map((r) => r.action);
+    expect(actions).toEqual(
+      expect.arrayContaining(['tenant.created', 'user.invited', 'tenant.renamed']),
+    );
   });
 
   it('holds request content in no operator event', () => {
-    expect(holdsMarker(written.events)).toBe(false);
+    expect(holdsToken(written.events)).toBe(false);
   });
 
   it('holds request content in no queued operator email', () => {
-    expect(holdsMarker(written.operatorOutbox)).toBe(false);
+    expect(holdsToken(written.operatorOutbox)).toBe(false);
   });
 
   it('holds request content in no queued tenant email', () => {
-    expect(holdsMarker(written.outbox)).toBe(false);
+    expect(holdsToken(written.outbox)).toBe(false);
   });
 
   it('holds request content in no tenant audit event', () => {
-    expect(holdsMarker(written.audit)).toBe(false);
+    expect(holdsToken(written.audit)).toBe(false);
   });
 });
