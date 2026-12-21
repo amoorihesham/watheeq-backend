@@ -59,7 +59,7 @@ describe('operator routes', () => {
 
 describe('routes', () => {
   it('hasRoute tells the hosts apart: a tenant operation is not on the operator host', () => {
-    const { method, url } = contract.operation(built[0]);
+    const { method, url } = contract.operation(built[0] as string);
     expect(app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } })).toBe(
       true,
     );
