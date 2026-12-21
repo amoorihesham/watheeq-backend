@@ -21,7 +21,7 @@ Phase 10 questions Q2 to Q4 and three defaults shape this and are hard to change
 - A reset clears the secret, ends the sessions, and emails a relink link valid 24 hours; relinking needs the link and the existing password, so the password alone never opens a session.
   A first invite works the same way with a 7-day link and a new password.
   This replaces the PRD's "at the next sign-in" wording (FR-O1.3).
-- Sign-in is one call with email, password, and code; a missing or wrong code, a reused code, an unenrolled or deactivated account, and a wrong password all answer the same 401 `invalid_credentials`.
+- Sign-in is one call with email, password, and code; a well-formed wrong code, a reused code, an unenrolled or deactivated account, and a wrong password all answer the same 401 `invalid_credentials`.
   Failures count like the tenant's (5 per email and 30 per IP in 15 minutes) in a separate table, so neither sign-in can lock the other.
 - Sessions are server-side rows as in ADR 0007, with cookie `watheeq_ops_session`, host-only, `HttpOnly`, `Secure`, `SameSite=Strict`, 15 minutes idle and 8 hours in total.
   Deactivation and a factor reset delete the operator's sessions.
