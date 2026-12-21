@@ -184,6 +184,30 @@ describe('resetOperatorFactor', () => {
   });
 });
 
+describe('resetOperatorFactor: the caller own account', () => {
+  it('is 409 invalid_transition, writing nothing (an own reset would end the only session able to undo it)', async () => {
+    const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    await t.deps.db
+      .insertInto('operator_sessions')
+      .values({
+        id_hash: Buffer.alloc(32, 1),
+        operator_id: owner.operatorId,
+        created_at: DEMO_INSTANT,
+        last_seen_at: DEMO_INSTANT,
+      })
+      .execute();
+    const before = await operatorSnapshot(t.deps.db);
+
+    const refused = await refusal(
+      resetOperatorFactor(t.deps, asOwner(owner.operatorId), owner.operatorId),
+    );
+
+    expect(refused).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+    expect(await operatorSnapshot(t.deps.db)).toBe(before);
+  });
+});
+
 describe('resetOperatorFactor: races', () => {
   it('waits for a deactivation of the same operator, then refuses (guard: the operator-row lock of resetOperatorFactor)', async () => {
     const target = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
