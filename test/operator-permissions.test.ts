@@ -136,6 +136,10 @@ const ROWS: Record<string, Row> = {
       },
     }),
   },
+  listTenants: {
+    allowed: 'any',
+    call: () => ({ method: 'GET', url: '/tenants' }),
+  },
   listOperatorEvents: {
     allowed: ownerOnly,
     call: () => ({ method: 'GET', url: '/operator-events' }),

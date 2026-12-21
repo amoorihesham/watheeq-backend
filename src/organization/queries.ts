@@ -416,28 +416,91 @@ export async function findTenantRow(db: Db, tenantId: string) {
   );
 }
 
-/** How many users the tenant holds in each status; a status with none is absent. */
-export async function countUsersByStatus(db: Db, tenantId: string) {
+/**
+ * The tenant's own row, locked `FOR NO KEY UPDATE` so two renames of it queue; the locks that
+ * only reference the tenant (`FOR KEY SHARE` through a foreign key) do not wait for it.
+ */
+export async function findTenantRowForUpdate(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('tenants')
+      .select(['id', 'name', 'created_at'])
+      .where('id', '=', tenantId)
+      .forNoKeyUpdate()
+      .executeTakeFirst()) ?? null
+  );
+}
+
+export async function updateTenantName(db: Db, tenantId: string, name: string) {
+  await db.updateTable('tenants').set({ name }).where('id', '=', tenantId).execute();
+}
+
+/**
+ * One page of tenants, newest first; the ID breaks a tie between tenants created at the same
+ * instant, so the `(created_at, id)` keyset neither drops nor repeats one at a page boundary.
+ */
+export async function findTenantRowsPage(
+  db: Db,
+  query: { after: { at: Date; id: string } | null; limit: number },
+) {
+  let rows = db.selectFrom('tenants').select(['id', 'name', 'created_at']);
+  const { after } = query;
+  if (after) {
+    rows = rows.where((eb) =>
+      eb(eb.refTuple('created_at', 'id'), '<', eb.tuple(after.at, after.id)),
+    );
+  }
+  return rows.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(query.limit).execute();
+}
+
+/** The registered domains of the given tenants, oldest first within a tenant. */
+export async function findEmailDomainsOf(db: Db, tenantIds: readonly string[]) {
+  if (tenantIds.length === 0) return [];
   return db
-    .selectFrom('users')
-    .select(['status', (eb) => eb.fn.countAll<string>().as('n')])
-    .where('tenant_id', '=', tenantId)
-    .groupBy('status')
+    .selectFrom('email_domains')
+    .select(['tenant_id', 'domain'])
+    .where('tenant_id', 'in', tenantIds)
+    .orderBy('created_at')
+    .orderBy('id')
     .execute();
 }
 
-/** The tenant's first Tenant-Admin, the oldest account holding that role, or null. */
-export async function findFirstTenantAdmin(db: Db, tenantId: string) {
-  return (
-    (await db
-      .selectFrom('role_grants as g')
-      .innerJoin('users as u', 'u.id', 'g.user_id')
-      .select(['u.email', 'u.status'])
-      .where('g.tenant_id', '=', tenantId)
-      .where('g.role', '=', 'tenant_admin')
-      .orderBy('u.created_at')
-      .orderBy('u.id')
-      .limit(1)
-      .executeTakeFirst()) ?? null
-  );
+/** How many users each of the given tenants holds in each status; a status with none is absent. */
+export async function countUsersByStatusOf(db: Db, tenantIds: readonly string[]) {
+  if (tenantIds.length === 0) return [];
+  return db
+    .selectFrom('users')
+    .select(['tenant_id', 'status', (eb) => eb.fn.countAll<string>().as('n')])
+    .where('tenant_id', 'in', tenantIds)
+    .groupBy(['tenant_id', 'status'])
+    .execute();
+}
+
+/** The IDs among `tenantIds` that hold a live `gc` grant at `now` (see `findTenantGcId`). */
+export async function findTenantIdsWithGc(db: Db, tenantIds: readonly string[], now: Date) {
+  if (tenantIds.length === 0) return [];
+  const rows = await db
+    .selectFrom('role_grants')
+    .select('tenant_id')
+    .where('tenant_id', 'in', tenantIds)
+    .where('role', '=', 'gc')
+    .where((eb) => eb.or([eb('ends_at', 'is', null), eb('ends_at', '>', now)]))
+    .execute();
+  return rows.map((row) => row.tenant_id);
+}
+
+/** Each given tenant's first Tenant-Admin, the oldest account holding that role; none is absent. */
+export async function findFirstTenantAdminsOf(db: Db, tenantIds: readonly string[]) {
+  if (tenantIds.length === 0) return [];
+  return db
+    .selectFrom('role_grants as g')
+    .innerJoin('users as u', 'u.id', 'g.user_id')
+    .select(['g.tenant_id', 'u.email', 'u.status'])
+    .distinctOn('g.tenant_id')
+    .where('g.tenant_id', 'in', tenantIds)
+    .where('g.role', '=', 'tenant_admin')
+    .orderBy('g.tenant_id')
+    .orderBy('u.created_at')
+    .orderBy('u.id')
+    .execute();
 }

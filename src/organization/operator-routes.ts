@@ -3,6 +3,7 @@ import type { Deps } from '../deps.ts';
 import { operatorOf } from '../operators/session-hook.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { type CreateTenantInput, createTenant } from './commands/create-tenant.ts';
+import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
 
 /**
@@ -23,6 +24,13 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
       );
       return reply.code(201).send(await getTenantView(deps, tenantId));
     },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'listTenants',
+    async (request) => listTenants(deps, request.query as ListTenantsQuery),
     contract,
   );
 }

@@ -6,7 +6,7 @@ import {
   authenticatorCode,
   clearOperators,
 } from '../../test/support/operators.ts';
-import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { makeBareTenant, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
 
@@ -28,6 +28,8 @@ const post = (url: string, payload: object, headers: Record<string, string> = {}
     payload,
     headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
   });
+const get = (url: string, headers: Record<string, string> = {}) =>
+  app.inject({ method: 'GET', url, headers: { host: 'ops.localhost', ...headers } });
 const reply = (res: { body: string }) => JSON.parse(res.body) as Record<string, unknown>;
 
 async function signedIn(role: 'owner' | 'support' | 'billing') {
@@ -108,5 +110,37 @@ describe('POST /tenants', () => {
     assertMatchesContract('createTenant', anonymous, contract);
 
     expect(await writes()).toBe(before);
+  });
+});
+
+describe('GET /tenants', () => {
+  it('answers 200 with the contract shape to every role, and 401 with no session', async () => {
+    const made = await makeBareTenant(t.deps, { name: 'Listed Route' });
+    for (const role of ['owner', 'support', 'billing'] as const) {
+      const operator = await signedIn(role);
+      const res = await get('/tenants?limit=100', operator.headers);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('listTenants', res, contract);
+      const items = (reply(res).items as { id: string; name: string; state: string }[]) ?? [];
+      expect(items.find((tenant) => tenant.id === made.tenantId)).toMatchObject({
+        name: 'Listed Route',
+        state: 'setting_up',
+      });
+    }
+    const anonymous = await get('/tenants');
+    expect(anonymous.statusCode).toBe(401);
+    assertMatchesContract('listTenants', anonymous, contract);
+  });
+
+  it('refuses a bad cursor with 422 and a limit of 0 with 400, in the contract shape', async () => {
+    const owner = await signedIn('owner');
+
+    const cursor = await get('/tenants?cursor=nope', owner.headers);
+    expect([cursor.statusCode, reply(cursor).code]).toEqual([422, 'validation_failed']);
+    assertMatchesContract('listTenants', cursor, contract);
+    const limit = await get('/tenants?limit=0', owner.headers);
+    expect(limit.statusCode).toBeGreaterThanOrEqual(400);
+    assertMatchesContract('listTenants', limit, contract);
   });
 });
