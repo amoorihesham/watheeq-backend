@@ -12,6 +12,7 @@ import {
   secretOfUri,
 } from './support/operators.ts';
 import { makeBareTenant, TEST_PASSWORD } from './support/tenant.ts';
+import { makeInvitedTenant } from './support/tenant-admin-invite.ts';
 
 /**
  * FR-O1.6 as a table, one real HTTP call per cell, on the operator host. The rows are keyed by the
@@ -152,6 +153,24 @@ const ROWS: Record<string, Row> = {
     call: async () => {
       const { tenantId } = await makeBareTenant(t.deps);
       return { method: 'POST', url: `/tenants/${tenantId}/rename`, payload: { name: 'Renamed' } };
+    },
+  },
+  resendTenantAdminInvite: {
+    allowed: ['owner', 'support'],
+    call: async () => {
+      const { tenantId } = await makeInvitedTenant(t.deps);
+      return { method: 'POST', url: `/tenants/${tenantId}/admin-invite/resend` };
+    },
+  },
+  changeTenantAdminInvite: {
+    allowed: ['owner', 'support'],
+    call: async () => {
+      const { tenantId } = await makeInvitedTenant(t.deps);
+      return {
+        method: 'POST',
+        url: `/tenants/${tenantId}/admin-invite/change`,
+        payload: { adminEmail: `moved-${randomUUID()}@role-table.sa` },
+      };
     },
   },
   listOperatorEvents: {

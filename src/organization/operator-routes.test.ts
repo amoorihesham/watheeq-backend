@@ -7,6 +7,11 @@ import {
   clearOperators,
 } from '../../test/support/operators.ts';
 import { makeBareTenant, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import {
+  ACCEPT_PASSWORD,
+  makeInvitedTenant,
+  newestInviteToken,
+} from '../../test/support/tenant-admin-invite.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
 
@@ -230,5 +235,144 @@ describe('POST /tenants/{id}/rename', () => {
     }
 
     expect(await writes()).toBe(before);
+  });
+});
+
+describe('the Tenant-Admin invite fixes', () => {
+  const accept = (token: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/auth/accept-invite',
+      payload: { token, name: 'Layla', password: ACCEPT_PASSWORD, locale: 'en' },
+      headers: { origin: t.deps.config.APP_BASE_URL },
+    });
+
+  async function inviteWrites() {
+    const count = async (table: 'audit_events' | 'operator_events' | 'outbox_emails') =>
+      (await t.deps.db.selectFrom(table).select('id').execute()).length;
+    const invitations = await t.deps.db.selectFrom('invitations').select('token_hash').execute();
+    const emails = await t.deps.db.selectFrom('users').select('email').orderBy('email').execute();
+    return JSON.stringify([
+      await count('audit_events'),
+      await count('operator_events'),
+      await count('outbox_emails'),
+      invitations.map((i) => i.token_hash.toString('hex')).sort(),
+      emails,
+    ]);
+  }
+
+  it('resend answers 200 with the tenant, the old link is 400 token_invalid on the tenant API and the new one works', async () => {
+    const support = await signedIn('support');
+    const made = await makeInvitedTenant(t.deps);
+    const oldToken = await newestInviteToken(t.deps.db, made.adminId);
+
+    const res = await post(`/tenants/${made.tenantId}/admin-invite/resend`, {}, support.headers);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('resendTenantAdminInvite', res, contract);
+    expect(reply(res)).toMatchObject({
+      id: made.tenantId,
+      adminInvite: { email: made.adminEmail, state: 'pending' },
+    });
+    const old = await accept(oldToken);
+    expect([old.statusCode, old.json().code]).toEqual([400, 'token_invalid']);
+    expect((await accept(await newestInviteToken(t.deps.db, made.adminId))).statusCode).toBe(204);
+  });
+
+  it('change answers 200 with the tenant at the new address; the old link is 400 token_invalid and the new one works', async () => {
+    const owner = await signedIn('owner');
+    const made = await makeInvitedTenant(t.deps);
+    const oldToken = await newestInviteToken(t.deps.db, made.adminId);
+
+    const res = await post(
+      `/tenants/${made.tenantId}/admin-invite/change`,
+      { adminEmail: `fixed@${made.domain}` },
+      owner.headers,
+    );
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('changeTenantAdminInvite', res, contract);
+    expect(reply(res)).toMatchObject({
+      adminInvite: { email: `fixed@${made.domain}`, state: 'pending' },
+    });
+    const old = await accept(oldToken);
+    expect([old.statusCode, old.json().code]).toEqual([400, 'token_invalid']);
+    expect((await accept(await newestInviteToken(t.deps.db, made.adminId))).statusCode).toBe(204);
+  });
+
+  it('refuses with the contract shape and writes nothing: 403, 404, 401, 422, 409 email_taken, then 409 invite_accepted', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const made = await makeInvitedTenant(t.deps);
+    const other = await makeBareTenant(t.deps);
+    const taken = await t.deps.db
+      .selectFrom('users')
+      .select('email')
+      .where('id', '=', other.tenantAdmin.id)
+      .executeTakeFirstOrThrow();
+    const before = await inviteWrites();
+    const resend = `/tenants/${made.tenantId}/admin-invite/resend`;
+    const change = `/tenants/${made.tenantId}/admin-invite/change`;
+    const missing = '/tenants/00000000-0000-7000-8000-000000000000/admin-invite';
+    const attempts = [
+      ['resendTenantAdminInvite', resend, {}, billing.headers, 403, 'forbidden'],
+      ['resendTenantAdminInvite', `${missing}/resend`, {}, owner.headers, 404, 'not_found'],
+      ['resendTenantAdminInvite', resend, {}, {}, 401, 'unauthenticated'],
+      [
+        'changeTenantAdminInvite',
+        change,
+        { adminEmail: 'x@y.sa' },
+        billing.headers,
+        403,
+        'forbidden',
+      ],
+      [
+        'changeTenantAdminInvite',
+        `${missing}/change`,
+        { adminEmail: 'x@y.sa' },
+        owner.headers,
+        404,
+        'not_found',
+      ],
+      [
+        'changeTenantAdminInvite',
+        change,
+        { adminEmail: 'nope' },
+        owner.headers,
+        422,
+        'validation_failed',
+      ],
+      ['changeTenantAdminInvite', change, {}, owner.headers, 422, 'validation_failed'],
+      [
+        'changeTenantAdminInvite',
+        change,
+        { adminEmail: taken.email },
+        owner.headers,
+        409,
+        'email_taken',
+      ],
+    ] as const;
+    for (const [operationId, url, payload, headers, status, code] of attempts) {
+      const res = await post(url, payload, headers);
+      expect([operationId, res.statusCode, reply(res).code]).toEqual([operationId, status, code]);
+      assertMatchesContract(operationId, res, contract);
+    }
+    expect(await inviteWrites()).toBe(before);
+
+    await accept(await newestInviteToken(t.deps.db, made.adminId));
+    const afterAccept = await inviteWrites();
+    for (const [operationId, url, payload] of [
+      ['resendTenantAdminInvite', resend, {}],
+      ['changeTenantAdminInvite', change, { adminEmail: `late@${made.domain}` }],
+    ] as const) {
+      const res = await post(url, payload, owner.headers);
+      expect([operationId, res.statusCode, reply(res).code]).toEqual([
+        operationId,
+        409,
+        'invite_accepted',
+      ]);
+      assertMatchesContract(operationId, res, contract);
+    }
+    expect(await inviteWrites()).toBe(afterAccept);
   });
 });

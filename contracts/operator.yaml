@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.2.12
+  version: 0.2.14
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -493,13 +493,12 @@ paths:
     post:
       tags: [tenants]
       operationId: resendTenantAdminInvite
-      x-status: planned
       summary: Send the first Tenant-Admin a new invitation link (FR-O2.3)
       description: |
         Roles: Owner, Support. Billing is 403.
         Sends a new link to the same address and kills the old one.
         Once the invite is accepted this is 409 `invite_accepted` and nothing is sent.
-        Writes to the operator record.
+        Writes `user.invited` again to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_resent` to the operator record.
       responses:
         '200':
           description: The tenant; a new invitation email is queued.
@@ -518,14 +517,14 @@ paths:
     post:
       tags: [tenants]
       operationId: changeTenantAdminInvite
-      x-status: planned
       summary: Change the address of the unaccepted first Tenant-Admin invite (FR-O2.3)
       description: |
         Roles: Owner, Support. Billing is 403.
         Moves the unaccepted invite to a new address: the old link fails (400 `token_invalid` on the tenant API's `POST /auth/accept-invite`) and the new address receives a working one.
         Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`.
-        Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`; a refusal writes nothing.
-        Writes to the operator record.
+        The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `invalid_value` on `adminEmail`.
+        Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
+        Writes `user.invite_changed` (the person's ID only, no address) to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_changed` to the operator record.
       requestBody:
         required: true
         content:
@@ -859,7 +858,8 @@ components:
         - `operator.enrolled` (a first invite finished), `operator.relinked` (a relink finished), `operator.signed_in`, `operator.signed_out`: no keys. `targetType` `operator`, `targetId` and `operator` the person themselves. A failed sign-in is not an event; it is only counted toward the limits.
         - `tenant.created`: `name`, `domain` (null when none was given). `tenantId` and `targetId` are the tenant's ID, `targetType` `tenant`.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`.
-        Later tasks add codes (tenant invite fixes); a client shows an unknown code as its raw text.
+        - `tenant.admin_invite_resent`, `tenant.admin_invite_changed`: no keys. `targetType` `user`, `targetId` the first Tenant-Admin's ID. No address is recorded (ADR 0005).
+        A client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }

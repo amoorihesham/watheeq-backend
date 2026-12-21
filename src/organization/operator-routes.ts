@@ -3,8 +3,10 @@ import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { operatorOf } from '../operators/session-hook.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { changeTenantAdminInvite } from './commands/change-tenant-admin-invite.ts';
 import { type CreateTenantInput, createTenant } from './commands/create-tenant.ts';
 import { renameTenant } from './commands/rename-tenant.ts';
+import { resendTenantAdminInvite } from './commands/resend-tenant-admin-invite.ts';
 import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
 
@@ -54,6 +56,37 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     async (request) => {
       const { id } = request.params as { id: string };
       await renameTenant(deps, operatorOf(request), id, request.body as { name: string });
+      const tenant = await getTenantView(deps, id);
+      if (!tenant) throw new Refusal('not_found', 'not_found');
+      return tenant;
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'resendTenantAdminInvite',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      await resendTenantAdminInvite(deps, operatorOf(request), id);
+      const tenant = await getTenantView(deps, id);
+      if (!tenant) throw new Refusal('not_found', 'not_found');
+      return tenant;
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'changeTenantAdminInvite',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      await changeTenantAdminInvite(
+        deps,
+        operatorOf(request),
+        id,
+        request.body as { adminEmail: string },
+      );
       const tenant = await getTenantView(deps, id);
       if (!tenant) throw new Refusal('not_found', 'not_found');
       return tenant;
