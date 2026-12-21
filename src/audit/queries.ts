@@ -4,6 +4,7 @@ import type { JsonObject } from '../platform/db/schema.ts';
 export type NewAuditEvent = {
   tenantId: string;
   actorId: string | null;
+  actorKind: 'user' | 'system' | 'watheeq';
   action: string;
   targetType: string;
   targetId: string;
@@ -17,6 +18,7 @@ export async function insertAuditEvent(db: Db, event: NewAuditEvent) {
     .values({
       tenant_id: event.tenantId,
       actor_id: event.actorId,
+      actor_kind: event.actorKind,
       action: event.action,
       target_type: event.targetType,
       target_id: event.targetId,
@@ -37,7 +39,7 @@ export async function findTenantAuditEvents(
 ) {
   let rows = db
     .selectFrom('audit_events')
-    .select(['id', 'actor_id', 'action', 'target_type', 'target_id', 'data', 'at'])
+    .select(['id', 'actor_id', 'actor_kind', 'action', 'target_type', 'target_id', 'data', 'at'])
     .where('tenant_id', '=', query.tenantId)
     .where('target_type', '<>', 'request');
   const { after } = query;

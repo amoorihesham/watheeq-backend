@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.18.15
+  version: 0.19.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -3331,16 +3331,24 @@ components:
         - `request.deleted`: `reference`, `serviceType`; never the subject or any text. `targetType` `deleted_request`, `targetId` the deleted request's ID, which no longer points at a row; it is listed by `GET /audit-events`. Example `data`: `{ reference: 2026-0042, serviceType: contract_review }`.
         - `privacy.erasure_carried_out`, `privacy.erasure_refused`: `user` (a `PersonRef`, the person; `erased: true` after a carry out). `targetType` `erasure`, `targetId` the ID of the decision in `listErasureRequests`. The reason of a refusal is never in the event. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a009, name: null, erased: true } }`.
         - `section.created`, `section.deleted`: `name`, `manager` (a `PersonRef`, null when the section had no manager), `handlers` (an array of `PersonRef`). `targetType` `section`, `targetId` the section's ID, which no longer points at a row after `section.deleted`.
+        - `tenant.created`: `name`, `domain` (the first domain, null when none was given). `targetType` `tenant`, `targetId` the tenant's ID. Written by Watheeq (`actorKind` `watheeq`, `actor` null) when it creates the tenant.
+        - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`, `targetId` the tenant's ID. Written by Watheeq.
+        - `user.invite_changed`: `user` (a `PersonRef`, the invited Tenant-Admin). `targetType` `user`, `targetId` the user's ID. Written by Watheeq when it changes the address of an invite that was not yet accepted; neither address is in the record (ADR 0005). A resend by Watheeq writes `user.invited` again.
         - `section.updated`: `fromName`, `toName`, `fromManager`, `toManager` (each a `PersonRef`, or null), `fromHandlers`, `toHandlers` (arrays of `PersonRef`). `targetType` `section`, `targetId` the section's ID.
         Later phases add codes; a client shows an unknown code as its raw text.
-      required: [id, action, actor, targetType, targetId, data, at]
+      required: [id, action, actor, actorKind, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         action: { type: string, example: request.moved }
-        actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: Null for system actions such as the sweep. }
+        actor: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }], description: 'Null when `actorKind` is `system` (such as the sweep) or `watheeq`; read `actorKind` to tell which.' }
+        actorKind:
+          type: string
+          enum: [user, system, watheeq]
+          description: '`user` when `actor` is set, `system` for the app itself, `watheeq` for an action by Watheeq staff on the tenant (the tenant is never told which person); the frontend shows "Watheeq" for it. `user.invited` may have this kind, when Watheeq creates a tenant or resends its Tenant-Admin invite.'
+          example: user
         targetType:
           type: string
-          description: '`request`, `user`, `email_domain`, `calendar`, `calendar_day`, `sla_policy`, `section`, `deleted_request` (a request deleted by `deleteRequest`), or `erasure` (a decision of `decideErasureRequest`); `GET /audit-events` never lists `request`.'
+          description: '`request`, `user`, `email_domain`, `calendar`, `calendar_day`, `sla_policy`, `section`, `tenant` (`tenant.created`, `tenant.renamed`), `deleted_request` (a request deleted by `deleteRequest`), or `erasure` (a decision of `decideErasureRequest`); `GET /audit-events` never lists `request`.'
           example: request
         targetId: { $ref: '#/components/schemas/Id' }
         data:
@@ -3772,6 +3780,7 @@ components:
           - id: 01933b6f-2222-7000-8000-0000000000f1
             action: request.accepted
             actor: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false }
+            actorKind: user
             targetType: request
             targetId: 01933b6e-5555-7000-8000-000000000b01
             data:
@@ -3781,6 +3790,7 @@ components:
           - id: 01933b6f-2222-7000-8000-0000000000f2
             action: request.moved
             actor: { id: 01933b6e-0000-7000-8000-00000000a002, name: Faisal Al-Dosari, erased: false }
+            actorKind: user
             targetType: request
             targetId: 01933b6e-5555-7000-8000-000000000b01
             data: { fromStageKey: negotiation, toStageKey: approval }
@@ -3788,6 +3798,7 @@ components:
           - id: 01933b6f-2222-7000-8000-0000000000f3
             action: request.sent_back
             actor: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false }
+            actorKind: user
             targetType: request
             targetId: 01933b6e-5555-7000-8000-000000000b01
             data: { fromStageKey: approval, toStageKey: negotiation, messageId: 01933b6f-1111-7000-8000-0000000000e2 }

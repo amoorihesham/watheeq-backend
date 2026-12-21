@@ -21,6 +21,7 @@ const SECTION_PEOPLE = {
 
 const PERSON_KEYS: PersonKeys = {
   'user.invited': { userId: 'user' },
+  'user.invite_changed': { userId: 'user' },
   'role.granted': { userId: 'user' },
   'role.removed': { userId: 'user' },
   'gc.appointed': {
@@ -92,6 +93,7 @@ export async function listAuditEvents(
       id: row.id,
       action: row.action,
       actor: row.actor_id === null ? null : personRef(row.actor_id),
+      actorKind: row.actor_kind,
       targetType: row.target_type,
       targetId: row.target_id,
       data: dataFor(PERSON_KEYS, row, personRef),

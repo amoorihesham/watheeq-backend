@@ -555,7 +555,7 @@ export async function findRequestHistory(
 ) {
   let rows = db
     .selectFrom('audit_events')
-    .select(['id', 'actor_id', 'action', 'target_type', 'target_id', 'data', 'at'])
+    .select(['id', 'actor_id', 'actor_kind', 'action', 'target_type', 'target_id', 'data', 'at'])
     .where('tenant_id', '=', query.tenantId)
     .where('target_type', '=', 'request')
     .where('target_id', '=', query.requestId);

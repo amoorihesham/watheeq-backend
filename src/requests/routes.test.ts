@@ -3024,6 +3024,7 @@ describe('GET /requests/{id}/history', () => {
       ['request.moved', acme.handlerOne.id],
       ['request.approved', acme.gc.id],
     ]);
+    expect(items.map((e: { actorKind: string }) => e.actorKind)).toEqual(items.map(() => 'user'));
     const times = items.map((e: { at: string }) => e.at);
     expect(new Set(times).size).toBe(items.length);
     expect(times).toEqual([...times].sort());
@@ -3126,6 +3127,7 @@ describe('GET /requests/{id}/history', () => {
       await insertAuditEvent(t.deps.db, {
         tenantId: acme.tenantId,
         actorId: acme.gc.id,
+        actorKind: 'user',
         action: 'request.moved',
         targetType: 'request',
         targetId: id,

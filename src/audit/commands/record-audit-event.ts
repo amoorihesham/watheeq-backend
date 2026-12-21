@@ -5,8 +5,10 @@ import { insertAuditEvent } from '../queries.ts';
 
 export type AuditEvent = {
   tenantId: string;
-  /** Null for system actions such as the sweep. */
+  /** Null for system actions such as the sweep, and for Watheeq. */
   actorId: string | null;
+  /** Only an operator action passes `watheeq`; otherwise `user` when `actorId` is set, else `system`. */
+  actorKind?: 'watheeq';
   /** A fixed code such as `request.submitted`. */
   action: string;
   targetType:
@@ -18,7 +20,8 @@ export type AuditEvent = {
     | 'sla_policy'
     | 'section'
     | 'deleted_request'
-    | 'erasure';
+    | 'erasure'
+    | 'tenant';
   targetId: string;
   /** IDs, codes, numbers, and dates only; never a name, an email, or free text (ADR 0005). */
   data: { [key: string]: string | number | boolean | null | string[] };
@@ -33,5 +36,10 @@ export async function recordAuditEvent(
   { db, now }: { db: Transaction<DB>; now: Deps['now'] },
   event: AuditEvent,
 ): Promise<void> {
-  await insertAuditEvent(db, { ...event, at: now() });
+  const { actorKind, ...rest } = event;
+  await insertAuditEvent(db, {
+    ...rest,
+    actorKind: actorKind ?? (event.actorId === null ? 'system' : 'user'),
+    at: now(),
+  });
 }

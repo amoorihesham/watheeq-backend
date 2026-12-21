@@ -83,13 +83,13 @@ describe('audit_events.actor_kind', () => {
     ...extra,
   });
 
-  it('reads back user for an insert that names an actor and system for one that does not', async () => {
+  it('reads back the kind each insert names', async () => {
     const acme = await makeTenant(t.deps, { domain: `kind-${randomUUID()}.sa` });
     const rows = await t.deps.db
       .insertInto('audit_events')
       .values([
-        { tenant_id: acme.tenantId, ...event(acme.gc.id, {}) },
-        { tenant_id: acme.tenantId, ...event(null, {}) },
+        { tenant_id: acme.tenantId, ...event(acme.gc.id, { actor_kind: 'user' }) },
+        { tenant_id: acme.tenantId, ...event(null, { actor_kind: 'system' }) },
         { tenant_id: acme.tenantId, ...event(null, { actor_kind: 'watheeq' }) },
       ])
       .returning(['actor_id', 'actor_kind'])
@@ -101,15 +101,23 @@ describe('audit_events.actor_kind', () => {
     ]);
   });
 
-  it('refuses a user with no actor, and a watheeq event with an actor', async () => {
+  it('refuses a user with no actor, and a system or watheeq event with an actor', async () => {
     const acme = await makeTenant(t.deps, { domain: `kind-${randomUUID()}.sa` });
     const insert = (actorId: string | null, kind: 'user' | 'system' | 'watheeq') =>
       t.deps.db
         .insertInto('audit_events')
         .values({ tenant_id: acme.tenantId, ...event(actorId, { actor_kind: kind }) })
         .execute();
+    // An insert that names an actor and leaves the kind alone is refused: no trigger fills it in.
+    await expect(
+      t.deps.db
+        .insertInto('audit_events')
+        .values({ tenant_id: acme.tenantId, ...event(acme.gc.id, {}) })
+        .execute(),
+    ).rejects.toMatchObject(CHECK_VIOLATION);
     await expect(insert(null, 'user')).rejects.toMatchObject(CHECK_VIOLATION);
     await expect(insert(acme.gc.id, 'watheeq')).rejects.toMatchObject(CHECK_VIOLATION);
+    await expect(insert(acme.gc.id, 'system')).rejects.toMatchObject(CHECK_VIOLATION);
   });
 });
 

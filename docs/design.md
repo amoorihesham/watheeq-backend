@@ -61,7 +61,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
         ├─< Notification             (in-app, per user)
         ├─< OutboxEmail              (template, recipient id, status, attempts)
         ├─< ErasureDecision          (subject user, carry_out | refuse, reason for a refusal, decided_by, decided_at)
-        └─< AuditEvent               (actor id, action, target id, at; append-only)
+        └─< AuditEvent               (actor id or none, actor kind, action, target id, at; append-only)
 ```
 
 - Every table carries `tenant_id`, and every link is a composite `(tenant_id, id)` foreign key (ADR 0003).
