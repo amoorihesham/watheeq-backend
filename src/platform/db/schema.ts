@@ -104,6 +104,15 @@ export interface ClockPauses {
   tenant_id: string;
 }
 
+export interface CustomerContacts {
+  created_at: Timestamp;
+  email: string;
+  id: Generated<string>;
+  locale: Generated<Locale>;
+  name: string;
+  tenant_id: string;
+}
+
 export interface EmailDomains {
   created_at: Timestamp;
   domain: string;
@@ -346,10 +355,23 @@ export interface SlaPolicies {
 }
 
 export interface Tenants {
+  backups_expire_on: string | null;
   created_at: Timestamp;
+  deleted_at: Timestamp | null;
+  deletion_attempts: Generated<number>;
+  deletion_failed_at: Timestamp | null;
+  deletion_next_at: Timestamp | null;
+  ends_on: string | null;
   id: Generated<string>;
   name: string;
   watheeq_admin_id: string | null;
+}
+
+export interface TenantSuspensions {
+  ended_at: Timestamp | null;
+  id: Generated<string>;
+  started_at: Timestamp;
+  tenant_id: string;
 }
 
 export interface Users {
@@ -386,6 +408,7 @@ export interface DB {
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
   clock_pauses: ClockPauses;
+  customer_contacts: CustomerContacts;
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;
   erasure_decisions: ErasureDecisions;
@@ -410,6 +433,7 @@ export interface DB {
   sections: Sections;
   sessions: Sessions;
   sla_policies: SlaPolicies;
+  tenant_suspensions: TenantSuspensions;
   tenants: Tenants;
   users: Users;
   verification_resends: VerificationResends;
