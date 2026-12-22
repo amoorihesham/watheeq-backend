@@ -11,7 +11,7 @@ import {
 } from '../../src/operators/queries.ts';
 import { hmacSha1, randomSecretBytes } from '../../src/platform/crypto/hmac.ts';
 import { seal } from '../../src/platform/crypto/seal.ts';
-import type { Db } from '../../src/platform/db/db.ts';
+import { createDb, type Db } from '../../src/platform/db/db.ts';
 import { blockedOrSettled, heldOpen } from './lock-waiters.ts';
 import { testPasswordHashOf } from './tenant.ts';
 
@@ -20,8 +20,19 @@ import { testPasswordHashOf } from './tenant.ts';
  * script) or that share one database between cases. `operator_events` is append-only, so the
  * delete lifts its trigger for this one transaction; no production code does this, and the
  * trigger is back on before the transaction ends.
+ * Takes the owner's URL (`useTestDeps().ownerUrl`): only the table owner can lift a trigger, and
+ * the app's `watheeq_app` member, which the tests otherwise run as, cannot.
  */
-export async function clearOperators(db: Db) {
+export async function clearOperators(ownerUrl: string) {
+  const db = createDb({ DATABASE_URL: ownerUrl });
+  try {
+    await clearOperatorsAs(db);
+  } finally {
+    await db.destroy();
+  }
+}
+
+async function clearOperatorsAs(db: Db) {
   await db.transaction().execute(async (tx) => {
     await sql`ALTER TABLE operator_events DISABLE TRIGGER operator_events_append_only`.execute(tx);
     await tx.deleteFrom('operator_events').execute();

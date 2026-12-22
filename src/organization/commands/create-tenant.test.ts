@@ -16,7 +16,7 @@ import { type CreateTenantInput, createTenant } from './create-tenant.ts';
 const t = useTestDeps();
 const asSupport = (operatorId: string): OperatorActor => ({ operatorId, role: 'support' });
 
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 const input = (overrides: Partial<CreateTenantInput> = {}): CreateTenantInput => ({
   name: 'Nakheel',

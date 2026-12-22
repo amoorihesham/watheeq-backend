@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { localEnv } from '../../../test/support/deps.ts';
-import { loadConfig } from './config.ts';
+import { loadConfig, loadMigrationConfig } from './config.ts';
 
 /** Each test changes only what it is about. */
 const valid = localEnv;
@@ -246,5 +246,23 @@ describe('the PASSWORD_LOG2_N dev override', () => {
     expect(problemsOf({ ...valid, NODE_ENV: 'test', PASSWORD_LOG2_N: value })).toEqual([
       `PASSWORD_LOG2_N must be a whole number from 10 to 17, got "${value}"`,
     ]);
+  });
+});
+
+describe('loadMigrationConfig', () => {
+  it('reads the owner URL, which loadConfig never returns', () => {
+    const env = { ...valid, MIGRATION_DATABASE_URL: 'postgres://owner:pw@127.0.0.1:55432/watheeq' };
+
+    expect(loadMigrationConfig(env)).toEqual({
+      MIGRATION_DATABASE_URL: env.MIGRATION_DATABASE_URL,
+    });
+    expect(loadConfig(env)).not.toHaveProperty('MIGRATION_DATABASE_URL');
+  });
+
+  it('refuses a missing or broken URL without echoing it', () => {
+    expect(() => loadMigrationConfig({})).toThrow('MIGRATION_DATABASE_URL is required');
+    expect(() => loadMigrationConfig({ MIGRATION_DATABASE_URL: 'http://x' })).toThrow(
+      'must start with postgres: or postgresql:',
+    );
   });
 });

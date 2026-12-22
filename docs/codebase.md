@@ -168,6 +168,8 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
 - Host and origin variables: `API_HOST` and `OPERATOR_API_HOST` (host names without a port, which must differ), `APP_BASE_URL` and `OPERATOR_APP_BASE_URL` (the two web origins, which must differ).
   `OPERATOR_SECRET_KEY` is 32 random bytes as base64; config refuses a key of any other length.
+- Two database URLs: `DATABASE_URL` is the app's login, a member of `watheeq_app`, and is read by `loadConfig`; `MIGRATION_DATABASE_URL` is the table owner, is read only by `loadMigrationConfig` for `pnpm db:migrate`, and is never in the running app's environment (section 7, ADR 0016).
+  `compose/init-roles.sql` creates the member login only on an empty data volume, so an existing dev database needs `pnpm infra:reset` once.
 - Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
 - `NODE_ENV` is a safety guard only (a pinned clock is allowed only when it is `development` or `test`), never a switch for behavior; each behavior that differs gets its own named variable.
 
@@ -234,6 +236,7 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - Fixed vocabularies are Postgres enum types, except in arrays: node-pg parses arrays of built-in types only, so an array column is `text[]` with a check.
 - A `date` column reads as `YYYY-MM-DD` text (`platform/db/db.ts`), never a `Date`, since a calendar date has no time zone.
 - Migrations are plain `migrations/NNNN_name.sql`, forward only, each in its own transaction, with a checksum that refuses an applied file that changed, under an advisory lock.
+- `pnpm db:migrate` connects with `MIGRATION_DATABASE_URL`, the owner of the tables (only `loadMigrationConfig` reads it); the app's `DATABASE_URL` is for a member of `watheeq_app`, whose grants migration 0037 sets and default privileges extend to later tables (ADR 0016).
 - `pnpm db:migrate` runs as a deploy step before new code starts; a change that removes or renames is split into expand, then contract, across deploys.
 
 ## 8. Testing
@@ -263,6 +266,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
   `demo-server.ts` runs a listening server for the phase demos: `browser()` for the tenant host, `operatorBrowser()` for the operator host (it sets the `Host` header through `requestOnHost`, since `fetch` refuses to, and checks each reply against `operator.yaml`), and `runScript()` for the `src/scripts/` scripts.
+- Tests run as the app: `useTestDatabase().url` and `useTestDeps().deps.db` connect as `watheeq_member`, a member of `watheeq_app`, so a missing grant fails in the suite.
+  `ownerUrl` (and `ownerDb` on `useTestDeps`) is the table owner, for what a member cannot do: creating the database's own schema, renaming a table, adding a trigger, and `clearOperators`, which lifts the append-only trigger of `operator_events`.
+  A test that needs the owner says why at the call; no test gets `UPDATE` or `DELETE` on `audit_events` or `operator_events` for the app.
 - Tests hash every password at a cheap scrypt cost (2^10, about 1 ms) instead of production's 2^17 (about 230 ms): `testDeps` sets `PASSWORD_LOG2_N=10`, which the commands use for new hashes and for the dummy a missing account is checked against, and test users share one hash at that cost.
   One setting for both keeps the dummy at the cost of real hashes, so a missing email never answers faster than a real one; config refuses the setting outside development and test.
   Why: at full cost, five logins as a missing email took 1.2 s quietly and over 5 s beside the frontend's suite (bugfix, 2026-12-02).

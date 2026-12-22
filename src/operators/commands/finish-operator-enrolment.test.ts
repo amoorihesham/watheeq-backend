@@ -32,7 +32,7 @@ const NEW_PASSWORD = 'a-brand-new-passphrase';
 
 beforeEach(async () => {
   current = DEMO_INSTANT;
-  await clearOperators(t.deps.db);
+  await clearOperators(t.ownerUrl);
 });
 
 const snapshot = () => operatorSnapshot(t.deps.db);
@@ -89,7 +89,7 @@ describe('finishOperatorEnrolment: first invite', () => {
       [-2, false],
       [2, false],
     ] as const) {
-      await clearOperators(t.deps.db);
+      await clearOperators(t.ownerUrl);
       const { token } = await addOperatorWithLink(t.deps.db, {
         purpose: 'enrol',
         at: DEMO_INSTANT,

@@ -25,7 +25,7 @@ beforeAll(async () => {
   app = buildApp(t.deps);
   await app.ready();
 });
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 afterAll(() => app.close());
 
 // The operator host, with the operator web app's origin on every state-changing call.

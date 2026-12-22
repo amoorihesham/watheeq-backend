@@ -254,3 +254,19 @@ export function loadConfig(env: Env = process.env): Config {
   }
   return config;
 }
+
+/**
+ * The one setting `pnpm db:migrate` reads. It is not part of `Config`, so the running server never
+ * sees the owner's connection string (ADR 0016).
+ */
+export function loadMigrationConfig(env: Env = process.env): { MIGRATION_DATABASE_URL: string } {
+  const problems: string[] = [];
+  const MIGRATION_DATABASE_URL = reader(env, problems).url('MIGRATION_DATABASE_URL', [
+    'postgres:',
+    'postgresql:',
+  ]);
+  if (problems.length > 0) {
+    throw new Error(`Invalid configuration, see .env.example:\n- ${problems.join('\n- ')}`);
+  }
+  return { MIGRATION_DATABASE_URL };
+}

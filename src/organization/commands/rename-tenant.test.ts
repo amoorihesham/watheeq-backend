@@ -15,7 +15,7 @@ import { renameTenant } from './rename-tenant.ts';
 const t = useTestDeps();
 const asSupport = (operatorId: string): OperatorActor => ({ operatorId, role: 'support' });
 
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(

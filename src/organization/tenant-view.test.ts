@@ -8,7 +8,7 @@ import { getTenantView } from './tenant-view.ts';
 
 const t = useTestDeps();
 
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 async function created(name: string, adminEmail: string) {
   const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });

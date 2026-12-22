@@ -21,6 +21,7 @@ services:
     volumes:
       # Postgres 18 images keep data under /var/lib/postgresql/18/docker, so mount the parent.
       - pgdata:/var/lib/postgresql
+      - ./compose/init-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
       interval: 2s
@@ -45,6 +46,8 @@ services:
       - '127.0.0.1:55433:5432'
     tmpfs:
       - /var/lib/postgresql
+    volumes:
+      - ./compose/init-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
       interval: 2s

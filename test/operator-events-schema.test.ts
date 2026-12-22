@@ -149,9 +149,9 @@ describe('the backfill of 0034', () => {
     const names = (await readdir(MIGRATIONS_DIR)).sort();
     const copy = async (name: string) => copyFile(join(MIGRATIONS_DIR, name), join(dir, name));
     for (const name of names.filter((n) => n < '0034')) await copy(name);
-    await migrate(database.url, dir);
+    await migrate(database.ownerUrl, dir);
 
-    const client = new pg.Client({ connectionString: database.url });
+    const client = new pg.Client({ connectionString: database.ownerUrl });
     await client.connect();
     try {
       const tenant = await client.query(
@@ -173,7 +173,7 @@ describe('the backfill of 0034', () => {
       }
 
       for (const name of names.filter((n) => n >= '0034')) await copy(name);
-      expect((await migrate(database.url, dir)).applied.length).toBeGreaterThan(0);
+      expect((await migrate(database.ownerUrl, dir)).applied.length).toBeGreaterThan(0);
 
       const rows = await client.query(
         'SELECT (actor_id IS NOT NULL) AS has_actor, actor_kind FROM audit_events ORDER BY 1',

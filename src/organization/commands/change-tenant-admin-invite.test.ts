@@ -17,7 +17,7 @@ import { Refusal } from '../../core/refusal.ts';
 import { changeTenantAdminInvite } from './change-tenant-admin-invite.ts';
 
 const t = useTestDeps();
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(

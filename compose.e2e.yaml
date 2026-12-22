@@ -20,13 +20,13 @@ x-api: &api
   build: .
   image: watheeq-e2e-api
   init: true
-  environment:
+  environment: &api-environment
     NODE_ENV: test
     # A working Sunday in Riyadh; documented in docs/test-profile.md.
     WATHEEQ_NOW: '2026-11-08T10:00:00+03:00'
     # Emails leave through the sweep; once a second, they reach Mailpit within about a second.
     SWEEP_INTERVAL_MS: '1000'
-    DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
+    DATABASE_URL: postgres://watheeq_member:watheeq@db:5432/watheeq
     S3_ENDPOINT: http://s3:8333
     S3_REGION: us-east-1
     S3_BUCKET: watheeq-attachments
@@ -55,6 +55,8 @@ services:
       POSTGRES_DB: watheeq
     tmpfs:
       - /var/lib/postgresql
+    volumes:
+      - ./compose/init-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
       interval: 1s
@@ -101,6 +103,10 @@ services:
   setup:
     <<: *api
     command: ['sh', '-c', 'node src/scripts/migrate.ts && node src/scripts/seed-demo.ts']
+    environment:
+      <<: *api-environment
+      # The owner, for the migrate script only; the api service never holds this password.
+      MIGRATION_DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
     depends_on:
       db:
         condition: service_healthy

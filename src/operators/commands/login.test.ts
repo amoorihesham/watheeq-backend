@@ -27,7 +27,7 @@ const IP = '203.0.113.7';
 
 beforeEach(async () => {
   current = DEMO_INSTANT;
-  await clearOperators(t.deps.db);
+  await clearOperators(t.ownerUrl);
 });
 
 const signIn = (email: string, password: string, code: string, ip = IP) =>

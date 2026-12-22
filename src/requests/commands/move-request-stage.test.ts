@@ -423,18 +423,18 @@ describe('moveRequestStage into Approval: one transaction', () => {
         end if;
         return new;
       end $$
-    `.execute(t.deps.db);
+    `.execute(t.ownerDb);
     await sql`
       create trigger fail_approval_email before insert on outbox_emails
       for each row execute function fail_approval_email()
-    `.execute(t.deps.db);
+    `.execute(t.ownerDb);
     try {
       await expect(
         moveRequestStage(t.deps, own.omar, id, { toStageKey: 'approval' }),
       ).rejects.toThrow();
     } finally {
-      await sql`drop trigger fail_approval_email on outbox_emails`.execute(t.deps.db);
-      await sql`drop function fail_approval_email()`.execute(t.deps.db);
+      await sql`drop trigger fail_approval_email on outbox_emails`.execute(t.ownerDb);
+      await sql`drop function fail_approval_email()`.execute(t.ownerDb);
     }
 
     expect((await own.requestRow(id)).stage_key).toBe('negotiation');
