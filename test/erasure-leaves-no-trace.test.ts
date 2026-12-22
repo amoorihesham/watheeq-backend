@@ -228,7 +228,8 @@ describe('the column walk', () => {
 
 describe('the column classification', () => {
   it('classifies every text, varchar, text[], and jsonb column as erased, company record, or never personal', async () => {
-    const keys = (await textColumns(t.deps.db)).map((c) => c.key);
+    // The owner sees every table; the app login cannot see schema_migrations (ADR 0016).
+    const keys = (await textColumns(t.ownerDb)).map((c) => c.key);
 
     const unclassified = keys.filter((k) => !(k in ERASURE_COLUMNS));
     const gone = Object.keys(ERASURE_COLUMNS).filter((k) => !keys.includes(k));
