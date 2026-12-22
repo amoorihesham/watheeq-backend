@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.4.3
+  version: 0.5.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -68,6 +68,16 @@ tags:
       |---|---|
       | `listTenants`, `getTenant` | Owner, Support, Billing |
       | `createTenant`, `renameTenant`, `resendTenantAdminInvite`, `changeTenantAdminInvite` | Owner, Support |
+      | `suspendTenant`, `resumeTenant`, `setTenantContacts` | Owner, Billing |
+      | `setTenantEndDate`, `cancelTenantEnd` | Owner |
+
+      Suspending, ending, and deleting a tenant (FR-O5.1 to FR-O5.3, FR-O6.1 to FR-O6.6, ADR 0017):
+      - A suspended tenant, and an ended tenant during its 28 read-only days, refuse every change and still read and download; the tenant sees 409 `tenant_suspended` or `tenant_ended`.
+        A tenant that is both suspended and ended is read-only, so the code is `tenant_ended`, as `TenantState` reads `read_only`.
+      - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); day 29 deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
+      - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
+      - Tenant-changing actions below appear in the tenant's own record of changes as done by Watheeq, except the contacts, which only the operator record holds.
+      - Operations marked `x-status: planned` are built in the order the phase 11 plan lists; until then the backend answers them with 404 `not_found`.
 
 paths:
   # ---------------------------------------------------------------- auth
@@ -386,7 +396,7 @@ paths:
         Roles: Owner, Support, Billing.
         Newest first, ties broken by ID, paged by a cursor.
         A tenant's `state` is derived from its own rows, never stored: `setting_up` until it has a registered email domain and a General Counsel, then `ready`.
-        Later phases add the suspended and ended states; a client shows an unknown state as its raw text.
+        `suspended`, `read_only` (ended, in its 28 days), `deleting`, and `deleted` are added to `TenantState` in 0.5.0 and sent from the phase 11 slice that fills the lifecycle fields of `Tenant` (0.6.0); a client shows an unknown state as its raw text.
         No reply holds request content (FR-O0.2).
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -469,6 +479,7 @@ paths:
         Roles: Owner, Support. Billing is 403.
         The tenant's users see the new name in the tenant API's `GET /me` from their next call.
         The same name again changes nothing, writes nothing, and answers 200.
+        A deleted or deleting tenant is 409 `invalid_transition`.
         Writes `tenant.renamed` to the tenant's record of changes as done by Watheeq, and to the operator record.
       requestBody:
         required: true
@@ -486,6 +497,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantConflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /tenants/{id}/admin-invite/resend:
@@ -498,7 +510,7 @@ paths:
       description: |
         Roles: Owner, Support. Billing is 403.
         Sends a new link to the same address and kills the old one.
-        Once the invite is accepted this is 409 `invite_accepted` and nothing is sent.
+        Once the invite is accepted this is 409 `invite_accepted` and nothing is sent; while the tenant is suspended or read-only it is 409 `tenant_suspended` or `tenant_ended`, since the link could not be accepted.
         A tenant whose first Tenant-Admin Watheeq did not invite (made another way), or whose invited account was erased or deactivated, is 404 `not_found`.
         Writes `user.invited` again to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_resent` to the operator record.
       responses:
@@ -523,10 +535,10 @@ paths:
       description: |
         Roles: Owner, Support. Billing is 403.
         Moves the unaccepted invite to a new address: the old link fails (400 `token_invalid` on the tenant API's `POST /auth/accept-invite`) and the new address receives a working one.
-        Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`.
+        Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`; while the tenant is suspended or read-only it is 409 `tenant_suspended` or `tenant_ended`; a deleting or deleted tenant is 409 `invalid_transition`.
         A tenant whose first Tenant-Admin Watheeq did not invite (made another way), or whose invited account was erased or deactivated, is 404 `not_found`.
         The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `validation_failed` with the field code `domain_not_registered` on `adminEmail`, as for `createTenant`.
-        Refusals come in the order 403, 404, 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
+        Refusals come in the order 403, 404, 409 `tenant_suspended` or `tenant_ended` (or `invalid_transition` for a deleting or deleted tenant), 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
         Writes `user.invite_changed` (the person's ID only, no address) to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_changed` to the operator record.
         Except that a change to the address the person already has is a resend: it writes what `resendTenantAdminInvite` writes, not `user.invite_changed` or `tenant.admin_invite_changed`.
       requestBody:
@@ -546,11 +558,163 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The invite is already accepted (`invite_accepted`), or the new address already has an account (`email_taken`).'
+          description: 'The invite is already accepted (`invite_accepted`), the new address already has an account (`email_taken`), the tenant is suspended or read-only (`tenant_suspended`, `tenant_ended`), or it is deleting or deleted (`invalid_transition`).'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /tenants/{id}/suspend:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: suspendTenant
+      x-status: planned
+      summary: Suspend a tenant, usually over an unpaid invoice (FR-O5.1)
+      description: |
+        Roles: Owner, Billing. Support is 403.
+        Until it is resumed the tenant refuses every change, stays readable, sends and receives only account emails (password reset, email verification), and raises no alerts; its SLA clocks keep running, and what crossed meanwhile alerts on the first pass after resume.
+        A tenant that is already suspended changes nothing, writes nothing, and answers 200.
+        An ended tenant (read-only, deleting, or deleted) is 409 `invalid_transition`.
+        Writes `tenant.suspended` to the tenant's record of changes as done by Watheeq, and to the operator record.
+      responses:
+        '200':
+          description: The tenant after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantConflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/resume:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: resumeTenant
+      x-status: planned
+      summary: Resume a suspended tenant (FR-O5.3)
+      description: |
+        Roles: Owner, Billing. Support is 403.
+        The tenant works as before, and its held emails go out.
+        A tenant that is not suspended changes nothing, writes nothing, and answers 200.
+        An ended tenant (read-only, deleting, or deleted) is 409 `invalid_transition`.
+        Writes `tenant.resumed` to the tenant's record of changes as done by Watheeq, and to the operator record.
+      responses:
+        '200':
+          description: The tenant after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantConflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/contacts:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    put:
+      tags: [tenants]
+      operationId: setTenantContacts
+      x-status: planned
+      summary: Set the customer contacts of the contract record (FR-O6.4, FR-O6.6)
+      description: |
+        Roles: Owner, Billing. Support is 403.
+        Replaces the whole list: 1 to 5 contacts, each with a name, an email address, and the language of the emails they receive.
+        The contacts receive the export notice on the end date, the reminder on day 22, and the deletion certificate; they are kept after the tenant's data is deleted.
+        An empty list, more than 5, or an address that is not valid is 422 `validation_failed`.
+        The same email twice (compared without regard to case) is 422 `validation_failed` with the field code `invalid_value` on `contacts[n].email`, `n` being the position of the second one.
+        A deleted or deleting tenant is 409 `invalid_transition`.
+        Writes `tenant.contacts_set` to the operator record only; no name or email is in either record (ADR 0005).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetTenantContactsInput' }
+            example:
+              contacts:
+                - { name: Huda Al-Mutairi, email: huda@nakheel.sa, locale: ar }
+      responses:
+        '200':
+          description: The tenant after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/end:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: setTenantEndDate
+      x-status: planned
+      summary: End a tenant's subscription on a date (FR-O6.1)
+      description: |
+        Roles: Owner only. Billing and Support are 403.
+        From `endsOn` the tenant is read-only for 28 days (days 1 to 28), its General Counsel downloads the export, and from day 29 the system deletes its data.
+        `endsOn` is a date today or later in Riyadh time and at most 2 years after today; any other date is 422 `validation_failed` with the field code `invalid_value` on `endsOn`.
+        The tenant needs a customer contact first, else 409 `no_customer_contact`.
+        An end date that has not started may be moved by calling this again; while the tenant is read-only, or deleting or deleted, it is 409 `invalid_transition` (cancel first).
+        The same `endsOn` as already set changes nothing, writes nothing, and answers 200.
+        A suspended tenant can be ended.
+        Writes `tenant.end_set` to the tenant's record of changes as done by Watheeq, and to the operator record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetTenantEndDateInput' }
+            example: { endsOn: 2027-03-31 }
+      responses:
+        '200':
+          description: The tenant after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/end/cancel:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [tenants]
+      operationId: cancelTenantEnd
+      x-status: planned
+      summary: Cancel a tenant's end before deletion starts (FR-O6.1)
+      description: |
+        Roles: Owner only. Billing and Support are 403.
+        Works until day 29 starts; nothing is lost, and the tenant returns to what its other facts say (ready, setting up, or suspended).
+        A tenant with no end date changes nothing, writes nothing, and answers 200.
+        From day 29 (deleting or deleted) it is 409 `invalid_transition`.
+        Writes `tenant.end_cancelled` to the tenant's record of changes as done by Watheeq, and to the operator record.
+      responses:
+        '200':
+          description: The tenant after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantConflict' }
         '500': { $ref: '#/components/responses/InternalError' }
 
 components:
@@ -627,8 +791,20 @@ components:
             detail: null
             code: is_last_owner
             errors: []
+    TenantConflict:
+      description: 'The action breaks a tenant state rule. Codes: `invalid_transition` (suspending or resuming an ended tenant, moving an end date already started, cancelling from day 29, or any action on a deleting or deleted tenant), `no_customer_contact` (`setTenantEndDate` on a tenant with no customer contact).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Conflict
+            status: 409
+            detail: null
+            code: no_customer_contact
+            errors: []
     InviteAccepted:
-      description: 'The first Tenant-Admin already accepted the invite. Code: `invite_accepted`.'
+      description: 'The first Tenant-Admin already accepted the invite, the tenant is suspended or read-only, or it is deleting or deleted. Codes: `invite_accepted`, `tenant_suspended`, `tenant_ended`, `invalid_transition`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -708,8 +884,11 @@ components:
       description: '`invited` until the operator finishes enrolment; `deactivated` is final in this version.'
     TenantState:
       type: string
-      enum: [setting_up, ready]
-      description: 'Derived: `setting_up` until the tenant has a domain and a General Counsel. Later phases add the states suspended, read-only after end, and deleted (FR-O2.4).'
+      enum: [setting_up, ready, suspended, read_only, deleting, deleted]
+      description: |
+        Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (day 29 on, the run not done yet), `read_only` (ended: days 1 to 28), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
+        A suspended tenant that is also ended reads `read_only`, and its refusals are `tenant_ended`.
+        The first two values are sent now; the others are sent once their slice is built (phase 11 plan).
 
     Problem:
       type: object
@@ -737,7 +916,7 @@ components:
       description: |
         The closed list of problem codes of this API; the API never sends any other.
         Each response's description names the codes it can carry.
-        Every code but `is_last_owner` and `invite_accepted` has the same name and meaning as in the tenant API.
+        Every code but `is_last_owner`, `invite_accepted`, and `no_customer_contact` has the same name and meaning as in the tenant API.
       enum:
         - bad_request
         - token_invalid
@@ -751,6 +930,9 @@ components:
         - email_taken
         - is_last_owner
         - invite_accepted
+        - no_customer_contact
+        - tenant_suspended
+        - tenant_ended
         - validation_failed
         - too_many_attempts
         - internal_error
@@ -758,12 +940,14 @@ components:
       type: string
       description: |
         The closed list of field codes inside `validation_failed`; the API never sends any other.
-        Schema rules: `required`, `too_short`, `too_long`, `too_small`, `too_large`, `invalid_format`, `invalid_value`, `invalid_type`, `unknown_field`, with the tenant API's meanings.
+        Schema rules: `required`, `too_short`, `too_long`, `too_few` and `too_many` (list size, on `setTenantContacts`'s `contacts`), `too_small`, `too_large`, `invalid_format`, `invalid_value`, `invalid_type`, `unknown_field`, with the tenant API's meanings.
         Business rules: `password_too_common` (on the common-password list), `public_email_domain` (on `createTenant`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain), `domain_not_registered` (on `createTenant`'s and `changeTenantAdminInvite`'s `adminEmail`: the address is on a domain another tenant holds).
       enum:
         - required
         - too_short
         - too_long
+        - too_few
+        - too_many
         - too_small
         - too_large
         - invalid_format
@@ -863,13 +1047,18 @@ components:
         - `operator.enrolled` (a first invite finished), `operator.relinked` (a relink finished), `operator.signed_in`, `operator.signed_out`: no keys. `targetType` `operator`, `targetId` and `operator` the person themselves. A failed sign-in is not an event; it is only counted toward the limits.
         - `tenant.created`: `name`, `domain` (null when none was given). `tenantId` and `targetId` are the tenant's ID, `targetType` `tenant`.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`.
+        - `tenant.suspended`, `tenant.resumed`, `tenant.end_cancelled`: no keys. `targetType` `tenant`.
+        - `tenant.end_set`: `endsOn` (a `YYYY-MM-DD` date). `targetType` `tenant`.
+        - `tenant.contacts_set`: `count` (how many contacts were set; no name or email, ADR 0005). `targetType` `tenant`. In the operator record only.
+        - `tenant.deleted`: `deletedOn`, `backupsExpireOn` (both `YYYY-MM-DD`). `targetType` `tenant`. Written by the system when day 29 deletes the tenant, so `operator` is null.
+        - `tenant.deletion_failed`: `attempts`. `targetType` `tenant`. Written by the system when a deletion run fails, so `operator` is null.
         - `tenant.admin_invite_resent`, `tenant.admin_invite_changed`: no keys. `targetType` `user`, `targetId` the ID of the Tenant-Admin account `createTenant` invited. No address is recorded (ADR 0005).
         A client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         action: { type: string, example: tenant.created }
-        operator: { oneOf: [{ $ref: '#/components/schemas/OperatorRef' }, { type: 'null' }], description: Null for the first-Owner script. }
+        operator: { oneOf: [{ $ref: '#/components/schemas/OperatorRef' }, { type: 'null' }], description: "Null for the first-Owner script and for the system's own actions (`tenant.deleted`, `tenant.deletion_failed`)." }
         tenantId: { type: [string, 'null'], format: uuid, description: 'The tenant the action changed; null for an action on no tenant. Not a reference: the event outlives a deleted tenant.' }
         targetType: { type: string, example: tenant }
         targetId: { $ref: '#/components/schemas/Id' }
@@ -941,6 +1130,30 @@ components:
       required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+    Locale:
+      type: string
+      enum: [ar, en]
+      description: The language of the emails a customer contact receives.
+    SetTenantContactsInput:
+      type: object
+      required: [contacts]
+      properties:
+        contacts:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: object
+            required: [name, email, locale]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00-\x1f\x7f-\x9f  ‪-‮⁦-⁩]*$' }
+              email: { type: string, format: email, maxLength: 254 }
+              locale: { $ref: '#/components/schemas/Locale' }
+    SetTenantEndDateInput:
+      type: object
+      required: [endsOn]
+      properties:
+        endsOn: { type: string, format: date, description: 'The first read-only day, `YYYY-MM-DD` in Riyadh time; today or later, and at most 2 years after today.' }
     ChangeTenantAdminInviteInput:
       type: object
       required: [adminEmail]

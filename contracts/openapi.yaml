@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.19.0
+  version: 0.20.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -27,6 +27,12 @@ info:
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
     - An operation marked `x-status: planned` is specified but not built yet; the backend answers it with 404 `not_found` until the change that builds it removes the mark.
       Every operation without the mark is live on the branch this document comes from, so a client learns what went live by comparing two commits of this document; removing a mark bumps the patch version.
+    - A tenant that Watheeq suspended, or whose subscription ended (read-only for 28 days from the end date), refuses every operation that changes something: 409 `tenant_suspended` or `tenant_ended`, answered after 401 and before 403, 404, and 422, and nothing is written; for `acceptInvite` it comes after 400 `token_invalid` and 422.
+      Every `GET` still answers, downloads included, and so does every operation marked `x-when-read-only: allowed`: sign-in, sign-out, password reset (request and confirm), email verification of an account that is already active, and its resend.
+      Accepting an invitation and uploads change something, so they are refused.
+      `signup` is unauthenticated and always 202, so it reveals nothing: in a suspended or ended tenant it answers the same 202, creates nothing, and sends nothing.
+      A new person joining is a change: `verifyEmail` on the token of an account that is not yet active is 409 `tenant_suspended` or `tenant_ended`, and `resendVerification` keeps its 202 and sends nothing for such a tenant.
+      A client hides actions from `allowedActions`, which is empty for every request while the tenant is suspended or read-only, and never from `permissions`, which describe roles only.
 
     Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
@@ -131,6 +137,14 @@ tags:
       | `listAuditEvents` | `audit.read` (GC, Tenant-Admin) |
   - name: privacy
     description: Personal-data deletion requests (J8).
+  - name: tenant-lifecycle
+    description: |
+      The export of a tenant whose subscription ended (FR-8.12b).
+      Watheeq suspends, ends, and deletes tenants through the operator API (`contracts/operator.yaml`); the tenant sees the effects in the 409 codes `tenant_suspended` and `tenant_ended`, and in the record of changes as done by Watheeq.
+
+      | Operation | Permission needed |
+      |---|---|
+      | `getTenantExport` | `tenant.export` (GC) |
 
 paths:
   # ---------------------------------------------------------------- auth
@@ -150,6 +164,7 @@ paths:
         An email whose domain belongs to no tenant is refused with 422 and the field code `domain_not_registered` on `email`.
         The same code is used when logging on behalf, on `onBehalfOf.email` (see `createRequest`).
         A verification link is valid for 24 hours.
+        In a suspended or ended tenant the answer is the same 202, nothing is created, and no email is sent, so the answer reveals nothing about the tenant.
       security: []
       requestBody:
         required: true
@@ -186,18 +201,21 @@ paths:
       responses:
         '204': { description: Account active and email verified; the user can log in. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/verify-email:
     post:
       tags: [auth]
       operationId: verifyEmail
+      x-when-read-only: allowed
       summary: Verify an email with the emailed token and set the account's password (FR-2.3)
       description: |
         The account has no password until this call: it sets the password while it activates the account, in one step.
         A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and a password outside the length limits with `too_short` or `too_long`; the token is not used up by a refusal.
         A verification token is valid for 24 hours and works once.
         Sending a new one (`/auth/resend-verification`, or signing up again on an unverified address) invalidates the previous token.
+        In a suspended or ended tenant a token of an account that is not yet active is refused with 409 `tenant_suspended` or `tenant_ended`, since a new person joining is a change; the answer comes after 400 `token_invalid` and 422, and the token stays unused.
       security: []
       requestBody:
         required: true
@@ -208,17 +226,20 @@ paths:
       responses:
         '204': { description: Email verified and password set; the user can log in. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/resend-verification:
     post:
       tags: [auth]
       operationId: resendVerification
+      x-when-read-only: allowed
       summary: Send a new verification email (FR-2.3)
       description: |
         Limited to 3 calls per email per hour; past the limit the answer is 429 with `Retry-After` in seconds.
         Only an unverified account receives a new token, and its previous token stops working.
         Signing up again on an unverified address (`/auth/signup`) and asking for a password reset (`/auth/password-reset/request`) count in the same limit.
+        For a suspended or ended tenant the answer is the same 202 and no email is sent.
       security: []
       requestBody:
         required: true
@@ -236,6 +257,7 @@ paths:
     post:
       tags: [auth]
       operationId: login
+      x-when-read-only: allowed
       summary: Log in with email and password (FR-2.4)
       description: |
         An account still waiting for email verification has no password, so any attempt on it answers `invalid_credentials`.
@@ -281,6 +303,7 @@ paths:
     post:
       tags: [auth]
       operationId: logout
+      x-when-read-only: allowed
       summary: End the current session
       responses:
         '204':
@@ -296,6 +319,7 @@ paths:
     post:
       tags: [auth]
       operationId: requestPasswordReset
+      x-when-read-only: allowed
       summary: Email a single-use reset link valid for 60 minutes (FR-8.1, FR-8.2)
       description: |
         Limited to 3 calls per email per hour; past the limit the answer is 429 with `Retry-After` in seconds.
@@ -321,6 +345,7 @@ paths:
     post:
       tags: [auth]
       operationId: confirmPasswordReset
+      x-when-read-only: allowed
       summary: Set a new password and end every session of the user (FR-8.1, FR-8.3)
       description: |
         The link works once and for 60 minutes; after that the answer is 400 `token_invalid`.
@@ -375,6 +400,7 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
 
@@ -572,7 +598,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: 'The tenant has no GC yet, so nobody can triage the request. Code: `tenant_not_ready`.'
+          description: 'The tenant has no GC yet, so nobody can triage the request. Code: `tenant_not_ready`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -1231,6 +1257,7 @@ paths:
               schema: { $ref: '#/components/schemas/Attachment' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '413':
           description: 'File too large. Code: `file_too_large`.'
           content:
@@ -1316,6 +1343,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- oversight
@@ -1484,7 +1512,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: 'The domain belongs to another tenant or is already registered. Code: `domain_taken`.'
+          description: 'The domain belongs to another tenant or is already registered. Code: `domain_taken`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -1510,6 +1538,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '500': { $ref: '#/components/responses/InternalError' }
   /calendar:
     get:
@@ -1554,6 +1583,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /calendar/days:
@@ -1625,6 +1655,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /calendar/days/{id}:
@@ -1656,6 +1687,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
     delete:
@@ -1672,6 +1704,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- legal team
@@ -1738,6 +1771,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /sections:
@@ -1799,7 +1833,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: 'The name is taken or a person already belongs to another section. Codes: `section_name_taken`, `handler_in_other_section`.'
+          description: 'The name is taken or a person already belongs to another section. Codes: `section_name_taken`, `handler_in_other_section`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -1840,7 +1874,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The name is taken or a person already belongs to another section. Codes: `section_name_taken`, `handler_in_other_section`.'
+          description: 'The name is taken or a person already belongs to another section. Codes: `section_name_taken`, `handler_in_other_section`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -1861,6 +1895,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- users
@@ -1935,7 +1970,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: 'The email already has an account, in this or another tenant. Code: `email_taken`.'
+          description: 'The email already has an account, in this or another tenant. Code: `email_taken`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -1993,7 +2028,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The user is the GC or the only active Tenant-Admin. Codes: `is_active_gc`, `is_last_tenant_admin`.'
+          description: 'The user is the GC or the only active Tenant-Admin. Codes: `is_active_gc`, `is_last_tenant_admin`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -2103,7 +2138,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'Removing the last Tenant-Admin is refused. Code: `is_last_tenant_admin`.'
+          description: 'Removing the last Tenant-Admin is refused. Code: `is_last_tenant_admin`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -2155,7 +2190,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The user is already the GC, or is not active. Codes: `gc_already_appointed`, `user_not_active`.'
+          description: 'The user is already the GC, or is not active. Codes: `gc_already_appointed`, `user_not_active`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -2270,11 +2305,55 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'The user is active, or is already erased. Codes: `user_active`, `invalid_transition`.'
+          description: 'The user is active, or is already erased. Codes: `user_active`, `invalid_transition`. In a suspended or read-only tenant: `tenant_suspended` or `tenant_ended`.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- tenant lifecycle
+  /tenant-export:
+    get:
+      tags: [tenant-lifecycle]
+      operationId: getTenantExport
+      x-status: planned
+      summary: A short-lived download link to the tenant's complete export (FR-8.12b)
+      description: |
+        Needs `tenant.export` (the GC); a caller without it gets 403 `forbidden`.
+        Answers only while the tenant is read-only after its end date, from the first day until deletion; at any other time, 404 `not_found`.
+        The export is one ZIP file that the system builds once, when the read-only window starts, and keeps in storage; until it is ready the answer is 409 `export_not_ready`, so ask again after a minute.
+        The browser downloads the file straight from storage through the link, which is resumable and valid for 1 hour (`expiresAt`); ask for a link when the user clicks, and never store one.
+        The ZIP holds `requests/<reference>/request.json` (the request, its history, thread, internal notes, questions and answers), `requests/<reference>/files/...`, `record-of-changes.json`, `people.json` (names and emails, erased people as erased), and `export.json` (`{ "formatVersion": 1 }`, the version of this layout).
+        Operators never see the link, because the file is request content.
+        Works in a read-only tenant, since it is a `GET`.
+      responses:
+        '200':
+          description: Signed link to the export file in storage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantExport' }
+              example:
+                url: https://files.example.test/exports/01933b6e-0000-7000-8000-000000000001/export.zip?signature=abc
+                expiresAt: 2027-04-02T09:00:00Z
+                sizeBytes: 6442450944
+                deletesOn: 2027-04-28
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'The export is still being built. Code: `export_not_ready`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: null
+                code: export_not_ready
+                errors: []
         '500': { $ref: '#/components/responses/InternalError' }
 
 components:
@@ -2333,7 +2412,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -2343,6 +2422,18 @@ components:
             status: 409
             detail: null
             code: invalid_transition
+            errors: []
+    TenantReadOnly:
+      description: 'The tenant is suspended or read-only, so the operation, which changes something, is refused and nothing is written. Codes: `tenant_suspended` (Watheeq suspended the tenant, usually over payment; it works again once resumed), `tenant_ended` (the subscription ended and the tenant is read-only until its data is deleted).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Conflict
+            status: 409
+            detail: null
+            code: tenant_suspended
             errors: []
     ValidationFailed:
       description: |
@@ -2510,6 +2601,7 @@ components:
       description: |
         `request.approve_any` is the power to approve or send back any request in Approval, including an investigation and the holder's own; only the GC holds it (ADR 0008).
         `request.delete` is the power to delete a closed or rejected request; only the GC holds it.
+        `tenant.export` is the power to download the export of an ended tenant; only the GC holds it.
         `request.approve` is the section manager's path, and it applies only to a request stored with the section they manage.
       enum:
         - request.submit
@@ -2529,6 +2621,7 @@ components:
         - roles.manage_admin
         - privacy.erasure
         - audit.read
+        - tenant.export
     Weekday:
       type: string
       enum: [sunday, monday, tuesday, wednesday, thursday, friday, saturday]
@@ -2563,6 +2656,7 @@ components:
       description: |
         The closed list of problem codes; the API never sends any other.
         Each response's description names the codes it can carry.
+        Defined in 0.20.0, each sent once its operation is built: `tenant_suspended` and `tenant_ended` (every operation that changes something, while the tenant is suspended or read-only), and `export_not_ready` (`getTenantExport`).
         Codes reserved for a later phase are listed so the frontend can translate them before they first appear:
         `is_active_gc` (`deactivateUser`) and `user_active` (`decideErasureRequest`, defined in 0.18.0).
         Defined in 0.17.0, each sent once its operation is built: `section_name_taken` (`createSection`, `updateSection`), `handler_in_other_section` (the same two), and `self_approval` (`approveRequest`, `sendBackRequest`).
@@ -2591,6 +2685,9 @@ components:
         - gc_already_appointed
         - user_not_active
         - tenant_not_ready
+        - tenant_suspended
+        - tenant_ended
+        - export_not_ready
         - file_too_large
         - validation_failed
         - too_many_attempts
@@ -3335,6 +3432,7 @@ components:
         - `tenant.created`: `name`, `domain` (the first domain, null when none was given). `targetType` `tenant`, `targetId` the tenant's ID. Written by Watheeq (`actorKind` `watheeq`, `actor` null) when it creates the tenant.
         - `tenant.renamed`: `fromName`, `toName`. `targetType` `tenant`, `targetId` the tenant's ID. Written by Watheeq.
         - `user.invite_changed`: `user` (a `PersonRef`, the invited Tenant-Admin). `targetType` `user`, `targetId` the user's ID. Written by Watheeq when it changes the address of an invite that was not yet accepted; neither address is in the record (ADR 0005). A resend by Watheeq writes `user.invited` again.
+        - `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled`: Written by Watheeq, so `actor` is null and `actorKind` is `watheeq`; the tenant never learns which person. `tenant.end_set` has `endsOn` (a `YYYY-MM-DD` date, the first read-only day); the other three have no keys. `targetType` `tenant`, `targetId` the tenant's ID. Not written when nothing changed. Example `data` of `tenant.end_set`: `{ endsOn: 2027-03-31 }`.
         Later phases add codes; a client shows an unknown code as its raw text.
       required: [id, action, actor, actorKind, targetType, targetId, data, at]
       properties:
@@ -3348,7 +3446,7 @@ components:
           example: user
         targetType:
           type: string
-          description: '`request`, `user`, `email_domain`, `calendar`, `calendar_day`, `sla_policy`, `section`, `tenant` (`tenant.created`, `tenant.renamed`), `deleted_request` (a request deleted by `deleteRequest`), or `erasure` (a decision of `decideErasureRequest`); `GET /audit-events` never lists `request`.'
+          description: '`request`, `user`, `email_domain`, `calendar`, `calendar_day`, `sla_policy`, `section`, `tenant` (`tenant.created`, `tenant.renamed`, `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled`), `deleted_request` (a request deleted by `deleteRequest`), or `erasure` (a decision of `decideErasureRequest`); `GET /audit-events` never lists `request`.'
           example: request
         targetId: { $ref: '#/components/schemas/Id' }
         data:
@@ -3357,6 +3455,14 @@ components:
           additionalProperties: true
           example: { fromStageKey: in_review, toStageKey: negotiation }
         at: { type: string, format: date-time }
+    TenantExport:
+      type: object
+      required: [url, expiresAt, sizeBytes, deletesOn]
+      properties:
+        url: { type: string, format: uri, description: Signed address of the ZIP file in the file store; valid until `expiresAt`. }
+        expiresAt: { type: string, format: date-time, description: 1 hour after the link was issued. }
+        sizeBytes: { type: integer, minimum: 0, description: 'Size of the file, for a progress bar.' }
+        deletesOn: { type: string, format: date, description: 'The day the tenant''s data is deleted, `YYYY-MM-DD` in Riyadh time.' }
     AuditEventPage:
       type: object
       required: [items, nextCursor]
@@ -3447,7 +3553,7 @@ components:
         user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
         tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
         roles: [gc, tenant_admin, handler]
-        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read]
+        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read, tenant.export]
         sectionId: null
     TriageQueuePage:
       value:

@@ -26,6 +26,9 @@ export const PROBLEM_CODES = [
   'gc_already_appointed',
   'user_not_active',
   'tenant_not_ready',
+  'tenant_suspended',
+  'tenant_ended',
+  'export_not_ready',
   'file_too_large',
   'validation_failed',
   'too_many_attempts',
@@ -33,6 +36,7 @@ export const PROBLEM_CODES = [
   // Operator API only (contracts/operator.yaml).
   'is_last_owner',
   'invite_accepted',
+  'no_customer_contact',
 ] as const;
 
 export type ProblemCode = (typeof PROBLEM_CODES)[number];

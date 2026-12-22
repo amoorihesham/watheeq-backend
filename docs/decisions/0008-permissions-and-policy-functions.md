@@ -38,6 +38,7 @@ A.
 | `roles.manage_admin` (IT-Admin and Tenant-Admin roles, GC appointment, ending outgoing GC) | tenant_admin |
 | `privacy.erasure` | gc |
 | `audit.read` | gc, tenant_admin |
+| `tenant.export` | gc |
 
 ## Consequences
 - One file answers "who may do X", and a table-driven test covers every action against every role and relationship.

@@ -302,8 +302,18 @@ beforeAll(async () => {
 afterAll(() => app.close());
 
 describe('the walk covers the contract', () => {
-  it('has no planned operation, so every operation of operator.yaml is called', () => {
-    expect(contract.operationIds.filter((id) => contract.operation(id).planned)).toEqual([]);
+  it('calls every live operation, and the planned ones are exactly those not built yet', () => {
+    // Phase 11 builds these one by one; the task that builds one removes it here and from the contract.
+    const NOT_BUILT_YET = [
+      'cancelTenantEnd',
+      'resumeTenant',
+      'setTenantContacts',
+      'setTenantEndDate',
+      'suspendTenant',
+    ];
+    expect(contract.operationIds.filter((id) => contract.operation(id).planned).sort()).toEqual(
+      NOT_BUILT_YET,
+    );
     expect(liveOperations.length).toBeGreaterThanOrEqual(17);
   });
 

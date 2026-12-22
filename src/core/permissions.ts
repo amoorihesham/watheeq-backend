@@ -34,6 +34,7 @@ export const PERMISSIONS = [
   'roles.manage_admin',
   'privacy.erasure',
   'audit.read',
+  'tenant.export',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -63,6 +64,7 @@ const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'team.manage',
     'privacy.erasure',
     'audit.read',
+    'tenant.export',
   ],
   it_admin: ['org.manage', 'users.status'],
   tenant_admin: ['team.manage', 'org.manage', 'users.status', 'roles.manage_admin', 'audit.read'],

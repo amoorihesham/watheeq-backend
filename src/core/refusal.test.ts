@@ -15,6 +15,7 @@ describe('the problem code list', () => {
       ...enumOf('openapi.yaml'),
       'is_last_owner',
       'invite_accepted',
+      'no_customer_contact',
     ]);
   });
 

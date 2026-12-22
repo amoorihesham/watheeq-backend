@@ -117,6 +117,8 @@ const OUT_OF_SCOPE: Record<string, string> = {
   ...Object.fromEntries(
     ['getMe', 'updateMe', 'listServiceTypes'].map((id) => [id, 'the caller or a catalogue']),
   ),
+  getTenantExport:
+    'the export of an ended tenant, for the GC only (`tenant.export`); no request is read here',
   uploadAttachment: 'an unlinked upload by the caller; reaches no request until a message links it',
   listNotifications: "the caller's own notifications, never another person's",
   markNotificationRead: "the caller's own notification",
