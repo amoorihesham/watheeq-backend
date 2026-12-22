@@ -18,7 +18,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   current = DEMO_INSTANT;
-  await clearOperators(t.deps.db);
+  await clearOperators(t.ownerUrl);
 });
 afterAll(() => app.close());
 

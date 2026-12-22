@@ -264,6 +264,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
   `demo-server.ts` runs a listening server for the phase demos: `browser()` for the tenant host, `operatorBrowser()` for the operator host (it sets the `Host` header through `requestOnHost`, since `fetch` refuses to, and checks each reply against `operator.yaml`), and `runScript()` for the `src/scripts/` scripts.
+- Tests run as the app: `useTestDatabase().url` and `useTestDeps().deps.db` connect as `watheeq_member`, a member of `watheeq_app`, so a missing grant fails in the suite.
+  `ownerUrl` (and `ownerDb` on `useTestDeps`) is the table owner, for what a member cannot do: creating the database's own schema, renaming a table, adding a trigger, and `clearOperators`, which lifts the append-only trigger of `operator_events`.
+  A test that needs the owner says why at the call; no test gets `UPDATE` or `DELETE` on `audit_events` or `operator_events` for the app.
 - Tests hash every password at a cheap scrypt cost (2^10, about 1 ms) instead of production's 2^17 (about 230 ms): `testDeps` sets `PASSWORD_LOG2_N=10`, which the commands use for new hashes and for the dummy a missing account is checked against, and test users share one hash at that cost.
   One setting for both keeps the dummy at the cost of real hashes, so a missing email never answers faster than a real one; config refuses the setting outside development and test.
   Why: at full cost, five logins as a missing email took 1.2 s quietly and over 5 s beside the frontend's suite (bugfix, 2026-12-02).

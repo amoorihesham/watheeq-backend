@@ -1,7 +1,7 @@
 import { afterAll, beforeAll } from 'vitest';
 import type { Deps } from '../../src/deps.ts';
 import { loadConfig } from '../../src/platform/config/config.ts';
-import { createDb } from '../../src/platform/db/db.ts';
+import { createDb, type Db } from '../../src/platform/db/db.ts';
 import { createMail } from '../../src/platform/mail/mail.ts';
 import { s3 } from '../../src/platform/storage/s3.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
@@ -18,7 +18,7 @@ import { TEST_LOG2_N } from './tenant.ts';
 export const localEnv = {
   HOST: '127.0.0.1',
   PORT: '3000',
-  DATABASE_URL: 'postgres://watheeq:watheeq@127.0.0.1:55433/watheeq_test_no_database',
+  DATABASE_URL: 'postgres://watheeq_member:watheeq@127.0.0.1:55433/watheeq_test_no_database',
   S3_ENDPOINT: 'http://127.0.0.1:58333',
   S3_REGION: 'us-east-1',
   S3_BUCKET: 'watheeq-test',
@@ -67,6 +67,7 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
 export function useTestDeps(overrides: Partial<Omit<Deps, 'db'>> = {}) {
   const database = useTestDatabase();
   let deps: Deps | undefined;
+  let ownerDb: Db | undefined;
 
   beforeAll(() => {
     deps = testDeps({ ...overrides, db: createDb({ DATABASE_URL: database.url }) });
@@ -74,6 +75,7 @@ export function useTestDeps(overrides: Partial<Omit<Deps, 'db'>> = {}) {
   // Registered after useTestDatabase's afterAll, so it runs first: close the pool, then drop.
   afterAll(async () => {
     await deps?.db.destroy();
+    await ownerDb?.destroy();
   });
 
   return {
@@ -83,6 +85,14 @@ export function useTestDeps(overrides: Partial<Omit<Deps, 'db'>> = {}) {
     },
     get url() {
       return database.url;
+    },
+    get ownerUrl() {
+      return database.ownerUrl;
+    },
+    /** A connection as the table owner, for the schema changes (triggers, renames) a member cannot make. */
+    get ownerDb(): Db {
+      ownerDb ??= createDb({ DATABASE_URL: database.ownerUrl });
+      return ownerDb;
     },
   };
 }

@@ -28,7 +28,7 @@ async function counts() {
 
 describe('createFirstOwner', () => {
   it('creates an invited Owner with a hashed enrol link, an email, and an event with no actor', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     const { db } = t.deps;
     const result = await createFirstOwner(t.deps, { email: 'amr@watheeq.sa', name: 'Amr' });
     if (!result.created) throw new Error('expected an Owner');
@@ -70,7 +70,7 @@ describe('createFirstOwner', () => {
   });
 
   it('refuses a second run without writing', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     await createFirstOwner(t.deps, { email: 'amr@watheeq.sa', name: 'Amr' });
     const before = await counts();
     const second = await createFirstOwner(t.deps, { email: 'other@watheeq.sa', name: 'Other' });
@@ -79,7 +79,7 @@ describe('createFirstOwner', () => {
   });
 
   it('refuses while a deactivated Owner exists, whatever the status', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     await t.deps.db
       .insertInto('operators')
       .values({
@@ -96,7 +96,7 @@ describe('createFirstOwner', () => {
   });
 
   it('says email_taken for an existing non-Owner with that email, and writes nothing', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     await t.deps.db
       .insertInto('operators')
       .values({ email: 'reem@watheeq.sa', name: 'Reem', role: 'support', created_at: DEMO_INSTANT })
@@ -108,7 +108,7 @@ describe('createFirstOwner', () => {
   });
 
   it('waits for a run in progress and then sees its Owner (guard: the creation lock)', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     const { db } = t.deps;
     let run: Promise<unknown> = Promise.resolve();
     await db.transaction().execute(async (first) => {
@@ -135,7 +135,7 @@ describe('createFirstOwner', () => {
   });
 
   it('ends with exactly one Owner when two runs start at once', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     const results = await Promise.all([
       createFirstOwner(t.deps, { email: 'a@watheeq.sa', name: 'A' }),
       createFirstOwner(t.deps, { email: 'b@watheeq.sa', name: 'B' }),
@@ -155,7 +155,7 @@ describe('pnpm operator:create-owner', () => {
   }
 
   it('prints the invited email and no token, and refuses a second run', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     const first = run('Amr@Watheeq.sa', 'Amr Hesham');
     expect(first.status).toBe(0);
     expect(first.stdout).toContain('amr@watheeq.sa');
@@ -175,7 +175,7 @@ describe('pnpm operator:create-owner', () => {
   });
 
   it('rejects an invalid email or name before touching the database', async () => {
-    await clearOperators(t.deps.db);
+    await clearOperators(t.ownerUrl);
     expect(run('not-an-email', 'Amr').status).toBe(2);
     expect(run('amr@watheeq.sa', '').status).toBe(2);
     expect(await counts()).toEqual([0, 0, 0, 0]);

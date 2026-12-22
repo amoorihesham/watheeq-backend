@@ -20,7 +20,7 @@ const silent = { info: () => {}, warn: () => {}, error: () => {} };
 beforeAll(() => {
   app = buildApp(t.deps);
 });
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 afterAll(() => app.close());
 
 const accept = (token: string | null) =>

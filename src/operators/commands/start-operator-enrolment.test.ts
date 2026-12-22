@@ -15,7 +15,7 @@ const t = useTestDeps({ now: () => current });
 
 beforeEach(async () => {
   current = DEMO_INSTANT;
-  await clearOperators(t.deps.db);
+  await clearOperators(t.ownerUrl);
 });
 
 const snapshot = () => operatorSnapshot(t.deps.db);

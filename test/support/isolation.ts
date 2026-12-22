@@ -10,7 +10,7 @@ export function provesIsolation(writer: string) {
   const db = useTestDatabase();
 
   it('starts from a migrated copy of the template', async () => {
-    const client = new pg.Client({ connectionString: db.url });
+    const client = new pg.Client({ connectionString: db.ownerUrl });
     await client.connect();
     try {
       const tracking = await client.query("SELECT to_regclass('schema_migrations') AS table");
@@ -21,7 +21,7 @@ export function provesIsolation(writer: string) {
   });
 
   it('writes a row another test file also writes, without colliding', async () => {
-    const client = new pg.Client({ connectionString: db.url });
+    const client = new pg.Client({ connectionString: db.ownerUrl });
     await client.connect();
     try {
       await client.query('CREATE TABLE probe (id int PRIMARY KEY, writer text NOT NULL)');

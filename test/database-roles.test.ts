@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { memberUrl, useTestDatabase } from './support/database.ts';
+import { useTestDatabase } from './support/database.ts';
 import { DEMO_INSTANT } from './support/deps.ts';
 
 /**
@@ -17,8 +17,8 @@ let owner: pg.Client;
 let member: pg.Client;
 
 beforeAll(async () => {
-  owner = new pg.Client({ connectionString: database.url });
-  member = new pg.Client({ connectionString: memberUrl(database.url) });
+  owner = new pg.Client({ connectionString: database.ownerUrl });
+  member = new pg.Client({ connectionString: database.url });
   await Promise.all([owner.connect(), member.connect()]);
 });
 afterAll(async () => {

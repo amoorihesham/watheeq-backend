@@ -26,8 +26,8 @@ x-api: &api
     WATHEEQ_NOW: '2026-11-08T10:00:00+03:00'
     # Emails leave through the sweep; once a second, they reach Mailpit within about a second.
     SWEEP_INTERVAL_MS: '1000'
-    DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
-    # Read by the migrate script only; the owner, while DATABASE_URL still names it (T4 moves the app to watheeq_member).
+    DATABASE_URL: postgres://watheeq_member:watheeq@db:5432/watheeq
+    # Read by the migrate script only: the owner, whose password the app never uses.
     MIGRATION_DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
     S3_ENDPOINT: http://s3:8333
     S3_REGION: us-east-1

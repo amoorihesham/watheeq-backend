@@ -437,16 +437,16 @@ describe('the sweep fires escalations', () => {
         end if;
         return new;
       end $$
-    `.execute(t.deps.db);
+    `.execute(t.ownerDb);
     await sql`
       create trigger fail_escalation_notification before insert on notifications
       for each row execute function fail_escalation_notification()
-    `.execute(t.deps.db);
+    `.execute(t.ownerDb);
     try {
       await createSweep({ ...t.deps, now: minutesAfterStart(3 * 24 * 60) }, { log }).tick();
     } finally {
-      await sql`drop trigger fail_escalation_notification on notifications`.execute(t.deps.db);
-      await sql`drop function fail_escalation_notification()`.execute(t.deps.db);
+      await sql`drop trigger fail_escalation_notification on notifications`.execute(t.ownerDb);
+      await sql`drop function fail_escalation_notification()`.execute(t.ownerDb);
     }
 
     expect(await notificationsOf(fine.tenantId)).toEqual([

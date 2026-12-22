@@ -23,7 +23,7 @@ async function files(entries: Record<string, string>) {
 }
 
 async function query(sql: string) {
-  const client = new pg.Client({ connectionString: database.url });
+  const client = new pg.Client({ connectionString: database.ownerUrl });
   await client.connect();
   try {
     return (await client.query(sql)).rows;
@@ -40,10 +40,10 @@ describe('migrate', () => {
         "CREATE TABLE log (id serial, step text); INSERT INTO log (step) VALUES ('first');",
     });
 
-    expect(await migrate(database.url, dir)).toEqual({
+    expect(await migrate(database.ownerUrl, dir)).toEqual({
       applied: ['0001_first.sql', '0002_second.sql'],
     });
-    expect(await migrate(database.url, dir)).toEqual({ applied: [] });
+    expect(await migrate(database.ownerUrl, dir)).toEqual({ applied: [] });
     expect(await query('SELECT step FROM log ORDER BY id')).toEqual([
       { step: 'first' },
       { step: 'second' },
@@ -53,26 +53,28 @@ describe('migrate', () => {
   it('rolls back a failing file completely and does not record it', async () => {
     await files({ '0001_broken.sql': 'CREATE TABLE half (id int); SELECT no_such_column;' });
 
-    await expect(migrate(database.url, dir)).rejects.toThrow('Migration 0001_broken.sql failed');
+    await expect(migrate(database.ownerUrl, dir)).rejects.toThrow(
+      'Migration 0001_broken.sql failed',
+    );
     expect(await query("SELECT to_regclass('half') AS t")).toEqual([{ t: null }]);
     expect(await query('SELECT name FROM schema_migrations')).toEqual([]);
 
     await files({ '0001_broken.sql': 'CREATE TABLE half (id int);' });
-    expect(await migrate(database.url, dir)).toEqual({ applied: ['0001_broken.sql'] });
+    expect(await migrate(database.ownerUrl, dir)).toEqual({ applied: ['0001_broken.sql'] });
   });
 
   it('refuses an applied file whose content changed', async () => {
     await files({ '0001_first.sql': 'CREATE TABLE a (id int);' });
-    await migrate(database.url, dir);
+    await migrate(database.ownerUrl, dir);
     await files({ '0001_first.sql': 'CREATE TABLE a (id bigint);' });
 
-    await expect(migrate(database.url, dir)).rejects.toThrow('changed after it was applied');
+    await expect(migrate(database.ownerUrl, dir)).rejects.toThrow('changed after it was applied');
   });
 
   it('refuses a file without a four-digit prefix', async () => {
     await files({ 'first.sql': 'SELECT 1;' });
 
-    await expect(migrate(database.url, dir)).rejects.toThrow('NNNN_snake_case.sql: first.sql');
+    await expect(migrate(database.ownerUrl, dir)).rejects.toThrow('NNNN_snake_case.sql: first.sql');
   });
 
   it('applies each file once when two runners start together', async () => {
@@ -81,7 +83,10 @@ describe('migrate', () => {
       '0002_second.sql': 'CREATE TABLE b (id int);',
     });
 
-    const [one, two] = await Promise.all([migrate(database.url, dir), migrate(database.url, dir)]);
+    const [one, two] = await Promise.all([
+      migrate(database.ownerUrl, dir),
+      migrate(database.ownerUrl, dir),
+    ]);
 
     expect([...one.applied, ...two.applied].sort()).toEqual(['0001_first.sql', '0002_second.sql']);
   });

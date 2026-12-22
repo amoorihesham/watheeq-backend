@@ -320,16 +320,16 @@ describe('fireEscalations', () => {
     await sql`
       create function fail_notification() returns trigger language plpgsql as
       $$ begin raise exception 'notification refused for the test'; end $$
-    `.execute(t.deps.db);
+    `.execute(t.ownerDb);
     await sql`
       create trigger fail_notification before insert on notifications
       for each row execute function fail_notification()
-    `.execute(t.deps.db);
+    `.execute(t.ownerDb);
     try {
       await expect(passAt(id, at)).rejects.toThrow('notification refused for the test');
     } finally {
-      await sql`drop trigger fail_notification on notifications`.execute(t.deps.db);
-      await sql`drop function fail_notification()`.execute(t.deps.db);
+      await sql`drop trigger fail_notification on notifications`.execute(t.ownerDb);
+      await sql`drop function fail_notification()`.execute(t.ownerDb);
     }
     expect(await levelsOf(id)).toEqual([]);
 

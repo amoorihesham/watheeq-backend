@@ -19,7 +19,7 @@ import { resendTenantAdminInvite } from './resend-tenant-admin-invite.ts';
 
 const asOwner = (operatorId: string) => ({ operatorId, role: 'owner' as const });
 const t = useTestDeps();
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(

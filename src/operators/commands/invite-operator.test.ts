@@ -14,7 +14,7 @@ import { inviteOperator } from './invite-operator.ts';
 const t = useTestDeps();
 const asOwner = (operatorId: string): OperatorActor => ({ operatorId, role: 'owner' });
 
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(

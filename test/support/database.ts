@@ -132,7 +132,10 @@ export async function createTestDatabase(template: string) {
   await withAdmin((client) => client.query(`CREATE DATABASE "${name}" TEMPLATE "${template}"`));
   return {
     name,
-    url: urlFor(name),
+    /** The owner's connection: for migrations-level work a member cannot do. */
+    ownerUrl: urlFor(name),
+    /** The app's connection, a `watheeq_app` member, as the running server uses (ADR 0016). */
+    url: memberUrl(urlFor(name)),
     drop: () => withAdmin((client) => dropDatabase(client, name)),
   };
 }
@@ -152,9 +155,15 @@ export function useTestDatabase() {
   });
 
   return {
+    /** The app's connection, a `watheeq_app` member. Tests use this unless they need the owner. */
     get url() {
       if (!database) throw new Error('The test database exists only inside tests and hooks');
       return database.url;
+    },
+    /** The owner's connection, for the few tests that lift a guard the app cannot (say why at the call). */
+    get ownerUrl() {
+      if (!database) throw new Error('The test database exists only inside tests and hooks');
+      return database.ownerUrl;
     },
   };
 }

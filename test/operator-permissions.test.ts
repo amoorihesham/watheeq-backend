@@ -31,7 +31,7 @@ beforeAll(async () => {
   app = buildApp(t.deps);
   await app.ready();
 });
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 afterAll(() => app.close());
 
 type Call = { method: 'GET' | 'POST'; url: string; payload?: object };

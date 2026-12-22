@@ -217,7 +217,7 @@ describe('the two outboxes are apart', () => {
       const hidden = `${broken}_hidden`;
       afterAll(async () => {
         await sql`alter table if exists ${sql.table(hidden)} rename to ${sql.table(broken)}`.execute(
-          t.deps.db,
+          t.ownerDb,
         );
       });
 
@@ -226,13 +226,13 @@ describe('the two outboxes are apart', () => {
         await queueOperatorEmail(operator.id, 'operator_invited', '/enrol?token=iso2');
         await queueTenantEmail();
         await sql`alter table ${sql.table(broken)} rename to ${sql.table(hidden)}`.execute(
-          t.deps.db,
+          t.ownerDb,
         );
         try {
           await sweepWith({}).tick();
         } finally {
           await sql`alter table ${sql.table(hidden)} rename to ${sql.table(broken)}`.execute(
-            t.deps.db,
+            t.ownerDb,
           );
         }
         const tenantCount = (await mailTo(tenant.gc.email)).length;

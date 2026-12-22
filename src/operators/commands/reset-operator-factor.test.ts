@@ -25,7 +25,7 @@ const t = useTestDeps();
 const IP = '203.0.113.7';
 const asOwner = (operatorId: string): OperatorActor => ({ operatorId, role: 'owner' });
 
-beforeEach(() => clearOperators(t.deps.db));
+beforeEach(() => clearOperators(t.ownerUrl));
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(
