@@ -234,6 +234,7 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - Fixed vocabularies are Postgres enum types, except in arrays: node-pg parses arrays of built-in types only, so an array column is `text[]` with a check.
 - A `date` column reads as `YYYY-MM-DD` text (`platform/db/db.ts`), never a `Date`, since a calendar date has no time zone.
 - Migrations are plain `migrations/NNNN_name.sql`, forward only, each in its own transaction, with a checksum that refuses an applied file that changed, under an advisory lock.
+- `pnpm db:migrate` connects with `MIGRATION_DATABASE_URL`, the owner of the tables (only `loadMigrationConfig` reads it); the app's `DATABASE_URL` is for a member of `watheeq_app`, whose grants migration 0037 sets and default privileges extend to later tables (ADR 0016).
 - `pnpm db:migrate` runs as a deploy step before new code starts; a change that removes or renames is split into expand, then contract, across deploys.
 
 ## 8. Testing

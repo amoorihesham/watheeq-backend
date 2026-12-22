@@ -158,3 +158,11 @@ export function useTestDatabase() {
     },
   };
 }
+
+/** The login that is a member of `watheeq_app` (compose/init-roles.sql), on the same database as `url`. */
+export function memberUrl(url: string) {
+  const member = new URL(url);
+  member.username = 'watheeq_member';
+  member.password = 'watheeq';
+  return member.toString();
+}

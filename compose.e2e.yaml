@@ -27,6 +27,8 @@ x-api: &api
     # Emails leave through the sweep; once a second, they reach Mailpit within about a second.
     SWEEP_INTERVAL_MS: '1000'
     DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
+    # Read by the migrate script only; the owner, while DATABASE_URL still names it (T4 moves the app to watheeq_member).
+    MIGRATION_DATABASE_URL: postgres://watheeq:watheeq@db:5432/watheeq
     S3_ENDPOINT: http://s3:8333
     S3_REGION: us-east-1
     S3_BUCKET: watheeq-attachments
@@ -55,6 +57,8 @@ services:
       POSTGRES_DB: watheeq
     tmpfs:
       - /var/lib/postgresql
+    volumes:
+      - ./compose/init-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U watheeq -d watheeq']
       interval: 1s

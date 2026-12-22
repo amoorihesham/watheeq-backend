@@ -1,6 +1,6 @@
-import { loadConfig } from '../platform/config/config.ts';
+import { loadMigrationConfig } from '../platform/config/config.ts';
 import { migrate } from '../platform/db/migrate.ts';
 
-// An operator script builds what it needs itself; the database URL comes from checked config.
-const { applied } = await migrate(loadConfig().DATABASE_URL);
+// Migrations run as the owner of the tables; the app's own DATABASE_URL is never read here.
+const { applied } = await migrate(loadMigrationConfig().MIGRATION_DATABASE_URL);
 console.log(applied.length === 0 ? 'No new migrations' : `Applied: ${applied.join(', ')}`);
