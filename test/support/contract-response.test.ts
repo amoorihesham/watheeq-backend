@@ -49,8 +49,8 @@ describe('assertMatchesContract', () => {
   });
 
   it('fails on a status or media type the operation does not declare', () => {
-    expect(() => assertMatchesContract('signup', respond(validProblem, 409))).toThrow(
-      'signup: status 409 is not in the contract',
+    expect(() => assertMatchesContract('signup', respond(validProblem, 404))).toThrow(
+      'signup: status 404 is not in the contract',
     );
     expect(() =>
       assertMatchesContract('signup', respond(validProblem, 422, { 'content-type': 'text/plain' })),
