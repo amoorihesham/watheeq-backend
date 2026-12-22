@@ -27,9 +27,11 @@ info:
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
     - An operation marked `x-status: planned` is specified but not built yet; the backend answers it with 404 `not_found` until the change that builds it removes the mark.
       Every operation without the mark is live on the branch this document comes from, so a client learns what went live by comparing two commits of this document; removing a mark bumps the patch version.
-    - A tenant that Watheeq suspended, or whose subscription ended (read-only for 28 days from the end date), refuses every operation that changes something: 409 `tenant_suspended` or `tenant_ended`, written before the operation's own checks (403, 404, 422), and nothing is written.
-      Every `GET` still answers, downloads included, and so does every operation marked `x-when-read-only: allowed`: sign-in, sign-out, password reset (request and confirm), email verification, and its resend.
-      Signing up and accepting an invitation change something, so they are refused; so are uploads.
+    - A tenant that Watheeq suspended, or whose subscription ended (read-only for 28 days from the end date), refuses every operation that changes something: 409 `tenant_suspended` or `tenant_ended`, answered after 401 and before 403, 404, and 422, and nothing is written; for `acceptInvite` it comes after 400 `token_invalid` and 422.
+      Every `GET` still answers, downloads included, and so does every operation marked `x-when-read-only: allowed`: sign-in, sign-out, password reset (request and confirm), email verification of an account that is already active, and its resend.
+      Accepting an invitation and uploads change something, so they are refused.
+      `signup` is unauthenticated and always 202, so it reveals nothing: in a suspended or ended tenant it answers the same 202, creates nothing, and sends nothing.
+      A new person joining is a change: `verifyEmail` on the token of an account that is not yet active is 409 `tenant_suspended` or `tenant_ended`, and `resendVerification` keeps its 202 and sends nothing for such a tenant.
       A client hides actions from `allowedActions`, which is empty for every request while the tenant is suspended or read-only, and never from `permissions`, which describe roles only.
 
     Links in emails point at these frontend pages; the first three carry a single-use token:
@@ -162,6 +164,7 @@ paths:
         An email whose domain belongs to no tenant is refused with 422 and the field code `domain_not_registered` on `email`.
         The same code is used when logging on behalf, on `onBehalfOf.email` (see `createRequest`).
         A verification link is valid for 24 hours.
+        In a suspended or ended tenant the answer is the same 202, nothing is created, and no email is sent, so the answer reveals nothing about the tenant.
       security: []
       requestBody:
         required: true
@@ -172,7 +175,6 @@ paths:
       responses:
         '202': { description: Verification email queued. }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500': { $ref: '#/components/responses/InternalError' }
@@ -213,6 +215,7 @@ paths:
         A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and a password outside the length limits with `too_short` or `too_long`; the token is not used up by a refusal.
         A verification token is valid for 24 hours and works once.
         Sending a new one (`/auth/resend-verification`, or signing up again on an unverified address) invalidates the previous token.
+        In a suspended or ended tenant a token of an account that is not yet active is refused with 409 `tenant_suspended` or `tenant_ended`, since a new person joining is a change; the answer comes after 400 `token_invalid` and 422, and the token stays unused.
       security: []
       requestBody:
         required: true
@@ -223,6 +226,7 @@ paths:
       responses:
         '204': { description: Email verified and password set; the user can log in. }
         '400': { $ref: '#/components/responses/TokenInvalid' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '500': { $ref: '#/components/responses/InternalError' }
   /auth/resend-verification:
@@ -235,6 +239,7 @@ paths:
         Limited to 3 calls per email per hour; past the limit the answer is 429 with `Retry-After` in seconds.
         Only an unverified account receives a new token, and its previous token stops working.
         Signing up again on an unverified address (`/auth/signup`) and asking for a password reset (`/auth/password-reset/request`) count in the same limit.
+        For a suspended or ended tenant the answer is the same 202 and no email is sent.
       security: []
       requestBody:
         required: true
@@ -2315,11 +2320,11 @@ paths:
       x-status: planned
       summary: A short-lived download link to the tenant's complete export (FR-8.12b)
       description: |
-        Needs `tenant.export` (the GC); a caller without it gets 404 `not_found`, as the export does not exist for them.
+        Needs `tenant.export` (the GC); a caller without it gets 403 `forbidden`.
         Answers only while the tenant is read-only after its end date, from the first day until deletion; at any other time, 404 `not_found`.
         The export is one ZIP file that the system builds once, when the read-only window starts, and keeps in storage; until it is ready the answer is 409 `export_not_ready`, so ask again after a minute.
         The browser downloads the file straight from storage through the link, which is resumable and valid for 1 hour (`expiresAt`); ask for a link when the user clicks, and never store one.
-        The ZIP holds `requests/<reference>/request.json` (the request, its history, thread, internal notes, questions and answers), `requests/<reference>/files/...`, `record-of-changes.json`, and `people.json` (names and emails, erased people as erased).
+        The ZIP holds `requests/<reference>/request.json` (the request, its history, thread, internal notes, questions and answers), `requests/<reference>/files/...`, `record-of-changes.json`, `people.json` (names and emails, erased people as erased), and `export.json` (`{ "formatVersion": 1 }`, the version of this layout).
         Operators never see the link, because the file is request content.
         Works in a read-only tenant, since it is a `GET`.
       responses:
@@ -2335,6 +2340,7 @@ paths:
                 deletesOn: 2027-04-28
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: 'The export is still being built. Code: `export_not_ready`.'
@@ -2595,6 +2601,7 @@ components:
       description: |
         `request.approve_any` is the power to approve or send back any request in Approval, including an investigation and the holder's own; only the GC holds it (ADR 0008).
         `request.delete` is the power to delete a closed or rejected request; only the GC holds it.
+        `tenant.export` is the power to download the export of an ended tenant; only the GC holds it.
         `request.approve` is the section manager's path, and it applies only to a request stored with the section they manage.
       enum:
         - request.submit
@@ -2614,6 +2621,7 @@ components:
         - roles.manage_admin
         - privacy.erasure
         - audit.read
+        - tenant.export
     Weekday:
       type: string
       enum: [sunday, monday, tuesday, wednesday, thursday, friday, saturday]
@@ -3545,7 +3553,7 @@ components:
         user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
         tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
         roles: [gc, tenant_admin, handler]
-        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read]
+        permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read, tenant.export]
         sectionId: null
     TriageQueuePage:
       value:

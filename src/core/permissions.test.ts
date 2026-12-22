@@ -31,6 +31,7 @@ const ADR_0008: Record<Permission, Role[]> = {
   'roles.manage_admin': ['tenant_admin'],
   'privacy.erasure': ['gc'],
   'audit.read': ['gc', 'tenant_admin'],
+  'tenant.export': ['gc'],
 };
 
 describe('permissionsOf', () => {
