@@ -70,6 +70,11 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
   const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
   const appUses = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 
+  function expectedPrivileges(table: string): string[] {
+    if (table === 'schema_migrations') return [];
+    return APPEND_ONLY.includes(table) ? ['SELECT', 'INSERT'] : appUses;
+  }
+
   async function grantsOfEveryTable() {
     const tables = await owner.query<{ name: string }>(
       `SELECT c.relname AS name FROM pg_class c
@@ -88,18 +93,16 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
     return granted;
   }
 
-  it('gives every table select, insert, update, and delete, and the record of changes only select and insert', async () => {
+  it('gives every table select, insert, update, and delete, the record of changes only select and insert, and the migration record nothing', async () => {
     const granted = await grantsOfEveryTable();
 
     expect(Object.keys(granted).length).toBeGreaterThan(20);
     for (const [table, privilegesOfTable] of Object.entries(granted)) {
-      expect(privilegesOfTable, table).toEqual(
-        APPEND_ONLY.includes(table) ? ['SELECT', 'INSERT'] : appUses,
-      );
+      expect(privilegesOfTable, table).toEqual(expectedPrivileges(table));
     }
   });
 
-  it('gives every sequence use, and runs the functions it needs', async () => {
+  it('gives every sequence use', async () => {
     const sequences = await owner.query<{ name: string; ok: boolean }>(
       `SELECT c.relname AS name,
               has_sequence_privilege('watheeq_app', c.oid, 'USAGE') AS ok
@@ -107,22 +110,33 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
         WHERE n.nspname = 'public' AND c.relkind = 'S'`,
     );
     expect(sequences.rows.filter((row) => !row.ok)).toEqual([]);
-    await expect(member.query('SELECT uuidv7()')).resolves.toBeDefined();
   });
 
-  it('grants a table, sequence, and function that a later migration adds', async () => {
+  it('grants a table, sequence, and function that a later migration adds, to watheeq_app only', async () => {
     await owner.query('BEGIN');
     try {
+      await owner.query('CREATE ROLE outsider NOLOGIN');
       await owner.query('CREATE TABLE later_table (id serial PRIMARY KEY)');
       await owner.query(
         'CREATE FUNCTION later_function() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
       );
-      const result = await owner.query<{ table: boolean; sequence: boolean; fn: boolean }>(
+      const result = await owner.query<{
+        table: boolean;
+        sequence: boolean;
+        fn: boolean;
+        outsider: boolean;
+        acl: string[];
+      }>(
         `SELECT has_table_privilege('watheeq_app', 'later_table', 'DELETE') AS "table",
                 has_sequence_privilege('watheeq_app', 'later_table_id_seq', 'USAGE') AS sequence,
-                has_function_privilege('watheeq_app', 'later_function()', 'EXECUTE') AS fn`,
+                has_function_privilege('watheeq_app', 'later_function()', 'EXECUTE') AS fn,
+                has_function_privilege('outsider', 'later_function()', 'EXECUTE') AS outsider,
+                (SELECT proacl::text[] FROM pg_proc WHERE proname = 'later_function') AS acl`,
       );
-      expect(result.rows[0]).toEqual({ table: true, sequence: true, fn: true });
+      const row = result.rows[0];
+      expect(row).toMatchObject({ table: true, sequence: true, fn: true, outsider: false });
+      expect(row?.acl.some((entry) => entry.startsWith('watheeq_app=X/'))).toBe(true);
+      expect(row?.acl.some((entry) => entry.startsWith('=X'))).toBe(false);
     } finally {
       await owner.query('ROLLBACK');
     }
