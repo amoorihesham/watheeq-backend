@@ -71,3 +71,49 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
   Operators touch no tenant table, so they meet the tenant lock order (users before requests) only in `createTenant`, which creates rows and waits on none.
 - **Create a tenant:** one transaction builds the tenant with the defaults of `provisionTenant`, the optional first domain under the rules `addEmailDomain` applies, and an `invited` Tenant-Admin through `auth`'s `createInvitedAccount`; it writes `tenant.created` and `user.invited` as Watheeq in the tenant's record and `tenant.created` in the operator record.
 - **Roles:** every operation checks the operator's role against the table in FR-O1.6 (renaming a tenant is allowed to the roles that may create one).
+
+## 6. Tenant lifecycle (phase 11)
+
+Decided on 2026-12-22 and not built yet; this section describes the plan in [phases/phase-11.md](phases/phase-11.md), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
+The code and this section are brought together at the end of the phase.
+
+### Data
+
+```
+tenant_suspensions       tenant_id, id, started_at, ended_at?   (one open per tenant, partial unique index)
+tenants                  + ends_on date?, deleted_at?, backups_expire_on date?,
+                           deletion_attempts, deletion_next_at?, deletion_failed_at?
+customer_contacts        tenant_id, id, name, email, locale, created_at   (1 to 5 per tenant, kept after deletion)
+contact_outbox_emails    id, tenant_id, contact_id, template, ends_on, data, status, attempts, next_attempt_at, ...
+                         (unique per tenant, template, ends_on for the notices; kept until sent)
+tenant_exports           tenant_id, ends_on, status (building | ready), storage_key?, size_bytes?, built_at?, attempts, next_attempt_at
+```
+
+- Suspension is stored as intervals, so phase 12 can count no seats on suspended days.
+- The end is a Riyadh calendar date, `ends_on`.
+  The window is derived: read-only from 00:00 of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry.
+- State is derived in one pure function, in the order deleted, deleting, read_only, suspended, setting_up, ready.
+  Suspension and end are independent facts: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
+- Survives deletion: the `tenants` row as a tombstone, `customer_contacts`, `contact_outbox_emails`, `tenant_suspensions`, and `operator_events`.
+  The customer contacts' names and emails are not in either record of changes (ADR 0005).
+- Events: `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled` in both records, shown to the tenant as Watheeq; `tenant.contacts_set`, `tenant.deleted`, and `tenant.deletion_failed` in the operator record only.
+
+### Flows
+
+- **Gate:** the tenant session hook adds the derived state, and a preHandler refuses a non-`GET` operation without `x-when-read-only: allowed` with 409 `tenant_suspended` or `tenant_ended`.
+  From day 29 the hook refuses the tenant's sessions and sign-in answers 401 `invalid_credentials`.
+  `allowedActions` is empty for every request of a read-only tenant, and `Me.tenant` gains `state` and `deletesOn`.
+- **Suspend, resume, end, cancel:** lock the operator caller, then the tenant row `FOR NO KEY UPDATE`, judge on it, write the rows and both records.
+  Suspend, resume, and the contacts are for Owner and Billing; end and cancel are for Owner only (FR-O1.6).
+  A suspend of a suspended tenant, or a resume of one not suspended, is 200 and writes nothing.
+  Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later; a cancel works until day 29 starts.
+- **Quiet tenants:** the sweep skips escalations of suspended, read-only, and deleting tenants without recording them, and the tenant outbox holds every template except `password_reset` and `verify_email` for such a tenant until resume.
+  SLA clocks keep running during a suspension.
+- **Export:** the sweep builds one ZIP per read-only tenant, one tenant per pass, stores it under `exports/<tenantId>/`, then queues the export notice to the contacts.
+  The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
+- **Reminder:** queued once on day 22, unique per end date.
+- **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
+  It then writes `tenant.deleted` with no operator and queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, at most 25).
+  A failure is recorded, retried hourly, and alerts every active Owner by email on the first failure and again if day 30 ends undeleted.
+- **Locks:** deletion deletes requests before users, against the users-before-requests rule; no tenant session or sweep step can hold the tenant's rows from day 29, and the exception is listed with that reason.
+- **Database roles:** the app runs as a member of `watheeq_app`, which cannot update, delete, or truncate `audit_events` or `operator_events`; only `delete_tenant_audit_events`, which checks the tenant's day 29 against the database clock, removes a tenant's audit rows (ADR 0016).

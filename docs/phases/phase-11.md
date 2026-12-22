@@ -1,0 +1,248 @@
+# Phase 11 - Suspend, end, export, and delete a tenant (backend)
+
+Inputs: [roadmap.md](../roadmap.md) phase 11 and the items moved there from phase 9, [operator-prd.md](../operator-prd.md) O5, O6, FR-O0.2 to FR-O0.5, FR-O1.6, FR-O2.4, FR-O5.1 to FR-O5.3, FR-O6.1 to FR-O6.6, NFR-O3, NFR-O4, decisions D4, D4b, D11, [prd.md](../prd.md) FR-8.12b and FR-8.12c, [operator-design.md](../operator-design.md), [design.md](../design.md), [codebase.md](../codebase.md) (sections 4, 7, 8, 9), [decisions/](../decisions/) (ADR 0001, 0003, 0005, 0013, 0014 most), [phase-10.md](phase-10.md) retro, contracts [operator.yaml](../../contracts/operator.yaml) v0.4.3 and [openapi.yaml](../../contracts/openapi.yaml) v0.19.0.
+Status: approved at gate 1 on 2026-12-22, Q1 to Q6 resolved, defaults kept; away mode not set.
+
+## Goal
+
+An operator suspends and resumes a tenant over payment, and an Owner ends a tenant, after which it is read-only for 28 days, its GC downloads a complete export, and on day 29 the system deletes every row and stored file of it without an operator step and sends the customer a deletion certificate.
+
+## Exit criteria for this side
+
+- Demo, run by `test/demo/phase-11.test.ts` against a listening server: a Billing operator suspends "Nakheel"; its requester opens a request but is refused a new one with 409 `tenant_suspended`; the operator resumes it and the requester submits; an Owner records a customer contact and sets the end date to today; the tenant is read-only, the contact receives the export notice, and the GC downloads an export holding every request with its history, thread, internal notes, files, and the record of changes; on day 22 the contact gets the reminder; on day 29 the sweep deletes the tenant, no row or stored file of it is left, the contact receives the certificate with the deletion date and the backup expiry date, and `getTenant` shows `deleted`.
+- Carried from phase 9: the export of a seeded tenant contains every request with its full history (FR-O6.3).
+- Rule: in a suspended or read-only tenant every tenant operation that changes something is 409 and writes nothing, and every read, download, and account operation answers, proven by a walk over every operation in `contracts/openapi.yaml` (FR-O5.1, FR-O6.2).
+- Rule: a request crossing 70% while its tenant is suspended alerts no one, and only account emails are sent (FR-O5.2).
+- Rule: from day 29 nobody of the tenant can sign in, and on day 28 they still read (FR-O6.2).
+- Rule: after the deletion run no table holds a row of the tenant except the kept list, no text column holds any of its people's names or emails or its request text, and no stored object sits under its prefixes; a table added later with a `tenant_id` fails a test until it is classified (FR-O6.5).
+- Rule: a forced deletion failure alerts every active Owner in the same sweep pass, and the retry on day 30 deletes (FR-O6.5, NFR-O4).
+- Rule: the app's database user cannot update, delete, or truncate `audit_events` or `operator_events`, and the deletion path removes audit rows only of a tenant whose deletion day has come (NFR-O3, roadmap pre-deployment item).
+- Rule: suspend and resume are allowed to Owner and Billing, end and cancel to Owner only, contacts to Owner and Billing, cell by cell (FR-O1.6).
+- Rule: suspension, resumption, end, and cancelled end are in both records, shown to the tenant as Watheeq (FR-O0.4).
+- Rule: no operator response contains request content or the export link, proven by the existing walk over every operation in `contracts/operator.yaml` (FR-O0.2).
+- Rule: every new operation answers contract-valid replies.
+
+## Issues from the other side
+
+- Sync: no issue on this repo is newer than #41 (numbers after it are pull requests); nothing the frontend asked for belongs to this phase.
+- Our handoffs watheeq-front #67, #68, and #69 are open on the frontend, for them to close; #69 asks whether the frontend starts operator screens now, unanswered.
+- The working tree's `.product-sync` already says `phase: 11`; T2 commits it with the plan.
+
+## Carry-overs into this phase
+
+- Roadmap (from phase 9): FR-8.12b export and FR-8.12c deletion, the phase 9 exit criterion on the export, the database owner user split, and an operator path through the append-only trigger of `audit_events` (migration 0001) are this phase's tasks T3, T4, T16, T18, and T19.
+- Roadmap: deletion reuses the pattern of `test/request-children-schema.test.ts` (read the foreign keys from the catalogue) and the walk of `test/erasure-leaves-no-trace.test.ts` with `ERASURE_COLUMNS`, so a later table or column cannot be missed (T19).
+- Phase 10 lesson: a value added to a list a client reads is a minor bump with a handoff; the contract plan below counts them as such.
+- Phase 10 lesson: a slice is estimated as source files, plus one test file per command or query, plus docs and contracts, and cut near 30 before building; slices C, D, and F are cut in two here for that reason.
+- Phase 10 lesson: each guard's mutation result is recorded in the notes below before its task is ticked.
+- Phase 10 lesson (Q5): a required reply field lands in the contract with the code that sends it, so `Me.tenant.state` lands with T7 and the Tenant view fields with T10.
+- Phase 10 carry-over: an e2e profile operator with a fixed authenticator secret stays out until the frontend answers #69 that it starts operator screens (default below).
+- Phase 10 carry-overs kept with their triggers, unchanged: the unnamed T8 failure, failure IDs made in one millisecond by two connections, the unproven `ORDER BY id` in the operator row locks, and phase 10's deferred hardening.
+
+## Open questions
+
+Each one shapes the system; the owner writes the resolution under each.
+
+- **Q1. Where "read-only" is enforced for a suspended or ended tenant.**
+  Scenario: Huda, a handler at Nakheel, presses "accept" at the moment Reem, a Billing operator, suspends the tenant.
+  (a) One gate on the tenant host, before the handler: a call to an operation that is not a read (not `GET`) and not marked allowed in the contract (`x-when-read-only: allowed`, for sign-in, sign-out, password reset, and email verification) is refused with 409 when the tenant is suspended or read-only; the sweep checks the same state per tenant. Cost: a command already past the gate when the suspension commits finishes, so one write can land just after it; no command changes.
+  (b) Every tenant command locks the tenant row `FOR SHARE` first and judges the state on it, and suspension takes it `FOR NO KEY UPDATE`. Cost: about 45 command files change, a new first step in the lock order (tenant, users, requests) that the lock-order test must learn, and every command in every tenant waits behind a suspension.
+  Pick: (a); the PRD asks that a suspended tenant cannot change things, not that the change and the suspension are ordered to the millisecond, and one gate cannot be forgotten by a new command, while (b) can.
+  I'd switch to (b) if billing (phase 12) or a customer contract needs "nothing written after the suspension instant".
+  Needs an ADR (0017, with Q3), since moving to (b) later touches every command.
+  Resolution (2026-12-22): (a). One gate on the tenant host before the handler; the owner also weighed a lock inside the gate and a shared tenant transaction in every command (c), and kept (a): a lock in the gate ends before the command's own transaction starts, and the sub-second gap is accepted. Trigger for (c): billing or a contract needs nothing written after the suspension instant.
+- **Q2. Whether a suspension pauses the SLA clocks.**
+  Scenario: Nakheel is suspended for 10 working days over an invoice; a contract review due in 5 days cannot be worked, since every action is refused.
+  (a) Clocks keep running; requests breach during the suspension, and the alerts that crossed fire on the first pass after resume (FR-O5.2 silences them only while suspended). Cost: the tenant's oversight figures show breaches its team could not prevent.
+  (b) A suspension pauses every open clock, as a new pause kind in the clock engine. Cost: the clock engine, the NFR-7 table, oversight figures, and request history all learn a tenant-wide pause; about a slice of work and a risk to the most tested code.
+  Pick: (a); the suspension is the customer's own unpaid invoice, the PRD asks for no pause, and the clock engine stays untouched.
+  I'd switch to (b) if the pilot customer's GC disputes breach figures from a suspension.
+  Resolution (2026-12-22): (a). A suspension does not pause the SLA clocks; alerts that crossed while suspended fire on the first pass after resume.
+- **Q3. The shape of the export.**
+  Scenario: Nakheel's GC downloads the export on day 3; the tenant holds 1,800 requests and 6 GB of attachments.
+  (a) The sweep builds one ZIP file per tenant when its read-only window starts, streams it into storage under `exports/<tenantId>/`, and the GC gets a short-lived download link to it: `requests/<reference>/request.json` (the request, its history, thread, internal notes, questions and answers), `requests/<reference>/files/...`, `record-of-changes.json`, and `people.json` (names and emails, erased people as erased). Cost: a second copy of the tenant's files in storage until deletion, and a build that can take minutes.
+  (b) The API builds the ZIP on each download and streams it to the browser. Cost: a dropped connection restarts 6 GB, the API process holds the stream for its whole length, and no download can be resumed.
+  (c) A JSON document with one download link per file. Cost: 1,800 separate downloads; not the "complete export" FR-8.12b promises in practice.
+  Pick: (a); a stored file is resumable and served by the store, and the data cannot change during the read-only window, so it is built once.
+  I'd switch to (b) if storage cost of the copy matters, which at pilot size it does not.
+  Needs an ADR (0017): the file layout is what customers keep, so changing it later breaks what they built on it.
+  Resolution (2026-12-22): (a). The sweep builds one stored ZIP per tenant when its read-only window starts, and the GC downloads it through a short-lived link.
+- **Q4. Writing the ZIP file (a new dependency).**
+  Scenario: the export streams 1,800 files of unknown size into one archive larger than 4 GB, so it needs ZIP64 and entries written before their checksum is known.
+  (a) Add `yazl` (writes ZIP files as a stream, ZIP64 and data descriptors included, no dependencies of its own) to `dependencies`, and `yauzl` (its reader) to `devDependencies` so tests read the archive back with an independent reader. Cost to remove later: one wrapper module, `platform/archive/zip.ts`, rewritten as (b).
+  (b) Write a store-only ZIP64 writer with `node:zlib`'s `crc32`, about 200 lines, and read it back in tests with our own reader or Python's `zipfile`. Cost: our own code for a format with more edge cases than TOTP (ZIP64 records, data descriptors, file names in UTF-8), checked by a reader we also own unless CI provides Python.
+  Pick: (a); unlike TOTP (phase 10 Q2), the format's edge cases are where our own writer would fail, and a tested writer with no dependencies of its own is fewer ways to fail.
+  I'd switch to (b) if the owner prefers no new dependency on principle, with Python's `zipfile` as the independent check in CI.
+  Resolution (2026-12-22): (a). Add `yazl` to `dependencies`, used only by the sweep to build the export, and `yauzl` to `devDependencies`, used only by tests to read it back; the GC downloads the stored file straight from the store through a short-lived link, so neither runs during a download.
+- **Q5. How the database owner user is split from the app's user.**
+  Scenario: someone holding the app's database password tries to delete Nakheel's record of changes; today the app runs as the superuser that also owns the tables, so the append-only trigger stops the app's code but not them.
+  (a) A migration creates a group role `watheeq_app` (no login) if it is missing, grants it `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every table except `SELECT` and `INSERT` only on `audit_events` and `operator_events`, and sets default privileges so a later table is granted the same; the deployment adds a login user that is a member of it, `pnpm db:migrate` runs as the owner from `MIGRATION_DATABASE_URL`, and the test suite, the demo server, and the e2e profile run as a member too. Cost: roles are cluster-wide, so a managed database must let the owner create a role (most do); a grant missed by a later migration shows in tests, not in production.
+  (b) Roles are made by an infrastructure script per environment, and migrations only grant to a role named in config. Cost: one more step per environment, and tests run as the owner unless the script also runs in test setup.
+  (c) Keep one user; the deletion path is a function only. Cost: the roadmap item stays open, and NFR-O3 holds against the app's code only.
+  Pick: (a); the grants live with the tables they grant, so a new table cannot be forgotten, and the suite proves every grant the app needs on every run.
+  I'd switch to (b) if the Saudi provider's managed Postgres refuses `CREATE ROLE` to the owner.
+  Needs an ADR (0016).
+  Resolution (2026-12-22): (a). Two roles: the owner runs migrations only and its password is never in the running app; the app, deletion included, runs as a `watheeq_app` member.
+- **Q6. How deletion passes the append-only rule of `audit_events`.**
+  Scenario: on day 29 the sweep, as `watheeq_app`, must delete Nakheel's record of changes, which no app code may otherwise touch.
+  (a) A function `delete_tenant_audit_events(tenant_id)`, owned by the owner and run with its rights (`SECURITY DEFINER`), with `EXECUTE` granted to `watheeq_app`; it refuses unless the tenant's end date plus 28 days is on or before the database's own date in Riyadh, and the trigger lets a delete through only inside it. Cost: the guard reads the database clock, not the app's injected one, so tests and the demo set end dates relative to the database's real date instead of a pinned instant.
+  (b) The same function, but it trusts a mark the app sets on the tenant (`deletion_started_at`). Cost: anyone with the app's password can mark any tenant and delete its record of changes.
+  (c) Deletion runs as a separate script with the owner's password. Cost: "without an operator step" (FR-O6.5) needs the owner password inside the running app, which undoes Q5.
+  Pick: (a); it is the only one where the app's password alone cannot remove a live tenant's record.
+  I'd switch to (b) if the database clock cannot be trusted to match the app's, such as a database in another time zone setting.
+  Needs an ADR (0016, with Q5).
+  Resolution (2026-12-22): (a). Added: the sweep reads the list of tenants due for deletion with the database's own Riyadh date, the same clock the function checks, so a few seconds of clock skew at midnight is never recorded as a failed run or alerts Owners.
+
+## Defaults taken in this plan (override any of them)
+
+- Suspension is stored as intervals, `tenant_suspensions (tenant_id, id, started_at, ended_at?)`, at most one open per tenant (partial unique index). Why: phase 12 counts no seats on suspended days (FR-O3.3) and needs past suspensions, not only the current one.
+- The end is stored as `tenants.ends_on` (a Riyadh calendar date), and the window is derived: read-only from 00:00 Riyadh of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry. Why: D4b, and a date has no time zone to get wrong.
+- Tenant state is derived in one pure function, `organization/core/tenant-lifecycle.ts`, in the order deleted, deleting (day 29 onward, run not yet done), read_only, suspended, setting_up, ready. Why: phase 10 derived state the same way, and one function serves the gate, the sweep, and the views.
+- Suspension and end are independent facts: an ended tenant cannot be suspended or resumed (409 `invalid_transition`), a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say. Why: FR-O6.1 "nothing lost" includes a suspension still owed.
+- A suspend of a suspended tenant, or a resume of one not suspended, is 200 and writes nothing. Why: phase 10's rule that a no-change command is not recorded.
+- `setTenantEndDate` takes a date today or later (Riyadh); it may move an end date that has not started, and while the tenant is read-only it is 409 `invalid_transition` (cancel first). `cancelTenantEnd` works until day 29 starts. Why: FR-O6.1, and "before deletion starts" read as the start of day 29.
+- The refusal is 409 `tenant_suspended` or `tenant_ended`, a state rule like `tenant_not_ready`. Why: FR-O5.1 asks for a message that says suspended, and the read-only window needs its own words.
+- Allowed while read-only: every `GET` (downloads included), sign-in, sign-out, password reset request and confirm, email verification and its resend. Refused: sign-up, accepting an invite, and uploads. Why: FR-O5.1 names sign-in, reading, and downloading; a new person joining is a change.
+- `allowedActions` is empty for every request of a read-only tenant, and `Me.tenant` gains `state` (`active`, `suspended`, `read_only`) and `deletesOn`; `permissions` stay as the roles give them. Why: the frontend hides actions from one server-made list (ADR 0008), and permissions describe roles, not the tenant.
+- From day 29 the session hook refuses the tenant's sessions and sign-in answers 401 `invalid_credentials`, as for an unknown account. Why: FR-O6.2's "nobody can sign in", with nothing revealed.
+- The sweep skips escalations of suspended, read-only, and deleting tenants without recording them, so a threshold crossed during a suspension fires on the first pass after resume (with Q2 (a)). Why: the work is still late; FR-O5.2 silences it only while suspended.
+- The tenant outbox holds every template except the account ones (`password_reset`, `verify_email`) for such a tenant: held rows are neither sent nor failed, go out after a resume, and are deleted with the tenant. Why: "everything works as before" after resume, and a failed email would need phase 13 to retry.
+- Customer contacts are a minimal table now, `customer_contacts (tenant_id, id, name, email, locale)`, set as a whole list by `setTenantContacts` (1 to 5 contacts, Owner and Billing), kept after deletion; phase 12 hangs the plan and prices beside it. Why: the roadmap's "minimal contract record for the customer contacts", and FR-O6.6 keeps the contract record.
+- `setTenantEndDate` on a tenant with no contact is 409 `no_customer_contact`. Why: the export notice and the certificate would reach nobody.
+- Contact emails have their own outbox, `contact_outbox_emails`, sent by the same sweep with the same retries, kept until sent even after the tenant is deleted. Why: a contact is neither a tenant user nor an operator, and the certificate is sent after deletion.
+- The export notice is queued when the export is built (minutes after the end date starts) and names the deletion date; the reminder is queued once on day 22; both are unique per tenant, kind, and end date. Why: "the export is ready" must be true when it arrives, and a new end date after a cancel earns new notices.
+- The export is a tenant operation, `getTenantExport` (GC only, permission `tenant.export`), answering a short-lived download link while read-only, 409 `export_not_ready` while it builds, and 404 outside the window. Operators never see the link. Why: FR-O6.3 says the GC downloads it, and the file is request content (FR-O0.2).
+- The export is built by the sweep, one tenant per pass, with each storage call under a timeout: the existing 5 s for small calls and `S3_EXPORT_TIMEOUT_MS` (default 60 s) for reading one file of up to 25 MiB. Why: every outbound call has a timeout, and 25 MiB from a slow in-region store passes 5 s.
+- Deletion is a sweep step: it deletes the tenant's stored objects by prefix (`attachments/<tenantId>/`, `exports/<tenantId>/`) first, then every row in one transaction, then marks the tenant `deleted_at` and `backups_expire_on`, writes `tenant.deleted` to the operator record with no operator, and queues the certificate. Why: files first means a failed run leaves rows to retry from, never orphaned files with no record; inside the sweep it never meets another sweep step.
+- A failed run is recorded on the tenant (`deletion_attempts`, `deletion_failed_at`), retried each hour, and alerts every active Owner by operator email `tenant_deletion_failed` on the first failure and again if day 30 ends undeleted. Why: FR-O6.5's 1-hour alert without an email every hour.
+- What survives deletion: the `tenants` row as a tombstone (ID, name, created, end date, deleted date, backup expiry), `customer_contacts`, `contact_outbox_emails`, `tenant_suspensions`, and `operator_events`; every domain is freed. Why: FR-O2.4 shows "deleted", FR-O6.6 keeps the contract record, and phase 12 reads suspensions for past seat reports.
+- `BACKUP_RETENTION_DAYS` in config (refused above 25) sets the certificate's backup expiry, `deleted on + retention`. Why: D11; the backup schedule itself is infrastructure, added to the pre-deployment list.
+- Tenant events `tenant.suspended`, `tenant.resumed`, `tenant.end_set` `{ endsOn }`, `tenant.end_cancelled`, by Watheeq, and the same actions in the operator record plus `tenant.contacts_set`, `tenant.deleted`, and `tenant.deletion_failed`. Why: FR-O0.3, FR-O0.4, and ADR 0005 (a date is not personal; contacts' names and emails are not in either record).
+- Operator commands on a `deleted` or `deleting` tenant are 409 `invalid_transition`; resend and change of the Tenant-Admin invite are 409 `tenant_suspended` or `tenant_ended` while the tenant cannot accept. Why: accepting would be refused anyway, and an email with a dead link misleads.
+- Each contract changes once per slice where it can: the first task of the slice that sends a new field adds it. Why: phase 10's Q5 and its handoff count.
+- The e2e test profile gets no operator account and no suspended tenant in this phase. Why: nothing on the frontend uses them yet; trigger, the frontend answers #69 that it starts operator screens, or asks for a read-only tenant to build the banner against.
+
+## Mini design
+
+### Data (migrations 0037 to 0041)
+
+```
+0037 roles           watheeq_app group role, grants, default privileges (Q5)
+0038 lifecycle       tenant_suspensions (tenant_id, id, started_at, ended_at?)   one open per tenant
+                     tenants + ends_on date?, deleted_at?, backups_expire_on date?,
+                               deletion_attempts int, deletion_next_at?, deletion_failed_at?
+                     customer_contacts (tenant_id, id, name, email, locale, created_at)
+0039 contact outbox  contact_outbox_emails (id, tenant_id, contact_id, template, ends_on, data, status, attempts, next_attempt_at, ...)
+                     unique (tenant_id, template, ends_on) for the notices
+0040 exports         tenant_exports (tenant_id, ends_on, status (building | ready), storage_key?, size_bytes?, built_at?, attempts, next_attempt_at)
+0041 deletion path   delete_tenant_audit_events(tenant_id) SECURITY DEFINER; audit trigger lets it through (Q6)
+```
+
+- `customer_contacts.email` and `.name` are `company_record` in `ERASURE_COLUMNS` (a customer's chosen contact, not a tenant user), and every new text column is classified there.
+- `operator_events.tenant_id` already has no foreign key, so the record outlives the deleted tenant.
+
+### Contract
+
+- Operator `operator.yaml` 0.5.0 (minor, slice A, handoff): planned `suspendTenant`, `resumeTenant`, `setTenantEndDate`, `cancelTenantEnd`, `setTenantContacts`; `TenantState` gains `suspended`, `read_only`, `deleting`, `deleted`; the event actions above; code `no_customer_contact`.
+- Operator 0.6.0 (minor, T10, handoff): `Tenant` gains `suspendedSince`, `endsOn`, `readOnlyUntil`, `deletesOn`, `deletedOn`, `backupsExpireOn`, `contacts`.
+- Tenant `openapi.yaml` 0.20.0 (minor, slice A, handoff): codes `tenant_suspended`, `tenant_ended`, `export_not_ready`; audit actions `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled`; planned `getTenantExport`; the `x-when-read-only: allowed` mark; a 409 response on every changing operation.
+- Tenant 0.21.0 (minor, T7, handoff): `Me.tenant.state` and `Me.tenant.deletesOn`.
+- Every operation going live is one patch bump with no issue (codebase.md section 9).
+
+### Flows
+
+- Gate (Q1 (a)): the tenant session hook already reads the tenant; it adds the derived state, and a preHandler refuses a non-`GET` operation without the mark.
+- Suspend and resume: lock the operator caller, then the tenant row `FOR NO KEY UPDATE`, judge on it, insert or close the suspension row, write both records.
+- End and cancel: the same locks; cancel refuses from day 29.
+- Export build: sweep lists read-only tenants with no ready export for their end date, builds one, then queues the export notice.
+- Deletion run: sweep lists tenants due (day 29 or later, not deleted, `deletion_next_at` passed), deletes objects by prefix, then in one transaction locks the tenant row `FOR NO KEY UPDATE`, deletes the tables in `TENANT_DATA_TABLES` order (children before parents, `tenants.watheeq_admin_id` cleared first) and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
+- Lock order: deletion deletes requests before users (foreign keys), against the users-before-requests rule; it is listed in `test/lock-order.test.ts` `EXCEPTIONS` with its reason (no tenant session or sweep step can hold the tenant's rows from day 29).
+
+## Tasks
+
+Every endpoint task also: registers the operation, adds a route test that validates the reply against its contract, adds its cells to `test/operator-permissions.test.ts` (operator) or the policy table and NFR-3 sweep (tenant), removes its `x-status: planned`, and bumps its contract's patch version.
+Every refusal test asserts that no row, no event in either record, and no email was written.
+Every guard names itself and is mutation-checked at its own caller, with the result in the notes before the task is ticked (codebase.md section 8).
+Every task is ticked only after `pnpm check` passes, run outside VS Code (`systemd-run --user`), with its last lines in the report.
+
+- [x] T1 Plan, ADRs, and design docs - done when: this plan carries the owner's resolutions; ADR 0016 (database roles and the deletion path, Q5 and Q6) and ADR 0017 (tenant read-only gate, export, and deletion run, Q1 to Q4) are written; operator-design.md gains the lifecycle data and flows; design.md section 4 points the export and deletion at operator-design.md / test: docs only; `pnpm check` passes / needs: Q1 to Q6
+- [ ] T2 Contracts and handoffs - done when: `operator.yaml` 0.5.0 and `openapi.yaml` 0.20.0 carry the slice A changes above, `PROBLEM_CODES` and `refusal.test.ts` follow the new codes, `.product-sync` is committed; the owner reviews T2, and only then two `handoff` issues open on the frontend with one example of each new code and event / test: `redocly lint` on both contracts reports no errors; `pnpm vitest run src/platform/contract test/contract-coverage.test.ts` passes / needs: T1
+- [ ] T3 Database roles - done when: migration 0037 creates `watheeq_app` per Q5, `MIGRATION_DATABASE_URL` is read by `pnpm db:migrate` only, compose and the e2e profile create a login member, `.env.example` lists both URLs / test: `test/database-roles.test.ts` as a member: an insert into `audit_events` works, update, delete, and truncate on `audit_events` and `operator_events` are refused (42501), `CREATE TABLE` is refused; a catalogue walk fails when any table lacks the grants the app needs; guard: mutation, grant `DELETE` on `audit_events` and the walk fails / needs: Q5, T2
+- [ ] T4 The suite runs as the app user - done when: test deps, the demo server, and the e2e profile connect as a `watheeq_app` member; helpers that need the owner (`test/support/operators.ts` lifting the operator trigger, database creation, schema tests expecting the trigger) use an owner connection / test: `pnpm check` passes whole; this changes the fixture every integration test uses, so the full run is the test, twice, from a terminal outside VS Code / needs: T3
+- [ ] T5 Pre-deployment list for roles - done when: the roadmap item "run the app as a database user that can only SELECT and INSERT on audit_events" is replaced by the concrete steps (owner runs migrations, app login is a member of `watheeq_app`) and codebase.md section 6 names both URLs / test: docs match the code / needs: T4
+- [ ] T6 Lifecycle data and state - done when: migration 0038 applies, `schema.ts` is regenerated, and pure `organization/core/tenant-lifecycle.ts` derives the state, the day number, and `deletesOn` from the facts and `now` / test: unit, a table of instants around Riyadh midnight: day 1, day 28 at 23:59, day 29 at 00:00, day 30; suspended plus ended reads `read_only`; cancelled end reads the other facts; `migrate.test.ts` applies it / needs: T2
+- [ ] T7 Read-only gate - done when: the gate refuses per Q1 with `tenant_suspended` or `tenant_ended`; from day 29 the session hook and sign-in refuse; `allowedActions` is empty in a read-only tenant; `GET /me` replies with `tenant.state` and `deletesOn` (`openapi.yaml` 0.21.0, `handoff` issue) / test: `test/tenant-read-only.test.ts` walks every operation of `openapi.yaml` for a suspended and for an ended tenant, every change is 409 and writes nothing, every read and marked operation answers, and an operation not classified fails; a requester opens a request but cannot submit (FR-O5.1); day 28 reads, day 29 sign-in is 401; guard: mutation, remove the gate's state check and the walk fails / needs: T6
+- [ ] T8 Quiet tenants in the sweep - done when: escalations skip suspended, read-only, and deleting tenants without recording, and the tenant outbox holds non-account templates for them / test: a request crossing 70% during a suspension alerts no one and fires after resume; a password reset email is sent during a suspension; a held `request_accepted` email is sent after resume; guard: mutation of each skip, its test fails / needs: T7
+- [ ] T9 Suspend and resume - done when: `suspendTenant` and `resumeTenant` are live for Owner and Billing per the flow, writing both records / test: integration: suspended then resumed, the requester submits again (FR-O5.3); a second suspend is 200 and writes nothing; resume of an ended tenant is 409; Support is 403; two suspends at once end with one open row (guard: drop the tenant row lock, the partial index answers 500); a caller deactivated meanwhile is 401 (mutation: drop `lockOperatorCaller`) / needs: T7
+- [ ] T10 Tenant view lifecycle - done when: `listTenants` and `getTenant` show the derived state and the lifecycle fields (`operator.yaml` 0.6.0, `handoff` issue), built for a page without a query per tenant / test: `tenant-view.test.ts`: each state from seeded facts; a deleted tombstone shows `deleted` with its dates; `test/operator-no-content.test.ts` still passes over the new operations / needs: T9
+- [ ] T11 Customer contacts - done when: migration 0039's contacts part is used by `setTenantContacts` (Owner, Billing; 1 to 5; addresses checked by `operators/operator-input.ts`), shown in the Tenant view, with `tenant.contacts_set` in the operator record only / test: integration: set, replace, empty list 422, Support 403; `test/erasure-leaves-no-trace.test.ts` classifies the new columns / needs: T10
+- [ ] T12 Contact emails - done when: migration 0039's outbox is sent by the sweep with the tenant outbox's retries, templates `tenant_export_ready`, `tenant_deletion_reminder`, `tenant_deletion_certificate` in Arabic and English, naming dates and the tenant name only / test: `send-due-contact-emails.test.ts` against Mailpit: delivered, retried after a failure, no request content (NFR-2); a failure in this sender does not stop the tenant and operator senders / needs: T11
+- [ ] T13 Set and cancel the end - done when: `setTenantEndDate` and `cancelTenantEnd` are live for Owner only per the defaults, writing both records / test: an end set today makes the tenant read-only at once; a past date is 422; no contact is 409 `no_customer_contact`; a cancel returns the tenant to ready with nothing lost (FR-O6.1); a cancel on day 29 is 409; Support and Billing 403; two sets at once record a true chain (guard: drop the tenant row lock) / needs: T12
+- [ ] T14 Deletion reminder - done when: the sweep queues `tenant_deletion_reminder` on day 22 once per end date / test: pinned clock, day 21 queues nothing, day 22 one, a second pass none; a cancelled end none; a new end date after a cancel gets its own; guard: drop the unique key's `ON CONFLICT`, the second-pass test fails / needs: T13
+- [ ] T15 ZIP writer - done when: `platform/archive/zip.ts` streams entries of unknown size into a multipart upload with ZIP64, using the writer chosen in Q4 / test: an archive of three entries, one over 4 GiB declared by stream length in a test that skips its bytes, read back by the independent reader with byte-equal contents and names in Arabic / needs: Q4, T2
+- [ ] T16 Build the export - done when: migration 0040 applies and the sweep builds one export per read-only tenant per Q3, with timeouts per call, then queues `tenant_export_ready` / test: `build-tenant-export.test.ts`: a seeded tenant with requests in every stage, a deleted request, an erased person, internal notes, questions, files, and audit events gives an archive with every request and its full history, every file byte-equal, and no deleted request or discarded file (the phase 9 criterion); a storage failure is retried next pass and queues no notice; guard: mutation, skip internal notes, the test fails / needs: T13, T15
+- [ ] T17 Download the export - done when: `getTenantExport` is live for the GC (`tenant.export` in the role map) per the defaults / test: 200 with a link that downloads the archive; 409 `export_not_ready` while building; 404 for a tenant not ended and for a handler; NFR-3 cross-tenant case; `test/tenant-read-only.test.ts` classifies it as a read / needs: T16
+- [ ] T18 Deletion path through the audit rule - done when: migration 0041 adds `delete_tenant_audit_events` per Q6, and migration 0001's comment is answered in the new migration's header / test: as `watheeq_app`: a direct delete is refused; the function on a tenant whose day 29 has not come is refused; on a due tenant it deletes that tenant's events only, and another tenant's and `operator_events` stay; guard: mutation, drop the date check, the not-due test fails / needs: Q6, T4, T6
+- [ ] T19 Delete a tenant's data - done when: `organization/commands/delete-tenant-data.ts` does the run in the flow, with `TENANT_DATA_TABLES` beside it, a `deleteObjectsWithPrefix` storage helper with the 5 s timeout per call, and the lock-order exception with its reason / test: `test/tenant-deletion-schema.test.ts` fails when a table with a `tenant_id` column or a foreign key to `tenants` is in neither `TENANT_DATA_TABLES` nor the kept list; `delete-tenant-data.test.ts`: after the run no table outside the kept list holds the tenant's ID, no text column holds its people's names, emails, request text, file names, or domain (the walk helpers of `erasure-leaves-no-trace.test.ts` moved to `test/support/`), no object sits under its prefixes, and a second tenant is untouched; a storage failure leaves every row in place; guard: mutation, drop one table from the list, both tests fail / needs: T18
+- [ ] T20 Deletion run and alerts - done when: the sweep runs T19 for due tenants, records failures, retries hourly, alerts Owners per the defaults, and queues the certificate; `BACKUP_RETENTION_DAYS` is in config / test: pinned clock: day 28 nothing; day 29 deletes and the certificate's dates are the run's date and date plus retention (FR-O6.6); a forced failure (storage pointed at a bucket that refuses) alerts every active Owner once in that pass and not a deactivated one, and the retry on day 30 deletes (NFR-O4); `config.test.ts` refuses 26 / needs: T19
+- [ ] T21 Deleted tenants for operators - done when: operator commands on a `deleting` or `deleted` tenant are 409 `invalid_transition`, and the tombstone lists as `deleted` with its dates / test: each operator command on a tombstone is 409 and writes nothing; `test/operator-no-content.test.ts` passes with a deleted tenant in the list / needs: T20
+- [ ] T22 Phase demo - done when: `test/demo/phase-11.test.ts` runs the exit demo above against a listening server at full password cost, with end dates relative to the database's date (Q6) / test: itself, green in CI / needs: T21
+- [ ] T23 Docs and pre-deployment list - done when: the roadmap's list gains the backup schedule (no backup kept past `BACKUP_RETENTION_DAYS`, at most 25), `S3_EXPORT_TIMEOUT_MS` checked against the real store, and the export prefix in the bucket's lifecycle; codebase.md gains the read-only gate, the deletion lock-order exception, and `TENANT_DATA_TABLES`; operator-design.md and design.md match the code / test: the docs match the code; `pnpm check` passes / needs: T22
+
+## Slices
+
+Each slice is one branch and one PR into `dev`, reviewed as a whole.
+Estimates count source files, one test file per command or query, docs, and contracts; lockfiles and `schema.ts` are not counted.
+
+| Slice | Branch | Tasks | Ends in | Changed files (estimate) | Contract change |
+|---|---|---|---|---|---|
+| A. Plan and contracts | `feat/phase-11a-contracts` | T1, T2 | This plan, ADR 0016 and 0017, both contracts, two handoffs | 10 | `operator.yaml` 0.5.0, `openapi.yaml` 0.20.0, both minor with handoffs |
+| B. Database roles | `feat/phase-11b-roles` | T3 to T5 | The whole suite green as the app user; the audit tables refuse it | 19 | none |
+| C1. Read-only | `feat/phase-11c1-read-only` | T6 to T8 | A seeded suspended tenant reads but changes nothing and gets no alerts | 25 | `openapi.yaml` 0.21.0 minor with handoff |
+| C2. Suspend | `feat/phase-11c2-suspend` | T9, T10 | An operator suspends and resumes; the tenant list shows every state | 16 | 2 operations live; `operator.yaml` 0.6.0 minor with handoff |
+| D1. Contacts | `feat/phase-11d1-contacts` | T11, T12 | Contacts recorded and emailed by the sweep | 16 | 1 operation live |
+| D2. End | `feat/phase-11d2-end` | T13, T14 | An Owner ends a tenant; it turns read-only and the reminder goes out | 14 | 2 operations live |
+| E. Export | `feat/phase-11e-export` | T15 to T17 | The GC downloads a complete export | 24 | `getTenantExport` live, tenant patch |
+| F1. Deletion | `feat/phase-11f1-deletion` | T18, T19 | A due tenant's data and files are deleted and proven gone | 16 | none |
+| F2. Deletion run | `feat/phase-11f2-run` | T20, T21 | Day 29 deletes without an operator; failures alert Owners; certificate | 15 | none |
+| G. Proof | `feat/phase-11g-proof` | T22, T23 | The demo and the docs | 7 | none |
+
+- Slice A carries this plan, so the plan, the contracts, and the ADRs merge together.
+- Slice B comes before any lifecycle code because T4 changes the fixture every integration test uses, and a missing grant must show before new tables pile on.
+- C1 builds the gate before any command can suspend, so the first suspension already meets a working gate.
+- E follows D2, because the export is built for an end date; F needs B for the app role and T6 for the deletion day.
+
+## Endpoints this phase delivers, in order
+
+1. Tenant host: the read-only refusals and `Me.tenant.state` (C1).
+2. Operator: `suspendTenant`, `resumeTenant`, the lifecycle fields of `Tenant` (C2).
+3. Operator: `setTenantContacts` (D1), `setTenantEndDate`, `cancelTenantEnd` (D2).
+4. Tenant host: `getTenantExport` (E).
+
+## Where the two sides will most likely disagree
+
+- Which buttons to hide in a read-only tenant: the frontend may read `permissions` and show actions that are refused.
+  Check: the C1 handoff says `allowedActions` and `Me.tenant.state` decide, with an example of each refusal.
+- The 409 codes on every changing operation: a client that maps 409 to "someone changed this" shows the wrong message.
+  Check: the slice A handoff lists `tenant_suspended` and `tenant_ended` with their bodies.
+
+## Risks
+
+- The suite running as the app user (T4) may expose grants missing on sequences, functions, or advisory paths in many tests at once; T3's catalogue walk and running the full suite twice are the check, and B is its own slice for that reason.
+- A managed Postgres may refuse `CREATE ROLE` to the migration owner (Q5); trigger to switch to Q5 (b) at the first deploy.
+- The database-clock guard (Q6) makes deletion tests and the demo depend on the real date; tests compute end dates from the database's date, and the demo restarts the server with a new pinned instant between the end and day 29.
+- The deletion lock-order exception is safe only while the gate refuses every session from day 29 and deletion runs inside the sweep; a later caller of `deleteTenantData` outside the sweep breaks that, and the exception's reason names both conditions.
+- An export build of a large tenant blocks the sweep's other steps for its length; the pass logs the build time, trigger to move exports to their own loop: a build longer than 30 seconds.
+- The export file is a second copy of request content; it must never be reachable from the operator host, and T17's test and the operator content walk prove the link is tenant-only.
+- The certificate's backup date is a promise kept by infrastructure that does not exist yet; T23 puts the schedule on the pre-deployment list, and the date is only as true as that schedule.
+- The ZIP writer (Q4) is the first new runtime dependency since the stack ADR; if Q4 picks (b), T15 grows by the ZIP64 edge cases and its own reader.
+
+## Deferred hardening (each with the trigger that brings it back)
+
+- Ordering suspension against in-flight commands (Q1 (b)): trigger, billing or a contract needs nothing written after the suspension instant.
+- A tenant-wide clock pause during suspension (Q2 (b)): trigger, a GC disputes breach figures from a suspension.
+- An e2e profile operator and a suspended tenant: trigger, the frontend answers #69 or asks for the read-only banner.
+- An index on `tenants (ends_on)` for the sweep's due lists: trigger, either list shows up as slow.
+- Exports in their own loop: trigger, a build longer than 30 seconds.
+
+## Notes for the retro
