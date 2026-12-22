@@ -52,6 +52,7 @@ Before the first deployment (collected during the build; each phase retro adds t
   - The running app's environment has `DATABASE_URL` for that login and no `MIGRATION_DATABASE_URL`.
   - Check once after the first deployment that the app login cannot update or delete `audit_events`.
   - If the managed Postgres refuses `CREATE ROLE` to the owner, have the provider or an infrastructure script create `watheeq_app` and the login, and change migration 0037 to grant to that role without creating it (ADR 0016, consequences).
+  - If the migration owner does not own schema `public`, the owner of the schema must run `GRANT USAGE ON SCHEMA public TO watheeq_app` itself, because the migration's own grant is then refused.
 - Give the operator API its own DNS name and TLS certificate, and set `OPERATOR_API_HOST` to that name (host name only, no port); it must differ from `API_HOST`, and any other Host header gets 404 (phase 10, ADR 0014).
 - Put `OPERATOR_SECRET_KEY` in the secret store: 32 random bytes as base64 from `openssl rand -base64 32`, never the `.env.example` value; it seals every operator's authenticator secret, so losing it locks every operator out of sign-in until each one enrols again (phase 10, ADR 0015).
 - Set `OPERATOR_APP_BASE_URL` to the operator web app's real origin; it is the only origin the operator host accepts, the base of operator email links, and must differ from `APP_BASE_URL` (phase 10).
