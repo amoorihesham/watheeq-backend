@@ -11,6 +11,7 @@ import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { registerOperatorRoutes } from './operators/operator-routes.ts';
 import { registerOrganizationOperatorRoutes } from './organization/operator-routes.ts';
+import { registerReadOnlyGate } from './organization/read-only-gate.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
 import { registerOversightRoutes } from './oversight/routes.ts';
 import { constrainRoutesToHost, hostNameOf, registerOperatorScope } from './platform/http/hosts.ts';
@@ -51,6 +52,7 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   constrainRoutesToHost(app, API_HOST);
   app.register(cookie);
   registerSessionHook(app, deps);
+  registerReadOnlyGate(app, deps);
   registerAuthRoutes(app, deps);
   registerAttachmentsRoutes(app, deps);
   registerRequestsRoutes(app, deps);

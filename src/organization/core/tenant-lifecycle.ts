@@ -61,3 +61,20 @@ export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLife
 
   return { state, day: started ? day : null, deletesOn };
 }
+
+/**
+ * What a tenant's people may do right now, the one answer the gate, the session, sign-in, and the
+ * views share: `open` (everything), `suspended` and `read_only` (reads only, ADR 0017), and
+ * `closed` (from day 29: no session and no sign-in).
+ */
+export type TenantAccess = 'open' | 'suspended' | 'read_only' | 'closed';
+
+/** The facts the access needs; whether the tenant is set up does not change what it may do. */
+export type TenantAccessFacts = Omit<TenantFacts, 'ready'>;
+
+export function tenantAccessAt(facts: TenantAccessFacts, now: Date): TenantAccess {
+  const { state } = deriveTenantLifecycle({ ...facts, ready: true }, now);
+  if (state === 'deleting' || state === 'deleted') return 'closed';
+  if (state === 'suspended' || state === 'read_only') return state;
+  return 'open';
+}

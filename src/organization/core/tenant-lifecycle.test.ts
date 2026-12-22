@@ -4,6 +4,7 @@ import {
   deriveTenantLifecycle,
   riyadhDate,
   type TenantFacts,
+  tenantAccessAt,
 } from './tenant-lifecycle.ts';
 
 const base: TenantFacts = { ready: true, suspended: false, endsOn: null, deletedAt: null };
@@ -84,5 +85,25 @@ describe('deriveTenantLifecycle facts', () => {
   it('reads deleted over everything', () => {
     const facts = ended({ suspended: true, deletedAt: new Date('2026-12-29T00:10:00Z') });
     expect(deriveTenantLifecycle(facts, new Date('2027-02-01T00:00:00Z')).state).toBe('deleted');
+  });
+});
+
+describe('tenantAccessAt', () => {
+  // End date 2026-12-01: day 1 starts 2026-11-30T21:00Z, day 29 starts 2026-12-28T21:00Z.
+  const cases: [string, Partial<TenantFacts>, string, string][] = [
+    ['no end, not suspended', { endsOn: null }, '2026-12-01T00:00:00Z', 'open'],
+    ['suspended, no end', { endsOn: null, suspended: true }, '2026-12-01T00:00:00Z', 'suspended'],
+    ['end set for later', {}, '2026-11-30T20:59:59Z', 'open'],
+    ['end set for later, suspended', { suspended: true }, '2026-11-30T20:59:59Z', 'suspended'],
+    ['day 1', {}, '2026-11-30T21:00:00Z', 'read_only'],
+    ['day 1, suspended too: ended wins', { suspended: true }, '2026-11-30T21:00:00Z', 'read_only'],
+    ['day 28 at 23:59', {}, '2026-12-28T20:59:00Z', 'read_only'],
+    ['day 29 at 00:00', {}, '2026-12-28T21:00:00Z', 'closed'],
+    ['day 29, suspended too', { suspended: true }, '2026-12-28T21:00:00Z', 'closed'],
+    ['deleted', { deletedAt: new Date('2026-12-29T00:00:00Z') }, '2026-12-30T00:00:00Z', 'closed'],
+  ];
+  it.each(cases)('%s', (_name, over, at, expected) => {
+    const { ready: _ready, ...facts } = ended(over);
+    expect(tenantAccessAt(facts, new Date(at))).toBe(expected);
   });
 });

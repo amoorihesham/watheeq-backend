@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.20.0
+  version: 0.21.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2767,10 +2767,23 @@ components:
             locale: { $ref: '#/components/schemas/Locale' }
         tenant:
           type: object
-          required: [id, name]
+          required: [id, name, state, deletesOn]
           properties:
             id: { $ref: '#/components/schemas/Id' }
             name: { type: string }
+            state:
+              type: string
+              enum: [active, suspended, read_only]
+              description: |
+                `suspended`: Watheeq suspended the tenant (usually over payment); every operation that changes something is 409 `tenant_suspended` until it is resumed.
+                `read_only`: the subscription ended and the tenant is in its 28 read-only days; changes are 409 `tenant_ended`, and so is every change of a tenant that is both suspended and ended.
+                `active`: everything works.
+                A client shows its banner from this field, and hides actions from `allowedActions`, never from `permissions`.
+                From day 29 after the end date the tenant has no sessions and no sign-in, so `Me` is never answered for it.
+            deletesOn:
+              type: [string, 'null']
+              format: date
+              description: 'The date the tenant''s data is deleted (day 29 after the end date starts, Riyadh date), or null when no end date is set; present in every state, so a client can warn before the read-only days start.'
         roles:
           type: array
           description: |

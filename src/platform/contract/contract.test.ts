@@ -96,3 +96,27 @@ describe('x-status', () => {
     );
   });
 });
+
+describe('x-when-read-only', () => {
+  it('marks the operations that answer in a suspended or read-only tenant, and no other', () => {
+    expect(
+      contract.operationIds.filter((id) => contract.operation(id).allowedWhenReadOnly),
+    ).toEqual([
+      'verifyEmail',
+      'resendVerification',
+      'login',
+      'logout',
+      'requestPasswordReset',
+      'confirmPasswordReset',
+    ]);
+  });
+
+  it('refuses any other value, so a typo cannot quietly leave an operation refused or allowed', () => {
+    const doc = document();
+    doc.paths['/auth/login'].post['x-when-read-only'] = 'yes';
+
+    expect(() => contractFrom(doc)).toThrow(
+      'login has x-when-read-only "yes"; the only value is "allowed"',
+    );
+  });
+});

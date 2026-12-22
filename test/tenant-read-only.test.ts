@@ -1,0 +1,635 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { signup } from '../src/auth/commands/signup.ts';
+import { hashToken } from '../src/auth/verification-token.ts';
+import { addDays, riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
+import { loadContract } from '../src/platform/contract/contract.ts';
+import type { Db } from '../src/platform/db/db.ts';
+import { fixedNow } from '../src/platform/time/now.ts';
+import { createRequest } from '../src/requests/commands/create-request.ts';
+import { testActor } from './support/actors.ts';
+import { assertMatchesContract } from './support/contract-response.ts';
+import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
+import { NOT_BUILT } from './support/operations.ts';
+import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+
+/**
+ * ADR 0017, FR-O5.1, FR-O6.2: a suspended tenant and an ended one (read-only from its end date
+ * through day 28) refuse every operation that changes something with 409 `tenant_suspended` or
+ * `tenant_ended` and write nothing, while every read, download, and operation marked
+ * `x-when-read-only: allowed` answers.
+ *
+ * The walk starts from the contract: every built operation must be in exactly one list below,
+ * and the list must agree with the contract's method and mark, so a new operation fails
+ * `every built operation is classified` until a person decides which side it is on.
+ * A refused operation is called with an empty body and made-up IDs: the gate comes before
+ * validation, 404, and 403, so a missing gate shows as a 404 or 422 instead of the 409.
+ *
+ * Mutations (each removed alone, restored after; results in docs/phases/phase-11.md notes):
+ * - the state check of src/organization/read-only-gate.ts: the walks go red;
+ * - `access === 'closed'` in src/auth/session.ts: "day 29" session case goes red;
+ * - the closed check in src/auth/commands/login.ts: "day 29" sign-in case goes red;
+ * - the `isOpen` check at the top of src/auth/commands/signup.ts: the sign-up case goes red;
+ * - `requireOpenTenant` in src/auth/commands/verify-email.ts and accept-invite.ts: their cases go red.
+ */
+const t = useTestDeps();
+const contract = loadContract();
+
+type Cookies = { gc: string; admin: string; requester: string; spare: string };
+type Seeded = {
+  tenantId: string;
+  domain: string;
+  handlerEmail: string;
+  gcId: string;
+  requesterId: string;
+  requestId: string;
+  attachmentId: string;
+  pendingToken: string;
+  pendingEmail: string;
+  inviteToken: string;
+  cookies: Cookies;
+};
+
+const apps: ReturnType<typeof buildApp>[] = [];
+function appAt(now: Date) {
+  const app = buildApp({ ...t.deps, now: fixedNow(now) });
+  apps.push(app);
+  return app;
+}
+let app: ReturnType<typeof buildApp>;
+
+async function call(
+  a: typeof app,
+  method: string,
+  path: string,
+  cookie: string | null,
+  json?: object,
+) {
+  const res = await a.inject({
+    method: method as 'GET',
+    url: path,
+    headers: {
+      origin: t.deps.config.APP_BASE_URL,
+      ...(cookie ? { cookie } : {}),
+      ...(json ? { 'content-type': 'application/json' } : {}),
+    },
+    ...(json ? { payload: JSON.stringify(json) } : {}),
+  });
+  return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null, raw: res };
+}
+
+async function login(a: typeof app, email: string): Promise<string> {
+  const res = await call(a, 'POST', '/auth/login', null, { email, password: TEST_PASSWORD });
+  const cookie = res.raw.cookies[0];
+  if (res.status !== 200 || !cookie) throw new Error(`Login as ${email}: ${res.status}`);
+  return `${cookie.name}=${cookie.value}`;
+}
+
+const tokenOf = (linkPath: string | null) =>
+  new URL(linkPath ?? '', 'http://x').searchParams.get('token') ?? '';
+
+/** A full tenant with the data every read needs, signed in at the pinned instant. */
+async function seed(): Promise<Seeded> {
+  const tenant = await makeTenant(t.deps, { domain: `read-only-${randomUUID()}.sa` });
+  const sami = await addRequester(t.deps, tenant, 'Sami');
+  const asGc = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
+  const asSami = testActor(tenant.tenantId, sami.id, ['requester']);
+  const file = (actor: typeof asGc, onBehalfOf: { email: string; name: string } | null) =>
+    createRequest(t.deps, actor, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Planted for the read-only walk',
+      description: 'A request the read-only tenant still shows.',
+      attachmentIds: [],
+      onBehalfOf: onBehalfOf && { ...onBehalfOf, channel: 'call' },
+      acceptNow: null,
+    });
+  const request = await file(asSami, null);
+  const inviteEmail = `invitee-${randomUUID()}@${tenant.domain}`;
+  await file(asGc, { email: inviteEmail, name: 'Khalid Al-Harbi' });
+  const invite = await t.deps.db
+    .selectFrom('users as u')
+    .innerJoin('outbox_emails as e', (join) =>
+      join.onRef('e.tenant_id', '=', 'u.tenant_id').onRef('e.user_id', '=', 'u.id'),
+    )
+    .select('e.link_path')
+    .where('u.email', '=', inviteEmail)
+    .executeTakeFirstOrThrow();
+  const pendingEmail = `pending-${randomUUID()}@${tenant.domain}`;
+  await signup(t.deps, { email: pendingEmail, name: 'Sara', locale: 'en' });
+  const pending = await t.deps.db
+    .selectFrom('users as u')
+    .innerJoin('outbox_emails as e', (join) =>
+      join.onRef('e.tenant_id', '=', 'u.tenant_id').onRef('e.user_id', '=', 'u.id'),
+    )
+    .select('e.link_path')
+    .where('u.email', '=', pendingEmail)
+    .executeTakeFirstOrThrow();
+  const attachment = await t.deps.db
+    .insertInto('attachments')
+    .values({
+      tenant_id: tenant.tenantId,
+      uploaded_by: sami.id,
+      request_id: request.id,
+      filename: 'planted.pdf',
+      content_type: 'application/pdf',
+      size_bytes: 9,
+      storage_key: `attachments/${tenant.tenantId}/${randomUUID()}`,
+      uploaded_at: t.deps.now(),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return {
+    tenantId: tenant.tenantId,
+    domain: tenant.domain,
+    handlerEmail: tenant.handlerOne.email,
+    gcId: tenant.gc.id,
+    requesterId: sami.id,
+    requestId: request.id,
+    attachmentId: attachment.id,
+    pendingToken: tokenOf(pending.link_path),
+    pendingEmail,
+    inviteToken: tokenOf(invite.link_path),
+    cookies: {
+      gc: await login(app, tenant.gc.email),
+      admin: await login(app, tenant.tenantAdmin.email),
+      requester: await login(app, sami.email),
+      spare: await login(app, tenant.handlerTwo.email),
+    },
+  };
+}
+
+const suspend = (tenantId: string) =>
+  t.deps.db
+    .insertInto('tenant_suspensions')
+    .values({ tenant_id: tenantId, started_at: t.deps.now() })
+    .execute();
+const endOn = (tenantId: string, endsOn: string) =>
+  t.deps.db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
+
+/**
+ * A hash of every table's rows (the sessions table by count only: each call touches its session),
+ * so a changed, added, or removed row anywhere, an event in either record and an outbox email
+ * included, changes the snapshot.
+ */
+async function snapshot(db: Db): Promise<Record<string, string>> {
+  const { rows: tables } = await sql<{ table_name: string }>`
+    SELECT table_name FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'
+    ORDER BY table_name`.execute(db);
+  const out: Record<string, string> = {};
+  for (const { table_name } of tables) {
+    const body =
+      table_name === 'sessions'
+        ? sql`count(*)::text`
+        : sql`md5(coalesce(string_agg(x::text, ',' ORDER BY x::text), ''))`;
+    const { rows } = await sql<{ h: string }>`
+      SELECT ${body} AS h FROM ${sql.table(table_name)} x`.execute(db);
+    out[table_name] = rows[0]?.h ?? '';
+  }
+  return out;
+}
+
+const uuid = () => randomUUID();
+
+/** Reads: every `GET` answers 200. `as` is the person whose permissions the read needs. */
+const READS: Record<string, { path: (s: Seeded) => string; as?: keyof Cookies }> = {
+  getMe: { path: () => '/me' },
+  listServiceTypes: { path: () => '/service-types' },
+  listRequests: { path: () => '/requests' },
+  lookupRequester: { path: () => '/requesters/lookup?email=someone@elsewhere.sa' },
+  getRequest: { path: (s) => `/requests/${s.requestId}` },
+  getRequestHistory: { path: (s) => `/requests/${s.requestId}/history` },
+  listMessages: { path: (s) => `/requests/${s.requestId}/messages` },
+  downloadAttachment: { path: (s) => `/attachments/${s.attachmentId}/download-link` },
+  listNotifications: { path: () => '/notifications' },
+  getOversight: { path: () => '/oversight' },
+  listEmailDomains: { path: () => '/email-domains', as: 'admin' },
+  getCalendar: { path: () => '/calendar', as: 'admin' },
+  listCalendarDays: { path: () => '/calendar/days', as: 'admin' },
+  listSlaPolicies: { path: () => '/sla-policies', as: 'admin' },
+  listSections: { path: () => '/sections', as: 'admin' },
+  listUsers: { path: () => '/users', as: 'admin' },
+  getUser: { path: (s) => `/users/${s.gcId}`, as: 'admin' },
+  listAuditEvents: { path: () => '/audit-events', as: 'admin' },
+  listErasureRequests: { path: () => '/erasure-requests' },
+};
+
+/** Marked `x-when-read-only: allowed`: answers, and the walk says what it answers. */
+const ALLOWED: Record<string, (s: Seeded) => Promise<{ status: number; code?: string }>> = {
+  login: async (s) => {
+    const res = await call(app, 'POST', '/auth/login', null, {
+      email: s.handlerEmail,
+      password: TEST_PASSWORD,
+    });
+    return { status: res.status };
+  },
+  logout: async (s) => ({
+    status: (await call(app, 'POST', '/auth/logout', s.cookies.spare)).status,
+  }),
+  requestPasswordReset: async (s) => ({
+    status: (
+      await call(app, 'POST', '/auth/password-reset/request', null, { email: s.handlerEmail })
+    ).status,
+  }),
+  confirmPasswordReset: async () => {
+    const res = await call(app, 'POST', '/auth/password-reset/confirm', null, {
+      token: 'no-such-token',
+      password: TEST_PASSWORD,
+    });
+    return { status: res.status, code: res.body.code };
+  },
+  verifyEmail: async () => {
+    const res = await call(app, 'POST', '/auth/verify-email', null, {
+      token: 'no-such-token',
+      password: TEST_PASSWORD,
+    });
+    return { status: res.status, code: res.body.code };
+  },
+  resendVerification: async (s) => ({
+    status: (await call(app, 'POST', '/auth/resend-verification', null, { email: s.pendingEmail }))
+      .status,
+  }),
+};
+const ALLOWED_ANSWERS: Record<string, { status: number; code?: string }> = {
+  login: { status: 200 },
+  logout: { status: 204 },
+  requestPasswordReset: { status: 202 },
+  confirmPasswordReset: { status: 400, code: 'token_invalid' },
+  verifyEmail: { status: 400, code: 'token_invalid' },
+  resendVerification: { status: 202 },
+};
+
+/** Changes behind a session: refused by the gate, whatever the body and the target. */
+const REFUSED = [
+  'updateMe',
+  'createRequest',
+  'deleteRequest',
+  'acceptRequest',
+  'rejectRequest',
+  'editRequestInTriage',
+  'reassignRequest',
+  'moveRequestStage',
+  'approveRequest',
+  'sendBackRequest',
+  'closeRequest',
+  'withdrawRequest',
+  'startCourtWait',
+  'endCourtWait',
+  'changeRequester',
+  'postMessage',
+  'uploadAttachment',
+  'markNotificationRead',
+  'addEmailDomain',
+  'removeEmailDomain',
+  'updateCalendar',
+  'addCalendarDay',
+  'updateCalendarDay',
+  'removeCalendarDay',
+  'updateSlaPolicy',
+  'createSection',
+  'updateSection',
+  'deleteSection',
+  'inviteUser',
+  'deactivateUser',
+  'reactivateUser',
+  'grantRole',
+  'removeRole',
+  'appointGc',
+  'endOutgoingGc',
+  'decideErasureRequest',
+];
+
+/** No session, so the command judges the tenant it finds; each is proved in its own case below. */
+const IN_COMMAND = ['signup', 'acceptInvite'];
+
+const PATH_PARAMS: Record<string, () => string> = {
+  serviceType: () => 'legal_opinion',
+  priority: () => 'normal',
+  role: () => 'handler',
+};
+const pathFor = (operationId: string) =>
+  contract
+    .operation(operationId)
+    .path.replaceAll(/\{([^}]+)\}/g, (_, name: string) => (PATH_PARAMS[name] ?? uuid)());
+
+const built = () => contract.operationIds.filter((id) => !NOT_BUILT.has(id));
+
+beforeAll(() => {
+  app = appAt(DEMO_INSTANT);
+});
+afterAll(async () => {
+  await Promise.all(apps.map((a) => a.close()));
+});
+
+describe('the walk reads the contract', () => {
+  it('every built operation is classified, in the list its method and mark say', () => {
+    const lists: [string, string[], (id: string) => boolean][] = [
+      ['READS', Object.keys(READS), (id) => contract.operation(id).method === 'GET'],
+      [
+        'ALLOWED',
+        Object.keys(ALLOWED),
+        (id) =>
+          contract.operation(id).method !== 'GET' && contract.operation(id).allowedWhenReadOnly,
+      ],
+      [
+        'REFUSED',
+        REFUSED,
+        (id) => {
+          const op = contract.operation(id);
+          return op.method !== 'GET' && !op.allowedWhenReadOnly && !op.public;
+        },
+      ],
+      [
+        'IN_COMMAND',
+        IN_COMMAND,
+        (id) => {
+          const op = contract.operation(id);
+          return op.method !== 'GET' && !op.allowedWhenReadOnly && op.public;
+        },
+      ],
+    ];
+    const operations = built();
+    expect(operations.length).toBeGreaterThanOrEqual(60);
+    for (const [name, ids, belongs] of lists) {
+      expect(ids.length, `${name} is empty`).toBeGreaterThan(0);
+      // Each list holds exactly the built operations the contract puts there.
+      expect(
+        operations.filter(belongs).filter((id) => !ids.includes(id)),
+        `built operations of ${name} that no list classifies`,
+      ).toEqual([]);
+      expect(
+        ids.filter((id) => !operations.includes(id) || !belongs(id)),
+        `${name} names an operation the contract does not put there`,
+      ).toEqual([]);
+    }
+    const all = lists.flatMap(([, ids]) => ids);
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.length).toBe(operations.length);
+  });
+
+  it('the data is real: a read answers 200 for each person while the tenant is open', async () => {
+    const s = await seed();
+    for (const [id, read] of Object.entries(READS)) {
+      const res = await call(app, 'GET', read.path(s), s.cookies[read.as ?? 'gc']);
+      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(200);
+    }
+  });
+});
+
+describe.each([
+  ['suspended', 'tenant_suspended'],
+  ['ended', 'tenant_ended'],
+] as const)('a %s tenant', (label, code) => {
+  let s: Seeded;
+  beforeAll(async () => {
+    s = await seed();
+    if (label === 'suspended') await suspend(s.tenantId);
+    else await endOn(s.tenantId, riyadhDate(DEMO_INSTANT));
+  });
+
+  it('refuses every change with 409 and writes nothing, even to the GC with a made-up target', async () => {
+    const before = await snapshot(t.deps.db);
+    expect(Object.keys(before).length).toBeGreaterThan(30);
+    for (const id of ['audit_events', 'operator_events', 'outbox_emails', 'requests'])
+      expect(before[id], `${id} is in the snapshot`).toBeDefined();
+
+    for (const id of REFUSED) {
+      const operation = contract.operation(id);
+      const res = await call(app, operation.method, pathFor(id), s.cookies.gc, {});
+      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(409);
+      expect(res.body.code, id).toBe(code);
+      assertMatchesContract(id, res.raw);
+    }
+
+    expect(await snapshot(t.deps.db)).toEqual(before);
+  });
+
+  it('answers every read with 200, a download included', async () => {
+    for (const [id, read] of Object.entries(READS)) {
+      const res = await call(app, 'GET', read.path(s), s.cookies[read.as ?? 'gc']);
+      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(200);
+      assertMatchesContract(id, res.raw);
+    }
+  });
+
+  it('answers every marked operation', async () => {
+    for (const [id, run] of Object.entries(ALLOWED)) {
+      expect(await run(s), id).toEqual(ALLOWED_ANSWERS[id]);
+    }
+  });
+
+  it('answers sign-up with the usual 202 and creates and sends nothing', async () => {
+    const before = await snapshot(t.deps.db);
+    const email = `stranger-${randomUUID()}@${s.domain}`;
+
+    const res = await call(app, 'POST', '/auth/signup', null, {
+      email,
+      name: 'Stranger',
+      locale: 'en',
+    });
+    const known = await call(app, 'POST', '/auth/signup', null, {
+      email: s.pendingEmail,
+      name: 'Sara',
+      locale: 'en',
+    });
+
+    expect(res.status).toBe(202);
+    expect(known.status).toBe(202);
+    expect(await snapshot(t.deps.db)).toEqual(before);
+  });
+
+  it('refuses an invitation link with 409 and leaves the link unused', async () => {
+    const before = await snapshot(t.deps.db);
+
+    const res = await call(app, 'POST', '/auth/accept-invite', null, {
+      token: s.inviteToken,
+      name: 'Khalid Hassan',
+      password: TEST_PASSWORD,
+      locale: 'ar',
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe(code);
+    expect(await snapshot(t.deps.db)).toEqual(before);
+  });
+
+  it('refuses verifying an account that is not yet active with 409 and leaves the link unused', async () => {
+    const before = await snapshot(t.deps.db);
+
+    const res = await call(app, 'POST', '/auth/verify-email', null, {
+      token: s.pendingToken,
+      password: TEST_PASSWORD,
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe(code);
+    expect(await snapshot(t.deps.db)).toEqual(before);
+  });
+
+  it('keeps the 202 of a resend and sends nothing', async () => {
+    const before = await snapshot(t.deps.db);
+
+    const res = await call(app, 'POST', '/auth/resend-verification', null, {
+      email: s.pendingEmail,
+    });
+
+    expect(res.status).toBe(202);
+    const after = await snapshot(t.deps.db);
+    // The hourly count is spent as for any address; the link and the emails are untouched.
+    for (const table of ['email_verifications', 'outbox_emails', 'users'])
+      expect(after[table], table).toBe(before[table]);
+  });
+
+  it('shows the request to its requester with no action, and refuses a new one', async () => {
+    const detail = await call(app, 'GET', `/requests/${s.requestId}`, s.cookies.requester);
+    expect(detail.status).toBe(200);
+    expect(detail.body.allowedActions).toEqual([]);
+    expect(detail.body.allowedMoveTargets).toEqual([]);
+    expect(detail.body.allowedCloseOutcomes).toEqual([]);
+    expect(detail.body.allowedEditServiceTypes).toEqual([]);
+    const gcDetail = await call(app, 'GET', `/requests/${s.requestId}`, s.cookies.gc);
+    expect(gcDetail.body.allowedActions).toEqual([]);
+
+    const before = await snapshot(t.deps.db);
+    const submitted = await call(app, 'POST', '/requests', s.cookies.requester, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'One more',
+      description: 'Filed in a read-only tenant.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    expect(submitted.status).toBe(409);
+    expect(submitted.body.code).toBe(code);
+    expect(await snapshot(t.deps.db)).toEqual(before);
+  });
+
+  it('tells the client its state and deletion date in GET /me', async () => {
+    const me = await call(app, 'GET', '/me', s.cookies.gc);
+
+    assertMatchesContract('getMe', me.raw);
+    expect(me.body.tenant).toEqual({
+      id: s.tenantId,
+      name: expect.any(String),
+      state: label === 'suspended' ? 'suspended' : 'read_only',
+      deletesOn: label === 'suspended' ? null : addDays(riyadhDate(DEMO_INSTANT), 28),
+    });
+    // Permissions describe roles only; the state decides what the client shows.
+    expect(me.body.permissions.length).toBeGreaterThan(0);
+  });
+});
+
+describe('a tenant that is both suspended and ended', () => {
+  it('is refused as ended', async () => {
+    const s = await seed();
+    await suspend(s.tenantId);
+    await endOn(s.tenantId, riyadhDate(DEMO_INSTANT));
+
+    const res = await call(app, 'POST', '/requests', s.cookies.requester, {});
+    const me = await call(app, 'GET', '/me', s.cookies.requester);
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('tenant_ended');
+    expect(me.body.tenant.state).toBe('read_only');
+  });
+});
+
+describe('a tenant that works', () => {
+  it('answers GET /me as active with no deletion date, and an end set for later with its date', async () => {
+    const s = await seed();
+    const open = await call(app, 'GET', '/me', s.cookies.gc);
+    expect(open.body.tenant).toEqual({
+      id: s.tenantId,
+      name: expect.any(String),
+      state: 'active',
+      deletesOn: null,
+    });
+
+    await endOn(s.tenantId, addDays(riyadhDate(DEMO_INSTANT), 10));
+    const later = await call(app, 'GET', '/me', s.cookies.gc);
+
+    expect(later.body.tenant).toMatchObject({
+      state: 'active',
+      deletesOn: addDays(riyadhDate(DEMO_INSTANT), 38),
+    });
+  });
+
+  it('lets a resumed tenant change again, since the open suspension is what refuses', async () => {
+    const s = await seed();
+    await suspend(s.tenantId);
+    const refused = await call(app, 'POST', '/requests', s.cookies.requester, {});
+    await t.deps.db
+      .updateTable('tenant_suspensions')
+      .set({ ended_at: t.deps.now() })
+      .where('tenant_id', '=', s.tenantId)
+      .execute();
+
+    const after = await call(app, 'POST', '/requests', s.cookies.requester, {});
+
+    expect(refused.status).toBe(409);
+    expect(after.status).toBe(422);
+  });
+});
+
+describe('the day an ended tenant closes', () => {
+  // End date E is day 1; day 28 is E + 27; day 29 starts at 00:00 Riyadh of E + 28 (21:00 UTC the evening before).
+  const endsOn = '2026-11-08';
+  let s: Seeded;
+  beforeAll(async () => {
+    s = await seed();
+    await endOn(s.tenantId, endsOn);
+  });
+  const day28Late = new Date('2026-12-05T20:50:00Z'); // 23:50 Riyadh on day 28
+  const day29Early = new Date('2026-12-05T21:10:00Z'); // 00:10 Riyadh on day 29
+
+  it('on day 28 reads and signs in; on day 29 the same session and a new sign-in are refused', async () => {
+    const day28 = appAt(day28Late);
+    const day29 = appAt(day29Early);
+    const cookie = await login(day28, s.handlerEmail);
+    const read = await call(day28, 'GET', '/me', cookie);
+    expect(read.status).toBe(200);
+    expect(read.body.tenant).toMatchObject({ state: 'read_only', deletesOn: '2026-12-06' });
+
+    // Not `/me`: its own read answers 401 for a closed tenant too, which would hide the session hook.
+    const session = await call(day29, 'GET', '/service-types', cookie);
+    const signIn = await call(day29, 'POST', '/auth/login', null, {
+      email: s.handlerEmail,
+      password: TEST_PASSWORD,
+    });
+    const wrong = await call(day29, 'POST', '/auth/login', null, {
+      email: s.handlerEmail,
+      password: 'not-the-password',
+    });
+
+    expect(session.status).toBe(401);
+    expect(session.body.code).toBe('unauthenticated');
+    expect(signIn.status).toBe(401);
+    expect(signIn.body.code).toBe('invalid_credentials');
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.code).toBe('invalid_credentials');
+  });
+
+  it('refuses a session at day 29 without touching it', async () => {
+    const cookie = await login(appAt(day28Late), s.handlerEmail);
+    const lastSeen = async () =>
+      (
+        await t.deps.db
+          .selectFrom('sessions')
+          .select('last_seen_at')
+          .where('id_hash', '=', hashToken(cookie.split('=')[1] ?? ''))
+          .executeTakeFirstOrThrow()
+      ).last_seen_at;
+    expect(await lastSeen()).toEqual(day28Late);
+
+    const res = await call(appAt(day29Early), 'GET', '/service-types', cookie);
+
+    expect(res.status).toBe(401);
+    expect(await lastSeen()).toEqual(day28Late);
+  });
+});

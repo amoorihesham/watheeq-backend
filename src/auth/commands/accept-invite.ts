@@ -1,5 +1,6 @@
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findTenantAccess, requireOpenTenant } from '../../organization/tenant-access.ts';
 import type { Locale } from '../../platform/db/schema.ts';
 import { isCommonPassword } from '../common-passwords.ts';
 import { hashPassword } from '../password.ts';
@@ -36,6 +37,11 @@ export async function acceptInvite(
   if (!(await isInvitationLive(db, hashToken(token), now()))) {
     throw new Refusal('bad_request', 'token_invalid');
   }
+  // A new person joining is a change: refused in a suspended or read-only tenant, and the link
+  // stays unused (ADR 0017). The token is live, so its owner exists; judged before the hashing.
+  const invitedOwner = await findInvitationOwner(db, hashToken(token), now());
+  if (!invitedOwner) throw new Refusal('bad_request', 'token_invalid');
+  requireOpenTenant(await findTenantAccess(db, invitedOwner.tenantId, now()));
   // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
   const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 

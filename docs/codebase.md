@@ -35,6 +35,10 @@ Code is grouped by feature, and each feature has the same three roles around a s
 File names are fixed in section 3.
 
 1. Hooks registered by `app.ts`: the session hook (`auth/session-hook.ts`) turns the cookie into an `actor` (user, tenant, permissions), or `401`; a state-changing call with a foreign `Origin` is refused.
+   The same lookup reads the tenant's lifecycle facts and refuses every session of a tenant from day 29 after its end date; the tenant's access (`open`, `suspended`, `read_only`) rides on the request.
+   The read-only gate (`organization/read-only-gate.ts`, ADR 0017) is a `preValidation` hook after it: a call that is not a `GET`, not a public operation, and not marked `x-when-read-only: allowed` in the contract is 409 `tenant_suspended` or `tenant_ended` in a suspended or read-only tenant, before the body is validated.
+   Public operations have no session, so sign-up, accepting an invite, verifying an email, and resending judge the tenant they find in their own command.
+   `test/tenant-read-only.test.ts` walks every operation of the contract and fails for one it does not classify.
 2. Fastify validates `id` and `{ handlerId }` against `acceptRequest` in `openapi.yaml` (ADR 0009) before our code runs.
 3. The route calls `acceptRequest({ db, now }, actor, { requestId, handlerId })` and nothing else that decides.
 4. The command, in one transaction: finds the request through the visibility builder, checks `canAccept`, checks the stage rule, checks the handler, snapshots `sla_minutes`, updates the request, appends the audit event, the notification, and the outbox email, then commits.

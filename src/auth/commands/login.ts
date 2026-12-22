@@ -1,6 +1,7 @@
 import { secondsUntilFree } from '../../core/attempt-window.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findTenantAccess } from '../../organization/tenant-access.ts';
 import { verifyNothing, verifyPassword } from '../password.ts';
 import {
   deleteLoginFailure,
@@ -74,6 +75,12 @@ export async function login(
   if (!passwordOk) throw new Refusal('unauthenticated', 'invalid_credentials');
 
   if (account.status !== 'active') throw new Refusal('unauthenticated', 'invalid_credentials');
+
+  // From day 29 of an ended tenant nobody signs in (FR-O6.2); the answer is the one an unknown
+  // account gets, and it comes after the password check so it costs the same.
+  if ((await findTenantAccess(db, account.tenantId, now())) === 'closed') {
+    throw new Refusal('unauthenticated', 'invalid_credentials');
+  }
 
   const { hash, token } = newToken();
   const started = await insertSession(db, {

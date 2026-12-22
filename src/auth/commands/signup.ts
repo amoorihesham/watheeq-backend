@@ -2,6 +2,8 @@ import type { Transaction } from 'kysely';
 import { type FieldError, Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
+import { findTenantAccess } from '../../organization/tenant-access.ts';
+import type { Db } from '../../platform/db/db.ts';
 import type { DB, Locale } from '../../platform/db/schema.ts';
 import {
   deleteInvitationOf,
@@ -55,6 +57,10 @@ export async function signup(
   if (!tenantId) errors.push({ field: 'email', code: 'domain_not_registered' });
   if (!tenantId || errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
 
+  // A suspended or ended tenant answers the same 202 and creates and sends nothing, so a stranger
+  // learns nothing about it (ADR 0017).
+  if (!(await isOpen(db, tenantId, now()))) return;
+
   const { token, hash } = newToken();
 
   // A deactivation that clears the address while this call waits for its row leaves nothing to
@@ -72,6 +78,11 @@ export async function signup(
 }
 
 const MAX_ATTEMPTS = 3;
+
+/** The account may sit in another tenant than the domain's, so each tenant that is touched is judged. */
+async function isOpen(db: Db, tenantId: string, at: Date): Promise<boolean> {
+  return (await findTenantAccess(db, tenantId, at)) === 'open';
+}
 
 async function signupOnce(
   tx: Transaction<DB>,
@@ -105,6 +116,7 @@ async function signupOnce(
   const prepared = await findUserByEmail(tx, email);
   if (prepared?.status === 'prepared' || prepared?.status === 'invited') {
     const { tenantId: holder, userId: preparedId } = prepared;
+    if (!(await isOpen(tx, holder, at))) return 'done';
     // The user row first, then its invitation, the order deactivation takes them in. The
     // status is judged again under the lock: a call that waited sees what the winner left.
     const status = await lockUserStatus(tx, holder, preparedId);
@@ -138,6 +150,7 @@ async function signupOnce(
 
   const pending = await findPendingUserByEmail(tx, email);
   if (pending) {
+    if (!(await isOpen(tx, pending.tenantId, at))) return 'done';
     // The email's count lock first (as resend does), then the user row, the order deactivation
     // takes it in; the slot is spent only once the account is judged still waiting, so a row
     // cleared or verified while this call waited costs the address no slot.
@@ -160,6 +173,7 @@ async function signupOnce(
 
   const existing = await findUserByEmail(tx, email);
   if (!existing) return 'again'; // the holder was cleared since the insert met it
+  if (!(await isOpen(tx, existing.tenantId, at))) return 'done';
   const slot = await takeResendSlot(tx, email, at);
   if (!slot.taken) return 'done'; // past the limit: skip the email, the reply stays 202
   // A deactivated account is emailed nothing (FR-8.4), but the slot above is spent all the same,

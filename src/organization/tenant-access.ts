@@ -1,0 +1,53 @@
+import { type RawBuilder, sql } from 'kysely';
+import { Refusal } from '../core/refusal.ts';
+import type { Db } from '../platform/db/db.ts';
+import { type TenantAccess, tenantAccessAt } from './core/tenant-lifecycle.ts';
+
+/**
+ * The tenant's access (ADR 0017), read from its stored facts at `now`. The session lookup, the
+ * `Me` read, and this file all select the same three facts, so the gate, sign-in, and the views
+ * cannot disagree: `tenants.ends_on`, `tenants.deleted_at`, and an open `tenant_suspensions` row.
+ */
+
+/** `EXISTS` an open suspension of the tenant whose ID column `tenantIdRef` names, e.g. `t.id`. */
+export function hasOpenSuspension(tenantIdRef: string): RawBuilder<boolean> {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM tenant_suspensions ts
+    WHERE ts.tenant_id = ${sql.ref(tenantIdRef)} AND ts.ended_at IS NULL
+  )`;
+}
+
+export type TenantFactRow = { ends_on: string | null; deleted_at: Date | null; suspended: boolean };
+
+export function accessOfRow(row: TenantFactRow, now: Date): TenantAccess {
+  return tenantAccessAt(
+    { suspended: row.suspended, endsOn: row.ends_on, deletedAt: row.deleted_at },
+    now,
+  );
+}
+
+/** One primary-key read plus one probe of the one-open-suspension index; null for no such tenant. */
+export async function findTenantAccess(
+  db: Db,
+  tenantId: string,
+  now: Date,
+): Promise<TenantAccess | null> {
+  const row = await db
+    .selectFrom('tenants as t')
+    .select(['t.ends_on', 't.deleted_at', hasOpenSuspension('t.id').as('suspended')])
+    .where('t.id', '=', tenantId)
+    .executeTakeFirst();
+  return row ? accessOfRow(row, now) : null;
+}
+
+/**
+ * For a command that a link's holder runs without a session (accepting an invite, verifying an
+ * email): a new person joining is a change, so a suspended or read-only tenant refuses it with
+ * 409, and a closed or missing one answers as an unknown link (ADR 0017).
+ */
+export function requireOpenTenant(access: TenantAccess | null): void {
+  if (access === 'open') return;
+  if (access === 'suspended') throw new Refusal('conflict', 'tenant_suspended');
+  if (access === 'read_only') throw new Refusal('conflict', 'tenant_ended');
+  throw new Refusal('bad_request', 'token_invalid');
+}

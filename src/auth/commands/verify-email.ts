@@ -1,5 +1,6 @@
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { findTenantAccess, requireOpenTenant } from '../../organization/tenant-access.ts';
 import { isCommonPassword } from '../common-passwords.ts';
 import { hashPassword } from '../password.ts';
 import {
@@ -36,6 +37,11 @@ export async function verifyEmail(
   if (!(await isEmailVerificationLive(db, hashToken(token), now()))) {
     throw new Refusal('bad_request', 'token_invalid');
   }
+  // A new person joining is a change: refused in a suspended or read-only tenant, and the link
+  // stays unused (ADR 0017). The token is live, so its owner exists; judged before the hashing.
+  const pendingOwner = await findEmailVerificationOwner(db, hashToken(token), now());
+  if (!pendingOwner) throw new Refusal('bad_request', 'token_invalid');
+  requireOpenTenant(await findTenantAccess(db, pendingOwner.tenantId, now()));
   // Outside the transaction: a quarter second of hashing should not hold a pooled connection.
   const passwordHash = await hashPassword(password, config.PASSWORD_LOG2_N);
 
