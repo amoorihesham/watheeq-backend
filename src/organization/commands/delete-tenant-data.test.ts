@@ -285,6 +285,19 @@ async function leftovers(seeded: Seeded) {
   );
 }
 
+/**
+ * The one column `leftovers` skips, walked alone: the operator record may keep the tenant's name
+ * and domain, but nothing else of the tenant, so no person's text or file name may be in it.
+ */
+async function operatorRecordLeftovers(seeded: Seeded) {
+  const kept = [seeded.domain];
+  return columnsHolding(
+    t.deps.db,
+    seeded.needles.filter((needle) => !kept.includes(needle)),
+    (key) => key !== 'operator_events.data',
+  );
+}
+
 async function attemptsOf(tenantId: string) {
   return (await findTenantDeletionFacts(t.deps.db, tenantId))?.deletion_attempts;
 }
@@ -331,6 +344,8 @@ describe('deleteTenantData', () => {
     expect(Object.keys(counts).length).toBeGreaterThan(20);
     // No text column holds its people, requests, files, or domain, nor its ID.
     expect(await leftovers(gone)).toEqual([]);
+    // The operator record keeps the name and domain, and nothing else of the tenant.
+    expect(await operatorRecordLeftovers(gone)).toEqual([]);
     // No object under either prefix.
     expect(await keysUnder(`attachments/${gone.tenantId}/`)).toEqual([]);
     expect(await keysUnder(`exports/${gone.tenantId}/`)).toEqual([]);
