@@ -78,8 +78,8 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 ## 6. Tenant lifecycle (phase 11)
 
 Decided on 2026-12-22; this section describes the plan in [phases/phase-11.md](phases/phase-11.md), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
-Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, the deletion reminder, and the export build (the download link is not built yet).
-Not built yet: the download of the export, the deletion run, and the certificate.
+Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, the deletion reminder, and the export build, and the download of the export (`getTenantExport`, for the GC).
+Not built yet: the deletion run and the certificate.
 The code and this section are brought together at the end of the phase.
 
 ### Data
