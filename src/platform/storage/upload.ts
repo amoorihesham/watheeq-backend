@@ -19,14 +19,15 @@ const PART_BYTES = 5 * 1024 * 1024;
  * socket, and the client's upload slows down (backpressure). Memory stays near one part.
  * A stream that ends before the first part is full is stored with one plain put.
  * If the stream throws (a refusal, a dropped client) or the store fails, the multipart upload is
- * aborted, so no object and no stored part is left behind.
+ * aborted, so no object and no stored part is left behind. Returns the bytes stored.
  */
 export async function putStream(
   { client, bucket }: S3Settings,
   key: string,
   contentType: string,
   chunks: AsyncIterable<Uint8Array>,
-): Promise<void> {
+): Promise<number> {
+  let total = 0;
   let gathered: Uint8Array[] = [];
   let gatheredBytes = 0;
   let uploadId: string | undefined;
@@ -59,6 +60,7 @@ export async function putStream(
   try {
     for await (const chunk of chunks) {
       gathered.push(chunk);
+      total += chunk.length;
       gatheredBytes += chunk.length;
       if (gatheredBytes >= PART_BYTES) await sendPart();
     }
@@ -71,7 +73,7 @@ export async function putStream(
           Body: Buffer.concat(gathered),
         }),
       );
-      return;
+      return total;
     }
     if (gatheredBytes > 0) await sendPart();
     await client.send(
@@ -82,6 +84,7 @@ export async function putStream(
         MultipartUpload: { Parts: parts },
       }),
     );
+    return total;
   } catch (error) {
     if (uploadId !== undefined) {
       await client

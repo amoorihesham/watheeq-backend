@@ -68,11 +68,12 @@ export async function* zipChunks(entries: AsyncIterable<ZipEntry>): AsyncGenerat
 /**
  * Streams the entries into one stored ZIP object, a multipart upload with no whole file in memory.
  * A failure anywhere (an entry, the store) aborts the upload, so no partial object is left.
+ * Returns the size of the stored file in bytes.
  */
 export async function putZip(
   settings: S3Settings,
   key: string,
   entries: AsyncIterable<ZipEntry>,
-): Promise<void> {
-  await putStream(settings, key, 'application/zip', zipChunks(entries));
+): Promise<number> {
+  return putStream(settings, key, 'application/zip', zipChunks(entries));
 }
