@@ -1,5 +1,5 @@
 import type { Deps } from '../../deps.ts';
-import { addDays, riyadhDate } from '../../organization/core/tenant-lifecycle.ts';
+import { deletesOnOf, riyadhDate } from '../../organization/core/tenant-lifecycle.ts';
 import { type ContactTemplate, renderContactEmail } from '../core/contact-email-templates.ts';
 import {
   findContactEmail,
@@ -10,9 +10,6 @@ import {
 import { deliverEmail, type SendOutcome } from './deliver-email.ts';
 
 export type ContactEmailRef = { id: string };
-
-/** Day 29 of the end window, when deletion starts: 28 days after the end date, day 1. */
-const DELETION_OFFSET_DAYS = 28;
 
 /**
  * Sends one customer contact email: the same retries and failure rule as every outbox
@@ -32,7 +29,7 @@ export async function sendContactEmail(
   }
   const content = renderContactEmail(email.locale, template, {
     tenantName: email.tenantName,
-    deletesOn: addDays(email.endsOn, DELETION_OFFSET_DAYS),
+    deletesOn: deletesOnOf(email.endsOn),
     deletedOn: email.deletedAt ? riyadhDate(email.deletedAt) : undefined,
     backupsExpireOn: email.backupsExpireOn ?? undefined,
   });
