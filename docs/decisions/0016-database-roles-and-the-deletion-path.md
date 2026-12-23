@@ -24,6 +24,10 @@ Phase 11 questions Q5 and Q6 shape this, and both are hard to change once data a
 - A function `delete_tenant_audit_events(tenant_id)` is owned by the owner and runs with its rights (`SECURITY DEFINER`); `EXECUTE` is granted to `watheeq_app`.
   It refuses unless the tenant's end date plus 28 days is on or before the database's own date in Riyadh.
   The append-only trigger lets a delete through only inside this function.
+- The guard includes a trigger on `tenants.ends_on`, because `watheeq_app` holds `UPDATE` on `tenants` and could otherwise backdate a live tenant's end date and call the function.
+  The trigger refuses, for every role except the owner, an end date before today's date in Riyadh on the database's clock, and any change to an end date whose day 29 has come, so a due date cannot be moved or cleared.
+  It raises SQLSTATE `23514` with the constraint name `tenants_ends_on_not_past` or `tenants_ends_on_due`.
+  The end-date commands check on the app clock first and turn the trigger's refusal into 422 or 409 if the two clocks disagree at midnight.
 - The sweep reads the list of tenants due for deletion with the database's own Riyadh date, the same clock the function checks, so a few seconds of clock skew at midnight is never recorded as a failed run and never alerts Owners.
 
 ## Consequences
@@ -33,5 +37,6 @@ Phase 11 questions Q5 and Q6 shape this, and both are hard to change once data a
 - A grant missed by a later migration shows in tests, not in production.
 - The deletion guard reads the database clock, not the app's injected one, so tests and the demo set end dates relative to the database's real date instead of a pinned instant.
   If the database clock cannot be trusted to match the app's, such as a database in another time zone setting, revisit the guard.
+- A test that needs a past or due end date seeds it as the owner, who is exempt from the end-date trigger.
 - Helpers that need the owner (lifting the operator trigger in tests, creating databases, schema tests that expect the trigger) use an owner connection.
 - The roadmap's pre-deployment item about a database user that can only `SELECT` and `INSERT` on `audit_events` is answered by this decision.

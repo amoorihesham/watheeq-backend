@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll } from 'vitest';
 import type { Deps } from '../../src/deps.ts';
 import { loadConfig } from '../../src/platform/config/config.ts';
@@ -48,6 +49,20 @@ export const LIVE_DAY_INSTANT = (() => {
   const riyadhDay = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
   return new Date(`${riyadhDay}T09:00:00Z`);
 })();
+
+/**
+ * The database's current Riyadh date and 09:00 UTC (midday-ish Riyadh) on it, read in the case's
+ * own setup. For a test whose commands also read the database's clock (ADR 0016, the end-date
+ * trigger): derive the pinned app clock and every date from this, so both name the same day.
+ * Each call reads the clock again, so a run that crosses Riyadh midnight only moves the cases
+ * that start after it, never one in the middle.
+ */
+export async function liveDay(db: Db): Promise<{ date: string; instant: Date }> {
+  const { rows } = await sql<{ today: string }>`
+    SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date, 'YYYY-MM-DD') AS today`.execute(db);
+  const date = rows[0]?.today ?? '';
+  return { date, instant: new Date(`${date}T09:00:00Z`) };
+}
 
 /**
  * The test version of the composition root: the same parts `server.ts` builds, from fixed values,

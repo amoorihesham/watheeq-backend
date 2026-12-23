@@ -52,7 +52,7 @@ const resume = () =>
     .where('ended_at', 'is', null)
     .execute();
 const setEnd = (endsOn: string | null) =>
-  t.deps.db
+  t.ownerDb
     .updateTable('tenants')
     .set({ ends_on: endsOn })
     .where('id', '=', tenant.tenantId)
@@ -142,7 +142,7 @@ describe('a quiet tenant in the sweep', () => {
   // Every test starts open, with nothing fired, sent, or caught, whatever ran before it.
   beforeEach(async () => {
     await closeSuspensions();
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: null, deleted_at: null })
       .where('id', '=', tenant.tenantId)

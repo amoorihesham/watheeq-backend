@@ -181,7 +181,7 @@ const suspend = (tenantId: string) =>
     .values({ tenant_id: tenantId, started_at: t.deps.now() })
     .execute();
 const endOn = (tenantId: string, endsOn: string) =>
-  t.deps.db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
+  t.ownerDb.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
 
 /**
  * A hash of every table's rows (the sessions table by count only: each call touches its session),

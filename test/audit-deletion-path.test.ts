@@ -37,15 +37,18 @@ function shift(date: string, days: number): string {
   return new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** A tenant with `events` audit events, whose end date is `endsOn`. */
+/**
+ * A tenant with `events` audit events, whose end date is `endsOn`. The owner seeds it: a member
+ * cannot write a past end date (`tenants_ends_on_guard`), and a due one is the point of most cases.
+ */
 async function tenantWithEvents(endsOn: string | null, events = 2): Promise<string> {
-  const tenant = await member.query<{ id: string }>(
+  const tenant = await owner.query<{ id: string }>(
     `INSERT INTO tenants (name, created_at, ends_on) VALUES ('Acme', $1, $2) RETURNING id`,
     [DEMO_INSTANT, endsOn],
   );
   const id = tenant.rows[0]?.id ?? '';
   for (let i = 0; i < events; i++) {
-    await member.query(
+    await owner.query(
       `INSERT INTO audit_events (tenant_id, action, target_type, target_id, at)
        VALUES ($1, 'tenant.created', 'tenant', $1, $2)`,
       [id, DEMO_INSTANT],
@@ -239,6 +242,76 @@ describe('the bypass in the delete trigger is the function only', () => {
         owner.query('DELETE FROM audit_events WHERE tenant_id = $1', [due]),
       ).rejects.toMatchObject(INSUFFICIENT_PRIVILEGE);
     });
+  });
+});
+
+describe('the end date of a tenant, written as a member', () => {
+  const CHECK_VIOLATION = { code: '23514' };
+  const setEndsOn = (tenantId: string, endsOn: string | null) =>
+    member.query('UPDATE public.tenants SET ends_on = $2 WHERE id = $1', [tenantId, endsOn]);
+
+  it('refuses to backdate an end date, so a live tenant cannot be made due', async () => {
+    const live = await tenantWithEvents(null);
+    await member.query('BEGIN');
+    try {
+      await expect(setEndsOn(live, '2000-01-01')).rejects.toMatchObject({
+        ...CHECK_VIOLATION,
+        constraint: 'tenants_ends_on_not_past',
+      });
+    } finally {
+      await member.query('ROLLBACK');
+    }
+    await expect(
+      member.query('SELECT delete_tenant_audit_events($1)', [live]),
+    ).rejects.toMatchObject(NOT_DUE);
+    expect(await eventCount(live)).toBe(2);
+  });
+
+  it('refuses to backdate a set end date, and to insert a tenant with a past one', async () => {
+    const today = await databaseToday();
+    const live = await tenantWithEvents(shift(today, 5));
+    await expect(setEndsOn(live, shift(today, -1))).rejects.toMatchObject(CHECK_VIOLATION);
+    await expect(
+      member.query(`INSERT INTO tenants (name, created_at, ends_on) VALUES ('Late', $1, $2)`, [
+        DEMO_INSTANT,
+        shift(today, -1),
+      ]),
+    ).rejects.toMatchObject(CHECK_VIOLATION);
+  });
+
+  it('refuses to clear or move an end date whose day 29 has come', async () => {
+    const today = await databaseToday();
+    const due = await tenantWithEvents(shift(today, -28));
+    await expect(setEndsOn(due, null)).rejects.toMatchObject({
+      ...CHECK_VIOLATION,
+      constraint: 'tenants_ends_on_due',
+    });
+    await expect(setEndsOn(due, shift(today, 10))).rejects.toMatchObject({
+      ...CHECK_VIOLATION,
+      constraint: 'tenants_ends_on_due',
+    });
+    const stored = await owner.query('SELECT ends_on FROM tenants WHERE id = $1', [due]);
+    expect(stored.rowCount).toBe(1);
+    expect(await eventCount(due)).toBe(2);
+  });
+
+  it('still sets a future or today end date, moves it, and cancels one that is not due', async () => {
+    const today = await databaseToday();
+    const id = await tenantWithEvents(null);
+    await setEndsOn(id, today);
+    await setEndsOn(id, shift(today, 30));
+    await setEndsOn(id, null);
+    const stored = await owner.query<{ ends_on: string | null }>(
+      'SELECT ends_on FROM tenants WHERE id = $1',
+      [id],
+    );
+    expect(stored.rows[0]?.ends_on).toBeNull();
+  });
+
+  it('lets the owner seed a past end date, which is how a test starts from one', async () => {
+    const today = await databaseToday();
+    const id = await tenantWithEvents(shift(today, -3));
+    expect(await eventCount(id)).toBe(2);
   });
 });
 

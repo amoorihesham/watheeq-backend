@@ -1101,7 +1101,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const [one, two] = [await own('a'), await own('b')];
     const endsOn = riyadhDate(t.deps.now());
     for (const tenant of [one, two]) {
-      await t.deps.db
+      await t.ownerDb
         .updateTable('tenants')
         .set({ ends_on: endsOn })
         .where('id', '=', tenant.tenantId)

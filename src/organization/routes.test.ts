@@ -461,7 +461,7 @@ async function written(tenantId: string) {
 
 /** The tenant ends on `endsOn` and its export for that date is built and stored. */
 async function endedAndBuilt(tenantId: string, endsOn = TODAY) {
-  await setEndsOn(t.deps.db, tenantId, endsOn);
+  await setEndsOn(t.ownerDb, tenantId, endsOn);
   await buildTenantExport(t.deps, { tenantId, endsOn });
 }
 
@@ -504,13 +504,13 @@ describe('GET /tenant-export', () => {
 
   it('answers 409 export_not_ready while the export is building and when none was started', async () => {
     const building = await newTenant();
-    await setEndsOn(t.deps.db, building.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, building.tenantId, TODAY);
     await startedBuilding(building.tenantId, TODAY);
     const none = await newTenant();
-    await setEndsOn(t.deps.db, none.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, none.tenantId, TODAY);
     // A row that is building but already names a file: the status alone says "not ready".
     const named = await newTenant();
-    await setEndsOn(t.deps.db, named.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, named.tenantId, TODAY);
     await startedBuilding(named.tenantId, TODAY);
     await t.deps.db
       .updateTable('tenant_exports')
@@ -535,7 +535,7 @@ describe('GET /tenant-export', () => {
     await endedAndBuilt(future.tenantId, addDays(TODAY, 1));
     const cancelled = await newTenant();
     await endedAndBuilt(cancelled.tenantId);
-    await setEndsOn(t.deps.db, cancelled.tenantId, null);
+    await setEndsOn(t.ownerDb, cancelled.tenantId, null);
     const before = [await written(open.tenantId), await written(cancelled.tenantId)];
 
     for (const site of [open, future, cancelled]) {
@@ -551,8 +551,8 @@ describe('GET /tenant-export', () => {
   it('serves the export of the current end date only, never the one of a cancelled end', async () => {
     const site = await newTenant();
     await endedAndBuilt(site.tenantId, addDays(TODAY, -3));
-    await setEndsOn(t.deps.db, site.tenantId, null);
-    await setEndsOn(t.deps.db, site.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, site.tenantId, null);
+    await setEndsOn(t.ownerDb, site.tenantId, TODAY);
     await startedBuilding(site.tenantId, TODAY);
 
     const res = await ask(site.gc.email);

@@ -214,7 +214,7 @@ async function seed(label: string) {
 
   // A stored export, the Tenant-Admin pointer of the tombstone, a contact, a suspension.
   const endsOn = await dueEndDate();
-  await setEndsOn(t.deps.db, tn.tenantId, endsOn);
+  await setEndsOn(t.ownerDb, tn.tenantId, endsOn);
   const exportKey = `exports/${tn.tenantId}/${endsOn}/export.zip`;
   await putObject(exportKey);
   await sql`INSERT INTO tenant_exports (tenant_id, ends_on, status, storage_key, size_bytes, built_at, attempts, next_attempt_at, created_at)
@@ -374,7 +374,7 @@ describe('deleteTenantData', () => {
     const id = randomUUID().slice(0, 8);
     const doomed = await makeTenant(t.deps, { name: `Under ${id}`, domain: `ac_${id}.sa` });
     const neighbour = await makeTenant(t.deps, { name: `Near ${id}`, domain: `acx${id}.sa` });
-    await setEndsOn(t.deps.db, doomed.tenantId, await dueEndDate());
+    await setEndsOn(t.ownerDb, doomed.tenantId, await dueEndDate());
     const at = t.deps.now();
     for (const email of [`typo@ac_${id}.sa`, `typo@acx${id}.sa`]) {
       await sql`INSERT INTO login_failures (email, ip, failed_at) VALUES (${email}, '10.0.0.9', ${at})`.execute(
@@ -446,7 +446,7 @@ describe('deleteTenantData', () => {
 
   it('refuses a tenant whose day 29 has not come, and touches nothing (the due check in the command)', async () => {
     const seeded = await seed('Early');
-    await setEndsOn(t.deps.db, seeded.tenantId, addDays(await databaseToday(), -27));
+    await setEndsOn(t.ownerDb, seeded.tenantId, addDays(await databaseToday(), -27));
     const before = await rowCounts(t.deps.db, seeded.tenantId);
 
     await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toMatchObject({
@@ -512,7 +512,9 @@ describe('deleteTenantData', () => {
     // row and has cleared the end date, uncommitted). The run must wait for it, then refuse.
     it('waits for a cancel in flight and then refuses before the store (guard: the tenant row lock in the first step)', async () => {
       const { seeded } = await setUpRace('InFlight');
-      const holder = await heldOpen(t.deps.db, async (tx) => {
+      // As the owner: the end-date trigger refuses a member clearing a due date, which is what
+      // makes this race unreachable for a real cancel; the lock wait is what is under test.
+      const holder = await heldOpen(t.ownerDb, async (tx) => {
         await findTenantRowForUpdate(tx, seeded.tenantId);
         await setEndsOn(tx, seeded.tenantId, null);
       });
@@ -539,7 +541,7 @@ describe('deleteTenantData', () => {
 
     it('lets a cancel that came first win on a tenant not yet due, and the run then refuses before the store', async () => {
       const { seeded, actor } = await setUpRace('CancelWins');
-      await setEndsOn(t.deps.db, seeded.tenantId, addDays(await databaseToday(), -27));
+      await setEndsOn(t.ownerDb, seeded.tenantId, addDays(await databaseToday(), -27));
       const before = await rowCounts(t.deps.db, seeded.tenantId);
 
       await cancelTenantEnd(t.deps, actor, seeded.tenantId);
@@ -584,7 +586,7 @@ describe('deleteTenantData', () => {
 
   it('refuses a tenant with no end date, and an unknown tenant', async () => {
     const seeded = await seed('NoEnd');
-    await setEndsOn(t.deps.db, seeded.tenantId, null);
+    await setEndsOn(t.ownerDb, seeded.tenantId, null);
     await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toMatchObject({
       code: 'invalid_transition',
     });

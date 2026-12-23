@@ -40,7 +40,7 @@ beforeEach(async () => {
   await t.deps.db.deleteFrom('contact_outbox_emails').execute();
   await t.deps.db.deleteFrom('outbox_emails').execute();
   await t.deps.db.deleteFrom('operator_outbox_emails').execute();
-  await t.deps.db
+  await t.ownerDb
     .updateTable('tenants')
     .set({ ends_on: '2026-11-08', deleted_at: null, backups_expire_on: null })
     .where('id', '=', tenant.tenantId)
@@ -185,7 +185,7 @@ describe('contact emails', () => {
   });
 
   it('is sent while the tenant is read-only, since the notice is for that tenant', async () => {
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: '2026-11-08' })
       .where('id', '=', tenant.tenantId)
@@ -197,7 +197,7 @@ describe('contact emails', () => {
   });
 
   it('marks a certificate of a tenant not yet deleted failed, and still sends the notice after it (guard: the not_deleted check in sendContactEmail)', async () => {
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: '2026-11-08' })
       .where('id', '=', tenant.tenantId)
@@ -223,7 +223,7 @@ describe('contact emails', () => {
 
   it('marks a notice failed when its end date was cleared or moved, and sends the one for the current date (guard: the end date check in sendContactEmail)', async () => {
     const setEnd = (endsOn: string | null) =>
-      t.deps.db
+      t.ownerDb
         .updateTable('tenants')
         .set({ ends_on: endsOn })
         .where('id', '=', tenant.tenantId)

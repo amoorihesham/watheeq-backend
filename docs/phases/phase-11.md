@@ -128,6 +128,8 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: the lock-order exception holds only while operator commands refuse a deleting tenant, so the sweep must not run the command before T21; T21 needed T20 only for the list, which T19's tombstone already gives.
 - Tests whose commands read the database's date (set and cancel an end) run with the app clock pinned to midday Riyadh on the database's day, `LIVE_DAY_INSTANT` in `test/support/deps.ts`, and end dates relative to it (F1 review; taken in away mode by the orchestrator on 2026-12-24).
   Why: the database's `now()` cannot be pinned, and a clock pinned weeks back made every end set in those tests long past day 29 by the database's reckoning; only a run that crosses Riyadh midnight can disagree.
+- The end-date trigger of migration 0041 raises SQLSTATE 23514 (`check_violation`) with the constraint name `tenants_ends_on_not_past` or `tenants_ends_on_due`, applies only when the end date changes, and does not bind the owner role (F1 re-review; taken in away mode by the orchestrator on 2026-12-24).
+  Why: 23514 is not used elsewhere, and the name tells the two cases apart, so `setTenantEndsOn` turns them into 422 `invalid_value` on `endsOn` and 409 `invalid_transition` instead of a 500; the owner can drop the trigger anyway and tests must seed past and due dates, so exempting it adds no hole. The change went into 0041 itself, not a 0042, because 0041 is unmerged and undeployed (a local database that applied it needs `pnpm infra:reset`).
 - The operator record keeps the tenant's name and domain in `tenant.created` (F1 review; taken in away mode by the orchestrator on 2026-12-24).
   Why: the operator record is append-only and is Watheeq's own record of which customer it served and when; keeping it is the reversible choice, because a later redaction path can still remove it, while deleting it now cannot be undone.
 - Suspension is stored as intervals, `tenant_suspensions (tenant_id, id, started_at, ended_at?)`, at most one open per tenant (partial unique index).
@@ -256,7 +258,8 @@ Each one shapes the system; the owner writes the resolution under each.
 0039 contact outbox  contact_outbox_emails (id, tenant_id, recipient_email, locale, template, ends_on, status, attempts, next_attempt_at, ...)
                      unique (tenant_id, template, ends_on, recipient_email) for the notices (T12: no contact_id, see its note)
 0040 exports         tenant_exports (tenant_id, ends_on, status (building | ready), storage_key?, size_bytes?, built_at?, attempts, next_attempt_at)
-0041 deletion path   delete_tenant_audit_events(tenant_id) SECURITY DEFINER; audit trigger lets it through (Q6)
+0041 deletion path   delete_tenant_audit_events(tenant_id) SECURITY DEFINER; audit trigger lets it through (Q6);
+                     tenants_ends_on_guard trigger: no past end date, no change to a due one (owner exempt)
 ```
 
 - `customer_contacts.email` and `.name` are `company_record` in `ERASURE_COLUMNS` (a customer's chosen contact, not a tenant user), and every new text column is classified there.
@@ -615,3 +618,11 @@ Estimates count source files, one test file per command or query, docs, and cont
   The due clause (`due`) removed from the guard: 2 failed (the database-date case and the cancel-first race).
   The due re-check (`!facts.due`) removed from the run's first step: 4 failed (the not-due refusal, the no-end-date refusal, the cancel-wins case, and the cancel in flight).
   The tenant row lock removed from the run's first step: 1 failed (the cancel in flight); the two race orders still pass without it, because the cancel refuses on the database date either way, so the lock is proven only by the stand-in.
+- F1 re-review, item 1 (must-fix): a member could backdate `ends_on` (`watheeq_app` holds `UPDATE` on `tenants`) and then call `delete_tenant_audit_events` on a live tenant, so ADR 0016's promise did not hold.
+  Root cause: the due check trusted a column the app role can write.
+  Migration 0041 now has `guard_tenant_ends_on()` and `BEFORE INSERT OR UPDATE OF ends_on ON tenants` (`tenants_ends_on_guard`): it refuses a new end date before the database's Riyadh date, and any change to an end date that `tenant_deletion_due` calls due, when the value changes and the role is not the owner; `search_path = pg_catalog, public, pg_temp` and every name qualified.
+  A trigger function needs no `EXECUTE` to fire; the default privileges of 0037 already keep PUBLIC off it, and the catalogue walk in `test/database-roles.test.ts` stays green.
+  `setTenantEndsOn` returns `set`, `in_past`, or `due`; `setTenantEndDate` turns the first refusal into 422 and the second into 409, `cancelTenantEnd` into 409, so no path gives a raw 500.
+  Tests seed past and due end dates as the owner (`t.ownerDb`, `setEndsOn(t.ownerDb, ...)`), 7 test files and the `setEndsOn` callers; the in-flight end cases of the two invite commands pin the app clock to the database's day (`liveDay`), and the stand-in cancel of `delete-tenant-data.test.ts` holds its transaction as the owner, since a real cancel of a due tenant is now refused by the trigger.
+  New tests in `test/audit-deletion-path.test.ts`, as a member: the reviewer's backdate, a backdate of a set date and an insert with a past date, clearing and moving a due date, setting today and a future date, moving, and cancelling a not-due one, and the owner seeding a past date.
+  Mutations, each alone and restored, 1 run over `test/audit-deletion-path.test.ts` (35 tests): trigger dropped: 3 failed (the two backdate tests and the due test); the past-date condition replaced by `false`: 2 failed (both backdate tests); the due condition replaced by `false`: 1 failed (the due test).

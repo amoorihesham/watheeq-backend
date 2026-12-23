@@ -116,7 +116,7 @@ describe('resumeTenant', () => {
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
     await openSuspensionRow(t.deps.db, tenant.tenantId, DEMO_INSTANT);
-    await setEndsOn(t.deps.db, tenant.tenantId, riyadhDate(DEMO_INSTANT));
+    await setEndsOn(t.ownerDb, tenant.tenantId, riyadhDate(DEMO_INSTANT));
 
     const refused = await refusal(
       resumeTenant(t.deps, { operatorId: operator.operatorId, role: 'owner' }, tenant.tenantId),

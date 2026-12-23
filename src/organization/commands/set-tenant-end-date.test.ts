@@ -234,7 +234,7 @@ describe('setTenantEndDate', () => {
     'refuses a tenant that is %s with 409 invalid_transition, writing nothing (guard: the state check)',
     async (_name, facts) => {
       const { actor, tenantId } = await setUp();
-      await setEndsOn(t.deps.db, tenantId, facts.endsOn);
+      await setEndsOn(t.ownerDb, tenantId, facts.endsOn);
       if ('deleted' in facts) await markDeleted(t.deps.db, tenantId, LIVE_DAY_INSTANT);
 
       const error = await refusal(

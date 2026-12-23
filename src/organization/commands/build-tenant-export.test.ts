@@ -197,7 +197,7 @@ let zip: Map<string, Buffer>;
 beforeAll(async () => {
   a = await seed('Alpha');
   b = await seed('Bravo');
-  await t.deps.db
+  await t.ownerDb
     .updateTable('tenants')
     .set({ ends_on: END })
     .where('id', '=', a.tenant.tenantId)
@@ -403,7 +403,7 @@ describe('the sweep builds the export', () => {
       ],
       DEMO_INSTANT,
     );
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: endsOn })
       .where('id', '=', tenant.tenantId)

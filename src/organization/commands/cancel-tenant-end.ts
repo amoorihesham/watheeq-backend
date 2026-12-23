@@ -48,7 +48,9 @@ export async function cancelTenantEnd(
     const row = await findTenantRow(tx, tenantId);
     if (!row || row.ends_on === null) return;
 
-    await setTenantEndsOn(tx, tenantId, null);
+    if ((await setTenantEndsOn(tx, tenantId, null)) !== 'set') {
+      throw new Refusal('conflict', 'invalid_transition');
+    }
     await deleteTenantExport(tx, tenantId, row.ends_on);
     await cancelExportNotices(tx, { tenantId, endsOn: row.ends_on });
     const event = tenantEndCancelled({ id: tenantId });

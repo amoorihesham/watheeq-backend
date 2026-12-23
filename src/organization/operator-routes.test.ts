@@ -437,7 +437,7 @@ describe('POST /tenants/{id}/suspend and /resume', () => {
     const owner = await signedIn('owner');
     const support = await signedIn('support');
     const ended = await makeBareTenant(t.deps);
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: riyadhDate(LIVE_DAY_INSTANT) })
       .where('id', '=', ended.tenantId)
@@ -533,7 +533,7 @@ describe('PUT /tenants/{id}/contacts', () => {
     const support = await signedIn('support');
     const made = await makeBareTenant(t.deps);
     const deleted = await makeBareTenant(t.deps);
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: '2020-01-01', deleted_at: LIVE_DAY_INSTANT })
       .where('id', '=', deleted.tenantId)
@@ -675,7 +675,7 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
   it('answers 409 invalid_transition to a cancel from day 29', async () => {
     const owner = await signedIn('owner');
     const made = await withContact();
-    await t.deps.db
+    await t.ownerDb
       .updateTable('tenants')
       .set({ ends_on: addDays(today, -28) })
       .where('id', '=', made.tenantId)

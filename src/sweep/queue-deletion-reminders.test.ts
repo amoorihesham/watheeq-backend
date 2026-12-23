@@ -33,7 +33,7 @@ const contactsOf = (addresses: string[]) =>
   );
 
 const setEnd = (endsOn: string | null, id = tenantId) =>
-  t.deps.db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', id).execute();
+  t.ownerDb.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', id).execute();
 
 async function passAt(at: Date) {
   // The sweep's own pass: the reminder step runs before the contact sender, which marks it sent.

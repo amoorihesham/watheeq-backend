@@ -456,9 +456,26 @@ export async function lockTenantRowShared(db: Db, tenantId: string): Promise<boo
   return row !== undefined;
 }
 
-/** Sets or clears the end date (day 1 of the end window); call it with the tenant row locked. */
-export async function setTenantEndsOn(db: Db, tenantId: string, endsOn: string | null) {
-  await db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
+/**
+ * Sets or clears the end date (day 1 of the end window); call it with the tenant row locked.
+ * The database refuses a date before its own today and any change once day 29 has come (trigger
+ * `tenants_ends_on_guard`, migration 0041): the answer says which. The commands check first on the
+ * app clock, so a refusal here means the two clocks disagree around Riyadh midnight.
+ */
+export async function setTenantEndsOn(
+  db: Db,
+  tenantId: string,
+  endsOn: string | null,
+): Promise<'set' | 'in_past' | 'due'> {
+  try {
+    await db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
+    return 'set';
+  } catch (error) {
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code === '23514' && constraint === 'tenants_ends_on_not_past') return 'in_past';
+    if (code === '23514' && constraint === 'tenants_ends_on_due') return 'due';
+    throw error;
+  }
 }
 
 /** Opens a suspension; the partial unique index allows one open per tenant. */

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { DEMO_INSTANT, liveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
   addActiveOperator,
@@ -21,6 +21,7 @@ import {
 } from '../../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { fixedNow } from '../../platform/time/now.ts';
 import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
 import { changeTenantAdminInvite } from './change-tenant-admin-invite.ts';
 
@@ -471,25 +472,25 @@ describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
       'tenant_suspended',
       (id: string) => openSuspensionRow(t.deps.db, id, DEMO_INSTANT),
     ],
-    ['ended and read-only', 'tenant_ended', (id: string) => setEndsOn(t.deps.db, id, today)],
+    ['ended and read-only', 'tenant_ended', (id: string) => setEndsOn(t.ownerDb, id, today)],
     [
       'suspended and ended',
       'tenant_ended',
       async (id: string) => {
         await openSuspensionRow(t.deps.db, id, DEMO_INSTANT);
-        await setEndsOn(t.deps.db, id, today);
+        await setEndsOn(t.ownerDb, id, today);
       },
     ],
     [
       'deleting',
       'invalid_transition',
-      (id: string) => setEndsOn(t.deps.db, id, addDays(today, -28)),
+      (id: string) => setEndsOn(t.ownerDb, id, addDays(today, -28)),
     ],
     [
       'deleted',
       'invalid_transition',
       async (id: string) => {
-        await setEndsOn(t.deps.db, id, addDays(today, -40));
+        await setEndsOn(t.ownerDb, id, addDays(today, -40));
         await markDeleted(t.deps.db, id, DEMO_INSTANT);
       },
     ],
@@ -536,9 +537,11 @@ describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
 
   it('waits for an end in flight and then refuses with tenant_ended (guard: lockTenantRowShared in requireTenantCanAcceptInvite, against a real setTenantEndDate)', async () => {
     const { tenantId, adminId, operator, domain } = await makeInvitedTenant(t.deps);
-    const ending = await endInFlight(t.deps, tenantId);
+    // The end date is today by the database's clock, so the app clock is pinned to that day too.
+    const deps = { ...t.deps, now: fixedNow((await liveDay(t.deps.db)).instant) };
+    const ending = await endInFlight(deps, tenantId);
 
-    const running = changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+    const running = changeTenantAdminInvite(deps, asOwner(operator.operatorId), tenantId, {
       adminEmail: `moved@${domain}`,
     }).then(
       () => null,

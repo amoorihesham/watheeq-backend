@@ -93,7 +93,7 @@ describe('an end change against the deletion run (requireDeletionNotStarted)', (
   it('refuses cancel and set when the database date says day 29 has come, the app clock behind', async () => {
     const { actor, tenantId } = await setUp();
     const endsOn = await databaseDueEndDate();
-    await setEndsOn(t.deps.db, tenantId, endsOn);
+    await setEndsOn(t.ownerDb, tenantId, endsOn);
     const deps = behind();
     expect(await findTenantAccess(t.deps.db, tenantId, deps.now())).toBe('open');
 
@@ -115,7 +115,7 @@ describe('an end change against the deletion run (requireDeletionNotStarted)', (
   it('refuses cancel and set once the run has marked the tenant, even when the date is not due', async () => {
     const { actor, tenantId } = await setUp();
     const endsOn = addDays(TODAY, 10);
-    await setEndsOn(t.deps.db, tenantId, endsOn);
+    await setEndsOn(t.ownerDb, tenantId, endsOn);
     await setAttempts(tenantId, 1);
 
     const cancel = await refusal(cancelTenantEnd(t.deps, actor, tenantId));
@@ -174,7 +174,7 @@ describe('cancelTenantEnd', () => {
 
   it('works on day 28 of the window', async () => {
     const { actor, tenantId } = await setUp();
-    await setEndsOn(t.deps.db, tenantId, addDays(TODAY, -27));
+    await setEndsOn(t.ownerDb, tenantId, addDays(TODAY, -27));
 
     await cancelTenantEnd(t.deps, actor, tenantId);
 
@@ -189,7 +189,7 @@ describe('cancelTenantEnd', () => {
     'refuses a tenant that is %s with 409 invalid_transition, writing nothing (guard: the day 29 check)',
     async (_name, endsOn, deleted) => {
       const { actor, tenantId } = await setUp();
-      await setEndsOn(t.deps.db, tenantId, endsOn);
+      await setEndsOn(t.ownerDb, tenantId, endsOn);
       if (deleted) await markDeleted(t.deps.db, tenantId, LIVE_DAY_INSTANT);
 
       const error = await refusal(cancelTenantEnd(t.deps, actor, tenantId));
@@ -212,7 +212,7 @@ describe('cancelTenantEnd', () => {
     'refuses %s with 403, writing nothing (guard: the Owner-only permission)',
     async (role) => {
       const { actor, tenantId } = await setUp(role);
-      await setEndsOn(t.deps.db, tenantId, addDays(TODAY, 5));
+      await setEndsOn(t.ownerDb, tenantId, addDays(TODAY, 5));
 
       const error = await refusal(cancelTenantEnd(t.deps, actor, tenantId));
 
@@ -253,7 +253,7 @@ describe('cancelTenantEnd', () => {
     const b = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
     await addCustomerContact(t.deps.db, tenant.tenantId, LIVE_DAY_INSTANT);
-    await setEndsOn(t.deps.db, tenant.tenantId, endsOn);
+    await setEndsOn(t.ownerDb, tenant.tenantId, endsOn);
     return {
       tenantId: tenant.tenantId,
       first: { operatorId: a.operatorId, role: 'owner' } as const,
@@ -325,7 +325,7 @@ describe('cancelTenantEnd', () => {
     'refuses a caller %s while the cancel waits, writing nothing (guard: lockOperatorCaller in cancelTenantEnd)',
     async (change, kind) => {
       const tenant = await makeBareTenant(t.deps);
-      await setEndsOn(t.deps.db, tenant.tenantId, addDays(TODAY, 5));
+      await setEndsOn(t.ownerDb, tenant.tenantId, addDays(TODAY, 5));
       const { where, error } = await runWhileActorChanges(
         t.deps,
         change,

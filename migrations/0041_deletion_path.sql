@@ -12,6 +12,11 @@
 --   * The delete trigger lets a row go only while the function has marked this transaction with
 --     that tenant's ID, and only for the function's owner. The function clears the mark before it
 --     returns. UPDATE and TRUNCATE stay refused for everyone.
+--   * A trigger on tenants.ends_on keeps the date honest. watheeq_app holds UPDATE on tenants, so
+--     without it a member could backdate a live tenant's end date and then call the function. The
+--     trigger refuses an end date before today in Riyadh, and any change to an end date whose day
+--     29 has come (so a due date cannot be moved or cleared). It binds every role but the owner, who
+--     could drop it anyway.
 --   * EXECUTE is revoked from PUBLIC and granted to watheeq_app only.
 --   * Every function here sets search_path with pg_temp last and names its relations with their
 --     schema. Without that, PostgreSQL looks in the session's temp schema first for a relation, and a
@@ -76,3 +81,36 @@ CREATE TRIGGER audit_events_append_only
 CREATE TRIGGER audit_events_delete_guard
   BEFORE DELETE ON audit_events
   FOR EACH ROW EXECUTE FUNCTION refuse_audit_delete();
+
+-- The end date cannot be backdated or released once due (SQLSTATE 23514 with a named constraint,
+-- which the commands turn into 422 or 409 if their own checks ever let one through). Both
+-- checks use the database's clock and apply when the value changes, to every role but the owner.
+CREATE FUNCTION guard_tenant_ends_on() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog, public, pg_temp
+  AS $$
+BEGIN
+  -- The owner migrates and repairs data, and could drop this trigger anyway; tests seed past dates as it.
+  IF current_user = (SELECT pg_catalog.pg_get_userbyid(proowner) FROM pg_catalog.pg_proc
+                      WHERE oid = 'public.guard_tenant_ends_on()'::pg_catalog.regprocedure) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' AND NEW.ends_on IS NOT DISTINCT FROM OLD.ends_on THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.ends_on IS NOT NULL
+     AND NEW.ends_on < (pg_catalog.now() AT TIME ZONE 'Asia/Riyadh')::date THEN
+    RAISE EXCEPTION 'the end date of tenant % cannot be in the past', NEW.id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'tenants_ends_on_not_past';
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.ends_on IS NOT NULL
+     AND public.tenant_deletion_due(OLD.ends_on, pg_catalog.now()) THEN
+    RAISE EXCEPTION 'the end date of tenant % can no longer change', NEW.id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'tenants_ends_on_due';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER tenants_ends_on_guard
+  BEFORE INSERT OR UPDATE OF ends_on ON tenants
+  FOR EACH ROW EXECUTE FUNCTION guard_tenant_ends_on();
