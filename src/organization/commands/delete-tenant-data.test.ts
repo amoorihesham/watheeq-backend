@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { columnsHolding } from '../../../test/support/column-walk.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { addRequester, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
+import { addActiveOperator } from '../../../test/support/operators.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { TENANT_KEPT_TABLES } from '../../../test/support/tenant-kept-tables.ts';
 import { addCustomerContact, setEndsOn } from '../../../test/support/tenant-lifecycle.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
@@ -14,6 +15,7 @@ import { requestPasswordReset } from '../../auth/commands/request-password-reset
 import { resendVerification } from '../../auth/commands/resend-verification.ts';
 import { signup } from '../../auth/commands/signup.ts';
 import type { Deps } from '../../deps.ts';
+import { buildSectionAtSetup } from '../../legal-team/commands/build-section-at-setup.ts';
 import type { Db } from '../../platform/db/db.ts';
 import { decideErasureRequest } from '../../privacy/commands/decide-erasure-request.ts';
 import { acceptRequest } from '../../requests/commands/accept-request.ts';
@@ -24,6 +26,7 @@ import { inviteUser } from '../../users/commands/invite-user.ts';
 import { ERASURE_COLUMNS } from '../../users/core/erasure-columns.ts';
 import { addDays, deriveTenantLifecycle } from '../core/tenant-lifecycle.ts';
 import { findTenantRow } from '../queries.ts';
+import { createTenant } from './create-tenant.ts';
 import { deleteTenantData, TENANT_DATA_TABLES } from './delete-tenant-data.ts';
 
 /**
@@ -62,13 +65,47 @@ async function putObject(key: string) {
 type Seeded = Awaited<ReturnType<typeof seed>>;
 
 /**
+ * A tenant made by the operator command `createTenant`, as production makes one, so its
+ * `tenant.created` operator event (name and domain in its data) is real; then its people and a
+ * section on top, as the demo roster has them. The tenant admin the command invites is the
+ * tombstone's Tenant-Admin pointer (`watheeq_admin_id`).
+ */
+async function seedTenant(mark: string) {
+  const domain = `${mark.toLowerCase()}.sa`;
+  const { operatorId } = await addActiveOperator(t.deps, { at: t.deps.now(), role: 'owner' });
+  const tenantId = await createTenant(
+    t.deps,
+    { operatorId, role: 'owner' },
+    { name: `${mark} Co`, adminEmail: `admin@${domain}`, adminName: `Admin ${mark}`, domain },
+  );
+  const tenant = { tenantId, domain };
+  const tenantAdmin = await addUser(t.deps, tenant, 'Taylor', 'tenant_admin');
+  const itAdmin = await addUser(t.deps, tenant, 'Ivy', 'it_admin');
+  const gc = await addUser(t.deps, tenant, 'Gale', 'gc');
+  const handlerOne = await addUser(t.deps, tenant, 'Hana', 'handler');
+  const manager = await addUser(t.deps, tenant, 'Mona', 'section_manager');
+  const commercial = await addUser(t.deps, tenant, 'Cora', 'handler');
+  await t.deps.db
+    .transaction()
+    .execute((tx) =>
+      buildSectionAtSetup(
+        tx,
+        tenantId,
+        { name: 'Commercial', managerId: manager.id, handlerIds: [commercial.id] },
+        t.deps.now(),
+      ),
+    );
+  return { tenantId, domain, tenantAdmin, itAdmin, gc, handlerOne };
+}
+
+/**
  * One tenant with a row in every table of TENANT_DATA_TABLES (the first test checks that), built
  * by the real commands where one exists, and files under both prefixes. `needles` are the texts of
  * its people, its requests, its files, and its domain that must be gone afterwards.
  */
 async function seed(label: string) {
   const mark = `${label}${randomUUID().slice(0, 8)}`;
-  const tn = await makeTenant(t.deps, { name: `${mark} Co`, domain: `${mark.toLowerCase()}.sa` });
+  const tn = await seedTenant(mark);
   const gc = testActor(tn.tenantId, tn.gc.id, ['gc']);
   const handler = testActor(tn.tenantId, tn.handlerOne.id, ['handler']);
   const itAdmin = testActor(tn.tenantId, tn.itAdmin.id, ['it_admin']);
@@ -156,7 +193,7 @@ async function seed(label: string) {
   await sql`INSERT INTO requester_lookups (tenant_id, user_id, called_at)
             VALUES (${tn.tenantId}, ${tn.gc.id}, ${at})`.execute(t.deps.db);
 
-  // A person erased, one invited, and a second section manager's seat (makeTenant has a section).
+  // A person erased, and one invited.
   const huda = await addRequester(t.deps, tn, `Huda${mark}`);
   await deactivateUser(t.deps, itAdmin, huda.id);
   await decideErasureRequest(t.deps, gc, {
@@ -178,9 +215,6 @@ async function seed(label: string) {
   await putObject(exportKey);
   await sql`INSERT INTO tenant_exports (tenant_id, ends_on, status, storage_key, size_bytes, built_at, attempts, next_attempt_at, created_at)
             VALUES (${tn.tenantId}, ${endsOn}, 'ready', ${exportKey}, 10, ${at}, 1, ${at}, ${at})`.execute(
-    t.deps.db,
-  );
-  await sql`UPDATE tenants SET watheeq_admin_id = ${tn.tenantAdmin.id} WHERE id = ${tn.tenantId}`.execute(
     t.deps.db,
   );
   await addCustomerContact(t.deps.db, tn.tenantId, at);
@@ -233,12 +267,17 @@ async function rowCounts(db: Db, tenantId: string): Promise<Record<string, numbe
   return counts;
 }
 
-/** The text columns outside the company record that hold any of the tenant's texts or its ID. */
+/**
+ * The text columns outside the company record that hold any of the tenant's texts or its ID.
+ * `operator_events.data` is left out on purpose: the operator record is append-only and is
+ * Watheeq's own record of which customer it served and when, so the tenant's name and domain in
+ * `tenant.created` stay (phase 11 plan, "What survives deletion").
+ */
 async function leftovers(seeded: Seeded) {
   return columnsHolding(
     t.deps.db,
     [...seeded.needles, seeded.tenantId],
-    (key) => ERASURE_COLUMNS[key] === 'company_record',
+    (key) => ERASURE_COLUMNS[key] === 'company_record' || key === 'operator_events.data',
   );
 }
 
@@ -296,7 +335,7 @@ describe('deleteTenantData', () => {
     expect(counts.customer_contacts).toBe(contactsBefore);
     expect(counts.contact_outbox_emails).toBe(1);
     expect(counts.tenant_suspensions).toBe(1);
-    expect(counts.operator_events).toBe(2);
+    expect(counts.operator_events).toBe(3); // created, suspended, deleted
     const row = await tenantRow(gone.tenantId);
     expect(row.name).toBe(`${gone.mark} Co`);
     expect(row.ends_on).toBe(gone.endsOn);

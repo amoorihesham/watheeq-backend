@@ -122,6 +122,8 @@ Each one shapes the system; the owner writes the resolution under each.
 
 ## Defaults taken in this plan (override any of them)
 
+- The operator record keeps the tenant's name and domain in `tenant.created` (F1 review; taken in away mode by the orchestrator on 2026-12-24).
+  Why: the operator record is append-only and is Watheeq's own record of which customer it served and when; keeping it is the reversible choice, because a later redaction path can still remove it, while deleting it now cannot be undone.
 - Suspension is stored as intervals, `tenant_suspensions (tenant_id, id, started_at, ended_at?)`, at most one open per tenant (partial unique index).
   Why: phase 12 counts no seats on suspended days (FR-O3.3) and needs past suspensions, not only the current one.
 - The end is stored as `tenants.ends_on` (a Riyadh calendar date), and the window is derived: read-only from 00:00 Riyadh of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry.
@@ -172,7 +174,7 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: files first means a failed run leaves rows to retry from, never orphaned files with no record; inside the sweep it never meets another sweep step.
 - A failed run is recorded on the tenant (`deletion_attempts`, `deletion_failed_at`), retried each hour, and alerts every active Owner by operator email `tenant_deletion_failed` on the first failure and again if day 30 ends undeleted.
   Why: FR-O6.5's 1-hour alert without an email every hour.
-- What survives deletion: the `tenants` row as a tombstone (ID, name, created, end date, deleted date, backup expiry), `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep's clean-up removes sent and failed rows after 30 days), `tenant_suspensions`, and `operator_events`; every domain is freed.
+- What survives deletion: the `tenants` row as a tombstone (ID, name, created, end date, deleted date, backup expiry), `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep's clean-up removes sent and failed rows after 30 days), `tenant_suspensions`, and the operator record (`operator_events`), including tenant names and domains in its event data; every domain is freed.
   Why: FR-O2.4 shows "deleted", FR-O6.6 keeps the contract record, and phase 12 reads suspensions for past seat reports.
 - `BACKUP_RETENTION_DAYS` in config (refused above 25) sets the certificate's backup expiry, `deleted on + retention`.
   Why: D11; the backup schedule itself is infrastructure, added to the pre-deployment list.
@@ -233,6 +235,7 @@ Each one shapes the system; the owner writes the resolution under each.
 ## Waiting for the owner
 
 - Whether to run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment (F1 review). Migration 0041 is safe without it; the revoke would stop every login creating temp tables. Also on the roadmap as a pre-deployment question.
+- Confirm that the operator record keeps the tenant's name and domain after deletion (see the default in "Defaults taken"), or ask for a redaction path that removes them from `operator_events.data`.
 
 ## Mini design
 
@@ -592,3 +595,6 @@ Estimates count source files, one test file per command or query, docs, and cont
   New case in `delete-tenant-data.test.ts`: a tenant with domain `ac_<id>.sa` and a neighbour `acx<id>.sa`; the neighbour's row stays.
   Mutation, the old LIKE restored, 1 run over the file (10 tests): 1 failed.
   The doc comment of `findEmailDomainNamesOf` now says it returns the tenant's domain names.
+- F1 review, item 4: the no-trace walk could not see the tenant's domain in `operator_events.data` (from `tenant.created {name, domain}`), because the seed never went through `createTenant`. The seed in `delete-tenant-data.test.ts` now creates the tenant with the real `createTenant` (with an active Owner operator), then adds its people and the Commercial section, and the walk skips `operator_events.data` with the reason in its comment; the operator record count is 3 (created, suspended, deleted).
+  Decision (taken in away mode, see Defaults taken): the operator record keeps the name and domain; the owner is asked to confirm (see Waiting for the owner).
+  Check, the skip of `operator_events.data` removed, 1 run over the file (10 tests): 3 failed (the no-trace case and the two retry cases), each naming `operator_events.data`; so the walk does see the real event.
