@@ -19,7 +19,7 @@ The export's file layout is what customers keep, and moving the gate later touch
   An operation that is not a read (not `GET`) and not marked `x-when-read-only: allowed` in the contract is refused with 409 `tenant_suspended` or `tenant_ended` while the tenant is suspended or read-only.
   The marked operations are sign-in, sign-out, password reset, and email verification.
   Sign-up is unauthenticated and always 202, so in such a tenant it answers the same 202, creates nothing, and sends nothing.
-  Email verification is marked, but a token of an account that is not yet active is refused by the command with 409 (a new person joining is a change), and the resend sends nothing for such a tenant.
+  Email verification is marked, and a token that belongs to no pending account is answered as usual (400 `token_invalid`), but a token of a pending account is refused by the command with 409 (a new person joining is a change), and the resend sends nothing for such a tenant.
   The sweep checks the same derived state per tenant.
   A command already past the gate when the suspension commits finishes, so one write can land just after it; this sub-second gap is accepted.
   A lock inside the gate would end before the command's own transaction starts, so it would not close the gap.

@@ -43,6 +43,7 @@ import {
  * - each `isOpen` check on the tenant that holds the address in `signupOnce` (prepared or invited,
  *   pending, existing account): its own case of "an address that moved" goes red;
  * - `requireOpenTenant` in src/auth/commands/verify-email.ts and accept-invite.ts: their cases go red.
+ * The password reset case is a live path with no guard of its own: the gate must let it through.
  */
 const t = useTestDeps();
 const contract = loadContract();
@@ -52,6 +53,7 @@ type Seeded = {
   tenantId: string;
   domain: string;
   handlerEmail: string;
+  resetEmail: string;
   gcId: string;
   requesterId: string;
   requestId: string;
@@ -156,6 +158,7 @@ async function seed(): Promise<Seeded> {
     tenantId: tenant.tenantId,
     domain: tenant.domain,
     handlerEmail: tenant.handlerOne.email,
+    resetEmail: tenant.commercialHandler.email,
     gcId: tenant.gc.id,
     requesterId: sami.id,
     requestId: request.id,
@@ -450,6 +453,35 @@ describe.each([
     expect(res.status).toBe(202);
     expect(known.status).toBe(202);
     expect(await snapshot(t.deps.db)).toEqual(before);
+  });
+
+  it('completes a real password reset: the link from the request sets the new password', async () => {
+    const asked = await call(app, 'POST', '/auth/password-reset/request', null, {
+      email: s.resetEmail,
+    });
+    const link = await t.deps.db
+      .selectFrom('outbox_emails as e')
+      .innerJoin('users as u', (join) =>
+        join.onRef('u.tenant_id', '=', 'e.tenant_id').onRef('u.id', '=', 'e.user_id'),
+      )
+      .select('e.link_path')
+      .where('u.email', '=', s.resetEmail)
+      .where('e.template', '=', 'reset_password')
+      .executeTakeFirstOrThrow();
+    const newPassword = 'a-new-passphrase-for-reset';
+
+    const confirmed = await call(app, 'POST', '/auth/password-reset/confirm', null, {
+      token: tokenOf(link.link_path),
+      password: newPassword,
+    });
+    const signedIn = await call(app, 'POST', '/auth/login', null, {
+      email: s.resetEmail,
+      password: newPassword,
+    });
+
+    expect(asked.status).toBe(202);
+    expect(confirmed.status).toBe(204);
+    expect(signedIn.status).toBe(200);
   });
 
   it('refuses an invitation link with 409 and leaves the link unused', async () => {

@@ -12,7 +12,7 @@ An operator suspends and resumes a tenant over payment, and an Owner ends a tena
 - Demo, run by `test/demo/phase-11.test.ts` against a listening server: a Billing operator suspends "Nakheel"; its requester opens a request but is refused a new one with 409 `tenant_suspended`; the operator resumes it and the requester submits; an Owner records a customer contact and sets the end date to today; the tenant is read-only, the contact receives the export notice, and the GC downloads an export holding every request with its history, thread, internal notes, files, and the record of changes; on day 22 the contact gets the reminder; on day 29 the sweep deletes the tenant, no row or stored file of it is left, the contact receives the certificate with the deletion date and the backup expiry date, and `getTenant` shows `deleted`.
 - Carried from phase 9: the export of a seeded tenant contains every request with its full history (FR-O6.3).
 - Rule: in a suspended or read-only tenant every tenant operation that changes something is 409 and writes nothing, including `updateMe` and `markNotificationRead`.
-  Every read and download answers, and so do exactly these operations: sign-in, sign-out, password reset, and email verification of accounts that are already active.
+  Every read and download answers, and so do exactly these operations: sign-in, sign-out, password reset, and email verification (a token that belongs to no pending account is answered as usual; a pending account's token is 409).
   Sign-up answers its usual 202 and creates and sends nothing, and the email verification of an account not yet active is 409.
   A walk over every operation in `contracts/openapi.yaml` proves it (FR-O5.1, FR-O6.2).
 - Rule: a request crossing 70% while its tenant is suspended alerts no one, and only account emails are sent (FR-O5.2).
@@ -142,7 +142,7 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: one rule for the state and the refusal, so they never disagree.
 - The refusal is 409 `tenant_suspended` or `tenant_ended`, a state rule like `tenant_not_ready`.
   Why: FR-O5.1 asks for a message that says suspended, and the read-only window needs its own words.
-- Allowed while read-only: every `GET` (downloads included), sign-in, sign-out, password reset request and confirm, and email verification of an account that is already active.
+- Allowed while read-only: every `GET` (downloads included), sign-in, sign-out, password reset request and confirm, and email verification (a token that belongs to no pending account is answered as usual; a pending account's token is 409).
   Refused: accepting an invite, uploads, and email verification of an account not yet active (`verifyEmail` is 409 `tenant_suspended` or `tenant_ended`).
   Why: FR-O5.1 names sign-in, reading, and downloading; a new person joining is a change.
 - Sign-up is unauthenticated and always 202, so in a suspended or ended tenant it answers the same 202, creates nothing, and sends nothing; `resendVerification` also keeps its 202 and sends nothing for such a tenant.
