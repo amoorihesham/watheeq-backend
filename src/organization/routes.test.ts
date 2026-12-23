@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { addActiveOperator } from '../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { openSuspensionRow, setEndsOn } from '../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../test/support/zip-reader.ts';
 import { buildApp } from '../app.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { buildTenantExport } from './commands/build-tenant-export.ts';
+import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
 import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
 
 const t = useTestDeps();
@@ -557,6 +559,30 @@ describe('GET /tenant-export', () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe('export_not_ready');
+  });
+
+  it('answers 404 after the end is cancelled, since there is no end and the row is gone', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId);
+    expect((await ask(site.gc.email)).statusCode).toBe(200);
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+
+    await cancelTenantEnd(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      site.tenantId,
+    );
+
+    const res = await ask(site.gc.email);
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('not_found');
+    assertMatchesContract('getTenantExport', res);
+    const rows = await t.deps.db
+      .selectFrom('tenant_exports')
+      .select('ends_on')
+      .where('tenant_id', '=', site.tenantId)
+      .execute();
+    expect(rows).toEqual([]);
   });
 
   it('answers from day 1 through day 28 even when the tenant is also suspended', async () => {

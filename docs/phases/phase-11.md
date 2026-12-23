@@ -543,4 +543,5 @@ Estimates count source files, one test file per command or query, docs, and cont
   Current `ends_on`, `where ends_on = ...` replaced by an oldest-first order: 1 failed (the current end date only case); a newest-first order is not a mutation, it picks the right row.
   Tenant scope, `where tenant_id` removed in `findTenantExport`: 2 failed (the NFR-3 case, and the suspended-and-ended case which then met other tenants' rows).
   The download test runs at the real clock, since the store checks the signature against its own; the other cases use the pinned instant and never fetch.
+  E2 check of E1's changes: `startExportAttempt` returns the attempt number and `markExportReady` needs it; T17's tests build through `buildTenantExport` or seed `ready` and `building` rows directly, neither depends on the number, so they stand. New case, cancel then download: the real `cancelTenantEnd`, then 404 and no `tenant_exports` row. Guard `deleteTenantExport` removed in `cancel-tenant-end.ts`: 1 failed of 29 in `routes.test.ts` (that case), 1 run; restored.
   Small fix: an unused `afterAll` import in `build-tenant-export.test.ts` (a lint warning) is removed in its own commit.
