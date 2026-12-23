@@ -44,6 +44,7 @@ describe('deriveTenantLifecycle around Riyadh midnight', () => {
     expect(deriveTenantLifecycle(ended(), new Date(instant))).toEqual({
       state,
       day,
+      readOnlyUntil: '2026-12-28',
       deletesOn: '2026-12-29',
     });
   });
@@ -59,7 +60,16 @@ describe('deriveTenantLifecycle facts', () => {
     expect(deriveTenantLifecycle(base, now)).toEqual({
       state: 'ready',
       day: null,
+      readOnlyUntil: null,
       deletesOn: null,
+    });
+  });
+
+  it('puts the last read-only day 27 days after the end date, across a year end', () => {
+    const facts = ended({ endsOn: '2026-12-20' });
+    expect(deriveTenantLifecycle(facts, now)).toMatchObject({
+      readOnlyUntil: '2027-01-16',
+      deletesOn: '2027-01-17',
     });
   });
 

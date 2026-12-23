@@ -27,11 +27,13 @@ export type TenantLifecycle = {
   state: TenantLifecycleState;
   /** Day of the end window, 1 on the end date; null before it starts or when no end is set. */
   day: number | null;
+  /** The last read-only date (day 28), or null when no end is set. */
+  readOnlyUntil: string | null;
   /** The date deletion starts (day 29), or null when no end is set. */
   deletesOn: string | null;
 };
 
-const DAY_MS = 24 * 3_600_000;
+export const DAY_MS = 24 * 3_600_000;
 const RIYADH_OFFSET_MS = 3 * 3_600_000;
 const READ_ONLY_LAST_DAY = 28;
 const DELETION_DAY = 29;
@@ -49,6 +51,7 @@ export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLife
   const { endsOn } = facts;
   const day =
     endsOn === null ? null : (Date.parse(riyadhDate(now)) - Date.parse(endsOn)) / DAY_MS + 1;
+  const readOnlyUntil = endsOn === null ? null : addDays(endsOn, READ_ONLY_LAST_DAY - 1);
   const deletesOn = endsOn === null ? null : addDays(endsOn, DELETION_DAY - 1);
   const started = day !== null && day >= 1;
 
@@ -59,7 +62,7 @@ export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLife
   else if (facts.suspended) state = 'suspended';
   else state = facts.ready ? 'ready' : 'setting_up';
 
-  return { state, day: started ? day : null, deletesOn };
+  return { state, day: started ? day : null, readOnlyUntil, deletesOn };
 }
 
 /**

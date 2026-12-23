@@ -1,5 +1,5 @@
 import type { Deps } from '../deps.ts';
-import { addDays, deriveTenantLifecycle, riyadhDate } from './core/tenant-lifecycle.ts';
+import { DAY_MS, deriveTenantLifecycle, riyadhDate } from './core/tenant-lifecycle.ts';
 import {
   countUsersByStatusOf,
   findEmailDomainsOf,
@@ -8,9 +8,6 @@ import {
   findTenantRow,
   findWatheeqAdminsOf,
 } from './queries.ts';
-
-const DAY_MS = 24 * 3_600_000;
-const READ_ONLY_LAST_DAY = 28;
 
 type TenantRow = {
   id: string;
@@ -47,7 +44,7 @@ export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, ro
       Number(counts.find((c) => c.tenant_id === tenant.id && c.status === status)?.n ?? 0);
     const admin = admins.find((a) => a.tenant_id === tenant.id);
     const suspendedSince = suspensions.find((s) => s.tenant_id === tenant.id)?.started_at ?? null;
-    const { state, deletesOn } = deriveTenantLifecycle(
+    const { state, readOnlyUntil, deletesOn } = deriveTenantLifecycle(
       {
         ready: own.length > 0 && withGc.includes(tenant.id),
         suspended: suspendedSince !== null,
@@ -67,8 +64,7 @@ export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, ro
       createdAt: tenant.created_at.toISOString(),
       suspendedSince: suspendedSince?.toISOString() ?? null,
       endsOn: tenant.ends_on,
-      readOnlyUntil:
-        tenant.ends_on === null ? null : addDays(tenant.ends_on, READ_ONLY_LAST_DAY - 1),
+      readOnlyUntil,
       deletesOn,
       deletedOn: tenant.deleted_at === null ? null : riyadhDate(tenant.deleted_at),
       backupsExpireOn: tenant.backups_expire_on,
