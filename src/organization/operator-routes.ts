@@ -13,6 +13,16 @@ import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
 
 /**
+ * The view a command's reply shows. The command found the tenant, and tenants are never
+ * hard-deleted (a deleted one stays as a tombstone), so a missing one is a bug: a 500, not a 404.
+ */
+async function viewAfterCommand(deps: Deps, tenantId: string) {
+  const tenant = await getTenantView(deps, tenantId);
+  if (!tenant) throw new Error(`tenant ${tenantId} is gone after its command ran`);
+  return tenant;
+}
+
+/**
  * The tenant operations of the operator API, on the operator host's scope. The operator session
  * hook is registered by `operators/operator-routes.ts`, which `app.ts` registers first.
  */
@@ -58,9 +68,7 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     async (request) => {
       const { id } = request.params as { id: string };
       await renameTenant(deps, operatorOf(request), id, request.body as { name: string });
-      const tenant = await getTenantView(deps, id);
-      if (!tenant) throw new Refusal('not_found', 'not_found');
-      return tenant;
+      return viewAfterCommand(deps, id);
     },
     contract,
   );
@@ -71,9 +79,7 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     async (request) => {
       const { id } = request.params as { id: string };
       await resendTenantAdminInvite(deps, operatorOf(request), id);
-      const tenant = await getTenantView(deps, id);
-      if (!tenant) throw new Refusal('not_found', 'not_found');
-      return tenant;
+      return viewAfterCommand(deps, id);
     },
     contract,
   );
@@ -89,9 +95,7 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
         id,
         request.body as { adminEmail: string },
       );
-      const tenant = await getTenantView(deps, id);
-      if (!tenant) throw new Refusal('not_found', 'not_found');
-      return tenant;
+      return viewAfterCommand(deps, id);
     },
     contract,
   );
@@ -106,9 +110,7 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
       async (request) => {
         const { id } = request.params as { id: string };
         await run(deps, operatorOf(request), id);
-        const tenant = await getTenantView(deps, id);
-        if (!tenant) throw new Refusal('not_found', 'not_found');
-        return tenant;
+        return viewAfterCommand(deps, id);
       },
       contract,
     );
