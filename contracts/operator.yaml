@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.7.0
+  version: 0.7.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -77,7 +77,6 @@ tags:
       - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); day 29 deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
       - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
       - Tenant-changing actions below appear in the tenant's own record of changes as done by Watheeq, except the contacts, which only the operator record holds.
-      - Operations marked `x-status: planned` are built in the order the phase 11 plan lists; until then the backend answers them with 404 `not_found`.
 
 paths:
   # ---------------------------------------------------------------- auth
@@ -660,7 +659,6 @@ paths:
     post:
       tags: [tenants]
       operationId: setTenantEndDate
-      x-status: planned
       summary: End a tenant's subscription on a date (FR-O6.1)
       description: |
         Roles: Owner only. Billing and Support are 403.
@@ -696,7 +694,6 @@ paths:
     post:
       tags: [tenants]
       operationId: cancelTenantEnd
-      x-status: planned
       summary: Cancel a tenant's end before deletion starts (FR-O6.1)
       description: |
         Roles: Owner only. Billing and Support are 403.

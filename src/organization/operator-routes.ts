@@ -3,12 +3,14 @@ import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { operatorOf } from '../operators/session-hook.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
 import { changeTenantAdminInvite } from './commands/change-tenant-admin-invite.ts';
 import { type CreateTenantInput, createTenant } from './commands/create-tenant.ts';
 import { renameTenant } from './commands/rename-tenant.ts';
 import { resendTenantAdminInvite } from './commands/resend-tenant-admin-invite.ts';
 import { resumeTenant } from './commands/resume-tenant.ts';
 import { type SetTenantContactsInput, setTenantContacts } from './commands/set-tenant-contacts.ts';
+import { type SetTenantEndDateInput, setTenantEndDate } from './commands/set-tenant-end-date.ts';
 import { suspendTenant } from './commands/suspend-tenant.ts';
 import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
@@ -112,6 +114,28 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
         id,
         request.body as SetTenantContactsInput,
       );
+      return viewAfterCommand(deps, id);
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'setTenantEndDate',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      await setTenantEndDate(deps, operatorOf(request), id, request.body as SetTenantEndDateInput);
+      return viewAfterCommand(deps, id);
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'cancelTenantEnd',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      await cancelTenantEnd(deps, operatorOf(request), id);
       return viewAfterCommand(deps, id);
     },
     contract,

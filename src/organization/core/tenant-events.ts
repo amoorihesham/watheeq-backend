@@ -54,3 +54,17 @@ export function tenantContactsSet(tenant: { id: string; count: number }): Tenant
     data: { count: tenant.count },
   };
 }
+
+/** `endsOn` is a `YYYY-MM-DD` date, not personal data. */
+export function tenantEndSet(tenant: { id: string; endsOn: string }): TenantEvent {
+  return {
+    action: 'tenant.end_set',
+    targetType: 'tenant',
+    targetId: tenant.id,
+    data: { endsOn: tenant.endsOn },
+  };
+}
+
+export function tenantEndCancelled(tenant: { id: string }): TenantEvent {
+  return { action: 'tenant.end_cancelled', targetType: 'tenant', targetId: tenant.id, data: {} };
+}

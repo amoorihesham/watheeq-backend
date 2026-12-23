@@ -1,0 +1,44 @@
+import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
+import type { OperatorActor } from '../../core/operator-actor.ts';
+import { requireOperatorPermission } from '../../core/operator-permissions.ts';
+import { Refusal } from '../../core/refusal.ts';
+import type { Deps } from '../../deps.ts';
+import { lockOperatorCaller } from '../../operators/commands/lock-operator-caller.ts';
+import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
+import { tenantEndCancelled } from '../core/tenant-events.ts';
+import { findTenantRow, findTenantRowForUpdate, setTenantEndsOn } from '../queries.ts';
+import { findTenantAccess } from '../tenant-access.ts';
+
+/**
+ * Cancels a tenant's end (FR-O6.1): it works until day 29 starts, nothing is lost, and the tenant
+ * returns to what its other facts say (ready, setting up, or suspended). From day 29 (deleting or
+ * deleted) it is 409 `invalid_transition`. A tenant with no end date changes and writes nothing.
+ * Writes `tenant.end_cancelled` to the tenant's record as Watheeq and to the operator record.
+ * Contact emails still queued for the old date are dropped by the sender (`end_changed`).
+ * Refuses in the order 403, 404, 409. Locks the caller's operator row, then the tenant row
+ * `FOR NO KEY UPDATE`, and judges the state on the locked row at one instant.
+ */
+export async function cancelTenantEnd(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  actor: OperatorActor,
+  tenantId: string,
+): Promise<void> {
+  requireOperatorPermission(actor, 'manage_tenant_end');
+  const at = now();
+
+  await db.transaction().execute(async (tx) => {
+    await lockOperatorCaller(tx, actor, 'manage_tenant_end');
+    if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
+    if ((await findTenantAccess(tx, tenantId, at)) === 'closed') {
+      throw new Refusal('conflict', 'invalid_transition');
+    }
+    const row = await findTenantRow(tx, tenantId);
+    if (row?.ends_on === null) return;
+
+    await setTenantEndsOn(tx, tenantId, null);
+    const event = tenantEndCancelled({ id: tenantId });
+    const clock = { db: tx, now: () => at };
+    await recordAuditEvent(clock, { tenantId, actorId: null, actorKind: 'watheeq', ...event });
+    await recordOperatorEvent(clock, { operatorId: actor.operatorId, tenantId, ...event });
+  });
+}

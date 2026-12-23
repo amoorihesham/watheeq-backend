@@ -1,5 +1,6 @@
 import type { Deps } from '../../src/deps.ts';
 import { suspendTenant } from '../../src/organization/commands/suspend-tenant.ts';
+import { replaceCustomerContacts } from '../../src/organization/queries.ts';
 import type { Db } from '../../src/platform/db/db.ts';
 import { waitForLockWaiters } from './lock-waiters.ts';
 import { addActiveOperator } from './operators.ts';
@@ -70,4 +71,23 @@ export async function suspendInFlight(deps: Pick<Deps, 'db' | 'config' | 'now'>,
       await suspending;
     },
   };
+}
+
+/** Gives the tenant one customer contact, the minimum an end date needs. */
+export async function addCustomerContact(db: Db, tenantId: string, at: Date) {
+  await replaceCustomerContacts(
+    db,
+    tenantId,
+    [{ name: 'Alpha Example', email: 'alpha@customer.example', locale: 'en' }],
+    at,
+  );
+}
+
+export async function endsOnOf(db: Db, tenantId: string) {
+  const row = await db
+    .selectFrom('tenants')
+    .select('ends_on')
+    .where('id', '=', tenantId)
+    .executeTakeFirstOrThrow();
+  return row.ends_on;
 }
