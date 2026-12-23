@@ -514,6 +514,16 @@ export async function deleteOldContactEmails(db: Db, before: Date): Promise<numb
   return Number(result.numDeletedRows);
 }
 
+/** Deletes every export notice of one end date, whatever its state; the next export for that date gets its own. */
+export async function deleteExportNoticesOf(db: Db, tenantId: string, endsOn: string) {
+  await db
+    .deleteFrom('contact_outbox_emails')
+    .where('tenant_id', '=', tenantId)
+    .where('template', '=', 'tenant_export_ready')
+    .where('ends_on', '=', endsOn)
+    .execute();
+}
+
 /** Deletes the person's invitation emails still waiting to be sent; a sent one stays. */
 export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, userId: string) {
   await db

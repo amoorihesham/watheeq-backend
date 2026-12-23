@@ -219,6 +219,10 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: it is a real tuning knob for a slow store (T23 checks it against the real store), unlike the sweep interval.
 - DEFAULT (taken in away mode, T16): the export notice is queued by its own sweep step on every pass for every ready export of a tenant still in its window, not by `setTenantContacts`; a contact added later gets one on the next pass, and the unique key stops repeats.
   Why: the T16 note allowed either; one place that queues, like the reminder, and `setTenantContacts` stays free of storage facts. The sender's `end_changed` check still drops a notice for a changed end date.
+- DEFAULT (taken in away mode, E1 review): `cancelTenantEnd` deletes the `tenant_exports` row of the cancelled end date and every `tenant_export_ready` outbox row of that date (any status), in its own transaction; it does not delete the stored object.
+  Why: a stale `ready` row made the same date set again serve the old archive with no new notice, since the outbox key (tenant, template, end date, address) refuses a second one. The delete of the object is left out because a store call cannot be rolled back with the transaction, a delete after the commit can fail and leaves the same state, the rebuild writes the same key and so overwrites the object, and T19 removes the whole `exports/<tenantId>/` prefix. The old archive stays in the bucket for a tenant that never sets a date again, until deletion or the bucket lifecycle (T23).
+- DEFAULT (taken in away mode, E1 review): `markExportReady` updates only a row that is `building` with this attempt's number, and `startExportAttempt` returns that number.
+  Why: a build still running when a cancel lands must not mark a deleted or rebuilt row ready. The sweep lock keeps two builds of one tenant apart, so the attempt number is enough; a row deleted and recreated with the same number would need two sweeps at once.
 
 ## Mini design
 
@@ -506,6 +510,12 @@ Estimates count source files, one test file per command or query, docs, and cont
   The `request.json` fields are the request's own columns as `RequestDetail` names them (no clock, no `allowedActions`), `messages` (each with its kind and `attachments` with `path`), `history`, and `attachments`; the tenant's `tenant_exports` rows are removed by T19 with the rest.
   Limits found in the plan: one export per tenant per end date (primary key `(tenant_id, ends_on)`), one tenant built per pass, retry 1, 5, 15, 60 minutes (a default, see above).
   `record-of-changes.json` and each `request.json` are built in memory (a tenant with a million events or one request with a very long thread is the trigger to stream them as newline-delimited JSON, with a new `formatVersion`).
-  A cancelled end leaves its old export object and `tenant_exports` row until deletion; a new end date builds its own. T17's `getTenantExport` must read the row for the tenant's current `ends_on`.
+  A cancelled end deletes its `tenant_exports` row and its export notices (review fix, below) and leaves the stored object until a rebuild overwrites it or deletion removes the prefix. T17's `getTenantExport` must read the row for the tenant's current `ends_on`.
   The dev database needs `pnpm infra:reset` (migration 0039 changed in place at slice D1, and 0040 is new); `schema.ts` was generated against a scratch database migrated as the owner.
   Dependencies of T19: the prefix to delete is `exports/<tenantId>/`; T23 puts the same prefix in the bucket lifecycle and checks `S3_EXPORT_TIMEOUT_MS` against the real store.
+- E1 review, finding 1 (stale export after a cancel): guards, each removed alone and restored, `build-tenant-export.test.ts` (18 tests), 1 run each.
+  `deleteTenantExport` removed in `cancelTenantEnd`: 2 failed (the set-again test and the in-flight test).
+  `cancelExportNotices` removed in `cancelTenantEnd`: 1 failed (the set-again test: no new notice).
+  `attempts = <attempt>` removed in `markExportReady`: 1 failed (the in-flight test: a build marked the newer attempt's row ready).
+  The in-flight test is a race with the real commands on both sides: the store wrapper runs `cancelTenantEnd` when the archive's put arrives, so the cancel lands between the store and the mark.
+  The `status = 'building'` condition has no mutation of its own: the attempt condition decides the same cases while a row is building, and a ready row is never given the same attempt number again.

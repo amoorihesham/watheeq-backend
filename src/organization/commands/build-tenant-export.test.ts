@@ -6,6 +6,7 @@ import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, localEnv, useTestDeps } from '../../../test/support/deps.ts';
+import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import { openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../../test/support/zip-reader.ts';
@@ -29,6 +30,8 @@ import { createSweep } from '../../sweep/sweep.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
 import { replaceCustomerContacts } from '../queries.ts';
 import { buildTenantExport, exportKeyOf, tenantExportEntries } from './build-tenant-export.ts';
+import { cancelTenantEnd } from './cancel-tenant-end.ts';
+import { setTenantEndDate } from './set-tenant-end-date.ts';
 
 const t = useTestDeps();
 const END = '2026-11-08';
@@ -509,6 +512,119 @@ describe('the sweep builds the export', () => {
     expect((await notices(g.tenantId)).map((n) => n.recipient_email)).toEqual([
       'larch@customer.example',
       'new@customer.example',
+    ]);
+  });
+});
+
+describe('a cancelled end', () => {
+  const log = { info: () => {}, warn: () => {}, error: () => {} };
+  const pass = (over: Partial<Deps> = {}) =>
+    createSweep({ ...t.deps, ...over, now: fixedNow(DEMO_INSTANT) }, { log }).tick();
+  const rows = (tenantId: string) =>
+    t.deps.db.selectFrom('tenant_exports').selectAll().where('tenant_id', '=', tenantId).execute();
+  const notices = (tenantId: string) =>
+    t.deps.db
+      .selectFrom('contact_outbox_emails')
+      .select(['recipient_email', 'ends_on'])
+      .where('tenant_id', '=', tenantId)
+      .where('template', '=', 'tenant_export_ready')
+      .execute();
+
+  async function endedTenant(label: string) {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const actor = { operatorId: operator.operatorId, role: 'owner' as const };
+    const tenant = await makeTenant(t.deps, { name: label, domain: `${label.toLowerCase()}.sa` });
+    await replaceCustomerContacts(
+      t.deps.db,
+      tenant.tenantId,
+      [
+        {
+          name: `Contact ${label}`,
+          email: `${label.toLowerCase()}@customer.example`,
+          locale: 'en',
+        },
+      ],
+      DEMO_INSTANT,
+    );
+    await setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: END });
+    return { tenant, actor };
+  }
+
+  const newRequest = async (tenant: Tenant, subject: string) => {
+    const who = await addRequester(t.deps, tenant, `Req${subject}`);
+    return createRequest(t.deps, testActor(tenant.tenantId, who.id, ['requester']), {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject,
+      description: `${subject} description`,
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+  };
+
+  // Guard: the export row and notice deletes in cancelTenantEnd (cancel-tenant-end.ts).
+  it('builds a new export and queues a new notice when the same date is set again', async () => {
+    const { tenant, actor } = await endedTenant('Mimosa');
+    await pass();
+    expect((await rows(tenant.tenantId))[0]?.status).toBe('ready');
+    expect(await notices(tenant.tenantId)).toHaveLength(1);
+
+    await cancelTenantEnd(t.deps, actor, tenant.tenantId);
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(await notices(tenant.tenantId)).toEqual([]);
+
+    const added = await newRequest(tenant, 'Added after the cancel');
+    await setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: END });
+    await pass();
+
+    const archive = await archiveOf(tenant.tenantId);
+    expect(archive.has(`requests/${added.reference}/request.json`)).toBe(true);
+    expect((await rows(tenant.tenantId))[0]).toMatchObject({ status: 'ready', attempts: 1 });
+    expect(await notices(tenant.tenantId)).toEqual([
+      { recipient_email: 'mimosa@customer.example', ends_on: END },
+    ]);
+  });
+
+  // Guard: the `attempts` and `status = building` conditions in markExportReady (organization/queries.ts).
+  it('does not mark ready a build whose export row a cancel deleted while it ran', async () => {
+    const { tenant, actor } = await endedTenant('Nettle');
+    const real = t.deps.storage.client;
+    const cancelling = {
+      ...t.deps.storage,
+      client: {
+        send: async (command: Parameters<typeof real.send>[0]) => {
+          const result = await real.send(command);
+          if (
+            command instanceof PutObjectCommand &&
+            command.input.Key === exportKeyOf(tenant.tenantId, END)
+          ) {
+            await cancelTenantEnd(t.deps, actor, tenant.tenantId);
+            await t.deps.db
+              .insertInto('tenant_exports')
+              .values({
+                tenant_id: tenant.tenantId,
+                ends_on: END,
+                attempts: 2,
+                next_attempt_at: DEMO_INSTANT,
+                created_at: DEMO_INSTANT,
+              })
+              .execute();
+          }
+          return result;
+        },
+      },
+    } as unknown as Deps['storage'];
+
+    await buildTenantExport(
+      { ...t.deps, storage: cancelling },
+      { tenantId: tenant.tenantId, endsOn: END },
+    );
+
+    // The build stored its object with a plain put (small archive), then a cancel and a new row (attempt 2) landed; attempt 1 must not mark it.
+    expect(await rows(tenant.tenantId)).toEqual([
+      expect.objectContaining({ status: 'building', attempts: 2, storage_key: null }),
     ]);
   });
 });

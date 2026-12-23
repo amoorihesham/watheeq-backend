@@ -65,18 +65,19 @@ export async function buildTenantExport(
 ): Promise<boolean> {
   const { db, now, storage } = deps;
   const started = now();
-  const begun = await startExportAttempt(
+  const attempt = await startExportAttempt(
     db,
     tenantId,
     endsOn,
     started,
     (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
   );
-  if (!begun) return false;
+  if (attempt === null) return false;
 
   const storageKey = exportKeyOf(tenantId, endsOn);
   const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
-  await markExportReady(db, tenantId, endsOn, { storageKey, sizeBytes, at: now() });
+  // A cancel that landed during the build deleted the row: nothing is marked and no notice follows.
+  await markExportReady(db, tenantId, endsOn, attempt, { storageKey, sizeBytes, at: now() });
   return true;
 }
 
