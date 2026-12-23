@@ -1,5 +1,8 @@
+import type { KyselyPlugin, RootOperationNode } from 'kysely';
 import type { Deps } from '../../src/deps.ts';
+import { setTenantEndDate } from '../../src/organization/commands/set-tenant-end-date.ts';
 import { suspendTenant } from '../../src/organization/commands/suspend-tenant.ts';
+import { riyadhDate } from '../../src/organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../../src/organization/queries.ts';
 import type { Db } from '../../src/platform/db/db.ts';
 import { waitForLockWaiters } from './lock-waiters.ts';
@@ -90,4 +93,50 @@ export async function endsOnOf(db: Db, tenantId: string) {
     .where('id', '=', tenantId)
     .executeTakeFirstOrThrow();
   return row.ends_on;
+}
+
+/**
+ * Starts the real `setTenantEndDate(today)` and leaves it in flight: it has locked the tenant row
+ * and written the end date, and pauses before its first audit insert until `finish()`, which lets
+ * it commit. A command that locks the tenant meanwhile waits on the set's row lock, then sees the
+ * tenant read-only. The pause is a Kysely plugin on this one call's connection, not a held
+ * transaction, because the set takes its locks before any point a held transaction could block it.
+ */
+export async function endInFlight(deps: Pick<Deps, 'db' | 'config' | 'now'>, tenantId: string) {
+  const at = deps.now();
+  const owner = await addActiveOperator(deps, { at, role: 'owner' });
+  await addCustomerContact(deps.db, tenantId, at);
+  let open!: () => void;
+  let reached!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const atGate = new Promise<void>((resolve) => (reached = resolve));
+  const auditInserts = new Set<unknown>();
+  const pause: KyselyPlugin = {
+    transformQuery({ node, queryId }): RootOperationNode {
+      if (node.kind === 'InsertQueryNode' && node.into?.table.identifier.name === 'audit_events') {
+        auditInserts.add(queryId);
+      }
+      return node;
+    },
+    async transformResult({ queryId, result }) {
+      if (auditInserts.has(queryId)) {
+        reached();
+        await gate;
+      }
+      return result;
+    },
+  };
+  const ending = setTenantEndDate(
+    { db: deps.db.withPlugin(pause), now: deps.now },
+    { operatorId: owner.operatorId, role: 'owner' },
+    tenantId,
+    { endsOn: riyadhDate(at) },
+  );
+  await Promise.race([atGate, ending]);
+  return {
+    async finish() {
+      open();
+      await ending;
+    },
+  };
 }

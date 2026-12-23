@@ -13,6 +13,7 @@ import {
   newestInviteToken,
 } from '../../../test/support/tenant-admin-invite.ts';
 import {
+  endInFlight,
   markDeleted,
   openSuspensionRow,
   setEndsOn,
@@ -530,6 +531,25 @@ describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
 
     expect(where).toBe('blocked');
     expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_suspended' });
+    expect((await userRow(adminId)).status).toBe('invited');
+  });
+
+  it('waits for an end in flight and then refuses with tenant_ended (guard: lockTenantRowShared in requireTenantCanAcceptInvite, against a real setTenantEndDate)', async () => {
+    const { tenantId, adminId, operator, domain } = await makeInvitedTenant(t.deps);
+    const ending = await endInFlight(t.deps, tenantId);
+
+    const running = changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+      adminEmail: `moved@${domain}`,
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    // The set has paused before committing; the command waits on the tenant row it holds.
+    const where = await blockedOrSettled(t.deps.db, 1, running);
+    await ending.finish();
+
+    expect(where).toBe('blocked');
+    expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_ended' });
     expect((await userRow(adminId)).status).toBe('invited');
   });
 });
