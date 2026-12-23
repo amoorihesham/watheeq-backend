@@ -24,7 +24,7 @@ import {
  * - the `quiet.has` skip in `listEscalationCandidates`: the "lists no escalation" cases go red;
  * - the access check under the lock in `fireEscalations`: the "commits after the listing" case goes red;
  * - the quiet filter in `selectDueEmailIds`: the held-email case goes red;
- * - `reset_password` in `SENT_WHILE_QUIET`: the held-email case goes red (the reset is held).
+ * - `reset_password` or `account_exists` in `SENT_WHILE_QUIET`: the held-email case goes red (it is held).
  */
 const t = useTestDeps();
 
@@ -73,7 +73,7 @@ const gcAlerts = () =>
     .where('user_id', '=', tenant.gc.id)
     .execute();
 
-function queue(template: 'reset_password' | 'request_accepted') {
+function queue(template: 'reset_password' | 'account_exists' | 'request_accepted') {
   return t.deps.db.transaction().execute((tx) =>
     queueEmail(
       { db: tx, now: t.deps.now },
@@ -209,15 +209,16 @@ describe('a quiet tenant in the sweep', () => {
     expect(await gcAlerts()).toEqual([]);
   });
 
-  it('sends a password reset during a suspension and holds request_accepted until resume', async () => {
+  it('sends a password reset and a sign-in help email during a suspension and holds request_accepted until resume', async () => {
     await queue('reset_password');
+    await queue('account_exists');
     await queue('request_accepted');
     await suspend();
 
     const due = await dueOfTenant();
-    expect(due).toHaveLength(1);
-    expect(await sendOutboxEmail(getLater(), due[0] as (typeof due)[number])).toBe('sent');
-    expect(await mailTo(tenant.gc.email)).toHaveLength(1);
+    expect(due).toHaveLength(2);
+    for (const email of due) expect(await sendOutboxEmail(getLater(), email)).toBe('sent');
+    expect(await mailTo(tenant.gc.email)).toHaveLength(2);
 
     const held = await t.deps.db
       .selectFrom('outbox_emails')
@@ -232,6 +233,6 @@ describe('a quiet tenant in the sweep', () => {
     const after = await dueOfTenant();
     expect(after).toHaveLength(1);
     expect(await sendOutboxEmail(getLater(), after[0] as (typeof after)[number])).toBe('sent');
-    expect(await mailTo(tenant.gc.email)).toHaveLength(2);
+    expect(await mailTo(tenant.gc.email)).toHaveLength(3);
   });
 });

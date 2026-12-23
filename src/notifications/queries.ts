@@ -70,8 +70,15 @@ export async function insertNotification(
     .execute();
 }
 
-/** The only templates sent for a quiet tenant: the ones its people need to sign in (ADR 0017). */
-export const SENT_WHILE_QUIET: readonly EmailTemplate[] = ['reset_password', 'verify_email'];
+/**
+ * The only templates sent for a quiet tenant: the ones its people need to sign in (ADR 0017,
+ * FR-O5.2); `account_exists` is sign-in help, the answer to a sign-up on an address that has one.
+ */
+export const SENT_WHILE_QUIET: readonly EmailTemplate[] = [
+  'reset_password',
+  'verify_email',
+  'account_exists',
+];
 
 /** The tenants with a pending email due that a quiet tenant would hold. */
 export async function selectTenantsWithDueHeldEmails(db: Db, now: Date): Promise<string[]> {
