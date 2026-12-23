@@ -341,7 +341,8 @@ describe('buildTenantExport', () => {
     expect(triage.requester).toEqual({ id: a.sara.id, name: null, erased: true });
   });
 
-  // NFR-3: the export is built from one tenant's rows.
+  // NFR-3: the export is built from one tenant's rows. Guard: the `tenant_id` filter of
+  // `findUsersPage` (users/queries.ts), which `allPeople` reads; without it this test fails.
   it("holds nothing of a second tenant's people, requests, files, or events", () => {
     const names = [...zip.keys()].join('\n');
     const all = [...zip.entries()]
