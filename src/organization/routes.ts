@@ -4,6 +4,7 @@ import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
 import { addCalendarDay } from './commands/add-calendar-day.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
+import { getTenantExport } from './commands/get-tenant-export.ts';
 import { removeCalendarDay } from './commands/remove-calendar-day.ts';
 import { removeEmailDomain } from './commands/remove-email-domain.ts';
 import { updateCalendar } from './commands/update-calendar.ts';
@@ -24,6 +25,10 @@ type DayBody = Parameters<typeof addCalendarDay>[2];
 
 /** The organization operations: the tenant's own setup. */
 export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
+  registerOperation(app, 'getTenantExport', async (request) =>
+    getTenantExport(deps, actorOf(request)),
+  );
+
   registerOperation(app, 'listEmailDomains', async (request) =>
     listEmailDomains(deps, actorOf(request)),
   );

@@ -718,3 +718,18 @@ export async function deleteTenantExport(db: Db, tenantId: string, endsOn: strin
     .where('ends_on', '=', endsOn)
     .execute();
 }
+
+/**
+ * The tenant's export for one end date, or null when none was started. A cancelled end leaves its
+ * old row behind, so the caller always names the tenant's current `ends_on`.
+ */
+export async function findTenantExport(db: Db, tenantId: string, endsOn: string) {
+  return (
+    (await db
+      .selectFrom('tenant_exports')
+      .select(['status', 'storage_key', 'size_bytes'])
+      .where('tenant_id', '=', tenantId)
+      .where('ends_on', '=', endsOn)
+      .executeTakeFirst()) ?? null
+  );
+}

@@ -5,6 +5,9 @@ import type { S3Settings } from './s3.ts';
 /** How long a download link works, in seconds; the contract says 5 minutes. */
 export const DOWNLOAD_LINK_SECONDS = 5 * 60;
 
+/** How long a link to the tenant's export works, in seconds; the contract says 1 hour. */
+export const EXPORT_LINK_SECONDS = 60 * 60;
+
 /**
  * The `Content-Disposition` that makes the browser save the file under its original name.
  * `filename` is an ASCII fallback for old clients; `filename*` carries the real name encoded as
@@ -22,13 +25,14 @@ export function attachmentDisposition(filename: string): string {
 /**
  * A presigned GET address for one stored object: the permission is inside the URL, signed with the
  * server's key, so the browser fetches from storage directly. Signed at `signedAt` (the app's
- * clock) and valid for 5 minutes from then.
+ * clock) and valid for `expiresInSeconds` (5 minutes unless the caller says otherwise) from then.
  */
 export function signDownloadLink(
   { client, bucket }: S3Settings,
   key: string,
   filename: string,
   signedAt: Date,
+  expiresInSeconds = DOWNLOAD_LINK_SECONDS,
 ): Promise<string> {
   return getSignedUrl(
     client,
@@ -37,6 +41,6 @@ export function signDownloadLink(
       Key: key,
       ResponseContentDisposition: attachmentDisposition(filename),
     }),
-    { expiresIn: DOWNLOAD_LINK_SECONDS, signingDate: signedAt },
+    { expiresIn: expiresInSeconds, signingDate: signedAt },
   );
 }

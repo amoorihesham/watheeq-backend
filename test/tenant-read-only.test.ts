@@ -209,7 +209,15 @@ async function snapshot(db: Db): Promise<Record<string, string>> {
 const uuid = () => randomUUID();
 
 /** Reads: every `GET` answers 200. `as` is the person whose permissions the read needs. */
-const READS: Record<string, { path: (s: Seeded) => string; as?: keyof Cookies }> = {
+const READS: Record<
+  string,
+  {
+    path: (s: Seeded) => string;
+    as?: keyof Cookies;
+    /** What the read answers when it is not 200: the export exists only for an ended tenant. */
+    answers?: Partial<Record<'open' | 'suspended', number>>;
+  }
+> = {
   getMe: { path: () => '/me' },
   listServiceTypes: { path: () => '/service-types' },
   listRequests: { path: () => '/requests' },
@@ -229,6 +237,10 @@ const READS: Record<string, { path: (s: Seeded) => string; as?: keyof Cookies }>
   getUser: { path: (s) => `/users/${s.gcId}`, as: 'admin' },
   listAuditEvents: { path: () => '/audit-events', as: 'admin' },
   listErasureRequests: { path: () => '/erasure-requests' },
+  getTenantExport: {
+    path: () => '/tenant-export',
+    answers: { open: 404, suspended: 404 },
+  },
 };
 
 /** Marked `x-when-read-only: allowed`: answers, and the walk says what it answers. */
@@ -388,7 +400,7 @@ describe('the walk reads the contract', () => {
     const s = await seed();
     for (const [id, read] of Object.entries(READS)) {
       const res = await call(app, 'GET', read.path(s), s.cookies[read.as ?? 'gc']);
-      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(200);
+      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(read.answers?.open ?? 200);
     }
   });
 });
@@ -401,7 +413,23 @@ describe.each([
   beforeAll(async () => {
     s = await seed();
     if (label === 'suspended') await suspend(s.tenantId);
-    else await endOn(s.tenantId, riyadhDate(DEMO_INSTANT));
+    else {
+      await endOn(s.tenantId, riyadhDate(DEMO_INSTANT));
+      // A stored row is enough: the walk signs a link and never fetches it.
+      await t.deps.db
+        .insertInto('tenant_exports')
+        .values({
+          tenant_id: s.tenantId,
+          ends_on: riyadhDate(DEMO_INSTANT),
+          status: 'ready',
+          storage_key: `exports/${s.tenantId}/export.zip`,
+          size_bytes: 1024,
+          built_at: DEMO_INSTANT,
+          next_attempt_at: DEMO_INSTANT,
+          created_at: DEMO_INSTANT,
+        })
+        .execute();
+    }
   });
 
   it('refuses every change with 409 and writes nothing, even to the GC with a made-up target', async () => {
@@ -424,7 +452,8 @@ describe.each([
   it('answers every read with 200, a download included', async () => {
     for (const [id, read] of Object.entries(READS)) {
       const res = await call(app, 'GET', read.path(s), s.cookies[read.as ?? 'gc']);
-      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(200);
+      const expected = label === 'suspended' ? (read.answers?.suspended ?? 200) : 200;
+      expect(res.status, `${id}: ${JSON.stringify(res.body)}`).toBe(expected);
       assertMatchesContract(id, res.raw);
     }
   });
