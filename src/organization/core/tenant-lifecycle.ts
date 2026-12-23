@@ -37,6 +37,7 @@ export const DAY_MS = 24 * 3_600_000;
 const RIYADH_OFFSET_MS = 3 * 3_600_000;
 const READ_ONLY_LAST_DAY = 28;
 const DELETION_DAY = 29;
+const REMINDER_DAY = 22;
 
 /** The Riyadh calendar date of an instant, `YYYY-MM-DD`. Riyadh is UTC+3 all year. */
 export function riyadhDate(at: Date): string {
@@ -55,6 +56,17 @@ export function readOnlyUntilOf(endsOn: string): string {
 /** The date deletion starts (day 29) for an end date, which is day 1. */
 export function deletesOnOf(endsOn: string): string {
   return addDays(endsOn, DELETION_DAY - 1);
+}
+
+/**
+ * The end dates whose deletion reminder is due on a Riyadh date: day 22 through day 28, so a pass
+ * that missed day 22 still sends it before deletion starts. `from` and `to` are inclusive.
+ */
+export function reminderDueEndDates(today: string): { from: string; to: string } {
+  return {
+    from: addDays(today, -(READ_ONLY_LAST_DAY - 1)),
+    to: addDays(today, -(REMINDER_DAY - 1)),
+  };
 }
 
 export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLifecycle {

@@ -4,6 +4,7 @@ import {
   deletesOnOf,
   deriveTenantLifecycle,
   readOnlyUntilOf,
+  reminderDueEndDates,
   riyadhDate,
   type TenantFacts,
   tenantAccessAt,
@@ -34,6 +35,15 @@ describe('deletesOnOf', () => {
   it('is day 29, 28 days after the end date, and agrees with the lifecycle', () => {
     expect(deletesOnOf('2026-12-01')).toBe('2026-12-29');
     expect(deletesOnOf('2026-12-20')).toBe('2027-01-17');
+  });
+});
+
+describe('reminderDueEndDates', () => {
+  it('holds the end dates now on day 22 through day 28', () => {
+    // End date 2026-12-01 is day 22 on 2026-12-22 and day 28 on 2026-12-28.
+    expect(reminderDueEndDates('2026-12-22')).toEqual({ from: '2026-11-25', to: '2026-12-01' });
+    expect(reminderDueEndDates('2026-12-28').from).toBe('2026-12-01');
+    expect(reminderDueEndDates('2026-12-21').to).toBe('2026-11-30');
   });
 });
 

@@ -2,6 +2,7 @@ import { findStaleUploads, removeStaleUpload } from '../attachments/commands/cle
 import { purgeDeadSessions, purgeLoginFailures } from '../auth/commands/purge-expired.ts';
 import type { Deps } from '../deps.ts';
 import { purgeContactEmails } from '../notifications/commands/purge-contact-emails.ts';
+import { queueDeletionReminders } from '../notifications/commands/queue-deletion-reminders.ts';
 import { sendContactEmail } from '../notifications/commands/send-contact-email.ts';
 import { sendOperatorEmail } from '../notifications/commands/send-operator-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
@@ -65,6 +66,7 @@ export function createSweep(
     // Three outboxes, each in its own try, so a failure in one never stops the other.
     await sendTenantEmails();
     await sendOperatorEmails();
+    await queueReminders();
     await sendContactEmails();
     await cleanUp();
   }
@@ -106,6 +108,15 @@ export function createSweep(
           'sweep: sending an operator email failed',
         );
       }
+    }
+  }
+
+  /** Before the contact sender, so a reminder queued now goes out in this same pass. */
+  async function queueReminders() {
+    try {
+      await queueDeletionReminders(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: queuing deletion reminders failed');
     }
   }
 
