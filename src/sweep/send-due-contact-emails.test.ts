@@ -108,10 +108,13 @@ describe('contact emails', () => {
         const [mail, ...rest] = await mailTo(recipientEmail);
         expect(rest).toEqual([]);
         expect(`${mail?.subject}\n${mail?.text}`).toContain(TENANT_NAME);
-        // Day 29 after an end date of 2026-11-08 (day 1) is 2026-12-06.
-        expect(mail?.text).toContain(
-          template === 'tenant_deletion_certificate' ? '2027-01-05' : '2026-12-06',
-        );
+        // For an end date of 2026-11-08 (day 1), day 28 is 2026-12-05 and day 29 is 2026-12-06.
+        const date = {
+          tenant_export_ready: '2026-12-05',
+          tenant_deletion_reminder: '2026-12-06',
+          tenant_deletion_certificate: '2027-01-05',
+        }[template];
+        expect(mail?.text).toContain(date);
         expect(mail?.text).toMatch(locale === 'ar' ? /[؀-ۿ]/ : /^[^؀-ۿ]+$/);
       }
     }

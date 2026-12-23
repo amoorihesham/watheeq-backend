@@ -47,6 +47,11 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** The last read-only date (day 28) for an end date, which is day 1. */
+export function readOnlyUntilOf(endsOn: string): string {
+  return addDays(endsOn, READ_ONLY_LAST_DAY - 1);
+}
+
 /** The date deletion starts (day 29) for an end date, which is day 1. */
 export function deletesOnOf(endsOn: string): string {
   return addDays(endsOn, DELETION_DAY - 1);
@@ -56,7 +61,7 @@ export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLife
   const { endsOn } = facts;
   const day =
     endsOn === null ? null : (Date.parse(riyadhDate(now)) - Date.parse(endsOn)) / DAY_MS + 1;
-  const readOnlyUntil = endsOn === null ? null : addDays(endsOn, READ_ONLY_LAST_DAY - 1);
+  const readOnlyUntil = endsOn === null ? null : readOnlyUntilOf(endsOn);
   const deletesOn = endsOn === null ? null : deletesOnOf(endsOn);
   const started = day !== null && day >= 1;
 

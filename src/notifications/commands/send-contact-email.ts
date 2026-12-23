@@ -1,5 +1,9 @@
 import type { Deps } from '../../deps.ts';
-import { deletesOnOf, riyadhDate } from '../../organization/core/tenant-lifecycle.ts';
+import {
+  deletesOnOf,
+  readOnlyUntilOf,
+  riyadhDate,
+} from '../../organization/core/tenant-lifecycle.ts';
 import { type ContactTemplate, renderContactEmail } from '../core/contact-email-templates.ts';
 import {
   findContactEmail,
@@ -37,6 +41,7 @@ export async function sendContactEmail(
   }
   const content = renderContactEmail(email.locale, template, {
     tenantName: email.tenantName,
+    readOnlyUntil: readOnlyUntilOf(email.endsOn),
     deletesOn: deletesOnOf(email.endsOn),
     deletedOn: email.deletedAt ? riyadhDate(email.deletedAt) : undefined,
     backupsExpireOn: email.backupsExpireOn ?? undefined,

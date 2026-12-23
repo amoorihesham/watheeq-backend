@@ -18,6 +18,8 @@ export const CONTACT_TEMPLATES: readonly ContactTemplate[] = [
  */
 export type ContactEmailInput = {
   tenantName: string;
+  /** The last day the export can be downloaded, day 28 of the end window. */
+  readOnlyUntil: string;
   /** The date deletion starts, day 29 of the end window. */
   deletesOn: string;
   /** The certificate's facts: the day the data was deleted and the day the backups expire. */
@@ -31,13 +33,13 @@ type Render = (
 
 const TEXTS: Record<ContactTemplate, Record<EmailLocale, Render>> = {
   tenant_export_ready: {
-    en: ({ tenantName, deletesOn }) => ({
+    en: ({ tenantName, readOnlyUntil }) => ({
       subject: `Your data export is ready - ${tenantName} - Watheeq`,
-      text: `The subscription of ${tenantName} on Watheeq has ended, and the export of its data is ready. The General Counsel can download it after signing in, until ${deletesOn}, when the data is deleted.`,
+      text: `The subscription of ${tenantName} on Watheeq has ended, and the export of its data is ready. The General Counsel can download it after signing in through ${readOnlyUntil}, the last day before the data is deleted.`,
     }),
-    ar: ({ tenantName, deletesOn }) => ({
+    ar: ({ tenantName, readOnlyUntil }) => ({
       subject: `تصدير بياناتك جاهز - ${tenantName} - وثيق`,
-      text: `انتهى اشتراك ${tenantName} في وثيق، وتصدير بياناتها جاهز. يستطيع المستشار القانوني العام تنزيله بعد تسجيل الدخول حتى ${deletesOn}، وهو تاريخ حذف البيانات.`,
+      text: `انتهى اشتراك ${tenantName} في وثيق، وتصدير بياناتها جاهز. يستطيع المستشار القانوني العام تنزيله بعد تسجيل الدخول حتى نهاية يوم ${readOnlyUntil}، وهو آخر يوم قبل حذف البيانات.`,
     }),
   },
   tenant_deletion_reminder: {
@@ -47,7 +49,7 @@ const TEXTS: Record<ContactTemplate, Record<EmailLocale, Render>> = {
     }),
     ar: ({ tenantName, deletesOn }) => ({
       subject: `تُحذف بياناتك في ${deletesOn} - ${tenantName} - وثيق`,
-      text: `تُحذف بيانات ${tenantName} في وثيق في ${deletesOn}. نزّل التصدير قبل هذا التاريخ، فلا يمكن استرجاعها بعده.`,
+      text: `تُحذف بيانات ${tenantName} من وثيق بتاريخ ${deletesOn}. نزّل التصدير قبل هذا التاريخ، فلا يمكن استرجاعها بعده.`,
     }),
   },
   tenant_deletion_certificate: {
