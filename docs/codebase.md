@@ -274,7 +274,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   Mailpit keeps its mail in memory too (`tmpfs` on its `/tmp`), since tests waiting for an email timed out behind the same flood; S3 (SeaweedFS) still writes to disk, because dev uploads share its server (see phase-5.notes.md).
 - Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
-  The one exception is a test of a command that also reads the database's own date (`tenant_deletion_due(ends_on, now())`, which no test can pin): it pins `now` to `LIVE_DAY_INSTANT` (`test/support/deps.ts`), midday Riyadh on the database's day, and sets end dates relative to it.
+  The one exception is a test of a command that also reads the database's own date (`tenant_deletion_due(ends_on, now())`, which no test can pin): each case reads the database's Riyadh date with `liveDay(db)` (`test/support/deps.ts`; `useLiveDay` does it before every case), pins `now` to that day's 09:00Z instant, and sets end dates relative to its date.
+  The remaining window is one case, not one file: only a case that straddles Riyadh midnight (21:00 UTC) can disagree with itself.
 - A test judges only the state it created: it filters by its own tenant, user, or storage prefix, and never asserts on a whole shared resource.
   Test files run in parallel and share Mailpit and the test bucket, and Mailpit outlives every run, so a check over "everything" fails at random or forever once a killed run leaves something behind (phase 2 T3: one leftover upload failed 167 runs in a row).
 - Tests upload into their own bucket, `watheeq-test`, never the dev bucket `watheeq-attachments` (issue #29: tests filled the dev bucket with 8.8 GB in 2.5 weeks).

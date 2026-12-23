@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { afterAll, beforeAll } from 'vitest';
+import { afterAll, beforeAll, beforeEach } from 'vitest';
 import type { Deps } from '../../src/deps.ts';
 import { loadConfig } from '../../src/platform/config/config.ts';
 import { createDb, type Db } from '../../src/platform/db/db.ts';
@@ -38,30 +38,29 @@ export const localEnv = {
 export const DEMO_INSTANT = new Date('2026-11-08T07:00:00Z');
 
 /**
- * Midday in Riyadh on the database's current date, for a test whose commands also read the
- * database's own clock (`tenant_deletion_due(ends_on, now())`, ADR 0016): the pinned app clock
- * must name the same day as the database, or an end date set relative to `DEMO_INSTANT` is long
- * past day 29 by the database's reckoning. This is the one place a test reads the real clock,
- * because the database's `now()` cannot be pinned; a run that crosses Riyadh midnight is the
- * only way it can disagree.
- */
-export const LIVE_DAY_INSTANT = (() => {
-  const riyadhDay = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
-  return new Date(`${riyadhDay}T09:00:00Z`);
-})();
-
-/**
- * The database's current Riyadh date and 09:00 UTC (midday-ish Riyadh) on it, read in the case's
- * own setup. For a test whose commands also read the database's clock (ADR 0016, the end-date
- * trigger): derive the pinned app clock and every date from this, so both name the same day.
- * Each call reads the clock again, so a run that crosses Riyadh midnight only moves the cases
- * that start after it, never one in the middle.
+ * The database's current Riyadh date and 09:00 UTC on it, read by the case itself. For a test
+ * whose commands also read the database's clock (`tenant_deletion_due(ends_on, now())`, ADR 0016,
+ * and the end-date trigger): derive the pinned app clock and every date from this, so the two name
+ * the same day. The database's `now()` cannot be pinned, so this is the one place a test reads the
+ * real clock; only a case that straddles Riyadh midnight (21:00 UTC) can disagree with itself.
  */
 export async function liveDay(db: Db): Promise<{ date: string; instant: Date }> {
   const { rows } = await sql<{ today: string }>`
     SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date, 'YYYY-MM-DD') AS today`.execute(db);
   const date = rows[0]?.today ?? '';
   return { date, instant: new Date(`${date}T09:00:00Z`) };
+}
+
+/**
+ * `liveDay` read again before every case, into one object a test reads as `day.date` and
+ * `day.instant` (and passes as `now: () => day.instant`). Register it before `useTestDeps`.
+ */
+export function useLiveDay(db: () => Db) {
+  const day = { date: '', instant: new Date(0) };
+  beforeEach(async () => {
+    Object.assign(day, await liveDay(db()));
+  });
+  return day;
 }
 
 /**

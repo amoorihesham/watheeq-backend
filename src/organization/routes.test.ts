@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { DEMO_INSTANT, LIVE_DAY_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import { openSuspensionRow, setEndsOn } from '../../test/support/tenant-lifecycle.ts';
@@ -564,13 +564,14 @@ describe('GET /tenant-export', () => {
   it('answers 404 after the end is cancelled, since there is no end and the row is gone', async () => {
     const site = await newTenant();
     // The cancel reads the database's own date too, so this case runs on the database's day.
-    const live = appAt(LIVE_DAY_INSTANT);
-    await endedAndBuilt(site.tenantId, riyadhDate(LIVE_DAY_INSTANT));
+    const day = await liveDay(t.deps.db);
+    const live = appAt(day.instant);
+    await endedAndBuilt(site.tenantId, day.date);
     expect((await ask(site.gc.email, live)).statusCode).toBe(200);
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
 
     await cancelTenantEnd(
-      { ...t.deps, now: fixedNow(LIVE_DAY_INSTANT) },
+      { ...t.deps, now: fixedNow(day.instant) },
       { operatorId: operator.operatorId, role: 'owner' },
       site.tenantId,
     );

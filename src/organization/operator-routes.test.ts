@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { LIVE_DAY_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import {
   addActiveOperator,
   authenticatorCode,
@@ -15,10 +15,10 @@ import {
 import { addCustomerContact } from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
-import { fixedNow } from '../platform/time/now.ts';
-import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
+import { addDays } from './core/tenant-lifecycle.ts';
 
-const t = useTestDeps({ now: fixedNow(LIVE_DAY_INSTANT) });
+const day = useLiveDay(() => t.deps.db);
+const t = useTestDeps({ now: () => day.instant });
 const contract = loadContract('operator');
 let app: ReturnType<typeof buildApp>;
 
@@ -41,11 +41,11 @@ const get = (url: string, headers: Record<string, string> = {}) =>
 const reply = (res: { body: string }) => JSON.parse(res.body) as Record<string, unknown>;
 
 async function signedIn(role: 'owner' | 'support' | 'billing') {
-  const operator = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role });
+  const operator = await addActiveOperator(t.deps, { at: day.instant, role });
   const res = await post('/auth/login', {
     email: operator.email,
     password: TEST_PASSWORD,
-    code: authenticatorCode(operator.secret, LIVE_DAY_INSTANT),
+    code: authenticatorCode(operator.secret, day.instant),
   });
   const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value ?? '';
   return { ...operator, headers: { cookie: `watheeq_ops_session=${cookie}` } };
@@ -439,7 +439,7 @@ describe('POST /tenants/{id}/suspend and /resume', () => {
     const ended = await makeBareTenant(t.deps);
     await t.ownerDb
       .updateTable('tenants')
-      .set({ ends_on: riyadhDate(LIVE_DAY_INSTANT) })
+      .set({ ends_on: day.date })
       .where('id', '=', ended.tenantId)
       .execute();
     const before = [await writes(), await suspensions()];
@@ -535,7 +535,7 @@ describe('PUT /tenants/{id}/contacts', () => {
     const deleted = await makeBareTenant(t.deps);
     await t.ownerDb
       .updateTable('tenants')
-      .set({ ends_on: '2020-01-01', deleted_at: LIVE_DAY_INSTANT })
+      .set({ ends_on: '2020-01-01', deleted_at: day.instant })
       .where('id', '=', deleted.tenantId)
       .execute();
     const six = [1, 2, 3, 4, 5, 6].map((n) => ({ ...alpha, email: `c${n}@customer.example` }));
@@ -602,12 +602,16 @@ describe('PUT /tenants/{id}/contacts', () => {
 });
 
 describe('POST /tenants/{id}/end and /end/cancel', () => {
-  const today = riyadhDate(LIVE_DAY_INSTANT);
-  const endsOn = addDays(today, 30);
+  let today = '';
+  let endsOn = '';
+  beforeEach(() => {
+    today = day.date;
+    endsOn = addDays(today, 30);
+  });
 
   async function withContact() {
     const made = await makeBareTenant(t.deps);
-    await addCustomerContact(t.deps.db, made.tenantId, LIVE_DAY_INSTANT);
+    await addCustomerContact(t.deps.db, made.tenantId, day.instant);
     return made;
   }
 
