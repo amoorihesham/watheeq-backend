@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { recordOperatorEvent } from '../../src/operators/commands/record-operator-event.ts';
 import { TENANT_DATA_TABLES } from '../../src/organization/commands/delete-tenant-data.ts';
+import { tenantCreated } from '../../src/organization/core/tenant-events.ts';
 import { addDays } from '../../src/organization/core/tenant-lifecycle.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
 import { createSweep } from '../../src/sweep/sweep.ts';
@@ -29,7 +31,10 @@ import { readZip } from '../support/zip-reader.ts';
  * Time. The database decides when a tenant is due (`tenant_deletion_due(ends_on, now())`, ADR
  * 0016), and the end-date trigger of migration 0041 refuses a date in the past or one already due,
  * except from the table owner. So day 1 is real: the Owner sets the end date to the database's
- * Riyadh date through the API, and the app clock is pinned to 09:00Z of that date. Day 22 and day
+ * Riyadh date through the API, and the app clock is pinned to the database's `now()`, read once in
+ * `beforeAll` with that date. The instant must be near the real time because the export link is
+ * signed at the app clock and the object store checks the signing time against its real clock (a
+ * link signed at a fixed 09:00Z was refused from 10:00Z on). Day 22 and day
  * 29 cannot be reached by moving the app clock alone, so the demo moves the end date back from the
  * owner connection (`t.ownerDb`), as the command tests do, and with it the dates of the rows that
  * name that end date (the export and its notice), which is what they would hold had the end date
@@ -37,6 +42,10 @@ import { readZip } from '../support/zip-reader.ts';
  *
  * The sweep's pass, which builds the export, queues and sends the emails, and deletes, is called
  * from here; the server runs without a sweep so nothing else holds the pass lock.
+ * Because `liveDay` is read once in `beforeAll`, a run that crosses 21:00Z (Riyadh midnight)
+ * breaks steps 4 to 8: the end date it sets is then a past date. A run must also end within an
+ * hour of `beforeAll`, when the export link expires. Both windows are short (seconds), and the old
+ * 09:00Z instant had the same midnight window.
  * Operator authenticator codes: the clock is pinned, so each operator signs in once and keeps the session.
  */
 const t = useTestDeps();
@@ -52,13 +61,22 @@ let day: { date: string; instant: Date };
 let world: Awaited<ReturnType<typeof newWorld>>;
 let billing: { email: string; secret: string };
 let owner: { email: string; secret: string };
-const state = { startedAt: 0 };
 
 beforeAll(async () => {
-  state.startedAt = Date.now();
-  day = await liveDay(t.deps.db);
+  day = await liveDay(t.deps.db, { atDatabaseNow: true });
   const early = { db: t.deps.db, now: () => day.instant };
   world = await newWorld(early);
+  // makeTenant writes no `tenant.created`; this is the event `createTenant` writes, with the ID and domain.
+  await t.deps.db.transaction().execute((tx) =>
+    recordOperatorEvent(
+      { db: tx, now: early.now },
+      {
+        operatorId: null,
+        tenantId: world.tenant.tenantId,
+        ...tenantCreated({ id: world.tenant.tenantId, name: NAME, domain: DOMAIN }),
+      },
+    ),
+  );
   billing = await addActiveOperator(t.deps, { at: day.instant, role: 'billing' });
   owner = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
   await clearMailTo(CONTACT);
@@ -149,7 +167,7 @@ async function keysUnder(prefix: string): Promise<string[]> {
   return (page.Contents ?? []).flatMap((object) => (object.Key ? [object.Key] : []));
 }
 
-/** The newest email to the contact whose subject holds `part`, polled until the sweep's send landed. */
+/** The newest email to the contact whose subject holds `part`, the sweep sends inline, so it is read without waiting. */
 async function contactMail(part: string) {
   const found = (await mailTo(CONTACT)).filter((m) => m.subject.includes(part));
   expect(found, `an email to the contact with "${part}" in its subject`).toHaveLength(1);
@@ -329,6 +347,12 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     const link = await gc.call('getTenantExport', '/tenant-export');
     expect(link.status).toBe(200);
     expect(link.json().deletesOn).toBe(addDays(day.date, 28));
+    // The store checks the signature against its real clock, so the link must be signed near it.
+    const signedAt = new URL(link.json().url).searchParams.get('X-Amz-Date') ?? '';
+    const signedMs = Date.parse(
+      signedAt.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),
+    );
+    expect(Math.abs(Date.now() - signedMs)).toBeLessThan(5 * 60_000);
     const file = await fetch(link.json().url, { signal: AbortSignal.timeout(20_000) });
     expect(file.status).toBe(200);
     const zip = await readZip(Buffer.from(await file.arrayBuffer()));
@@ -379,12 +403,16 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     const reminder = await contactMail('Your data is deleted on');
     expect(reminder.subject).toContain(addDays(day.date, 7));
     expect(reminder.text).toContain(NAME);
+    await contactMail('Your data export is ready');
   });
 
   it('8: on day 29 the sweep deletes the tenant, leaves no trace, and the contact gets the certificate', async () => {
     const { tenantId } = world.tenant;
     const needles = [
       world.requester.name,
+      ...['Admin', 'IT', 'GC', 'Handler 1', 'Handler 2', 'Manager', 'Commercial'].map(
+        (role) => `${NAME} ${role}`,
+      ),
       world.requester.email,
       world.tenant.gc.email,
       world.tenant.handlerOne.email,
@@ -402,11 +430,17 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     const leftovers = () =>
       columnsHolding(t.deps.db, [...needles, tenantId], (k) => k === 'operator_events.data');
 
+    // The operator record walk sees real input: the tenant's ID and domain sit in its data.
+    expect(
+      await columnsHolding(t.deps.db, [tenantId, DOMAIN], (k) => k !== 'operator_events.data'),
+    ).toEqual(['operator_events.data']);
+
     // The walk sees the tenant before the run, so an empty answer afterwards means something.
     const seen = await leftovers();
     expect(seen).toEqual(
       expect.arrayContaining([
         'users.email',
+        'users.name',
         'requests.requested_subject',
         'messages.body',
         'attachments.filename',
@@ -417,6 +451,18 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     expect(await keysUnder(`exports/${tenantId}/`)).toHaveLength(1);
     const before = await rowCountsOf(t.deps.db, tenantId);
     expect(TENANT_DATA_TABLES.filter((table) => before[table])).not.toHaveLength(0);
+    for (const table of [
+      'users',
+      'requests',
+      'messages',
+      'attachments',
+      'audit_events',
+      'sessions',
+      'tenant_exports',
+      'role_grants',
+    ]) {
+      expect(before[table], `${table} rows before the run`).toBeGreaterThan(0);
+    }
 
     await moveEndDateTo(addDays(day.date, -28));
     await sweepOnce();
@@ -438,6 +484,7 @@ describe('phase 11 exit demo, against a running server at full password cost', {
 
     // The certificate carries the deletion date and the backup expiry date (the database's day).
     const certificate = await contactMail('Deletion certificate');
+    await contactMail('Your data export is ready');
     expect(certificate.text).toContain(`deleted from Watheeq on ${day.date}`);
     expect(certificate.text).toContain(`removed by ${addDays(day.date, RETENTION_DAYS)}`);
 
