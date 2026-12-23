@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator, clearOperators } from '../../test/support/operators.ts';
 import { addUser, makeBareTenant, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { setEndsOn } from '../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../auth/commands/accept-invite.ts';
 import { createTenant } from './commands/create-tenant.ts';
 import { listTenants } from './list-tenants.ts';
@@ -108,8 +109,6 @@ describe('the tenant view lifecycle', () => {
       }
     );
   };
-  const setEnd = (tenantId: string, endsOn: string) =>
-    t.deps.db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
   const none = {
     suspendedSince: null,
     endsOn: null,
@@ -147,7 +146,7 @@ describe('the tenant view lifecycle', () => {
 
   it('shows an end date not yet started as ready, with the dates it will have', async () => {
     const { tenantId } = await makeTenant(t.deps);
-    await setEnd(tenantId, daysFromToday(1));
+    await setEndsOn(t.deps.db, tenantId, daysFromToday(1));
 
     expect(await lifecycleOf(tenantId)).toEqual({
       state: 'ready',
@@ -160,11 +159,11 @@ describe('the tenant view lifecycle', () => {
 
   it('shows read_only on day 1 and day 28, and a suspension that is also owed as read_only', async () => {
     const first = await makeTenant(t.deps);
-    await setEnd(first.tenantId, TODAY);
+    await setEndsOn(t.deps.db, first.tenantId, TODAY);
     const last = await makeTenant(t.deps);
-    await setEnd(last.tenantId, daysFromToday(-27));
+    await setEndsOn(t.deps.db, last.tenantId, daysFromToday(-27));
     const both = await makeTenant(t.deps);
-    await setEnd(both.tenantId, TODAY);
+    await setEndsOn(t.deps.db, both.tenantId, TODAY);
     await openSuspension(t.deps.db, both.tenantId, DEMO_INSTANT);
 
     expect(await lifecycleOf(first.tenantId)).toMatchObject({
@@ -185,9 +184,9 @@ describe('the tenant view lifecycle', () => {
 
   it('shows deleting from day 29, and a tenant ended but not set up as read_only, not setting_up', async () => {
     const due = await makeTenant(t.deps);
-    await setEnd(due.tenantId, daysFromToday(-28));
+    await setEndsOn(t.deps.db, due.tenantId, daysFromToday(-28));
     const bare = await makeBareTenant(t.deps, { name: 'Ended Bare' });
-    await setEnd(bare.tenantId, TODAY);
+    await setEndsOn(t.deps.db, bare.tenantId, TODAY);
 
     expect(await lifecycleOf(due.tenantId)).toMatchObject({
       state: 'deleting',
@@ -201,7 +200,7 @@ describe('the tenant view lifecycle', () => {
 
   it('shows a deleted tombstone as deleted with its dates, whatever else its rows say', async () => {
     const { tenantId } = await makeTenant(t.deps);
-    await setEnd(tenantId, daysFromToday(-29));
+    await setEndsOn(t.deps.db, tenantId, daysFromToday(-29));
     await openSuspension(t.deps.db, tenantId, DEMO_INSTANT);
     await t.deps.db
       .updateTable('tenants')
@@ -225,29 +224,31 @@ describe('the tenant view lifecycle', () => {
 
   it('builds a page in the same number of queries however many tenants it holds', async () => {
     const counted = { queries: 0 };
+    // `transformResult` runs once for every query that was executed, not once per compiled query.
     const counter: KyselyPlugin = {
-      transformQuery: ({ node }) => {
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => {
         counted.queries += 1;
-        return node;
+        return result;
       },
-      transformResult: async ({ result }) => result,
     };
     const deps = { ...t.deps, db: t.deps.db.withPlugin(counter) };
-    const run = async () => {
+    const page = async (limit: number) => {
       counted.queries = 0;
-      const page = await listTenants(deps, { limit: 50 });
-      return { queries: counted.queries, tenants: page.items.length };
+      const { items } = await listTenants(deps, { limit });
+      return { queries: counted.queries, tenants: items.length };
     };
 
-    const one = await run();
     const ids: string[] = [];
-    for (let i = 0; i < 4; i += 1) ids.push((await makeTenant(t.deps)).tenantId);
-    await setEnd(ids[0] ?? '', TODAY);
+    for (let i = 0; i < 5; i += 1) ids.push((await makeTenant(t.deps)).tenantId);
+    await setEndsOn(t.deps.db, ids[0] ?? '', TODAY);
     await openSuspension(t.deps.db, ids[1] ?? '', DEMO_INSTANT);
-    const many = await run();
+    const one = await page(1);
+    const five = await page(5);
 
-    expect(many.tenants).toBeGreaterThanOrEqual(one.tenants + 4);
-    expect(many.queries).toBe(one.queries);
-    expect(many.queries).toBe(6);
+    expect(one.tenants).toBe(1);
+    expect(five.tenants).toBe(5);
+    expect(five.queries).toBe(one.queries);
+    expect(five.queries).toBe(6);
   });
 });
