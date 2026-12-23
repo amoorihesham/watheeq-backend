@@ -342,12 +342,37 @@ describe('a failed deletion', () => {
     await sweepAt(day.instant, refusingStorage()).tick();
     expect(await alerts()).toHaveLength(2);
 
-    // The database's date is now day 30; the app clock reads the first hour after day 30 ended.
+    // The database's date is now day 30; the app clock, a day on at 09:00Z, reads 12:00 Riyadh of
+    // day 31, twelve hours after day 30 ended.
     await setEnd(tenant.tenantId, 29);
     await sweepAt(atOffset(24 * HOUR), refusingStorage()).tick();
     expect(await alerts()).toHaveLength(4);
 
     await sweepAt(atOffset(25 * HOUR), refusingStorage()).tick();
+    expect(await alerts()).toHaveLength(4);
+  });
+
+  it('alerts the second time at exactly 00:00 Riyadh of day 31 and not one second before', async () => {
+    const tenant = await newTenant(28);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    expect(await alerts()).toHaveLength(2);
+
+    // Day 30 is today by the database; it ends at 00:00 Riyadh, which is 21:00Z of the same date.
+    await setEnd(tenant.tenantId, 29);
+    const overdue = new Date(`${day.date}T21:00:00Z`);
+
+    await sweepAt(new Date(overdue.getTime() - 1000), refusingStorage()).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(2);
+    expect(await alerts()).toHaveLength(2);
+
+    // The hourly wait is not what this case is about: let the next pass at the exact instant run.
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({ deletion_next_at: null })
+      .where('id', '=', tenant.tenantId)
+      .execute();
+    await sweepAt(overdue, refusingStorage()).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(3);
     expect(await alerts()).toHaveLength(4);
   });
 
