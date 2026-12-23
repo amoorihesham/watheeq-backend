@@ -189,10 +189,10 @@ describe('operator commands on a deleting or deleted tenant', () => {
 
     // The view derives its state from the app clock, so it runs on an app at the database's day.
     // The mark alone (an end date still 60 days away) cannot happen in production: the database
-    // refuses such a date once due, and the run marks only a due tenant.
-    it.skipIf(state === 'deleting by the run mark')(
-      'getTenant and listTenants show it with its dates',
-      async () => {
+    // refuses such a date once due, and the run marks only a due tenant. The view does not read the
+    // mark, so that state has no view case at all rather than a skipped one.
+    if (state !== 'deleting by the run mark') {
+      it('getTenant and listTenants show it with its dates', async () => {
         const day = await liveDay(t.deps.db);
         const live = buildApp({ ...t.deps, now: () => day.instant });
         await live.ready();
@@ -233,7 +233,7 @@ describe('operator commands on a deleting or deleted tenant', () => {
         } finally {
           await live.close();
         }
-      },
-    );
+      });
+    }
   });
 });
