@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
-import { addActiveOperator, clearOperators } from '../../../test/support/operators.ts';
+import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
+import {
+  addActiveOperator,
+  clearOperators,
+  runWhileActorChanges,
+} from '../../../test/support/operators.ts';
 import { makeBareTenant } from '../../../test/support/tenant.ts';
 import {
   openSuspensionRow,
@@ -124,4 +129,58 @@ describe('resumeTenant', () => {
     expect(await actionsOf('operator_events', tenant.tenantId)).toEqual([]);
     expect(await actionsOf('audit_events', tenant.tenantId)).toEqual([]);
   });
+
+  it('writes one event pair when two resumes race (guard: findTenantRowForUpdate in changeTenantSuspension)', async () => {
+    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'billing' });
+    const tenant = await makeBareTenant(t.deps);
+    await openSuspensionRow(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+    // Both callers' rows are held, so both resumes are certainly in flight before either runs.
+    const holder = await heldOpen(t.deps.db, (tx) =>
+      tx
+        .selectFrom('operators')
+        .select('id')
+        .where('id', 'in', [a.operatorId, b.operatorId])
+        .forUpdate()
+        .execute(),
+    );
+    const racing = Promise.allSettled([
+      resumeTenant(t.deps, { operatorId: a.operatorId, role: 'owner' }, tenant.tenantId),
+      resumeTenant(t.deps, { operatorId: b.operatorId, role: 'billing' }, tenant.tenantId),
+    ]);
+    const where = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
+    const results = await racing;
+
+    expect(where).toBe('blocked');
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await suspensionRows(t.deps.db, tenant.tenantId)).toEqual([
+      { started_at: DEMO_INSTANT, ended_at: DEMO_INSTANT },
+    ]);
+    expect(await actionsOf('audit_events', tenant.tenantId)).toEqual(['tenant.resumed']);
+    expect(await actionsOf('operator_events', tenant.tenantId)).toEqual(['tenant.resumed']);
+  });
+
+  it.each([
+    ['deactivated', 'unauthenticated'],
+    ['demoted', 'forbidden'],
+  ] as const)(
+    'refuses a caller %s while the resume waits, writing nothing (guard: lockOperatorCaller in changeTenantSuspension)',
+    async (change, kind) => {
+      const tenant = await makeBareTenant(t.deps);
+      await openSuspensionRow(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
+        resumeTenant(t.deps, actor, tenant.tenantId),
+      );
+
+      expect(where).toBe('blocked');
+      expect(error).toMatchObject({ kind });
+      expect(await suspensionRows(t.deps.db, tenant.tenantId)).toEqual([
+        { started_at: DEMO_INSTANT, ended_at: null },
+      ]);
+      expect(await actionsOf('operator_events', tenant.tenantId)).toEqual([]);
+      expect(await actionsOf('audit_events', tenant.tenantId)).toEqual([]);
+    },
+  );
 });

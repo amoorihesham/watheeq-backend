@@ -371,3 +371,6 @@ Estimates count source files, one test file per command or query, docs, and cont
   The invite commands take the tenant row `FOR SHARE` after the operator row and before the user row (lock order tenant, then users, kept), so a suspension in flight finishes before they judge.
   The Tenant reply of `suspendTenant` and `resumeTenant` still shows `ready` or `setting_up` until T10 adds the derived state; `Me.tenant.state` already shows `suspended`.
   Contract: `operator.yaml` 0.5.1 (patch, two operations live).
+  T9 review fix, `resume-tenant.test.ts` (7 tests, 2 added: two resumes at once write one event pair; a caller deactivated or demoted while the resume waits is refused), each guard removed on the resume path only (`change === 'resume'`), 5 runs each:
+  `findTenantRowForUpdate` replaced by an unlocked read for a resume: the race test failed 5 of 5 runs, the other 6 passed.
+  `lockOperatorCaller` skipped for a resume: the deactivated and the demoted tests both failed, 5 of 5 runs; the race test still passed, as the lock under test is the tenant row's.
