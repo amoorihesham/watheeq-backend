@@ -224,6 +224,11 @@ Why this shape: the transaction boundary is the action, and it is written where 
   `test/lock-order.test.ts` enforces the second half: it places locks on `tenants` as its own kind and fails when a `commands/` function locks a user row before a tenant row.
   It cannot see the operator row (the table `operators` is not one of its kinds), so "operator row first" is a rule for the reviewer.
   Why: the invite fixes and a suspension queue on the tenant row, and a user row held first would let an accept or an erasure sit between them in a circle.
+- The deletion run (`deleteTenantData`, phase 11 T19) locks the tenant row `FOR NO KEY UPDATE` and then deletes requests before users, since the foreign keys have no cascade; this is against the rule that user rows come before requests.
+  It cannot circle only while two things hold: no tenant session or sign-in can run, because the session hook refuses every session from day 29, and no other sweep step touches the tenant's rows, because the sweep runs its steps one after another under one advisory lock and skips quiet tenants.
+  A caller of `deleteTenantData` outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.
+  It is not listed in `EXCEPTIONS` of `test/lock-order.test.ts`: the test reads explicit row locks, the run takes none on users or requests beyond its own deletes, so an entry would match nothing and fail the test (stale exception).
+  The run deletes the stored files first, outside the transaction, with 5 second calls (`deleteObjectsWithPrefix`): a failed store leaves every row for the retry.
 - Owner commands (`deactivateOperator`, `changeOperatorRole`) take one statement, `lockOwnerCommandRows`: the caller's row, the target row, and every Owner row `FOR NO KEY UPDATE`, in ID order, and judge "last active Owner" on the rows it returns.
   Locking the target first and the Owner rows after would put two Owners acting on each other in a circle (each holds its target and waits for the other's), so the target is not locked on its own when it may be an Owner.
 - Every operator command re-judges its caller on the row it locked (`requireActorStillOwner`), because the session hook read the caller before the command waited for its locks: a caller no longer `active` is 401, one still `active` but no longer an Owner is 403.
