@@ -49,3 +49,20 @@ export async function columnsHolding(
   }
   return found;
 }
+
+/** Every table with a `tenant_id` column and its row count for one tenant, from the catalogue. */
+export async function rowCountsOf(
+  db: Kysely<DB>,
+  tenantId: string,
+): Promise<Record<string, number>> {
+  const { rows } = await sql<{ table_name: string }>`
+    SELECT table_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND column_name = 'tenant_id' ORDER BY 1`.execute(db);
+  const counts: Record<string, number> = {};
+  for (const { table_name } of rows) {
+    const result = await sql<{ n: string }>`
+      SELECT count(*) AS n FROM ${sql.id(table_name)} WHERE tenant_id = ${tenantId}`.execute(db);
+    counts[table_name] = Number(result.rows[0]?.n);
+  }
+  return counts;
+}
