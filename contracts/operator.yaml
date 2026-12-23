@@ -628,7 +628,7 @@ paths:
         Replaces the whole list: 1 to 5 contacts, each with a name, an email address, and the language of the emails they receive.
         The contacts receive the export notice on the end date, the reminder on day 22, and the deletion certificate; they are kept after the tenant's data is deleted.
         An empty list, more than 5, or an address that is not valid is 422 `validation_failed`.
-        The same email twice (compared without regard to case) is 422 `validation_failed` with the field code `invalid_value` on `contacts[n].email`, `n` being the position of the second one.
+        The same email twice (compared without regard to case) is 422 `validation_failed` with the field code `invalid_value` on `contacts.n.email`, `n` being the zero-based position of the second one.
         A deleted or deleting tenant is 409 `invalid_transition`; every other state, a suspended or read-only tenant included, accepts the list.
         The same list again (same contacts in the same order) changes nothing, writes nothing, and answers 200.
         The reply's `contacts` follow the order of the list sent.

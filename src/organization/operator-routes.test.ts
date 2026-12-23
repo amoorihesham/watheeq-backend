@@ -577,7 +577,24 @@ describe('PUT /tenants/{id}/contacts', () => {
       { contacts: [huda, { ...sami, email: 'HUDA@nakheel.sa' }] },
       owner.headers,
     );
-    expect(reply(repeat).errors).toEqual([{ field: 'contacts[1].email', code: 'invalid_value' }]);
+    expect(reply(repeat).errors).toEqual([{ field: 'contacts.1.email', code: 'invalid_value' }]);
     expect([await writes(), await contacts()]).toEqual(before);
+  });
+
+  it('names a schema failure and a command failure on the same list with the same dotted path', async () => {
+    const owner = await signedIn('owner');
+    const made = await makeBareTenant(t.deps);
+    const url = `/tenants/${made.tenantId}/contacts`;
+    const { name: _name, ...nameless } = sami;
+
+    const schema = await put(url, { contacts: [huda, nameless] }, owner.headers);
+    const command = await put(
+      url,
+      { contacts: [huda, { ...sami, email: 'HUDA@nakheel.sa' }] },
+      owner.headers,
+    );
+
+    expect(reply(schema).errors).toEqual([{ field: 'contacts.1.name', code: 'required' }]);
+    expect(reply(command).errors).toEqual([{ field: 'contacts.1.email', code: 'invalid_value' }]);
   });
 });

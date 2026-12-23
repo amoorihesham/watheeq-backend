@@ -136,7 +136,7 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: FR-O6.1, and "before deletion starts" read as the start of day 29.
 - `setTenantEndDate` also refuses an end date more than 2 years after today (Riyadh) with 422, and the same date as already set is 200 and writes nothing.
   Why: a typo of a year must not hold a tenant's data for decades, and phase 10's rule that a no-change command is not recorded.
-- `setTenantContacts` with the same email twice is 422 `invalid_value` on `contacts[n].email`.
+- `setTenantContacts` with the same email twice is 422 `invalid_value` on `contacts.n.email`.
   Why: one person would get every notice twice.
 - A tenant that is both suspended and ended is `tenant_ended` in every code and state, as `TenantState` derives it.
   Why: one rule for the state and the refusal, so they never disagree.

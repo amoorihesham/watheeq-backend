@@ -209,10 +209,10 @@ describe('setTenantContacts', () => {
   });
 
   it.each([
-    ['an address with no domain', { ...huda, email: 'huda' }, 'contacts[1].email'],
-    ['an address with a space', { ...huda, email: 'hu da@nakheel.sa' }, 'contacts[1].email'],
-    ['an empty name', { ...huda, email: 'a@nakheel.sa', name: '' }, 'contacts[1].name'],
-    ['a name of blanks', { ...huda, email: 'a@nakheel.sa', name: '   ' }, 'contacts[1].name'],
+    ['an address with no domain', { ...huda, email: 'huda' }, 'contacts.1.email'],
+    ['an address with a space', { ...huda, email: 'hu da@nakheel.sa' }, 'contacts.1.email'],
+    ['an empty name', { ...huda, email: 'a@nakheel.sa', name: '' }, 'contacts.1.name'],
+    ['a name of blanks', { ...huda, email: 'a@nakheel.sa', name: '   ' }, 'contacts.1.name'],
   ])(
     'is 422 invalid_format on the contact at fault for %s (guard: parseOperatorInput in checkContacts)',
     async (_what, bad, field) => {
@@ -241,7 +241,7 @@ describe('setTenantContacts', () => {
 
     expect(refused).toMatchObject({
       code: 'validation_failed',
-      errors: [{ field: 'contacts[2].email', code: 'invalid_value' }],
+      errors: [{ field: 'contacts.2.email', code: 'invalid_value' }],
     });
     await expectNothingWritten(tenantId);
   });

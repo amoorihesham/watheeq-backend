@@ -89,12 +89,12 @@ function checkContacts(list: readonly CustomerContactRow[]): CustomerContactRow[
     const parsed = parseOperatorInput(contact, SOURCE);
     if (!parsed.ok) {
       for (const field of parsed.fields) {
-        errors.push({ field: `contacts[${n}].${field}`, code: 'invalid_format' });
+        errors.push({ field: `contacts.${n}.${field}`, code: 'invalid_format' });
       }
       return;
     }
     if (seen.has(parsed.email)) {
-      errors.push({ field: `contacts[${n}].email`, code: 'invalid_value' });
+      errors.push({ field: `contacts.${n}.email`, code: 'invalid_value' });
       return;
     }
     seen.add(parsed.email);
