@@ -603,3 +603,99 @@ export async function replaceCustomerContacts(
       .execute();
   }
 }
+
+/**
+ * The next tenant whose export is due, or null: a live tenant whose read-only window is open
+ * (`ends_on` in `window`) and whose export for that end date is not ready, either never tried or
+ * building with its retry time come. One tenant per call; a tenant that keeps failing waits for
+ * its own retry time, so it never holds back another.
+ */
+export async function findNextExportDue(
+  db: Db,
+  window: { from: string; to: string },
+  now: Date,
+): Promise<{ tenantId: string; endsOn: string } | null> {
+  const row = await db
+    .selectFrom('tenants')
+    .leftJoin('tenant_exports', (join) =>
+      join
+        .onRef('tenant_exports.tenant_id', '=', 'tenants.id')
+        .onRef('tenant_exports.ends_on', '=', 'tenants.ends_on'),
+    )
+    .select(['tenants.id as tenantId', 'tenants.ends_on as endsOn'])
+    .where('tenants.deleted_at', 'is', null)
+    .where('tenants.ends_on', '>=', window.from)
+    .where('tenants.ends_on', '<=', window.to)
+    .where((eb) =>
+      eb.or([
+        eb('tenant_exports.tenant_id', 'is', null),
+        eb.and([
+          eb('tenant_exports.status', '=', 'building'),
+          eb('tenant_exports.next_attempt_at', '<=', now),
+        ]),
+      ]),
+    )
+    .orderBy('tenants.ends_on')
+    .orderBy('tenants.id')
+    .limit(1)
+    .executeTakeFirst();
+  return row && row.endsOn !== null ? { tenantId: row.tenantId, endsOn: row.endsOn } : null;
+}
+
+/**
+ * Records the start of a build and when the next try is due if this one fails, so a crash
+ * mid-build is retried like any failure. Returns false when the export is already ready.
+ */
+export async function startExportAttempt(
+  db: Db,
+  tenantId: string,
+  endsOn: string,
+  at: Date,
+  retryAfter: (attempts: number) => Date,
+): Promise<boolean> {
+  const row = await db
+    .insertInto('tenant_exports')
+    .values({
+      tenant_id: tenantId,
+      ends_on: endsOn,
+      attempts: 1,
+      next_attempt_at: at,
+      created_at: at,
+    })
+    .onConflict((oc) =>
+      oc
+        .columns(['tenant_id', 'ends_on'])
+        .doUpdateSet((eb) => ({ attempts: eb('tenant_exports.attempts', '+', 1) }))
+        .where('tenant_exports.status', '=', 'building'),
+    )
+    .returning('attempts')
+    .executeTakeFirst();
+  if (!row) return false;
+  await db
+    .updateTable('tenant_exports')
+    .set({ next_attempt_at: retryAfter(row.attempts) })
+    .where('tenant_id', '=', tenantId)
+    .where('ends_on', '=', endsOn)
+    .execute();
+  return true;
+}
+
+/** Marks the export ready once its object is completely stored. */
+export async function markExportReady(
+  db: Db,
+  tenantId: string,
+  endsOn: string,
+  stored: { storageKey: string; sizeBytes: number; at: Date },
+) {
+  await db
+    .updateTable('tenant_exports')
+    .set({
+      status: 'ready',
+      storage_key: stored.storageKey,
+      size_bytes: stored.sizeBytes,
+      built_at: stored.at,
+    })
+    .where('tenant_id', '=', tenantId)
+    .where('ends_on', '=', endsOn)
+    .execute();
+}

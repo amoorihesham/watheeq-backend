@@ -78,8 +78,8 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 ## 6. Tenant lifecycle (phase 11)
 
 Decided on 2026-12-22; this section describes the plan in [phases/phase-11.md](phases/phase-11.md), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
-Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, and the deletion reminder.
-Not built yet: the export, the deletion run, and the certificate.
+Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, the deletion reminder, and the export build (the download link is not built yet).
+Not built yet: the download of the export, the deletion run, and the certificate.
 The code and this section are brought together at the end of the phase.
 
 ### Data
@@ -115,7 +115,8 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later and at most 2 years ahead (Riyadh time); a cancel works until day 29 starts.
 - **Quiet tenants:** the sweep skips escalations of suspended, read-only, and deleting tenants without recording them, and the tenant outbox holds every template except `password_reset` and `verify_email` for such a tenant until resume.
   SLA clocks keep running during a suspension.
-- **Export:** the sweep builds one ZIP per read-only tenant, one tenant per pass, stores it under `exports/<tenantId>/`, then queues the export notice to the contacts.
+- **Export:** the sweep builds one ZIP per read-only tenant and end date, one tenant per pass, stores it at `exports/<tenantId>/<end date>/export.zip` (each stored file read within `S3_EXPORT_TIMEOUT_MS`), marks it ready, and a later step of the same pass queues the export notice to the contacts (also for a contact added later).
+  A failed build is retried after 1, 5, 15, then every 60 minutes.
   The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
 - **Reminder:** queued on any pass from day 22 to day 28 of an end, once per end date and address (a unique key refuses the repeats).
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.

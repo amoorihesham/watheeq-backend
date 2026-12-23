@@ -4,6 +4,7 @@ import {
   deletesOnOf,
   deriveTenantLifecycle,
   readOnlyUntilOf,
+  readOnlyWindowEndDates,
   reminderDueEndDates,
   riyadhDate,
   type TenantFacts,
@@ -141,5 +142,15 @@ describe('tenantAccessAt', () => {
   it.each(cases)('%s', (_name, over, at, expected) => {
     const { ready: _ready, ...facts } = ended(over);
     expect(tenantAccessAt(facts, new Date(at))).toBe(expected);
+  });
+});
+
+describe('readOnlyWindowEndDates', () => {
+  it('is the end dates whose day 1 to day 28 holds the date', () => {
+    expect(readOnlyWindowEndDates('2026-12-29')).toEqual({ from: '2026-12-02', to: '2026-12-29' });
+    // End date 2026-12-01: day 28 is 2026-12-28, day 29 is 2026-12-29.
+    expect(readOnlyWindowEndDates('2026-12-28').from).toBe('2026-12-01');
+    expect(readOnlyWindowEndDates('2026-12-29').from > '2026-12-01').toBe(true);
+    expect(readOnlyWindowEndDates('2027-01-05')).toEqual({ from: '2026-12-09', to: '2027-01-05' });
   });
 });

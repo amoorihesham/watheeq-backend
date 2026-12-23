@@ -526,6 +526,36 @@ export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, user
 }
 
 /**
+ * The contacts owed the export notice: one row per contact of every live tenant whose export for
+ * its current end date is ready and whose read-only window is open (`ends_on` in `window`). A
+ * contact added after the first notice shows up here and gets one of their own. One query for
+ * the whole pass.
+ */
+export function findExportNoticeRecipients(db: Db, window: { from: string; to: string }) {
+  return db
+    .selectFrom('tenants')
+    .innerJoin('tenant_exports', (join) =>
+      join
+        .onRef('tenant_exports.tenant_id', '=', 'tenants.id')
+        .onRef('tenant_exports.ends_on', '=', 'tenants.ends_on'),
+    )
+    .innerJoin('customer_contacts', 'customer_contacts.tenant_id', 'tenants.id')
+    .select([
+      'tenants.id as tenantId',
+      'tenants.ends_on as endsOn',
+      'customer_contacts.email as email',
+      'customer_contacts.locale as locale',
+    ])
+    .where('tenant_exports.status', '=', 'ready')
+    .where('tenants.deleted_at', 'is', null)
+    .where('tenants.ends_on', '>=', window.from)
+    .where('tenants.ends_on', '<=', window.to)
+    .orderBy('tenants.id')
+    .orderBy('customer_contacts.id')
+    .execute();
+}
+
+/**
  * The contacts owed a deletion reminder: one row per contact of every live tenant whose end date is
  * in `[from, to]`. One query for the whole pass, whatever the number of tenants.
  */
