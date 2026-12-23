@@ -1,7 +1,7 @@
 # Phase 11 - Suspend, end, export, and delete a tenant (backend)
 
 Inputs: [roadmap.md](../roadmap.md) phase 11 and the items moved there from phase 9, [operator-prd.md](../operator-prd.md) O5, O6, FR-O0.2 to FR-O0.5, FR-O1.6, FR-O2.4, FR-O5.1 to FR-O5.3, FR-O6.1 to FR-O6.6, NFR-O3, NFR-O4, decisions D4, D4b, D11, [prd.md](../prd.md) FR-8.12b and FR-8.12c, [operator-design.md](../operator-design.md), [design.md](../design.md), [codebase.md](../codebase.md) (sections 4, 7, 8, 9), [decisions/](../decisions/) (ADR 0001, 0003, 0005, 0013, 0014 most), [phase-10.md](phase-10.md) retro, contracts [operator.yaml](../../contracts/operator.yaml) v0.4.3 and [openapi.yaml](../../contracts/openapi.yaml) v0.19.0.
-Status: approved at gate 1 on 2026-12-22, Q1 to Q6 resolved, defaults kept; away mode not set.
+Status: approved at gate 1 on 2026-12-22, Q1 to Q6 resolved, defaults kept; away mode set on 2026-12-23 for the rest of this plan (slices D2 to G); slice PRs may be merged on green CI.
 
 ## Goal
 
