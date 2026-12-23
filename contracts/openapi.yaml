@@ -2327,7 +2327,8 @@ paths:
         The browser downloads the file straight from storage through the link, which is resumable and valid for 1 hour (`expiresAt`); ask for a link when the user clicks, and never store one.
         The ZIP holds `export.json` (`{ "formatVersion": 1 }`, the version of this layout), `people.json` (every person's name and email, erased people as erased), `record-of-changes.json` (the tenant's record of changes, newest first), and a folder per request, `requests/<reference>/`: `request.json` (the request, its history, thread, internal notes, questions and answers, with the path of each file) and `files/<attachmentId>/<file name>` for each file.
         `people.json` and `record-of-changes.json` are arrays, shaped as `GET /users` and `GET /audit-events` show them; a deleted request is not in the file.
-        The file name is as the person gave it, with `/`, `\`, and control characters replaced by `_`; the attachment ID keeps two files of one name apart.
+        The file name is the person's own, made safe as one path part: `/`, `\`, `<>:"|?*`, and control characters become `_`; trailing dots and spaces are dropped; a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension, any case) gets a `_` in front; the name is cut to 200 UTF-8 bytes between characters, keeping a short extension; an empty result is `file`.
+        The attachment ID keeps two files of one name apart.
         Operators never see the link, because the file is request content.
         Works in a read-only tenant, since it is a `GET`.
       responses:
