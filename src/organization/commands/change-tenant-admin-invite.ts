@@ -22,14 +22,16 @@ import { sendNewInviteLink } from './resend-tenant-admin-invite.ts';
  * one transaction.
  * A change to the person's current address is a resend (`user.invited` and
  * `tenant.admin_invite_resent`), so the tenant's record never claims a change that did not happen.
- * Refuses in the order 403, 404, 409 `tenant_suspended`, `tenant_ended`, or `invalid_transition`
- * (a tenant that cannot accept a link), 409 `invite_accepted`, 422, 409 `email_taken`; a refusal writes
- * nothing. The address follows `inviteUser`'s domain rules: on the tenant's own domain it is
+ * Refuses in the order 403, 404 (no tenant), 409 `tenant_suspended`, `tenant_ended`, or
+ * `invalid_transition` (a tenant that cannot accept a link), 404 (no invited account), 409
+ * `invite_accepted`, 422, 409 `email_taken`; a refusal writes nothing.
+ * The address follows `inviteUser`'s domain rules: on the tenant's own domain it is
  * inside, on no registered domain it is outside (`outsideDomains`), and on another tenant's domain
  * it is 422 `domain_not_registered` on `adminEmail` (as `createTenant`), before the 409, so the 409
- * does not say that such an address has an account. Locks the caller's operator row, then the tenant row `FOR SHARE`, then the Tenant-Admin's user row, then moves the
- * address (the unique index decides two moves to one address) and replaces the link; two changes
- * at once queue on the user row, and the later one moves the account again.
+ * does not say that such an address has an account.
+ * Locks the caller's operator row, then the tenant row `FOR SHARE`, then the Tenant-Admin's user
+ * row, then moves the address (the unique index decides two moves to one address) and replaces the
+ * link; two changes at once queue on the user row, and the later one moves the account again.
  */
 export async function changeTenantAdminInvite(
   { db, now }: Pick<Deps, 'db' | 'now'>,

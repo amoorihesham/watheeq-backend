@@ -11,9 +11,9 @@ import { findTenantAccess } from '../tenant-access.ts';
 
 /**
  * Suspends a tenant for an operator (FR-O5.1), or resumes it (FR-O5.3), for `suspendTenant` and
- * `resumeTenant`: while suspended the tenant refuses every change and is quiet (ADR 0017). Writes `tenant.suspended` or `tenant.resumed` to
- * the tenant's record as Watheeq (no actor, so the tenant never learns which operator) and to the
- * operator record, in one transaction. A suspend of a suspended tenant, or a resume of one that is
+ * `resumeTenant`: while suspended the tenant refuses every change and is quiet (ADR 0017). Writes
+ * `tenant.suspended` or `tenant.resumed` to the tenant's record as Watheeq (no actor, so the
+ * tenant never learns which operator) and to the operator record, in one transaction. A suspend of a suspended tenant, or a resume of one that is
  * not suspended, changes and writes nothing. An ended tenant (read-only, deleting, or deleted) is
  * 409 `invalid_transition` for both. Refuses in the order 403, 404, 409.
  * Locks the caller's operator row, then the tenant row `FOR NO KEY UPDATE`, and judges the state
