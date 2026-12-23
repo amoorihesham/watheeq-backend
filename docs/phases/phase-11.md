@@ -223,6 +223,8 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: a stale `ready` row made the same date set again serve the old archive with no new notice, since the outbox key (tenant, template, end date, address) refuses a second one. The delete of the object is left out because a store call cannot be rolled back with the transaction, a delete after the commit can fail and leaves the same state, the rebuild writes the same key and so overwrites the object, and T19 removes the whole `exports/<tenantId>/` prefix. The old archive stays in the bucket for a tenant that never sets a date again, until deletion or the bucket lifecycle (T23).
 - DEFAULT (taken in away mode, E1 review): `markExportReady` updates only a row that is `building` with this attempt's number, and `startExportAttempt` returns that number.
   Why: a build still running when a cancel lands must not mark a deleted or rebuilt row ready. The sweep lock keeps two builds of one tenant apart, so the attempt number is enough; a row deleted and recreated with the same number would need two sweeps at once.
+- DEFAULT (taken in away mode, E1 review): slice E is cut into E1 (T15, T16) and E2 (T17), and the export build stays in the sweep pass, with its "over 30 seconds" trigger recorded as expected at the pilot.
+  Why: 43 files against the limit of 40; moving the build into its own loop is a design change that the first timed export should decide.
 
 ## Mini design
 
@@ -305,7 +307,8 @@ Estimates count source files, one test file per command or query, docs, and cont
 | C2. Suspend | `feat/phase-11c2-suspend` | T9, T10 | An operator suspends and resumes; the tenant list shows every state | 16 | 2 operations live; `operator.yaml` 0.6.0 minor with handoff (no contacts) |
 | D1. Contacts | `feat/phase-11d1-contacts` | T11, T12 | Contacts recorded and emailed by the sweep | 16 | 1 operation live; `operator.yaml` 0.7.0 minor with handoff (`Tenant.contacts`) |
 | D2. End | `feat/phase-11d2-end` | T13, T14 | An Owner ends a tenant; it turns read-only and the reminder goes out | 14 | 2 operations live |
-| E. Export | `feat/phase-11e-export` | T15 to T17 | The GC downloads a complete export | 24 | `getTenantExport` live, tenant patch |
+| E1. Export build | `feat/phase-11e1-export` | T15, T16 | A read-only tenant's export is built, stored, and announced | 36 | none |
+| E2. Export download | `feat/phase-11e2-download` | T17 | The GC downloads a complete export | 8 | `getTenantExport` live, tenant patch; carries the file-name rule of ADR 0017 into its description |
 | F1. Deletion | `feat/phase-11f1-deletion` | T18, T19 | A due tenant's data and files are deleted and proven gone | 16 | none |
 | F2. Deletion run | `feat/phase-11f2-run` | T20, T21 | Day 29 deletes without an operator; failures alert Owners; certificate | 15 | none |
 | G. Proof | `feat/phase-11g-proof` | T22, T23 | The demo and the docs | 7 | none |
@@ -346,7 +349,8 @@ Estimates count source files, one test file per command or query, docs, and cont
 - A tenant-wide clock pause during suspension (Q2 (b)): trigger, a GC disputes breach figures from a suspension.
 - An e2e profile operator and a suspended tenant: trigger, the frontend answers #69 or asks for the read-only banner.
 - An index on `tenants (ends_on)` for the sweep's due lists: trigger, either list shows up as slow.
-- Exports in their own loop: trigger, a build longer than 30 seconds.
+- Exports in their own loop: trigger, a build longer than 30 seconds. This trigger is expected to fire at the pilot: the build runs inside the sweep pass, so Q3's scenario of 6 GB of files would stall escalations and outboxes for minutes (one tenant per pass, and a retry every 1 to 60 minutes while it fails).
+- The export notice step (`queueExportNotices`) re-attempts one insert per contact of every ready export on every pass of the read-only window, and the outbox key refuses each repeat: exclude contacts that already have a notice in the read when the contact count makes the pass slow (the same trigger as the reminder's).
 
 ## Notes for the retro
 
@@ -525,3 +529,5 @@ Estimates count source files, one test file per command or query, docs, and cont
 - E1 review, finding 3 (NFR-3 for people): `.where('tenant_id', '=', tenantId)` removed in `findUsersPage` (`users/queries.ts`), which `allPeople` reads: `holds nothing of a second tenant's people, requests, files, or events` failed, 1 failed of 18, 1 run; restored after.
 - E1 review, finding 4 (a failed store left the entry stream open): `zipChunks` now destroys the entry being read and calls `return()` on the entries list in its `finally`; a closed entry stream also ends the wait for it, so the writer's loop cannot hang on it. Test "destroys the entry being read and closes the entries list" in `zip.test.ts`, 1 run each.
   `reading?.destroy()` removed: 1 failed (the stream was still open). `iterator.return()` removed: 1 failed (the entries list was not closed). Both restored.
+- E1 review, finding 6 (the build stalls the sweep): the build runs inside the pass, so a tenant with Q3's 6 GB of files holds escalations and outboxes for minutes. It is not moved to its own loop now; the "build longer than 30 seconds" trigger in Deferred hardening is expected to fire at the pilot, and the first real export should be timed.
+- E1 review, finding 8 (process): slice E was planned at 24 files and came to 43 against the limit of 40, because the export touched the shared readers (history, messages, audit events, people), storage, config, and docs as well as the build. It is cut in two: E1 (T15, T16; 36 files against `dev`, `pnpm-lock.yaml` and `schema.ts` not counted) on `feat/phase-11e1-export`, E2 (T17) on `feat/phase-11e2-download`. Next time, count the readers a task has to change before estimating the slice.
