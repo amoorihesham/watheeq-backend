@@ -504,6 +504,16 @@ export async function markContactEmailFailed(
     .execute();
 }
 
+/** Deletes sent and failed contact emails whose sent time, or last attempt for a failed one, is before `before`. */
+export async function deleteOldContactEmails(db: Db, before: Date): Promise<number> {
+  const result = await db
+    .deleteFrom('contact_outbox_emails')
+    .where('status', '<>', 'pending')
+    .where((eb) => eb.fn.coalesce('sent_at', 'next_attempt_at'), '<', before)
+    .executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
 /** Deletes the person's invitation emails still waiting to be sent; a sent one stays. */
 export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, userId: string) {
   await db

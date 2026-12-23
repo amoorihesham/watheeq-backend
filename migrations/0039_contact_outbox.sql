@@ -3,7 +3,11 @@
 -- operator, and the certificate goes out after the tenant is deleted, so the rows keep the
 -- recipient's address and language themselves and name no row of customer_contacts: setting the
 -- contact list replaces its rows, which must not break a queued email. The rows outlive the tenant
--- (FR-O6.6) like the tenants tombstone they reference, and a row stays after it is sent.
+-- (the deletion run leaves them) like the tenants tombstone they reference. The sweep's clean-up
+-- deletes a sent row 30 days after sent_at and a failed row 30 days after its last attempt
+-- (next_attempt_at, which a failure leaves as it was), so an address replaced in
+-- customer_contacts does not stay here with no end date. Proof that the data was deleted is the
+-- operator record, not these rows.
 -- It holds no request content (NFR-2): the email names the tenant and dates, read when it is sent.
 CREATE TABLE contact_outbox_emails (
   id uuid PRIMARY KEY DEFAULT uuidv7(),

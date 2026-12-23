@@ -1,6 +1,7 @@
 import { findStaleUploads, removeStaleUpload } from '../attachments/commands/clean-up-uploads.ts';
 import { purgeDeadSessions, purgeLoginFailures } from '../auth/commands/purge-expired.ts';
 import type { Deps } from '../deps.ts';
+import { purgeContactEmails } from '../notifications/commands/purge-contact-emails.ts';
 import { sendContactEmail } from '../notifications/commands/send-contact-email.ts';
 import { sendOperatorEmail } from '../notifications/commands/send-operator-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
@@ -168,6 +169,7 @@ export function createSweep(
       purgeLoginFailures,
       purgeOperatorLoginFailures,
       purgeOperatorSessions,
+      purgeContactEmails,
     ]) {
       try {
         await purge(deps);

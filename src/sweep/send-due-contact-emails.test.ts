@@ -252,6 +252,41 @@ describe('contact emails', () => {
     ]);
   });
 
+  it('removes sent rows after 30 days in the sweep clean-up, and keeps newer ones (guard: purgeContactEmails in the sweep)', async () => {
+    const old = await newContact();
+    const recent = await newContact();
+    for (const [recipient, days] of [
+      [old, 31],
+      [recent, 29],
+    ] as const) {
+      const at = new Date(DEMO_INSTANT.getTime() - days * 24 * 3_600_000);
+      await t.deps.db
+        .insertInto('contact_outbox_emails')
+        .values({
+          tenant_id: tenant.tenantId,
+          recipient_email: recipient,
+          locale: 'en',
+          template: 'tenant_export_ready',
+          ends_on: '2026-11-08',
+          status: 'sent',
+          attempts: 1,
+          next_attempt_at: at,
+          sent_at: at,
+          created_at: at,
+        })
+        .execute();
+    }
+
+    await sweepWith({}).tick();
+
+    const left = await t.deps.db
+      .selectFrom('contact_outbox_emails')
+      .select('recipient_email')
+      .where('tenant_id', '=', tenant.tenantId)
+      .execute();
+    expect(left).toEqual([{ recipient_email: recent }]);
+  });
+
   it('shows no request content and no tenant user: the tenant name and dates only (NFR-2)', async () => {
     const recipientEmail = await newContact();
     await queue({ recipientEmail, template: 'tenant_deletion_reminder' });
@@ -342,8 +377,10 @@ describe('the contact outbox is apart from the others', () => {
         );
       }
       expect(await mailTo(tenant.gc.email)).toHaveLength(1);
+      // The clean-up reads the same table, and its failure is logged without stopping the pass.
       expect(logged.map((entry) => entry.message)).toEqual([
         'sweep: listing due contact emails failed',
+        'sweep: a purge failed',
       ]);
     });
   });

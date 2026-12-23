@@ -159,8 +159,8 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: the roadmap's "minimal contract record for the customer contacts", and FR-O6.6 keeps the contract record.
 - `setTenantEndDate` on a tenant with no contact is 409 `no_customer_contact`.
   Why: the export notice and the certificate would reach nobody.
-- Contact emails have their own outbox, `contact_outbox_emails`, sent by the same sweep with the same retries, kept until sent even after the tenant is deleted.
-  Why: a contact is neither a tenant user nor an operator, and the certificate is sent after deletion.
+- Contact emails have their own outbox, `contact_outbox_emails`, sent by the same sweep with the same retries, kept until sent even after the tenant is deleted; sent and failed rows are deleted 30 days after `sent_at`, or after their last attempt for a failed row, by the sweep's clean-up, for every template.
+  Why: a contact is neither a tenant user nor an operator, and the certificate is sent after deletion; an address replaced in `customer_contacts` must not stay in the outbox with no end date, and proof of deletion lives in the operator record, not in these rows.
 - The export notice is queued when the export is built (minutes after the end date starts) and names the deletion date; the reminder is queued once on day 22; both are unique per tenant, kind, and end date.
   Why: "the export is ready" must be true when it arrives, and a new end date after a cancel earns new notices.
 - The export is a tenant operation, `getTenantExport` (GC only, permission `tenant.export`), answering a short-lived download link while read-only, 409 `export_not_ready` while it builds, 403 `forbidden` to a caller without the permission, and 404 outside the window.
@@ -172,7 +172,7 @@ Each one shapes the system; the owner writes the resolution under each.
   Why: files first means a failed run leaves rows to retry from, never orphaned files with no record; inside the sweep it never meets another sweep step.
 - A failed run is recorded on the tenant (`deletion_attempts`, `deletion_failed_at`), retried each hour, and alerts every active Owner by operator email `tenant_deletion_failed` on the first failure and again if day 30 ends undeleted.
   Why: FR-O6.5's 1-hour alert without an email every hour.
-- What survives deletion: the `tenants` row as a tombstone (ID, name, created, end date, deleted date, backup expiry), `customer_contacts`, `contact_outbox_emails`, `tenant_suspensions`, and `operator_events`; every domain is freed.
+- What survives deletion: the `tenants` row as a tombstone (ID, name, created, end date, deleted date, backup expiry), `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep's clean-up removes sent and failed rows after 30 days), `tenant_suspensions`, and `operator_events`; every domain is freed.
   Why: FR-O2.4 shows "deleted", FR-O6.6 keeps the contract record, and phase 12 reads suspensions for past seat reports.
 - `BACKUP_RETENTION_DAYS` in config (refused above 25) sets the certificate's backup expiry, `deleted on + retention`.
   Why: D11; the backup schedule itself is infrastructure, added to the pre-deployment list.
@@ -407,7 +407,7 @@ Estimates count source files, one test file per command or query, docs, and cont
   Queue once, `onConflict ... doNothing` removed: 1 failed.
   Decision: the outbox row holds the contact's address and language, not `contact_id`, and no foreign key to `customer_contacts`; `setTenantContacts` stays a delete and insert, and a queued email still goes to the address it was queued for (a test replaces the list after queuing).
   The tenant's name and the dates are read when the email is sent from `tenants`, which stays as the tombstone, so the row holds no text but the address.
-  The address is `company_record` in `ERASURE_COLUMNS` like the list; sent rows keep it, as the plan says.
+  The address is `company_record` in `ERASURE_COLUMNS` like the list; sent and failed rows keep it for 30 days after `sent_at` or the last attempt, then the sweep's clean-up (`purgeContactEmails`) deletes them (slice D1 review).
   Unique key is `(tenant_id, template, ends_on, recipient_email)`: the plan's three columns would have allowed one contact per notice.
   Contact emails are not held for quiet tenants (the export notice goes to a read-only tenant). Sent after the operator emails, in their own try, with `deliverEmail`'s retries (not copied).
   Dates are `YYYY-MM-DD` in Riyadh; the deletion date is `ends_on + 28 days`; a certificate queued before the tenant is deleted throws and stays pending.
