@@ -87,8 +87,8 @@ tenant_suspensions       tenant_id, id, started_at, ended_at?   (one open per te
 tenants                  + ends_on date?, deleted_at?, backups_expire_on date?,
                            deletion_attempts, deletion_next_at?, deletion_failed_at?
 customer_contacts        tenant_id, id, name, email, locale, created_at   (1 to 5 per tenant, kept after deletion)
-contact_outbox_emails    id, tenant_id, contact_id, template, ends_on, data, status, attempts, next_attempt_at, ...
-                         (unique per tenant, template, ends_on for the notices; kept until sent)
+contact_outbox_emails    id, tenant_id, recipient_email, locale, template, ends_on, status, attempts, next_attempt_at, ...
+                         (unique per tenant, template, ends_on, address; no contact_id; deleted 30 days after sent or last attempt)
 tenant_exports           tenant_id, ends_on, status (building | ready), storage_key?, size_bytes?, built_at?, attempts, next_attempt_at
 ```
 
@@ -97,7 +97,7 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   The window is derived: read-only from 00:00 of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry.
 - State is derived in one pure function, in the order deleted, deleting, read_only, suspended, setting_up, ready.
   Suspension and end are independent facts: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
-- Survives deletion: the `tenants` row as a tombstone, `customer_contacts`, `contact_outbox_emails`, `tenant_suspensions`, and `operator_events`.
+- Survives deletion: the `tenants` row as a tombstone, `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep removes sent and failed rows after 30 days), `tenant_suspensions`, and `operator_events`.
   The customer contacts' names and emails are not in either record of changes (ADR 0005).
 - Events: `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled` in both records, shown to the tenant as Watheeq; `tenant.contacts_set`, `tenant.deleted`, and `tenant.deletion_failed` in the operator record only.
 

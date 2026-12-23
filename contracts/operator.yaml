@@ -1064,7 +1064,7 @@ components:
         targetId: { $ref: '#/components/schemas/Id' }
         data:
           type: object
-          description: IDs, codes, names of tenants, domains, and booleans; never a person's name or email.
+          description: IDs, codes, names of tenants, domains, counts (numbers), and booleans; never a person's name or email.
           additionalProperties: true
           example: { name: Nakheel, domain: nakheel.sa }
         at: { type: string, format: date-time }
