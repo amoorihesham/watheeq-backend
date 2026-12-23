@@ -405,12 +405,21 @@ export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId:
   return query.execute();
 }
 
-/** A tenant's own row, or null. */
+const TENANT_VIEW_COLUMNS = [
+  'id',
+  'name',
+  'created_at',
+  'ends_on',
+  'deleted_at',
+  'backups_expire_on',
+] as const;
+
+/** A tenant's own row, with the lifecycle facts the view derives from, or null. */
 export async function findTenantRow(db: Db, tenantId: string) {
   return (
     (await db
       .selectFrom('tenants')
-      .select(['id', 'name', 'created_at'])
+      .select(TENANT_VIEW_COLUMNS)
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
@@ -483,7 +492,7 @@ export async function findTenantRowsPage(
   db: Db,
   query: { after: { at: Date; id: string } | null; limit: number },
 ) {
-  let rows = db.selectFrom('tenants').select(['id', 'name', 'created_at']);
+  let rows = db.selectFrom('tenants').select(TENANT_VIEW_COLUMNS);
   const { after } = query;
   if (after) {
     rows = rows.where((eb) =>
@@ -491,6 +500,17 @@ export async function findTenantRowsPage(
     );
   }
   return rows.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(query.limit).execute();
+}
+
+/** The open suspension of each of the given tenants that has one: when it began. */
+export async function findOpenSuspensionsOf(db: Db, tenantIds: readonly string[]) {
+  if (tenantIds.length === 0) return [];
+  return db
+    .selectFrom('tenant_suspensions')
+    .select(['tenant_id', 'started_at'])
+    .where('tenant_id', 'in', tenantIds)
+    .where('ended_at', 'is', null)
+    .execute();
 }
 
 /** The registered domains of the given tenants, oldest first within a tenant. */

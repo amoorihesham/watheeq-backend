@@ -405,17 +405,23 @@ describe('POST /tenants/{id}/suspend and /resume', () => {
     const first = await post(suspend, {}, owner.headers);
     expect(first.statusCode).toBe(200);
     assertMatchesContract('suspendTenant', first, contract);
-    expect(reply(first)).toMatchObject({ id: made.tenantId });
+    expect(reply(first)).toMatchObject({
+      id: made.tenantId,
+      state: 'suspended',
+      suspendedSince: expect.any(String),
+    });
     const afterSuspend = [await writes(), await suspensions()];
 
     const second = await post(suspend, {}, billing.headers);
     expect(second.statusCode).toBe(200);
     assertMatchesContract('suspendTenant', second, contract);
+    expect(reply(second)).toMatchObject({ state: 'suspended' });
     expect([await writes(), await suspensions()]).toEqual(afterSuspend);
 
     const resumed = await post(resume, {}, billing.headers);
     expect(resumed.statusCode).toBe(200);
     assertMatchesContract('resumeTenant', resumed, contract);
+    expect(reply(resumed)).toMatchObject({ state: 'setting_up', suspendedSince: null });
     const afterResume = [await writes(), await suspensions()];
     expect(afterResume).not.toEqual(afterSuspend);
 

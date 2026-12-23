@@ -10,7 +10,7 @@ export type ListTenantsQuery = { limit?: number; cursor?: string };
 
 /**
  * The tenants, newest first (`GET /tenants`), open to every operator role (FR-O1.6), so it checks
- * no permission. One page is the tenant rows plus four queries over the page's IDs, never one
+ * no permission. One page is the tenant rows plus five queries over the page's IDs, never one
  * query per tenant.
  */
 export async function listTenants(deps: Pick<Deps, 'db' | 'now'>, query: ListTenantsQuery) {

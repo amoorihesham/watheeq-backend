@@ -1,46 +1,77 @@
 import type { Deps } from '../deps.ts';
+import { addDays, deriveTenantLifecycle, riyadhDate } from './core/tenant-lifecycle.ts';
 import {
   countUsersByStatusOf,
   findEmailDomainsOf,
+  findOpenSuspensionsOf,
   findTenantIdsWithGc,
   findTenantRow,
   findWatheeqAdminsOf,
 } from './queries.ts';
 
 const DAY_MS = 24 * 3_600_000;
+const READ_ONLY_LAST_DAY = 28;
 
-type TenantRow = { id: string; name: string; created_at: Date };
+type TenantRow = {
+  id: string;
+  name: string;
+  created_at: Date;
+  ends_on: string | null;
+  deleted_at: Date | null;
+  backups_expire_on: string | null;
+};
 
 /**
  * Tenants as the operator API shows them (`Tenant` in `operator.yaml`): name, derived state,
  * domains, and counts, with no request content and no person's name (FR-O0.2). The state is not
- * stored: `setting_up` until the tenant has a domain and a live GC, then `ready` (FR-O2.4).
+ * stored: `deriveTenantLifecycle` reads the end date, the deletion, an open suspension, and
+ * whether the tenant has a domain and a live GC (FR-O2.4, ADR 0017); the dates are Riyadh dates.
  * `adminInvite` follows the account `createTenant` invited (`tenants.watheeq_admin_id`), not the
  * oldest Tenant-Admin: null for a tenant made without an operator, and null once that account is
  * erased (no address left) or deactivated (no invite left to fix).
- * Four queries however many tenants, each reading only the given tenants' rows.
+ * Five queries however many tenants, each reading only the given tenants' rows.
  */
 export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, rows: TenantRow[]) {
   const ids = rows.map((row) => row.id);
   const at = now();
-  const [domains, counts, withGc, admins] = await Promise.all([
+  const [domains, counts, withGc, admins, suspensions] = await Promise.all([
     findEmailDomainsOf(db, ids),
     countUsersByStatusOf(db, ids),
     findTenantIdsWithGc(db, ids, at),
     findWatheeqAdminsOf(db, ids),
+    findOpenSuspensionsOf(db, ids),
   ]);
   return rows.map((tenant) => {
     const own = domains.filter((d) => d.tenant_id === tenant.id).map((d) => d.domain);
     const countOf = (status: string) =>
       Number(counts.find((c) => c.tenant_id === tenant.id && c.status === status)?.n ?? 0);
     const admin = admins.find((a) => a.tenant_id === tenant.id);
-    const ready = own.length > 0 && withGc.includes(tenant.id);
+    const suspendedSince = suspensions.find((s) => s.tenant_id === tenant.id)?.started_at ?? null;
+    const { state, deletesOn } = deriveTenantLifecycle(
+      {
+        ready: own.length > 0 && withGc.includes(tenant.id),
+        suspended: suspendedSince !== null,
+        endsOn: tenant.ends_on,
+        deletedAt: tenant.deleted_at,
+      },
+      at,
+    );
     return {
       id: tenant.id,
       name: tenant.name,
-      state: ready ? ('ready' as const) : ('setting_up' as const),
-      setupDays: ready ? null : Math.floor((at.getTime() - tenant.created_at.getTime()) / DAY_MS),
+      state,
+      setupDays:
+        state !== 'setting_up'
+          ? null
+          : Math.floor((at.getTime() - tenant.created_at.getTime()) / DAY_MS),
       createdAt: tenant.created_at.toISOString(),
+      suspendedSince: suspendedSince?.toISOString() ?? null,
+      endsOn: tenant.ends_on,
+      readOnlyUntil:
+        tenant.ends_on === null ? null : addDays(tenant.ends_on, READ_ONLY_LAST_DAY - 1),
+      deletesOn,
+      deletedOn: tenant.deleted_at === null ? null : riyadhDate(tenant.deleted_at),
+      backupsExpireOn: tenant.backups_expire_on,
       domains: own,
       userCounts: {
         prepared: countOf('prepared'),

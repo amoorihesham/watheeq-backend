@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.5.1
+  version: 0.6.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -396,7 +396,7 @@ paths:
         Roles: Owner, Support, Billing.
         Newest first, ties broken by ID, paged by a cursor.
         A tenant's `state` is derived from its own rows, never stored: `setting_up` until it has a registered email domain and a General Counsel, then `ready`.
-        `suspended`, `read_only` (ended, in its 28 days), `deleting`, and `deleted` are added to `TenantState` in 0.5.0 and sent from the phase 11 slice that fills the lifecycle fields of `Tenant` (0.6.0); a client shows an unknown state as its raw text.
+        `suspended`, `read_only` (ended, in its 28 days), `deleting`, and `deleted` are sent from 0.6.0, with the lifecycle dates of `Tenant`; a client shows an unknown state as its raw text.
         No reply holds request content (FR-O0.2).
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -886,7 +886,7 @@ components:
       description: |
         Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (day 29 on, the run not done yet), `read_only` (ended: days 1 to 28), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
         A suspended tenant that is also ended reads `read_only`, and its refusals are `tenant_ended`.
-        The first two values are sent now; the others are sent once their slice is built (phase 11 plan).
+        Every value is sent from 0.6.0.
 
     Problem:
       type: object
@@ -1078,13 +1078,19 @@ components:
     Tenant:
       type: object
       description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite shows an address because the operator typed it.'
-      required: [id, name, state, setupDays, createdAt, domains, userCounts, adminInvite]
+      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, userCounts, adminInvite]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         state: { $ref: '#/components/schemas/TenantState' }
         setupDays: { type: [integer, 'null'], minimum: 0, description: 'Whole days since creation while `state` is `setting_up`; null otherwise.' }
         createdAt: { type: string, format: date-time }
+        suspendedSince: { type: [string, 'null'], format: date-time, description: 'When the open suspension began; null when the tenant is not suspended.' }
+        endsOn: { type: [string, 'null'], format: date, description: 'The first read-only day (day 1), `YYYY-MM-DD` in Riyadh time; null when no end is set.' }
+        readOnlyUntil: { type: [string, 'null'], format: date, description: 'The last read-only day (day 28), `endsOn` plus 27 days; null when no end is set.' }
+        deletesOn: { type: [string, 'null'], format: date, description: 'The day deletion starts (day 29), `endsOn` plus 28 days; null when no end is set. Kept after deletion.' }
+        deletedOn: { type: [string, 'null'], format: date, description: 'The Riyadh date the data was removed; null until `state` is `deleted`.' }
+        backupsExpireOn: { type: [string, 'null'], format: date, description: 'The date the last backup holding the tenant''s data expires; null until `state` is `deleted`.' }
         domains:
           type: array
           items: { type: string }
