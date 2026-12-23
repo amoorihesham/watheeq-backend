@@ -30,6 +30,11 @@ const t = useTestDeps();
 
 const LATER = new Date(DEMO_INSTANT.getTime() + 30 * 24 * 60 * 60_000);
 const getLater = () => ({ ...t.deps, now: fixedNow(LATER) });
+// Sunday 16:00 Riyadh, 6 hours after the request is submitted at DEMO_INSTANT (Sunday 10:00). The
+// notice is 8 working hours (480 counted minutes): Sunday counts until 17:00 (420), so 70% (336
+// minutes, 15:36) has passed and 100% (Monday 09:00) has not.
+const PAST_70_BEFORE_100 = new Date('2026-11-08T13:00:00Z');
+const atRiskPass = () => ({ ...t.deps, now: fixedNow(PAST_70_BEFORE_100) });
 
 let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
 let requestId: string;
@@ -63,7 +68,7 @@ const escalationsOfRequest = () =>
 const gcAlerts = () =>
   t.deps.db
     .selectFrom('notifications')
-    .select('id')
+    .select(['id', 'kind'])
     .where('tenant_id', '=', tenant.tenantId)
     .where('user_id', '=', tenant.gc.id)
     .execute();
@@ -87,10 +92,11 @@ function queue(template: 'reset_password' | 'request_accepted') {
 
 const dueOfTenant = async () =>
   (await findDueEmails(getLater())).filter((email) => email.tenantId === tenant.tenantId);
-const listed = async () =>
-  (await listEscalationCandidates(getLater(), { error: () => {} })).filter(
+const listedAt = async (deps: ReturnType<typeof getLater>) =>
+  (await listEscalationCandidates(deps, { error: () => {} })).filter(
     (candidate) => candidate.tenantId === tenant.tenantId,
   );
+const listed = () => listedAt(getLater());
 
 const closeSuspensions = () =>
   t.deps.db
@@ -178,6 +184,21 @@ describe('a quiet tenant in the sweep', () => {
       expect((await gcAlerts()).length).toBeGreaterThan(0);
     },
   );
+
+  it('alerts no one at 70% during a suspension, then alerts the GC once it is resumed', async () => {
+    await suspend();
+    expect(await listedAt(atRiskPass())).toEqual([]);
+
+    await resume();
+    const [candidate] = await listedAt(atRiskPass());
+    if (!candidate) throw new Error('The request is not listed after the resume');
+    expect(await gcAlerts()).toEqual([]);
+    expect(await fireEscalations(atRiskPass(), candidate)).toEqual(['notice_at_risk']);
+
+    expect(await escalationsOfRequest()).toEqual([{ level: 'notice_at_risk' }]);
+    expect(await gcAlerts()).toEqual([{ id: expect.any(String), kind: 'notice_at_risk' }]);
+    expect(await mailTo(tenant.gc.email)).toEqual([]);
+  });
 
   it('fires nothing when the suspension commits after the listing', async () => {
     const [candidate] = await listed();
