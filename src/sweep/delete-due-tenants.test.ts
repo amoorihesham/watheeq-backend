@@ -144,6 +144,16 @@ function alerts() {
     .execute();
 }
 
+async function deletedEventData(tenantId: string) {
+  const row = await t.deps.db
+    .selectFrom('operator_events')
+    .select('data')
+    .where('tenant_id', '=', tenantId)
+    .where('action', '=', 'tenant.deleted')
+    .executeTakeFirstOrThrow();
+  return row.data;
+}
+
 function failureEvents(tenantId: string) {
   return t.deps.db
     .selectFrom('operator_events')
@@ -186,8 +196,18 @@ describe('the due decision (database clock)', () => {
 
   it('judges due on the database date: an app clock 6 weeks behind still deletes on day 29', async () => {
     const tenant = await newTenant(28);
-    await sweepAt(atOffset(-42 * 24 * HOUR)).tick();
-    expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
+    const config = { ...t.deps.config, BACKUP_RETENTION_DAYS: 25 };
+    await sweepAt(atOffset(-42 * 24 * HOUR), { config }).tick();
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deleted_at).not.toBeNull();
+    // The dates come from the database's clock too: today's Riyadh date and 25 days on, never
+    // the date 6 weeks back that the app clock reads.
+    expect(row.backups_expire_on).toBe(addDays(day.date, 25));
+    expect(await deletedEventData(tenant.tenantId)).toEqual({
+      deletedOn: day.date,
+      backupsExpireOn: addDays(day.date, 25),
+    });
   });
 });
 
@@ -199,8 +219,13 @@ describe('a due tenant', () => {
     await sweepAt(day.instant, { config }).tick();
 
     const row = await tenantRow(tenant.tenantId);
-    expect(row.deleted_at).toEqual(day.instant);
+    // The database's own now(), on the database's Riyadh day, not the app clock's 09:00Z.
+    expect(row.deleted_at).not.toBeNull();
     expect(row.backups_expire_on).toBe(addDays(day.date, 14));
+    expect(await deletedEventData(tenant.tenantId)).toEqual({
+      deletedOn: day.date,
+      backupsExpireOn: addDays(day.date, 14),
+    });
     expect(await objectsOf(tenant.tenantId)).toBe(0);
     expect(await certificates(tenant.tenantId)).toHaveLength(2);
 
@@ -303,7 +328,9 @@ describe('a failed deletion', () => {
     await sweepAt(atOffset(24 * HOUR)).tick();
 
     const row = await tenantRow(tenant.tenantId);
-    expect(row.deleted_at).toEqual(atOffset(24 * HOUR));
+    // Dated by the database's clock, not the app clock a day on.
+    expect(row.deleted_at).not.toBeNull();
+    expect(row.deleted_at).not.toEqual(atOffset(24 * HOUR));
     expect(row.deletion_attempts).toBe(2);
     expect(await objectsOf(tenant.tenantId)).toBe(0);
     expect(await certificates(tenant.tenantId)).toHaveLength(2);

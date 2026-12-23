@@ -904,16 +904,27 @@ export async function deleteTenantAuditEvents(db: Db, tenantId: string): Promise
   return Number(rows[0]?.removed ?? 0);
 }
 
-/** Marks the tombstone: deleted now, backups gone on the given date. */
-export async function markTenantDeleted(
-  db: Db,
-  tenantId: string,
-  at: Date,
-  backupsExpireOn: string,
-) {
+/**
+ * Marks the tombstone as deleted at the database's `now()`, the clock that decided the tenant was
+ * due, and returns that instant. The date of the backups' expiry follows in `setBackupsExpireOn`,
+ * since it is the Riyadh date of this instant plus the retention.
+ */
+export async function markTenantDeleted(db: Db, tenantId: string): Promise<Date> {
+  const row = await db
+    .updateTable('tenants')
+    .set({ deleted_at: sql<Date>`now()` })
+    .where('id', '=', tenantId)
+    .returning('deleted_at')
+    .executeTakeFirstOrThrow();
+  if (row.deleted_at === null) throw new Error('A tenant just marked deleted has no deleted_at');
+  return row.deleted_at;
+}
+
+/** The date the last backup holding the tenant expires; the tenant is already marked deleted. */
+export async function setBackupsExpireOn(db: Db, tenantId: string, backupsExpireOn: string) {
   await db
     .updateTable('tenants')
-    .set({ deleted_at: at, backups_expire_on: backupsExpireOn })
+    .set({ backups_expire_on: backupsExpireOn })
     .where('id', '=', tenantId)
     .execute();
 }

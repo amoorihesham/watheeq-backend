@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { columnsHolding } from '../../../test/support/column-walk.ts';
-import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { DEMO_INSTANT, liveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
@@ -332,10 +332,12 @@ describe('deleteTenantData', () => {
 
     const result = await deleteTenantData(t.deps, gone.tenantId, options);
 
+    // The dates are the database's Riyadh day and 25 days on, not the pinned app clock's.
+    const today = (await liveDay(t.deps.db)).date;
     expect(result).toEqual({
       deleted: true,
-      deletedOn: '2026-11-08', // the pinned app clock, Riyadh date
-      backupsExpireOn: '2026-12-03', // plus 25 days
+      deletedOn: today,
+      backupsExpireOn: addDays(today, 25),
     });
     // No table outside the kept list holds the tenant's ID.
     const counts = await rowCounts(t.deps.db, gone.tenantId);
@@ -363,7 +365,7 @@ describe('deleteTenantData', () => {
     const row = await tenantRow(gone.tenantId);
     expect(row.name).toBe(`${gone.mark} Co`);
     expect(row.ends_on).toBe(gone.endsOn);
-    expect(row.backups_expire_on).toBe('2026-12-03');
+    expect(row.backups_expire_on).toBe(addDays(today, 25));
     expect(
       deriveTenantLifecycle(
         { ready: true, suspended: false, endsOn: row.ends_on, deletedAt: row.deleted_at },
@@ -379,8 +381,8 @@ describe('deleteTenantData', () => {
     expect(event).toEqual([
       {
         operator_id: null,
-        data: { deletedOn: '2026-11-08', backupsExpireOn: '2026-12-03' },
-        at: DEMO_INSTANT,
+        data: { deletedOn: today, backupsExpireOn: addDays(today, 25) },
+        at: row.deleted_at,
       },
     ]);
   });

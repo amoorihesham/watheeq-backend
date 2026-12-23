@@ -17,6 +17,7 @@ import {
   findTenantRowForUpdate,
   markTenantDeleted,
   markTenantDeletionAttempt,
+  setBackupsExpireOn,
   type TenantRowsTable,
 } from '../queries.ts';
 
@@ -94,7 +95,8 @@ export type TenantDeletion = {
  *    or the mark is set, so the due check is not repeated), clear the
  *    tombstone's Tenant-Admin pointer, delete the rate-limit rows of its people's addresses and
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
- *    then set `deleted_at` and `backups_expire_on` and write `tenant.deleted` to the operator
+ *    then set `deleted_at` (the database's `now()`, as the due check; `deletedOn` is its Riyadh date and
+ *    `backups_expire_on` that date plus the retention) and write `tenant.deleted` to the operator
  *    record with no operator. Any failure rolls all of it back.
  *    The same transaction queues the deletion certificate (`tenant_deletion_certificate`) for each
  *    of the tenant's contacts, which are kept, so a deleted tenant has its certificate queued and
@@ -140,17 +142,18 @@ export async function deleteTenantData(
     if (!locked) throw new Refusal('not_found', 'not_found');
     if (locked.deleted_at !== null) return alreadyDeleted(locked);
 
-    const at = now();
-    const deletedOn = riyadhDate(at);
-    const backupsExpireOn = addDays(deletedOn, backupRetentionDays);
-
     await clearWatheeqAdmin(tx, tenantId);
     await deleteRateLimitRowsOf(tx, tenantId, await findEmailDomainNamesOf(tx, tenantId));
     for (const table of TENANT_DATA_TABLES) {
       if (table === 'audit_events') await deleteTenantAuditEvents(tx, tenantId);
       else await deleteTenantRowsOf(tx, table, tenantId);
     }
-    await markTenantDeleted(tx, tenantId, at, backupsExpireOn);
+    // The database's now(), as in the due check: an app clock off by weeks must not date the
+    // certificate. The two dates follow from it.
+    const at = await markTenantDeleted(tx, tenantId);
+    const deletedOn = riyadhDate(at);
+    const backupsExpireOn = addDays(deletedOn, backupRetentionDays);
+    await setBackupsExpireOn(tx, tenantId, backupsExpireOn);
     await recordOperatorEvent(
       { db: tx, now: fixedNow(at) },
       {
