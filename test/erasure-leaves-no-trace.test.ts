@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type Kysely, sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { insertAttachment } from '../src/attachments/queries.ts';
 import { login } from '../src/auth/commands/login.ts';
 import { resendVerification } from '../src/auth/commands/resend-verification.ts';
 import { signup } from '../src/auth/commands/signup.ts';
 import { verifyEmail } from '../src/auth/commands/verify-email.ts';
-import type { DB } from '../src/platform/db/schema.ts';
 import { decideErasureRequest } from '../src/privacy/commands/decide-erasure-request.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import { changeRequester } from '../src/requests/commands/change-requester.ts';
@@ -15,6 +13,7 @@ import { postMessage } from '../src/requests/commands/post-message.ts';
 import { deactivateUser } from '../src/users/commands/deactivate-user.ts';
 import { ERASURE_COLUMNS } from '../src/users/core/erasure-columns.ts';
 import { testActor } from './support/actors.ts';
+import { columnsHolding, textColumns } from './support/column-walk.ts';
 import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
 import { submitRequest } from './support/requests.ts';
 import { makeTenant, TEST_PASSWORD } from './support/tenant.ts';
@@ -24,43 +23,6 @@ import { makeTenant, TEST_PASSWORD } from './support/tenant.ts';
  * their name or their email, and a column added later cannot slip past unclassified.
  */
 const t = useTestDeps();
-
-type Column = { table: string; column: string; key: string };
-
-/** Every `text`, `varchar`, `char`, `text[]`, `varchar[]`, and `jsonb` column of the public schema. */
-async function textColumns(db: Kysely<DB>): Promise<Column[]> {
-  const { rows } = await sql<{ table_name: string; column_name: string }>`
-    SELECT table_name, column_name
-      FROM information_schema.columns
-     WHERE table_schema = 'public'
-       AND (data_type IN ('text', 'character varying', 'character', 'json', 'jsonb')
-            OR (data_type = 'ARRAY' AND udt_name IN ('_text', '_varchar', '_bpchar')))
-       AND table_name IN (SELECT table_name FROM information_schema.tables
-                           WHERE table_schema = 'public' AND table_type = 'BASE TABLE')
-     ORDER BY table_name, column_name`.execute(db);
-  return rows.map((r) => ({
-    table: r.table_name,
-    column: r.column_name,
-    key: `${r.table_name}.${r.column_name}`,
-  }));
-}
-
-/** The columns where some row holds any of the needles, as `table.column`, in any letter case. */
-async function columnsHolding(db: Kysely<DB>, needles: string[]): Promise<string[]> {
-  const found: string[] = [];
-  for (const c of await textColumns(db)) {
-    for (const needle of needles) {
-      const { rows } = await sql<{ n: string }>`
-        SELECT count(*) AS n FROM ${sql.id(c.table)}
-         WHERE ${sql.id(c.column)}::text ILIKE ${`%${needle}%`}`.execute(db);
-      if (Number(rows[0]?.n) > 0) {
-        found.push(c.key);
-        break;
-      }
-    }
-  }
-  return found;
-}
 
 /** The link token of the verification email a sign-up queued for this address. */
 async function verificationToken(email: string) {

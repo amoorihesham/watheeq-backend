@@ -146,7 +146,7 @@ describe('the tenant view lifecycle', () => {
 
   it('shows an end date not yet started as ready, with the dates it will have', async () => {
     const { tenantId } = await makeTenant(t.deps);
-    await setEndsOn(t.deps.db, tenantId, daysFromToday(1));
+    await setEndsOn(t.ownerDb, tenantId, daysFromToday(1));
 
     expect(await lifecycleOf(tenantId)).toEqual({
       state: 'ready',
@@ -159,11 +159,11 @@ describe('the tenant view lifecycle', () => {
 
   it('shows read_only on day 1 and day 28, and a suspension that is also owed as read_only', async () => {
     const first = await makeTenant(t.deps);
-    await setEndsOn(t.deps.db, first.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, first.tenantId, TODAY);
     const last = await makeTenant(t.deps);
-    await setEndsOn(t.deps.db, last.tenantId, daysFromToday(-27));
+    await setEndsOn(t.ownerDb, last.tenantId, daysFromToday(-27));
     const both = await makeTenant(t.deps);
-    await setEndsOn(t.deps.db, both.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, both.tenantId, TODAY);
     await openSuspension(t.deps.db, both.tenantId, DEMO_INSTANT);
 
     expect(await lifecycleOf(first.tenantId)).toMatchObject({
@@ -184,9 +184,9 @@ describe('the tenant view lifecycle', () => {
 
   it('shows deleting from day 29, and a tenant ended but not set up as read_only, not setting_up', async () => {
     const due = await makeTenant(t.deps);
-    await setEndsOn(t.deps.db, due.tenantId, daysFromToday(-28));
+    await setEndsOn(t.ownerDb, due.tenantId, daysFromToday(-28));
     const bare = await makeBareTenant(t.deps, { name: 'Ended Bare' });
-    await setEndsOn(t.deps.db, bare.tenantId, TODAY);
+    await setEndsOn(t.ownerDb, bare.tenantId, TODAY);
 
     expect(await lifecycleOf(due.tenantId)).toMatchObject({
       state: 'deleting',
@@ -200,7 +200,7 @@ describe('the tenant view lifecycle', () => {
 
   it('shows a deleted tombstone as deleted with its dates, whatever else its rows say', async () => {
     const { tenantId } = await makeTenant(t.deps);
-    await setEndsOn(t.deps.db, tenantId, daysFromToday(-29));
+    await setEndsOn(t.ownerDb, tenantId, daysFromToday(-29));
     await openSuspension(t.deps.db, tenantId, DEMO_INSTANT);
     await t.deps.db
       .updateTable('tenants')
@@ -241,7 +241,7 @@ describe('the tenant view lifecycle', () => {
 
     const ids: string[] = [];
     for (let i = 0; i < 5; i += 1) ids.push((await makeTenant(t.deps)).tenantId);
-    await setEndsOn(t.deps.db, ids[0] ?? '', TODAY);
+    await setEndsOn(t.ownerDb, ids[0] ?? '', TODAY);
     await openSuspension(t.deps.db, ids[1] ?? '', DEMO_INSTANT);
     const one = await page(1);
     const five = await page(5);

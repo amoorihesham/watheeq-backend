@@ -261,12 +261,12 @@ describe('setTenantContacts', () => {
   it.each([
     [
       'deleting (day 29)',
-      (d: string) => setEndsOn(t.deps.db, d, addDays(riyadhDate(DEMO_INSTANT), -28)),
+      (d: string) => setEndsOn(t.ownerDb, d, addDays(riyadhDate(DEMO_INSTANT), -28)),
     ],
     [
       'deleted',
       async (d: string) => {
-        await setEndsOn(t.deps.db, d, addDays(riyadhDate(DEMO_INSTANT), -40));
+        await setEndsOn(t.ownerDb, d, addDays(riyadhDate(DEMO_INSTANT), -40));
         await markDeleted(t.deps.db, d, DEMO_INSTANT);
       },
     ],
@@ -290,10 +290,10 @@ describe('setTenantContacts', () => {
 
   it.each([
     ['suspended', (d: string) => openSuspensionRow(t.deps.db, d, DEMO_INSTANT)],
-    ['read-only (day 1)', (d: string) => setEndsOn(t.deps.db, d, riyadhDate(DEMO_INSTANT))],
+    ['read-only (day 1)', (d: string) => setEndsOn(t.ownerDb, d, riyadhDate(DEMO_INSTANT))],
     [
       'read-only (day 28)',
-      (d: string) => setEndsOn(t.deps.db, d, addDays(riyadhDate(DEMO_INSTANT), -27)),
+      (d: string) => setEndsOn(t.ownerDb, d, addDays(riyadhDate(DEMO_INSTANT), -27)),
     ],
   ])(
     'sets the list of a %s tenant, so a contact can be fixed before a notice',

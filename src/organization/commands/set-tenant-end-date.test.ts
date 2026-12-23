@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { useLiveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
   addActiveOperator,
@@ -16,13 +16,12 @@ import {
 } from '../../../test/support/tenant-lifecycle.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
+import { addDays } from '../core/tenant-lifecycle.ts';
 import { setTenantEndDate } from './set-tenant-end-date.ts';
 
-const t = useTestDeps();
+const day = useLiveDay(() => t.deps.db);
+const t = useTestDeps({ now: () => day.instant });
 beforeEach(() => clearOperators(t.ownerUrl));
-
-const TODAY = riyadhDate(DEMO_INSTANT);
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(
@@ -53,9 +52,9 @@ function assertNoDb(): never {
 }
 
 async function setUp(role: 'owner' | 'billing' | 'support' = 'owner', contact = true) {
-  const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
+  const operator = await addActiveOperator(t.deps, { at: day.instant, role });
   const tenant = await makeBareTenant(t.deps);
-  if (contact) await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+  if (contact) await addCustomerContact(t.deps.db, tenant.tenantId, day.instant);
   return { actor: { operatorId: operator.operatorId, role }, tenantId: tenant.tenantId };
 }
 
@@ -67,7 +66,7 @@ async function expectUnchanged(tenantId: string, endsOn: string | null = null) {
 describe('setTenantEndDate', () => {
   it('sets the end date and writes tenant.end_set in both records, as Watheeq in the tenant record', async () => {
     const { actor, tenantId } = await setUp();
-    const endsOn = addDays(TODAY, 30);
+    const endsOn = addDays(day.date, 30);
 
     await setTenantEndDate(t.deps, actor, tenantId, { endsOn });
 
@@ -86,34 +85,52 @@ describe('setTenantEndDate', () => {
 
   it('accepts today (read-only at once) and the last day 2 years ahead', async () => {
     const a = await setUp();
-    await setTenantEndDate(t.deps, a.actor, a.tenantId, { endsOn: TODAY });
-    expect(await endsOnOf(t.deps.db, a.tenantId)).toBe(TODAY);
+    await setTenantEndDate(t.deps, a.actor, a.tenantId, { endsOn: day.date });
+    expect(await endsOnOf(t.deps.db, a.tenantId)).toBe(day.date);
 
     const b = await setUp();
-    const last = `${Number(TODAY.slice(0, 4)) + 2}${TODAY.slice(4)}`;
+    const last = `${Number(day.date.slice(0, 4)) + 2}${day.date.slice(4)}`;
     await setTenantEndDate(t.deps, b.actor, b.tenantId, { endsOn: last });
     expect(await endsOnOf(t.deps.db, b.tenantId)).toBe(last);
   });
 
   it('uses the Riyadh date: 00:30 Riyadh is the new day, 23:30 UTC the day before is the same one', async () => {
     const { actor, tenantId } = await setUp();
-    const lateUtc = new Date('2026-11-07T21:30:00Z'); // 2026-11-08 00:30 Riyadh
+    const lateUtc = new Date(`${addDays(day.date, -1)}T21:30:00Z`); // 00:30 Riyadh of day.date
     const deps = { ...t.deps, now: fixedNow(lateUtc) };
 
     expect(
-      (await refusal(setTenantEndDate(deps, actor, tenantId, { endsOn: '2026-11-07' }))).code,
+      (await refusal(setTenantEndDate(deps, actor, tenantId, { endsOn: addDays(day.date, -1) })))
+        .code,
     ).toBe('validation_failed');
-    await setTenantEndDate(deps, actor, tenantId, { endsOn: '2026-11-08' });
-    expect(await endsOnOf(t.deps.db, tenantId)).toBe('2026-11-08');
+    await setTenantEndDate(deps, actor, tenantId, { endsOn: day.date });
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(day.date);
+  });
+
+  it("is 422 invalid_value, writing nothing, when the app clock lags and the database's trigger refuses the date (guard: tenants_ends_on_guard through setTenantEndsOn)", async () => {
+    const { actor, tenantId } = await setUp();
+    const lagging = { ...t.deps, now: fixedNow(new Date(`${addDays(day.date, -1)}T09:00:00Z`)) };
+
+    const error = await refusal(
+      setTenantEndDate(lagging, actor, tenantId, { endsOn: addDays(day.date, -1) }),
+    );
+
+    expect(error).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'endsOn', code: 'invalid_value' }],
+    });
+    await expectUnchanged(tenantId);
   });
 
   it.each([
-    ['a past date', addDays(TODAY, -1)],
-    ['a date over 2 years ahead', `${Number(TODAY.slice(0, 4)) + 2}-12-31`],
+    ['a past date', (today: string) => addDays(today, -1)],
+    ['a date over 2 years ahead', (today: string) => `${Number(today.slice(0, 4)) + 2}-12-31`],
   ])(
     'refuses %s with 422 invalid_value on endsOn, writing nothing (guard: the date check)',
-    async (_name, endsOn) => {
+    async (_name, dateFrom) => {
       const { actor, tenantId } = await setUp();
+      const endsOn = dateFrom(day.date);
 
       const error = await refusal(setTenantEndDate(t.deps, actor, tenantId, { endsOn }));
 
@@ -130,7 +147,7 @@ describe('setTenantEndDate', () => {
     const { actor, tenantId } = await setUp('owner', false);
 
     const error = await refusal(
-      setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 5) }),
+      setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 5) }),
     );
 
     expect(error).toMatchObject({ kind: 'conflict', code: 'no_customer_contact' });
@@ -143,7 +160,7 @@ describe('setTenantEndDate', () => {
       const { actor, tenantId } = await setUp(role);
 
       const error = await refusal(
-        setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 5) }),
+        setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 5) }),
       );
 
       expect(error.kind).toBe('forbidden');
@@ -163,7 +180,7 @@ describe('setTenantEndDate', () => {
           actor,
           '00000000-0000-7000-8000-000000000000',
           {
-            endsOn: addDays(TODAY, -1),
+            endsOn: addDays(day.date, -1),
           },
         ),
       );
@@ -176,7 +193,7 @@ describe('setTenantEndDate', () => {
     const { actor } = await setUp();
     const error = await refusal(
       setTenantEndDate(t.deps, actor, '00000000-0000-7000-8000-000000000000', {
-        endsOn: addDays(TODAY, 5),
+        endsOn: addDays(day.date, 5),
       }),
     );
     expect(error.kind).toBe('not_found');
@@ -184,71 +201,72 @@ describe('setTenantEndDate', () => {
 
   it('moves an end date that has not started, recording each set', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 10) });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 10) });
 
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 20) });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 20) });
 
-    expect(await endsOnOf(t.deps.db, tenantId)).toBe(addDays(TODAY, 20));
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(addDays(day.date, 20));
     expect((await records(tenantId)).operator.map((e) => e.data)).toEqual([
-      { endsOn: addDays(TODAY, 10) },
-      { endsOn: addDays(TODAY, 20) },
+      { endsOn: addDays(day.date, 10) },
+      { endsOn: addDays(day.date, 20) },
     ]);
   });
 
   it('answers the same date again without writing anything more', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 10) });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 10) });
     const before = await records(tenantId);
 
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 10) });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 10) });
 
     expect(await records(tenantId)).toEqual(before);
   });
 
   it('answers the same date again on day 1 (read-only) with nothing written (guard: the same-date check runs before the read-only refusal)', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: TODAY });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: day.date });
     const before = await records(tenantId);
 
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: TODAY });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: day.date });
 
-    expect(await endsOnOf(t.deps.db, tenantId)).toBe(TODAY);
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(day.date);
     expect(await records(tenantId)).toEqual(before);
   });
 
   it('ends a suspended tenant', async () => {
     const { actor, tenantId } = await setUp();
-    await openSuspensionRow(t.deps.db, tenantId, DEMO_INSTANT);
+    await openSuspensionRow(t.deps.db, tenantId, day.instant);
 
-    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 3) });
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 3) });
 
-    expect(await endsOnOf(t.deps.db, tenantId)).toBe(addDays(TODAY, 3));
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(addDays(day.date, 3));
   });
 
   it.each([
-    ['read-only (day 1)', { endsOn: TODAY }],
-    ['read-only (day 28)', { endsOn: addDays(TODAY, -27) }],
-    ['deleting (day 29)', { endsOn: addDays(TODAY, -28) }],
-    ['deleted', { endsOn: addDays(TODAY, -40), deleted: true }],
+    ['read-only (day 1)', { daysFromToday: 0 }],
+    ['read-only (day 28)', { daysFromToday: -27 }],
+    ['deleting (day 29)', { daysFromToday: -28 }],
+    ['deleted', { daysFromToday: -40, deleted: true }],
   ] as const)(
     'refuses a tenant that is %s with 409 invalid_transition, writing nothing (guard: the state check)',
     async (_name, facts) => {
       const { actor, tenantId } = await setUp();
-      await setEndsOn(t.deps.db, tenantId, facts.endsOn);
-      if ('deleted' in facts) await markDeleted(t.deps.db, tenantId, DEMO_INSTANT);
+      const endsOn = addDays(day.date, facts.daysFromToday);
+      await setEndsOn(t.ownerDb, tenantId, endsOn);
+      if ('deleted' in facts) await markDeleted(t.deps.db, tenantId, day.instant);
 
       const error = await refusal(
-        setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 5) }),
+        setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(day.date, 5) }),
       );
 
       expect(error).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
-      await expectUnchanged(tenantId, facts.endsOn);
+      await expectUnchanged(tenantId, endsOn);
     },
   );
 
   it('records a true chain: a set that waits on one in flight sees its date and writes nothing (guard: findTenantRowForUpdate in setTenantEndDate)', async () => {
     const { actor, tenantId } = await setUp();
-    const endsOn = addDays(TODAY, 10);
+    const endsOn = addDays(day.date, 10);
     const holder = await heldOpen(t.deps.db, async (tx) => {
       await tx
         .selectFrom('tenants')
@@ -270,10 +288,10 @@ describe('setTenantEndDate', () => {
   });
 
   it('keeps the stored date equal to the last event when two sets of different dates race (a consistency check; it does not fail without the tenant row lock)', async () => {
-    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
-    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const a = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
-    await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+    await addCustomerContact(t.deps.db, tenant.tenantId, day.instant);
     const holder = await heldOpen(t.deps.db, (tx) =>
       tx
         .selectFrom('operators')
@@ -284,10 +302,10 @@ describe('setTenantEndDate', () => {
     );
     const racing = Promise.allSettled([
       setTenantEndDate(t.deps, { operatorId: a.operatorId, role: 'owner' }, tenant.tenantId, {
-        endsOn: addDays(TODAY, 10),
+        endsOn: addDays(day.date, 10),
       }),
       setTenantEndDate(t.deps, { operatorId: b.operatorId, role: 'owner' }, tenant.tenantId, {
-        endsOn: addDays(TODAY, 20),
+        endsOn: addDays(day.date, 20),
       }),
     ]);
     const where = await blockedOrSettled(t.deps.db, 2, racing);
@@ -303,11 +321,11 @@ describe('setTenantEndDate', () => {
   });
 
   it('records one set when two Owners set the same date at once (guard: findTenantRowForUpdate in setTenantEndDate)', async () => {
-    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
-    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const a = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
-    await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
-    const endsOn = addDays(TODAY, 10);
+    await addCustomerContact(t.deps.db, tenant.tenantId, day.instant);
+    const endsOn = addDays(day.date, 10);
     const holder = await heldOpen(t.deps.db, (tx) =>
       tx
         .selectFrom('operators')
@@ -341,9 +359,9 @@ describe('setTenantEndDate', () => {
     'refuses a caller %s while the set waits, writing nothing (guard: lockOperatorCaller in setTenantEndDate)',
     async (change, kind) => {
       const tenant = await makeBareTenant(t.deps);
-      await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
-      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
-        setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: addDays(TODAY, 5) }),
+      await addCustomerContact(t.deps.db, tenant.tenantId, day.instant);
+      const { where, error } = await runWhileActorChanges(t.deps, change, day.instant, (actor) =>
+        setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: addDays(day.date, 5) }),
       );
 
       expect(where).toBe('blocked');
