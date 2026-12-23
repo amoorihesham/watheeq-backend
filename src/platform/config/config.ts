@@ -16,6 +16,12 @@ export type Config = {
   S3_BUCKET: string;
   S3_ACCESS_KEY_ID: string;
   S3_SECRET_ACCESS_KEY: string;
+  /**
+   * Milliseconds allowed to read one stored file into the tenant export (default 60000, from 1000
+   * to 600000). The client's 5 second limit is for an idle connection; a file of up to 25 MiB
+   * needs longer to arrive in full, and the read still ends when this passes.
+   */
+  S3_EXPORT_TIMEOUT_MS: number;
   SMTP_HOST: string;
   SMTP_PORT: number;
   /** The sender address on every email, such as `Watheeq <no-reply@watheeq.example>`. */
@@ -141,6 +147,19 @@ function reader(env: Env, problems: string[]) {
       return number;
     },
 
+    /** A whole number of milliseconds from `min` to `max`, in every environment. */
+    boundedMs(name: string, fallback: number, min: number, max: number): number {
+      const value = read(name, String(fallback)) ?? '';
+      const ms = Number(value);
+      if (!/^\d+$/.test(value) || ms < min || ms > max) {
+        problems.push(
+          `${name} must be a whole number of milliseconds from ${min} to ${max}, got "${value}"`,
+        );
+        return fallback;
+      }
+      return ms;
+    },
+
     /** A host name as the `Host` header carries it, without the port: `localhost`, `ops.watheeq.sa`. */
     hostName(name: string, fallback: string): string {
       const value = (read(name, fallback) ?? '').toLowerCase();
@@ -217,6 +236,7 @@ export function loadConfig(env: Env = process.env): Config {
     S3_BUCKET: check.text('S3_BUCKET'),
     S3_ACCESS_KEY_ID: check.text('S3_ACCESS_KEY_ID'),
     S3_SECRET_ACCESS_KEY: check.text('S3_SECRET_ACCESS_KEY'),
+    S3_EXPORT_TIMEOUT_MS: check.boundedMs('S3_EXPORT_TIMEOUT_MS', 60_000, 1_000, 600_000),
     SMTP_HOST: check.text('SMTP_HOST'),
     SMTP_PORT: check.port('SMTP_PORT', 587),
     MAIL_FROM: check.text('MAIL_FROM'),
