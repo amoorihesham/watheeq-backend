@@ -9,20 +9,25 @@ const EMAIL_MAX_LENGTH = 254;
 
 type NameSchema = { pattern: string; minLength: number; maxLength: number };
 
-/** The operation whose body holds the name, and the name's property in it. */
-export type OperatorInputSource = { operationId: string; nameField: string };
+/**
+ * The operation whose body holds the name, and the name's property in it; `listField` names the
+ * body's array property when the name sits in its items (`setTenantContacts`).
+ */
+export type OperatorInputSource = { operationId: string; nameField: string; listField?: string };
 
 const INVITE_OPERATOR: OperatorInputSource = { operationId: 'inviteOperator', nameField: 'name' };
 
-function nameRules({ operationId, nameField }: OperatorInputSource): {
+function nameRules({ operationId, nameField, listField }: OperatorInputSource): {
   pattern: RegExp;
   minLength: number;
   maxLength: number;
 } {
   const body = loadContract('operator').operation(operationId).input.body as {
-    properties: Record<string, NameSchema>;
+    properties: Record<string, NameSchema & { items?: { properties: Record<string, NameSchema> } }>;
   };
-  const { pattern, minLength, maxLength } = body.properties[nameField] as NameSchema;
+  const holder =
+    listField === undefined ? body : (body.properties[listField]?.items as typeof body);
+  const { pattern, minLength, maxLength } = holder.properties[nameField] as NameSchema;
   return { pattern: new RegExp(pattern, 'u'), minLength, maxLength };
 }
 

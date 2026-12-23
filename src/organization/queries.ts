@@ -564,3 +564,37 @@ export async function findWatheeqAdminsOf(db: Db, tenantIds: readonly string[]) 
     .where('t.id', 'in', tenantIds)
     .execute();
 }
+
+export type CustomerContactRow = { name: string; email: string; locale: 'ar' | 'en' };
+
+/**
+ * The customer contacts of the given tenants (the contract record, FR-O6.6), in the order they
+ * were set within a tenant (IDs are time-ordered and `replaceCustomerContacts` inserts in order).
+ * Any command that needs "has a contact" or the list reads it here.
+ */
+export async function findCustomerContactsOf(db: Db, tenantIds: readonly string[]) {
+  if (tenantIds.length === 0) return [];
+  return db
+    .selectFrom('customer_contacts')
+    .select(['tenant_id', 'name', 'email', 'locale'])
+    .where('tenant_id', 'in', tenantIds)
+    .orderBy('id')
+    .execute();
+}
+
+/** Replaces the tenant's whole contact list; call it with the tenant row locked. */
+export async function replaceCustomerContacts(
+  db: Db,
+  tenantId: string,
+  contacts: readonly CustomerContactRow[],
+  at: Date,
+) {
+  await db.deleteFrom('customer_contacts').where('tenant_id', '=', tenantId).execute();
+  // One insert each, so the IDs follow the list's order.
+  for (const contact of contacts) {
+    await db
+      .insertInto('customer_contacts')
+      .values({ tenant_id: tenantId, ...contact, created_at: at })
+      .execute();
+  }
+}

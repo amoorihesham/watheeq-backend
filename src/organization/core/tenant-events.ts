@@ -7,7 +7,7 @@ export type TenantEvent = {
   action: string;
   targetType: 'tenant';
   targetId: string;
-  data: { [key: string]: string | null };
+  data: { [key: string]: string | number | null };
 };
 
 /** `domain` is the first domain, null when the tenant was created without one. */
@@ -43,4 +43,14 @@ export function tenantSuspended(tenant: { id: string }): TenantEvent {
 
 export function tenantResumed(tenant: { id: string }): TenantEvent {
   return { action: 'tenant.resumed', targetType: 'tenant', targetId: tenant.id, data: {} };
+}
+
+/** `count` only: a contact's name and address are in neither record (ADR 0005). */
+export function tenantContactsSet(tenant: { id: string; count: number }): TenantEvent {
+  return {
+    action: 'tenant.contacts_set',
+    targetType: 'tenant',
+    targetId: tenant.id,
+    data: { count: tenant.count },
+  };
 }

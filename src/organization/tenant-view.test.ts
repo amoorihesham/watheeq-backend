@@ -249,6 +249,6 @@ describe('the tenant view lifecycle', () => {
     expect(one.tenants).toBe(1);
     expect(five.tenants).toBe(5);
     expect(five.queries).toBe(one.queries);
-    expect(five.queries).toBe(6);
+    expect(five.queries).toBe(7);
   });
 });

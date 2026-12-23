@@ -34,7 +34,7 @@ beforeAll(async () => {
 beforeEach(() => clearOperators(t.ownerUrl));
 afterAll(() => app.close());
 
-type Call = { method: 'GET' | 'POST'; url: string; payload?: object };
+type Call = { method: 'GET' | 'POST' | 'PUT'; url: string; payload?: object };
 type Row = {
   /** Who may call: `public` needs no session, `any` every signed-in role, else the roles named. */
   allowed: 'public' | 'any' | readonly Role[];
@@ -187,6 +187,19 @@ const ROWS: Record<string, Row> = {
       return { method: 'POST', url: `/tenants/${tenantId}/resume` };
     },
   },
+  setTenantContacts: {
+    allowed: ['owner', 'billing'],
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return {
+        method: 'PUT',
+        url: `/tenants/${tenantId}/contacts`,
+        payload: {
+          contacts: [{ name: 'Huda', email: `huda-${randomUUID()}@role-table.sa`, locale: 'ar' }],
+        },
+      };
+    },
+  },
   listOperatorEvents: {
     allowed: ownerOnly,
     call: () => ({ method: 'GET', url: '/operator-events' }),
@@ -212,7 +225,7 @@ async function signIn(role: Role) {
 
 function send(call: Call, cookie?: string) {
   const headers: Record<string, string> = { host: 'ops.localhost' };
-  if (call.method === 'POST') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
+  if (call.method !== 'GET') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
   if (cookie) headers.cookie = cookie;
   return app.inject({
     method: call.method,

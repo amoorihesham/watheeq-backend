@@ -79,11 +79,11 @@ function send(
 ) {
   const op = contract.operation(operationId);
   const headers: Record<string, string> = { host: 'ops.localhost' };
-  if (op.method === 'POST') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
+  if (op.method !== 'GET') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
   if (options.cookie) headers.cookie = options.cookie;
   return app
     .inject({
-      method: op.method as 'GET' | 'POST',
+      method: op.method as 'GET' | 'POST' | 'PUT',
       url: options.path + (options.query ?? ''),
       headers,
       ...(options.payload ? { payload: options.payload } : {}),
@@ -292,6 +292,13 @@ beforeAll(async () => {
   });
   await send('suspendTenant', { path: `/tenants/${tenant.tenantId}/suspend`, cookie });
   await send('resumeTenant', { path: `/tenants/${tenant.tenantId}/resume`, cookie });
+  await send('setTenantContacts', {
+    path: `/tenants/${tenant.tenantId}/contacts`,
+    cookie,
+    payload: {
+      contacts: [{ name: 'Huda Al-Mutairi', email: `huda-${randomUUID()}@walk.sa`, locale: 'en' }],
+    },
+  });
   await send('listOperatorEvents', { path: '/operator-events', cookie });
   await send('operatorLogout', { path: '/auth/logout', cookie });
 
@@ -306,7 +313,7 @@ afterAll(() => app.close());
 describe('the walk covers the contract', () => {
   it('calls every live operation, and the planned ones are exactly those not built yet', () => {
     // Phase 11 builds these one by one; the task that builds one removes it here and from the contract.
-    const NOT_BUILT_YET = ['cancelTenantEnd', 'setTenantContacts', 'setTenantEndDate'];
+    const NOT_BUILT_YET = ['cancelTenantEnd', 'setTenantEndDate'];
     expect(contract.operationIds.filter((id) => contract.operation(id).planned).sort()).toEqual(
       NOT_BUILT_YET,
     );
