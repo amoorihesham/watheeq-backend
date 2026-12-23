@@ -242,37 +242,31 @@ describe('the bypass in the delete trigger is the function only', () => {
   });
 });
 
-describe('the SQL date rule and deletesOnOf agree', () => {
-  const MIDNIGHT_RIYADH_UTC = '21:00:00';
+describe('the SQL date rule and deletesOnOf agree with a table written by hand', () => {
+  // An end date of 2027-03-10 is deleted on day 29, 2027-04-07 (March has 31 days: 10 + 28).
+  // Riyadh is UTC+3, so its midnight of 2027-04-07 is 2027-04-06 21:00 UTC.
   const endsOn = '2027-03-10';
-  const deletesOn = deletesOnOf(endsOn);
-  const instants = [
-    `${shift(deletesOn, -1)}T${MIDNIGHT_RIYADH_UTC}.000Z`,
-    `${shift(deletesOn, -1)}T20:59:59.999Z`,
-    `${shift(deletesOn, -1)}T21:00:00.001Z`,
-    `${deletesOn}T00:00:00.000Z`,
-    `${deletesOn}T20:59:59.999Z`,
-    `${deletesOn}T21:00:00.000Z`,
-    `${shift(deletesOn, 1)}T12:00:00.000Z`,
+  const cases = [
+    { instant: '2027-04-05T12:00:00.000Z', due: false },
+    { instant: '2027-04-06T20:59:59.999Z', due: false },
+    { instant: '2027-04-06T21:00:00.000Z', due: true },
+    { instant: '2027-04-06T21:00:00.001Z', due: true },
+    { instant: '2027-04-07T00:00:00.000Z', due: true },
+    { instant: '2027-04-07T20:59:59.999Z', due: true },
+    { instant: '2027-04-07T21:00:00.000Z', due: true },
+    { instant: '2027-04-08T12:00:00.000Z', due: true },
   ];
 
-  it.each(instants)('at %s', async (instant) => {
+  it('puts day 29 of 2027-03-10 on 2027-04-07', () => {
+    expect(deletesOnOf(endsOn)).toBe('2027-04-07');
+  });
+
+  it.each(cases)('at $instant the tenant is due: $due', async ({ instant, due }) => {
     const sql = await member.query<{ due: boolean }>(
       'SELECT tenant_deletion_due($1::date, $2::timestamptz) AS due',
       [endsOn, instant],
     );
-    const ts = deletesOn <= riyadhDate(new Date(instant));
-    expect(sql.rows[0]?.due).toBe(ts);
-  });
-
-  it('flips exactly at Riyadh midnight of day 29', async () => {
-    const before = `${shift(deletesOn, -1)}T20:59:59.999Z`;
-    const at = `${shift(deletesOn, -1)}T21:00:00.000Z`;
-    const rows = await member.query<{ due: boolean }>(
-      `SELECT tenant_deletion_due($1::date, $2::timestamptz) AS due
-         UNION ALL SELECT tenant_deletion_due($1::date, $3::timestamptz)`,
-      [endsOn, before, at],
-    );
-    expect(rows.rows.map((row) => row.due)).toEqual([false, true]);
+    expect(sql.rows[0]?.due).toBe(due);
+    expect(deletesOnOf(endsOn) <= riyadhDate(new Date(instant))).toBe(due);
   });
 });
