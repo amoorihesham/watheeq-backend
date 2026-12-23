@@ -216,6 +216,13 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - Operator lock order: the operator row (`FOR NO KEY UPDATE`), then its link, then its sessions.
   The callers: `finishOperatorEnrolment` (`lockOperatorStatus`), `deactivateOperator` (`lockOwnerCommandRows`), `resetOperatorFactor` (`lockOperatorRows`), and sign-in, which takes the operator row through its step write (`useOperatorStep`) and then starts the session.
   A call that turns a link into a change on an operator locks the row before it takes the link, the order deactivation takes them in; the other order meets it in a circle.
+- Tenant row lock order: after the caller's operator row, before any user row.
+  `suspendTenant`, `resumeTenant`, and `renameTenant` lock the tenant row `FOR NO KEY UPDATE` (`findTenantRowForUpdate`); `resendTenantAdminInvite` and `changeTenantAdminInvite` lock it `FOR SHARE` (`requireTenantCanAcceptInvite`), so a suspension in flight finishes before they judge and a later one waits for them.
+  User rows come after the tenant row (the invite fixes lock the Tenant-Admin's user row last), and nothing that holds a user row locks a tenant row.
+  `acceptInvite` reads the tenant's state without a lock (`findTenantAccess`, before it locks the user row), so it never waits for a tenant row: it can accept just before a suspension commits, and the suspension then holds a tenant whose invite is already accepted.
+  `test/lock-order.test.ts` enforces the second half: it places locks on `tenants` as its own kind and fails when a `commands/` function locks a user row before a tenant row.
+  It cannot see the operator row (the table `operators` is not one of its kinds), so "operator row first" is a rule for the reviewer.
+  Why: the invite fixes and a suspension queue on the tenant row, and a user row held first would let an accept or an erasure sit between them in a circle.
 - Owner commands (`deactivateOperator`, `changeOperatorRole`) take one statement, `lockOwnerCommandRows`: the caller's row, the target row, and every Owner row `FOR NO KEY UPDATE`, in ID order, and judge "last active Owner" on the rows it returns.
   Locking the target first and the Owner rows after would put two Owners acting on each other in a circle (each holds its target and waits for the other's), so the target is not locked on its own when it may be an Owner.
 - Every operator command re-judges its caller on the row it locked (`requireActorStillOwner`), because the session hook read the caller before the command waited for its locks: a caller no longer `active` is 401, one still `active` but no longer an Owner is 403.
