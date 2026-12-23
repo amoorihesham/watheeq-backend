@@ -47,24 +47,36 @@ export async function startDemoServer(
   pinned: string,
   { sweep = true, seed = true }: { sweep?: boolean; seed?: boolean } = {},
 ): Promise<DemoServer> {
-  const port = await freePort();
   // The env a developer's `.env` would hold, on this file's database, with the clock pinned.
   const env = {
     PATH: process.env.PATH,
     ...localEnv,
     NODE_ENV: 'test',
     DATABASE_URL: databaseUrl,
-    PORT: String(port),
-    WATHEEQ_NOW: pinned,
     SWEEP_ENABLED: String(sweep),
+    WATHEEQ_NOW: pinned,
   };
 
   if (seed)
     await promisify(execFile)(process.execPath, ['src/scripts/seed-demo.ts'], {
-      env,
+      env: { ...env, PORT: String(await freePort()) },
       timeout: 20_000,
     });
 
+  // A free port is chosen and then the server is spawned, so two files starting together can pick
+  // the same one; the loser exits with EADDRINUSE and gets a new port. Any other failure is final.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await spawnServer({ ...env, PORT: String(await freePort()) });
+    } catch (error) {
+      if (attempt >= PORT_ATTEMPTS || !String(error).includes('EADDRINUSE')) throw error;
+    }
+  }
+}
+
+const PORT_ATTEMPTS = 3;
+
+async function spawnServer(env: NodeJS.ProcessEnv): Promise<DemoServer> {
   let log = '';
   const server: ChildProcess = spawn(process.execPath, ['src/server.ts'], { env });
   server.stdout?.on('data', (chunk) => {
@@ -104,7 +116,7 @@ export async function startDemoServer(
     clearTimeout(timer);
   }
 
-  return { base: `http://localhost:${port}`, log: () => log, stop };
+  return { base: `http://localhost:${env.PORT}`, log: () => log, stop };
 }
 
 /**

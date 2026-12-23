@@ -36,3 +36,11 @@ export function tenantRenamed(tenant: {
     data: { fromName: tenant.fromName, toName: tenant.toName },
   };
 }
+
+export function tenantSuspended(tenant: { id: string }): TenantEvent {
+  return { action: 'tenant.suspended', targetType: 'tenant', targetId: tenant.id, data: {} };
+}
+
+export function tenantResumed(tenant: { id: string }): TenantEvent {
+  return { action: 'tenant.resumed', targetType: 'tenant', targetId: tenant.id, data: {} };
+}

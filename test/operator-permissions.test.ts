@@ -173,6 +173,20 @@ const ROWS: Record<string, Row> = {
       };
     },
   },
+  suspendTenant: {
+    allowed: ['owner', 'billing'],
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return { method: 'POST', url: `/tenants/${tenantId}/suspend` };
+    },
+  },
+  resumeTenant: {
+    allowed: ['owner', 'billing'],
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return { method: 'POST', url: `/tenants/${tenantId}/resume` };
+    },
+  },
   listOperatorEvents: {
     allowed: ownerOnly,
     call: () => ({ method: 'GET', url: '/operator-events' }),

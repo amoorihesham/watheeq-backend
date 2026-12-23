@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.5.0
+  version: 0.6.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -396,7 +396,7 @@ paths:
         Roles: Owner, Support, Billing.
         Newest first, ties broken by ID, paged by a cursor.
         A tenant's `state` is derived from its own rows, never stored: `setting_up` until it has a registered email domain and a General Counsel, then `ready`.
-        `suspended`, `read_only` (ended, in its 28 days), `deleting`, and `deleted` are added to `TenantState` in 0.5.0 and sent from the phase 11 slice that fills the lifecycle fields of `Tenant` (0.6.0); a client shows an unknown state as its raw text.
+        `suspended`, `read_only` (ended, in its 28 days), `deleting`, and `deleted` are sent from 0.6.0, with the lifecycle dates of `Tenant`; a client shows an unknown state as its raw text.
         No reply holds request content (FR-O0.2).
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -510,8 +510,9 @@ paths:
       description: |
         Roles: Owner, Support. Billing is 403.
         Sends a new link to the same address and kills the old one.
-        Once the invite is accepted this is 409 `invite_accepted` and nothing is sent; while the tenant is suspended or read-only it is 409 `tenant_suspended` or `tenant_ended`, since the link could not be accepted.
+        Once the invite is accepted this is 409 `invite_accepted` and nothing is sent; while the tenant is suspended or read-only it is 409 `tenant_suspended` or `tenant_ended`, since the link could not be accepted; a deleting or deleted tenant is 409 `invalid_transition`.
         A tenant whose first Tenant-Admin Watheeq did not invite (made another way), or whose invited account was erased or deactivated, is 404 `not_found`.
+        Refusals come in the order 403, 404 (no tenant), 409 `tenant_suspended` or `tenant_ended` (or `invalid_transition` for a deleting or deleted tenant), 404 (no invited account), 409 `invite_accepted`; a refusal writes nothing.
         Writes `user.invited` again to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_resent` to the operator record.
       responses:
         '200':
@@ -538,7 +539,7 @@ paths:
         Once the invite is accepted this is 409 `invite_accepted`; an address that already has an account in any tenant is 409 `email_taken`; while the tenant is suspended or read-only it is 409 `tenant_suspended` or `tenant_ended`; a deleting or deleted tenant is 409 `invalid_transition`.
         A tenant whose first Tenant-Admin Watheeq did not invite (made another way), or whose invited account was erased or deactivated, is 404 `not_found`.
         The address follows the tenant API's invite rules: on the tenant's own domain or on no registered domain it is accepted; on another tenant's registered domain it is 422 `validation_failed` with the field code `domain_not_registered` on `adminEmail`, as for `createTenant`.
-        Refusals come in the order 403, 404, 409 `tenant_suspended` or `tenant_ended` (or `invalid_transition` for a deleting or deleted tenant), 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
+        Refusals come in the order 403, 404 (no tenant), 409 `tenant_suspended` or `tenant_ended` (or `invalid_transition` for a deleting or deleted tenant), 404 (no invited account), 409 `invite_accepted`, 422, 409 `email_taken`, except that a body that breaks the schema is 422 before any of them; a refusal writes nothing.
         Writes `user.invite_changed` (the person's ID only, no address) to the tenant's record of changes as done by Watheeq, and `tenant.admin_invite_changed` to the operator record.
         Except that a change to the address the person already has is a resend: it writes what `resendTenantAdminInvite` writes, not `user.invite_changed` or `tenant.admin_invite_changed`.
       requestBody:
@@ -571,7 +572,6 @@ paths:
     post:
       tags: [tenants]
       operationId: suspendTenant
-      x-status: planned
       summary: Suspend a tenant, usually over an unpaid invoice (FR-O5.1)
       description: |
         Roles: Owner, Billing. Support is 403.
@@ -597,7 +597,6 @@ paths:
     post:
       tags: [tenants]
       operationId: resumeTenant
-      x-status: planned
       summary: Resume a suspended tenant (FR-O5.3)
       description: |
         Roles: Owner, Billing. Support is 403.
@@ -888,7 +887,7 @@ components:
       description: |
         Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (day 29 on, the run not done yet), `read_only` (ended: days 1 to 28), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
         A suspended tenant that is also ended reads `read_only`, and its refusals are `tenant_ended`.
-        The first two values are sent now; the others are sent once their slice is built (phase 11 plan).
+        Every value is sent from 0.6.0.
 
     Problem:
       type: object
@@ -1080,13 +1079,19 @@ components:
     Tenant:
       type: object
       description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite shows an address because the operator typed it.'
-      required: [id, name, state, setupDays, createdAt, domains, userCounts, adminInvite]
+      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, userCounts, adminInvite]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         state: { $ref: '#/components/schemas/TenantState' }
         setupDays: { type: [integer, 'null'], minimum: 0, description: 'Whole days since creation while `state` is `setting_up`; null otherwise.' }
         createdAt: { type: string, format: date-time }
+        suspendedSince: { type: [string, 'null'], format: date-time, description: 'When the open suspension began; null when none is open. An ended tenant can still have one open (its state is then `read_only`, `deleting`, or `deleted`).' }
+        endsOn: { type: [string, 'null'], format: date, description: 'The first read-only day (day 1), `YYYY-MM-DD` in Riyadh time; null when no end is set.' }
+        readOnlyUntil: { type: [string, 'null'], format: date, description: 'The last read-only day (day 28), `endsOn` plus 27 days; null when no end is set.' }
+        deletesOn: { type: [string, 'null'], format: date, description: 'The day deletion starts (day 29), `endsOn` plus 28 days; null when no end is set. Kept after deletion.' }
+        deletedOn: { type: [string, 'null'], format: date, description: 'The Riyadh date the data was removed; null until `state` is `deleted`.' }
+        backupsExpireOn: { type: [string, 'null'], format: date, description: 'The date the last backup holding the tenant''s data expires; null until `state` is `deleted`.' }
         domains:
           type: array
           items: { type: string }

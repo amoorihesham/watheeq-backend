@@ -2,6 +2,7 @@ import { type RawBuilder, sql } from 'kysely';
 import { Refusal } from '../core/refusal.ts';
 import type { Db } from '../platform/db/db.ts';
 import { type TenantAccess, tenantAccessAt } from './core/tenant-lifecycle.ts';
+import { lockTenantRowShared } from './queries.ts';
 
 /**
  * The tenant's access (ADR 0017), read from its stored facts at `now`. The session lookup, the
@@ -68,4 +69,24 @@ export function requireOpenTenant(access: TenantAccess | null): void {
   if (access === 'suspended') throw new Refusal('conflict', 'tenant_suspended');
   if (access === 'read_only') throw new Refusal('conflict', 'tenant_ended');
   throw new Refusal('bad_request', 'token_invalid');
+}
+
+/**
+ * For an operator command that fixes the first Tenant-Admin's invite (resend, change): the link
+ * could not be accepted while the tenant is suspended or read-only, so the command refuses with
+ * 409 `tenant_suspended` or `tenant_ended`, and a deleting or deleted tenant with 409
+ * `invalid_transition`. The tenant row is locked `FOR SHARE` first, so a suspension in flight
+ * finishes before this judges and a later one waits for the command's transaction; 404 when there
+ * is no such tenant. Call it after the caller's operator row is locked and before the account's.
+ */
+export async function requireTenantCanAcceptInvite(
+  tx: Db,
+  tenantId: string,
+  now: Date,
+): Promise<void> {
+  if (!(await lockTenantRowShared(tx, tenantId))) throw new Refusal('not_found', 'not_found');
+  const access = await findTenantAccess(tx, tenantId, now);
+  if (access === 'suspended') throw new Refusal('conflict', 'tenant_suspended');
+  if (access === 'read_only') throw new Refusal('conflict', 'tenant_ended');
+  if (access === 'closed') throw new Refusal('conflict', 'invalid_transition');
 }

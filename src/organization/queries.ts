@@ -405,12 +405,21 @@ export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId:
   return query.execute();
 }
 
-/** A tenant's own row, or null. */
+const TENANT_VIEW_COLUMNS = [
+  'id',
+  'name',
+  'created_at',
+  'ends_on',
+  'deleted_at',
+  'backups_expire_on',
+] as const;
+
+/** A tenant's own row, with the lifecycle facts the view derives from, or null. */
 export async function findTenantRow(db: Db, tenantId: string) {
   return (
     (await db
       .selectFrom('tenants')
-      .select(['id', 'name', 'created_at'])
+      .select(TENANT_VIEW_COLUMNS)
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
@@ -429,6 +438,38 @@ export async function findTenantRowForUpdate(db: Db, tenantId: string) {
       .forNoKeyUpdate()
       .executeTakeFirst()) ?? null
   );
+}
+
+/**
+ * The tenant's row locked `FOR SHARE`: it waits for a suspension or an end in flight (they hold
+ * `FOR NO KEY UPDATE`) and holds one back until the caller commits, and two such callers do not
+ * wait for each other. True when the tenant exists.
+ */
+export async function lockTenantRowShared(db: Db, tenantId: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('tenants')
+    .select('id')
+    .where('id', '=', tenantId)
+    .forShare()
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Opens a suspension; the partial unique index allows one open per tenant. */
+export async function openSuspension(db: Db, tenantId: string, at: Date) {
+  await db
+    .insertInto('tenant_suspensions')
+    .values({ tenant_id: tenantId, started_at: at })
+    .execute();
+}
+
+export async function closeSuspension(db: Db, tenantId: string, at: Date) {
+  await db
+    .updateTable('tenant_suspensions')
+    .set({ ended_at: at })
+    .where('tenant_id', '=', tenantId)
+    .where('ended_at', 'is', null)
+    .execute();
 }
 
 /** Records the account an operator invited as the tenant's Tenant-Admin (see `createTenant`). */
@@ -451,7 +492,7 @@ export async function findTenantRowsPage(
   db: Db,
   query: { after: { at: Date; id: string } | null; limit: number },
 ) {
-  let rows = db.selectFrom('tenants').select(['id', 'name', 'created_at']);
+  let rows = db.selectFrom('tenants').select(TENANT_VIEW_COLUMNS);
   const { after } = query;
   if (after) {
     rows = rows.where((eb) =>
@@ -459,6 +500,17 @@ export async function findTenantRowsPage(
     );
   }
   return rows.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(query.limit).execute();
+}
+
+/** The open suspension of each of the given tenants that has one: when it began. */
+export async function findOpenSuspensionsOf(db: Db, tenantIds: readonly string[]) {
+  if (tenantIds.length === 0) return [];
+  return db
+    .selectFrom('tenant_suspensions')
+    .select(['tenant_id', 'started_at'])
+    .where('tenant_id', 'in', tenantIds)
+    .where('ended_at', 'is', null)
+    .execute();
 }
 
 /** The registered domains of the given tenants, oldest first within a tenant. */

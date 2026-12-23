@@ -11,9 +11,11 @@ import { API, SymbolFlags } from 'typescript/unstable/sync';
 import { afterAll, describe, expect, it } from 'vitest';
 
 /**
- * The rule from codebase.md section 7: users before requests. A function that locks a request row
- * and then, later in the same transaction, a user row can meet another command that holds that
- * user row and waits for the request: a circle (40P01). It broke three times before this test.
+ * The rules from codebase.md section 7: tenant row, then user rows, then requests.
+ * A function that locks a request row and then, later in the same transaction, a user row can meet
+ * another command that holds that user row and waits for the request: a circle (40P01). It broke
+ * three times before this test. The same holds for a user row locked before a tenant row, which the
+ * operator commands that take the tenant row (suspend, resume, rename, the invite fixes) rely on.
  *
  * How it reads the code (a static scan of the syntax tree, no database; it uses the compiler's
  * parser and symbol resolver from the `typescript` dev dependency, its "unstable" API):
@@ -42,9 +44,14 @@ import { afterAll, describe, expect, it } from 'vitest';
  * the circle truly cannot form, and say why in `reason`.
  */
 
-type Kind = 'user' | 'request';
+type Kind = 'user' | 'request' | 'tenant';
 
-type Placed = { file: string; fn: string; table: 'users' | 'requests' | 'other'; reason: string };
+type Placed = {
+  file: string;
+  fn: string;
+  table: 'users' | 'requests' | 'tenants' | 'other';
+  reason: string;
+};
 
 /** Locking queries whose table is not named in their own body. */
 const PLACED: Placed[] = [
@@ -208,13 +215,16 @@ function declarationOf(node: Node): { name: string; decl: Node } | undefined {
     : undefined;
 }
 
+const KIND_OF_TABLE: Record<string, Kind> = {
+  users: 'user',
+  requests: 'request',
+  tenants: 'tenant',
+};
+
 function tableKind(tables: Set<string>): { kind: Kind | null; unplaced: boolean } {
-  const users = tables.has('users');
-  const requests = tables.has('requests');
-  if (tables.size === 0 || (users && requests)) return { kind: null, unplaced: true };
-  if (users) return { kind: 'user', unplaced: false };
-  if (requests) return { kind: 'request', unplaced: false };
-  return { kind: null, unplaced: false };
+  const kinds = new Set([...tables].flatMap((table) => KIND_OF_TABLE[table] ?? []));
+  if (tables.size === 0 || kinds.size > 1) return { kind: null, unplaced: true };
+  return { kind: [...kinds][0] ?? null, unplaced: false };
 }
 
 type RawSite = { at: number; skip: boolean; tables: Set<string> | null };
@@ -263,11 +273,7 @@ function readBody(fnNode: Node, placed: Placed | undefined) {
     const own = entry.tables && entry.tables.size > 0 ? entry.tables : fnTables;
     const judged = placed
       ? {
-          kind: (placed.table === 'users'
-            ? 'user'
-            : placed.table === 'requests'
-              ? 'request'
-              : null) as Kind | null,
+          kind: KIND_OF_TABLE[placed.table] ?? null,
           unplaced: false,
         }
       : tableKind(own);
@@ -360,28 +366,37 @@ function eventsOf(fn: Fn, seen: Set<string>): Event[] {
   return events;
 }
 
-type Violation = { file: string; fn: string; request: string; user: string };
+type Violation = { file: string; fn: string; first: string; later: string; rule: Rule };
 
-function violationOf(fn: Fn): Violation | null {
+/** `before` is locked first: a function that locks `after` and then `before` breaks the order. */
+type Rule = { before: Kind; after: Kind };
+const RULES: Rule[] = [
+  { before: 'user', after: 'request' },
+  { before: 'tenant', after: 'user' },
+];
+
+function violationsOf(fn: Fn): Violation[] {
   const events = eventsOf(fn, new Set());
-  const firstRequest = events.findIndex((event) => event.kind === 'request');
-  if (firstRequest === -1) return null;
-  const user = events.slice(firstRequest).find((event) => event.kind === 'user');
-  const request = events[firstRequest];
-  return user && request
-    ? { file: fn.file, fn: fn.name, request: request.via, user: user.via }
-    : null;
+  return RULES.flatMap((rule) => {
+    const firstAfter = events.findIndex((event) => event.kind === rule.after);
+    if (firstAfter === -1) return [];
+    const later = events.slice(firstAfter).find((event) => event.kind === rule.before);
+    const first = events[firstAfter];
+    return later && first
+      ? [{ file: fn.file, fn: fn.name, first: first.via, later: later.via, rule }]
+      : [];
+  });
 }
 
 /** Where transactions begin: the commands and the sweep. Routes and `buildApp` only chain them. */
 const isCommand = (fn: Fn) => fn.topLevel && /\/commands\/|^src\/sweep\//.test(fn.file);
 
 const commands = functions.filter(isCommand);
-const violations = commands.flatMap((fn) => violationOf(fn) ?? []);
+const violations = commands.flatMap(violationsOf);
 const excepted = (v: Violation) =>
   EXCEPTIONS.some((entry) => entry.file === v.file && entry.fn === v.fn);
 
-describe('lock order: users before requests', () => {
+describe('lock order: tenants before users before requests', () => {
   it('reads the source it is meant to check', () => {
     expect(sourcePaths.length).toBeGreaterThan(50);
     expect(commands.length).toBeGreaterThan(20);
@@ -389,28 +404,40 @@ describe('lock order: users before requests', () => {
     expect(
       functions.filter((fn) => fn.items.some((i) => i.type === 'lock')).length,
     ).toBeGreaterThan(10);
+    const lockingTenant = commands
+      .filter((fn) => eventsOf(fn, new Set()).some((event) => event.kind === 'tenant'))
+      .map((fn) => fn.name);
+    expect(lockingTenant).toEqual(
+      expect.arrayContaining([
+        'suspendTenant',
+        'resumeTenant',
+        'renameTenant',
+        'resendTenantAdminInvite',
+        'changeTenantAdminInvite',
+      ]),
+    );
   });
 
-  it('places every locking query on users, requests, or neither', () => {
+  it('places every locking query on users, requests, tenants, or none', () => {
     expect(
       functions
         .filter((fn) => fn.items.some((item) => item.type === 'lock' && item.site.unplaced))
         .map(
           (fn) =>
-            `${fn.file}: ${fn.name} takes a row lock but its query does not name users or requests alone. ` +
+            `${fn.file}: ${fn.name} takes a row lock but its query does not name one of users, requests, tenants alone. ` +
             'Add it to PLACED in test/lock-order.test.ts with the table it locks.',
         ),
     ).toEqual([]);
   });
 
-  it('has no function that locks a request before a user row', () => {
+  it('has no function that locks a request before a user row, or a user row before a tenant row', () => {
     expect(
       violations
         .filter((v) => !excepted(v))
         .map(
           (v) =>
-            `${v.file}: ${v.fn} locks a request (${v.request}) before a user row (${v.user}). ` +
-            'Take the user row first (codebase.md section 7).',
+            `${v.file}: ${v.fn} locks a ${v.rule.after} (${v.first}) before a ${v.rule.before} row (${v.later}). ` +
+            `Take the ${v.rule.before} row first (codebase.md section 7).`,
         ),
     ).toEqual([]);
   });

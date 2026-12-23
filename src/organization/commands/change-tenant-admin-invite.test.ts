@@ -12,8 +12,15 @@ import {
   makeInvitedTenant,
   newestInviteToken,
 } from '../../../test/support/tenant-admin-invite.ts';
+import {
+  markDeleted,
+  openSuspensionRow,
+  setEndsOn,
+  suspendInFlight,
+} from '../../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
 import { changeTenantAdminInvite } from './change-tenant-admin-invite.ts';
 
 const t = useTestDeps();
@@ -452,5 +459,77 @@ describe('changeTenantAdminInvite', () => {
         .execute();
       expect(events).toHaveLength(2);
     });
+  });
+});
+
+describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
+  const today = riyadhDate(DEMO_INSTANT);
+  const cases = [
+    [
+      'suspended',
+      'tenant_suspended',
+      (id: string) => openSuspensionRow(t.deps.db, id, DEMO_INSTANT),
+    ],
+    ['ended and read-only', 'tenant_ended', (id: string) => setEndsOn(t.deps.db, id, today)],
+    [
+      'suspended and ended',
+      'tenant_ended',
+      async (id: string) => {
+        await openSuspensionRow(t.deps.db, id, DEMO_INSTANT);
+        await setEndsOn(t.deps.db, id, today);
+      },
+    ],
+    [
+      'deleting',
+      'invalid_transition',
+      (id: string) => setEndsOn(t.deps.db, id, addDays(today, -28)),
+    ],
+    [
+      'deleted',
+      'invalid_transition',
+      async (id: string) => {
+        await setEndsOn(t.deps.db, id, addDays(today, -40));
+        await markDeleted(t.deps.db, id, DEMO_INSTANT);
+      },
+    ],
+  ] as const;
+
+  it.each(cases)(
+    'is 409 when the tenant is %s, writing nothing and leaving the old link alive (guard: requireTenantCanAcceptInvite in changeTenantAdminInvite)',
+    async (_state, code, put) => {
+      const { tenantId, adminId, domain, operator } = await makeInvitedTenant(t.deps);
+      const token = await newestInviteToken(t.deps.db, adminId);
+      await put(tenantId);
+      const before = await writesOf(tenantId, adminId);
+
+      const refused = await refusal(
+        changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+          adminEmail: `moved@${domain}`,
+        }),
+      );
+
+      expect(refused).toMatchObject({ kind: 'conflict', code });
+      expect(await writesOf(tenantId, adminId)).toBe(before);
+      expect(token).toBe(await newestInviteToken(t.deps.db, adminId));
+    },
+  );
+
+  it('waits for a suspension in flight and then refuses (guard: lockTenantRowShared in requireTenantCanAcceptInvite)', async () => {
+    const { tenantId, adminId, operator, domain } = await makeInvitedTenant(t.deps);
+    const suspension = await suspendInFlight(t.deps, tenantId);
+
+    const running = changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+      adminEmail: `moved@${domain}`,
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    // The suspend and the change both wait: the change on the tenant row the suspend holds.
+    const where = await blockedOrSettled(t.deps.db, 2, running);
+    await suspension.finish();
+
+    expect(where).toBe('blocked');
+    expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_suspended' });
+    expect((await userRow(adminId)).status).toBe('invited');
   });
 });
