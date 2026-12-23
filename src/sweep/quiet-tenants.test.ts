@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { addRequester, makeTenantWithoutSection } from '../../test/support/tenant.ts';
@@ -92,6 +92,14 @@ const listed = async () =>
     (candidate) => candidate.tenantId === tenant.tenantId,
   );
 
+const closeSuspensions = () =>
+  t.deps.db
+    .updateTable('tenant_suspensions')
+    .set({ ended_at: t.deps.now() })
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('ended_at', 'is', null)
+    .execute();
+
 async function resetCase() {
   await t.deps.db.deleteFrom('escalations').where('request_id', '=', requestId).execute();
   await t.deps.db.deleteFrom('notifications').where('tenant_id', '=', tenant.tenantId).execute();
@@ -125,6 +133,18 @@ describe('a quiet tenant in the sweep', () => {
     await resetCase();
   });
 
+  // Every test starts open, with nothing fired, sent, or caught, whatever ran before it.
+  beforeEach(async () => {
+    await closeSuspensions();
+    await t.deps.db
+      .updateTable('tenants')
+      .set({ ends_on: null, deleted_at: null })
+      .where('id', '=', tenant.tenantId)
+      .execute();
+    await resetCase();
+    await clearMailTo(tenant.gc.email);
+  });
+
   const quiet = [
     ['suspended', suspend, resume],
     ['read-only', () => setEnd(riyadhDate(LATER)), () => setEnd(null)],
@@ -156,7 +176,6 @@ describe('a quiet tenant in the sweep', () => {
       expect(candidate.id).toBe(requestId);
       expect((await fireEscalations(getLater(), candidate)).length).toBeGreaterThan(0);
       expect((await gcAlerts()).length).toBeGreaterThan(0);
-      await resetCase();
     },
   );
 
@@ -167,7 +186,6 @@ describe('a quiet tenant in the sweep', () => {
     expect(await fireEscalations(getLater(), candidate)).toEqual([]);
     expect(await escalationsOfRequest()).toEqual([]);
     expect(await gcAlerts()).toEqual([]);
-    await resume();
   });
 
   it('sends a password reset during a suspension and holds request_accepted until resume', async () => {
