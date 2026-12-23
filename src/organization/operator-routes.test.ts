@@ -487,3 +487,114 @@ describe('POST /tenants/{id}/suspend and /resume', () => {
     expect(await writes()).toBe(before);
   });
 });
+
+describe('PUT /tenants/{id}/contacts', () => {
+  const put = (url: string, payload: object, headers: Record<string, string> = {}) =>
+    app.inject({
+      method: 'PUT',
+      url,
+      payload,
+      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
+    });
+  const contacts = () => t.deps.db.selectFrom('customer_contacts').select('id').execute();
+  const alpha = { name: 'Alpha Example', email: 'alpha@customer.example', locale: 'ar' };
+  const beta = { name: 'Beta Example', email: 'beta@customer.example', locale: 'en' };
+
+  it('answers 200 with the tenant and its contacts for Owner and Billing, and getTenant shows the same', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const made = await makeBareTenant(t.deps);
+    const url = `/tenants/${made.tenantId}/contacts`;
+
+    const before = await get(`/tenants/${made.tenantId}`, owner.headers);
+    expect(reply(before).contacts).toEqual([]);
+
+    const first = await put(url, { contacts: [alpha, beta] }, owner.headers);
+    expect(first.statusCode).toBe(200);
+    assertMatchesContract('setTenantContacts', first, contract);
+    expect(reply(first)).toMatchObject({ id: made.tenantId, contacts: [alpha, beta] });
+
+    const replaced = await put(
+      url,
+      { contacts: [{ ...beta, email: 'BETA@customer.example' }] },
+      billing.headers,
+    );
+    expect(replaced.statusCode).toBe(200);
+    assertMatchesContract('setTenantContacts', replaced, contract);
+    expect(reply(replaced).contacts).toEqual([beta]);
+    const read = await get(`/tenants/${made.tenantId}`, owner.headers);
+    expect(reply(read).contacts).toEqual([beta]);
+  });
+
+  it('refuses with the contract shape: 422 for an empty list, six, an address, and a repeat; 403, 404, 401, and 409 for a deleted tenant, writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const support = await signedIn('support');
+    const made = await makeBareTenant(t.deps);
+    const deleted = await makeBareTenant(t.deps);
+    await t.deps.db
+      .updateTable('tenants')
+      .set({ ends_on: '2020-01-01', deleted_at: DEMO_INSTANT })
+      .where('id', '=', deleted.tenantId)
+      .execute();
+    const six = [1, 2, 3, 4, 5, 6].map((n) => ({ ...alpha, email: `c${n}@customer.example` }));
+    const missing = '00000000-0000-7000-8000-000000000000';
+    const before = [await writes(), await contacts()];
+
+    const attempts = [
+      [made.tenantId, { contacts: [] }, owner.headers, 422, 'validation_failed'],
+      [made.tenantId, { contacts: six }, owner.headers, 422, 'validation_failed'],
+      [
+        made.tenantId,
+        { contacts: [{ ...alpha, email: 'nope' }] },
+        owner.headers,
+        422,
+        'validation_failed',
+      ],
+      [
+        made.tenantId,
+        { contacts: [alpha, { ...beta, email: 'ALPHA@customer.example' }] },
+        owner.headers,
+        422,
+        'validation_failed',
+      ],
+      [made.tenantId, { contacts: [alpha] }, support.headers, 403, 'forbidden'],
+      [missing, { contacts: [alpha] }, owner.headers, 404, 'not_found'],
+      [made.tenantId, { contacts: [alpha] }, {}, 401, 'unauthenticated'],
+      [deleted.tenantId, { contacts: [alpha] }, owner.headers, 409, 'invalid_transition'],
+    ] as const;
+    for (const [id, payload, headers, status, code] of attempts) {
+      const res = await put(`/tenants/${id}/contacts`, payload, headers);
+      expect([res.statusCode, reply(res).code, JSON.stringify(payload)]).toEqual([
+        status,
+        code,
+        JSON.stringify(payload),
+      ]);
+      assertMatchesContract('setTenantContacts', res, contract);
+    }
+
+    const repeat = await put(
+      `/tenants/${made.tenantId}/contacts`,
+      { contacts: [alpha, { ...beta, email: 'ALPHA@customer.example' }] },
+      owner.headers,
+    );
+    expect(reply(repeat).errors).toEqual([{ field: 'contacts.1.email', code: 'invalid_value' }]);
+    expect([await writes(), await contacts()]).toEqual(before);
+  });
+
+  it('names a schema failure and a command failure on the same list with the same dotted path', async () => {
+    const owner = await signedIn('owner');
+    const made = await makeBareTenant(t.deps);
+    const url = `/tenants/${made.tenantId}/contacts`;
+    const { name: _name, ...nameless } = beta;
+
+    const schema = await put(url, { contacts: [alpha, nameless] }, owner.headers);
+    const command = await put(
+      url,
+      { contacts: [alpha, { ...beta, email: 'ALPHA@customer.example' }] },
+      owner.headers,
+    );
+
+    expect(reply(schema).errors).toEqual([{ field: 'contacts.1.name', code: 'required' }]);
+    expect(reply(command).errors).toEqual([{ field: 'contacts.1.email', code: 'invalid_value' }]);
+  });
+});

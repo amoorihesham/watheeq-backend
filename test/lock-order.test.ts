@@ -414,6 +414,7 @@ describe('lock order: tenants before users before requests', () => {
         'renameTenant',
         'resendTenantAdminInvite',
         'changeTenantAdminInvite',
+        'setTenantContacts',
       ]),
     );
   });

@@ -8,6 +8,7 @@ import { type CreateTenantInput, createTenant } from './commands/create-tenant.t
 import { renameTenant } from './commands/rename-tenant.ts';
 import { resendTenantAdminInvite } from './commands/resend-tenant-admin-invite.ts';
 import { resumeTenant } from './commands/resume-tenant.ts';
+import { type SetTenantContactsInput, setTenantContacts } from './commands/set-tenant-contacts.ts';
 import { suspendTenant } from './commands/suspend-tenant.ts';
 import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
@@ -94,6 +95,22 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
         operatorOf(request),
         id,
         request.body as { adminEmail: string },
+      );
+      return viewAfterCommand(deps, id);
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'setTenantContacts',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      await setTenantContacts(
+        deps,
+        operatorOf(request),
+        id,
+        request.body as SetTenantContactsInput,
       );
       return viewAfterCommand(deps, id);
     },

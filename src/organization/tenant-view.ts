@@ -2,6 +2,7 @@ import type { Deps } from '../deps.ts';
 import { DAY_MS, deriveTenantLifecycle, riyadhDate } from './core/tenant-lifecycle.ts';
 import {
   countUsersByStatusOf,
+  findCustomerContactsOf,
   findEmailDomainsOf,
   findOpenSuspensionsOf,
   findTenantIdsWithGc,
@@ -20,23 +21,25 @@ type TenantRow = {
 
 /**
  * Tenants as the operator API shows them (`Tenant` in `operator.yaml`): name, derived state,
- * domains, and counts, with no request content and no person's name (FR-O0.2). The state is not
+ * domains, customer contacts, and counts, with no request content and no tenant user's name
+ * (FR-O0.2). The state is not
  * stored: `deriveTenantLifecycle` reads the end date, the deletion, an open suspension, and
  * whether the tenant has a domain and a live GC (FR-O2.4, ADR 0017); the dates are Riyadh dates.
  * `adminInvite` follows the account `createTenant` invited (`tenants.watheeq_admin_id`), not the
  * oldest Tenant-Admin: null for a tenant made without an operator, and null once that account is
  * erased (no address left) or deactivated (no invite left to fix).
- * Five queries however many tenants, each reading only the given tenants' rows.
+ * Six queries however many tenants, each reading only the given tenants' rows.
  */
 export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, rows: TenantRow[]) {
   const ids = rows.map((row) => row.id);
   const at = now();
-  const [domains, counts, withGc, admins, suspensions] = await Promise.all([
+  const [domains, counts, withGc, admins, suspensions, contacts] = await Promise.all([
     findEmailDomainsOf(db, ids),
     countUsersByStatusOf(db, ids),
     findTenantIdsWithGc(db, ids, at),
     findWatheeqAdminsOf(db, ids),
     findOpenSuspensionsOf(db, ids),
+    findCustomerContactsOf(db, ids),
   ]);
   return rows.map((tenant) => {
     const own = domains.filter((d) => d.tenant_id === tenant.id).map((d) => d.domain);
@@ -69,6 +72,9 @@ export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, ro
       deletedOn: tenant.deleted_at === null ? null : riyadhDate(tenant.deleted_at),
       backupsExpireOn: tenant.backups_expire_on,
       domains: own,
+      contacts: contacts
+        .filter((c) => c.tenant_id === tenant.id)
+        .map(({ name, email, locale }) => ({ name, email, locale })),
       userCounts: {
         prepared: countOf('prepared'),
         invited: countOf('invited'),

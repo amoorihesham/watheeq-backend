@@ -384,6 +384,136 @@ export async function markOperatorEmailFailed(
     .execute();
 }
 
+/**
+ * Queues a contact email; one with the same tenant, template, end date, and address is already
+ * there, so a retried step queues nothing twice. Returns whether a row was written.
+ */
+export async function insertContactOutboxEmail(
+  db: Db,
+  email: {
+    tenantId: string;
+    recipientEmail: string;
+    locale: Locale;
+    template: string;
+    endsOn: string;
+    at: Date;
+  },
+): Promise<boolean> {
+  const row = await db
+    .insertInto('contact_outbox_emails')
+    .values({
+      tenant_id: email.tenantId,
+      recipient_email: email.recipientEmail,
+      locale: email.locale,
+      template: email.template,
+      ends_on: email.endsOn,
+      next_attempt_at: email.at,
+      created_at: email.at,
+    })
+    .onConflict((oc) => oc.constraint('contact_outbox_emails_once').doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Pending contact emails whose time has come, oldest first. Quiet tenants are not held: a read-only tenant gets its export notice. */
+export async function selectDueContactEmailIds(db: Db, now: Date, limit: number) {
+  const rows = await db
+    .selectFrom('contact_outbox_emails')
+    .select('id')
+    .where('status', '=', 'pending')
+    .where('next_attempt_at', '<=', now)
+    .orderBy('next_attempt_at')
+    .orderBy('id')
+    .limit(limit)
+    .execute();
+  return rows.map((row) => ({ id: row.id }));
+}
+
+/** The email with the tenant's name and dates, read now: the row itself holds none of them. */
+export async function findContactEmail(db: Db, id: string) {
+  const row = await db
+    .selectFrom('contact_outbox_emails as e')
+    .innerJoin('tenants as t', 't.id', 'e.tenant_id')
+    .select([
+      'e.template',
+      'e.recipient_email',
+      'e.locale',
+      'e.ends_on',
+      'e.attempts',
+      'e.status',
+      't.name as tenant_name',
+      't.ends_on as tenant_ends_on',
+      't.deleted_at',
+      't.backups_expire_on',
+    ])
+    .where('e.id', '=', id)
+    .executeTakeFirst();
+  if (!row) return null;
+  return {
+    template: row.template,
+    to: row.recipient_email,
+    locale: row.locale,
+    endsOn: row.ends_on,
+    attempts: row.attempts,
+    status: row.status,
+    tenantName: row.tenant_name,
+    tenantEndsOn: row.tenant_ends_on,
+    deletedAt: row.deleted_at,
+    backupsExpireOn: row.backups_expire_on,
+  };
+}
+
+export async function markContactEmailSent(db: Db, id: string, at: Date) {
+  await db
+    .updateTable('contact_outbox_emails')
+    .set((eb) => ({
+      status: 'sent',
+      attempts: eb('attempts', '+', 1),
+      sent_at: at,
+      last_error_code: null,
+    }))
+    .where('id', '=', id)
+    .execute();
+}
+
+export async function markContactEmailRetry(
+  db: Db,
+  id: string,
+  attempts: number,
+  errorCode: string,
+  nextAttemptAt: Date,
+) {
+  await db
+    .updateTable('contact_outbox_emails')
+    .set({ attempts, last_error_code: errorCode, next_attempt_at: nextAttemptAt })
+    .where('id', '=', id)
+    .execute();
+}
+
+export async function markContactEmailFailed(
+  db: Db,
+  id: string,
+  attempts: number,
+  errorCode: string,
+) {
+  await db
+    .updateTable('contact_outbox_emails')
+    .set({ status: 'failed', attempts, last_error_code: errorCode })
+    .where('id', '=', id)
+    .execute();
+}
+
+/** Deletes sent and failed contact emails whose sent time, or last attempt for a failed one, is before `before`. */
+export async function deleteOldContactEmails(db: Db, before: Date): Promise<number> {
+  const result = await db
+    .deleteFrom('contact_outbox_emails')
+    .where('status', '<>', 'pending')
+    .where((eb) => eb.fn.coalesce('sent_at', 'next_attempt_at'), '<', before)
+    .executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
 /** Deletes the person's invitation emails still waiting to be sent; a sent one stays. */
 export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, userId: string) {
   await db

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  deletesOnOf,
   deriveTenantLifecycle,
+  readOnlyUntilOf,
   riyadhDate,
   type TenantFacts,
   tenantAccessAt,
@@ -25,6 +27,20 @@ describe('addDays', () => {
   it('crosses month and year ends', () => {
     expect(addDays('2026-12-01', 28)).toBe('2026-12-29');
     expect(addDays('2026-12-20', 28)).toBe('2027-01-17');
+  });
+});
+
+describe('deletesOnOf', () => {
+  it('is day 29, 28 days after the end date, and agrees with the lifecycle', () => {
+    expect(deletesOnOf('2026-12-01')).toBe('2026-12-29');
+    expect(deletesOnOf('2026-12-20')).toBe('2027-01-17');
+  });
+});
+
+describe('readOnlyUntilOf', () => {
+  it('is day 28, 27 days after the end date', () => {
+    expect(readOnlyUntilOf('2026-12-01')).toBe('2026-12-28');
+    expect(readOnlyUntilOf('2026-12-20')).toBe('2027-01-16');
   });
 });
 

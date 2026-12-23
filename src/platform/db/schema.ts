@@ -104,6 +104,21 @@ export interface ClockPauses {
   tenant_id: string;
 }
 
+export interface ContactOutboxEmails {
+  attempts: Generated<number>;
+  created_at: Timestamp;
+  ends_on: string;
+  id: Generated<string>;
+  last_error_code: string | null;
+  locale: Locale;
+  next_attempt_at: Timestamp;
+  recipient_email: string;
+  sent_at: Timestamp | null;
+  status: Generated<OutboxStatus>;
+  template: string;
+  tenant_id: string;
+}
+
 export interface CustomerContacts {
   created_at: Timestamp;
   email: string;
@@ -408,6 +423,7 @@ export interface DB {
   audit_events: AuditEvents;
   calendar_days: CalendarDays;
   clock_pauses: ClockPauses;
+  contact_outbox_emails: ContactOutboxEmails;
   customer_contacts: CustomerContacts;
   email_domains: EmailDomains;
   email_verifications: EmailVerifications;

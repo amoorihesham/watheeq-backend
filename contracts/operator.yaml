@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.6.0
+  version: 0.7.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -622,15 +622,16 @@ paths:
     put:
       tags: [tenants]
       operationId: setTenantContacts
-      x-status: planned
       summary: Set the customer contacts of the contract record (FR-O6.4, FR-O6.6)
       description: |
         Roles: Owner, Billing. Support is 403.
         Replaces the whole list: 1 to 5 contacts, each with a name, an email address, and the language of the emails they receive.
         The contacts receive the export notice on the end date, the reminder on day 22, and the deletion certificate; they are kept after the tenant's data is deleted.
         An empty list, more than 5, or an address that is not valid is 422 `validation_failed`.
-        The same email twice (compared without regard to case) is 422 `validation_failed` with the field code `invalid_value` on `contacts[n].email`, `n` being the position of the second one.
-        A deleted or deleting tenant is 409 `invalid_transition`.
+        The same email twice (compared without regard to case) is 422 `validation_failed` with the field code `invalid_value` on `contacts.n.email`, `n` being the zero-based position of the second one.
+        A deleted or deleting tenant is 409 `invalid_transition`; every other state, a suspended or read-only tenant included, accepts the list.
+        The same list again (same contacts in the same order) changes nothing, writes nothing, and answers 200.
+        The reply's `contacts` follow the order of the list sent.
         Writes `tenant.contacts_set` to the operator record only; no name or email is in either record (ADR 0005).
       requestBody:
         required: true
@@ -639,7 +640,7 @@ paths:
             schema: { $ref: '#/components/schemas/SetTenantContactsInput' }
             example:
               contacts:
-                - { name: Huda Al-Mutairi, email: huda@nakheel.sa, locale: ar }
+                - { name: Alpha Example, email: alpha@customer.example, locale: ar }
       responses:
         '200':
           description: The tenant after the change.
@@ -1063,7 +1064,7 @@ components:
         targetId: { $ref: '#/components/schemas/Id' }
         data:
           type: object
-          description: IDs, codes, names of tenants, domains, and booleans; never a person's name or email.
+          description: IDs, codes, names of tenants, domains, counts (numbers), and booleans; never a person's name or email.
           additionalProperties: true
           example: { name: Nakheel, domain: nakheel.sa }
         at: { type: string, format: date-time }
@@ -1078,8 +1079,8 @@ components:
 
     Tenant:
       type: object
-      description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite shows an address because the operator typed it.'
-      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, userCounts, adminInvite]
+      description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite and the customer contacts show names and addresses because an operator typed them.'
+      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, contacts, userCounts, adminInvite]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
@@ -1095,6 +1096,11 @@ components:
         domains:
           type: array
           items: { type: string }
+        contacts:
+          type: array
+          maxItems: 5
+          description: 'The customer contacts set by `setTenantContacts`, in the order they were sent; empty until set, and kept after the tenant is deleted. Each is a customer''s chosen contact, not a tenant user.'
+          items: { $ref: '#/components/schemas/CustomerContact' }
         userCounts:
           type: object
           description: 'Users by status; every status key is always present.'
@@ -1114,6 +1120,13 @@ components:
               properties:
                 email: { type: string, format: email }
                 state: { type: string, enum: [pending, accepted], description: '`pending` until the Tenant-Admin accepts; resend and change work only while pending.' }
+    CustomerContact:
+      type: object
+      required: [name, email, locale]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        email: { type: string, format: email, maxLength: 254, description: 'Lowercase.' }
+        locale: { $ref: '#/components/schemas/Locale' }
     TenantPage:
       type: object
       required: [items, nextCursor]

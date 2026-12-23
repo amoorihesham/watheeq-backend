@@ -1,9 +1,15 @@
 import { findStaleUploads, removeStaleUpload } from '../attachments/commands/clean-up-uploads.ts';
 import { purgeDeadSessions, purgeLoginFailures } from '../auth/commands/purge-expired.ts';
 import type { Deps } from '../deps.ts';
+import { purgeContactEmails } from '../notifications/commands/purge-contact-emails.ts';
+import { sendContactEmail } from '../notifications/commands/send-contact-email.ts';
 import { sendOperatorEmail } from '../notifications/commands/send-operator-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
-import { findDueEmails, findDueOperatorEmails } from '../notifications/due-emails.ts';
+import {
+  findDueContactEmails,
+  findDueEmails,
+  findDueOperatorEmails,
+} from '../notifications/due-emails.ts';
 import {
   purgeOperatorLoginFailures,
   purgeOperatorSessions,
@@ -56,9 +62,10 @@ export function createSweep(
 ): Sweep {
   async function pass() {
     await escalate();
-    // Two outboxes, each in its own try, so a failure in one never stops the other.
+    // Three outboxes, each in its own try, so a failure in one never stops the other.
     await sendTenantEmails();
     await sendOperatorEmails();
+    await sendContactEmails();
     await cleanUp();
   }
 
@@ -97,6 +104,25 @@ export function createSweep(
         log.error(
           { operatorEmailId: email.id, err: serializeError(error) },
           'sweep: sending an operator email failed',
+        );
+      }
+    }
+  }
+
+  async function sendContactEmails() {
+    let due: Awaited<ReturnType<typeof findDueContactEmails>> = [];
+    try {
+      due = await findDueContactEmails(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing due contact emails failed');
+    }
+    for (const email of due) {
+      try {
+        await sendContactEmail(deps, email);
+      } catch (error) {
+        log.error(
+          { contactEmailId: email.id, err: serializeError(error) },
+          'sweep: sending a contact email failed',
         );
       }
     }
@@ -143,6 +169,7 @@ export function createSweep(
       purgeLoginFailures,
       purgeOperatorLoginFailures,
       purgeOperatorSessions,
+      purgeContactEmails,
     ]) {
       try {
         await purge(deps);

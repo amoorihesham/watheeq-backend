@@ -32,6 +32,11 @@ export const ERASURE_COLUMNS: Readonly<Record<string, ErasureClass>> = {
   'calendar_days.label': 'never_personal',
   // The customer's chosen contacts for notices: the contract record, kept after the tenant is
   // deleted (FR-O6.6), and not a tenant user's own data.
+  // The queued notices keep the contact's address and language, apart from the contacts list, so
+  // replacing the list never breaks a queued email; kept like the list (FR-O6.6).
+  'contact_outbox_emails.last_error_code': 'never_personal',
+  'contact_outbox_emails.recipient_email': 'company_record',
+  'contact_outbox_emails.template': 'never_personal',
   'customer_contacts.email': 'company_record',
   'customer_contacts.name': 'company_record',
   'email_domains.domain': 'never_personal',
