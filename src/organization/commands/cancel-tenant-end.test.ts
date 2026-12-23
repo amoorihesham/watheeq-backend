@@ -44,6 +44,10 @@ const actionsOf = async (table: 'audit_events' | 'operator_events', tenantId: st
       .execute()
   ).map((r) => r.action);
 
+function assertNoDb(): never {
+  throw new Error('the database was used before the permission check');
+}
+
 async function setUp(role: 'owner' | 'billing' | 'support' = 'owner') {
   const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
   const tenant = await makeBareTenant(t.deps);
@@ -149,6 +153,24 @@ describe('cancelTenantEnd', () => {
     },
   );
 
+  it.each(['billing', 'support'] as const)(
+    'refuses %s with 403 before any database use (guard: requireOperatorPermission in cancelTenantEnd)',
+    async (role) => {
+      const { actor } = await setUp(role);
+      const noDb = new Proxy({}, { get: () => assertNoDb() }) as typeof t.deps.db;
+
+      const error = await refusal(
+        cancelTenantEnd(
+          { db: noDb, now: t.deps.now },
+          actor,
+          '00000000-0000-7000-8000-000000000000',
+        ),
+      );
+
+      expect(error.kind).toBe('forbidden');
+    },
+  );
+
   it('refuses an unknown tenant with 404', async () => {
     const { actor } = await setUp();
     const error = await refusal(
@@ -157,26 +179,74 @@ describe('cancelTenantEnd', () => {
     expect(error.kind).toBe('not_found');
   });
 
-  it('records one cancel when it waits on another in flight (guard: findTenantRowForUpdate in cancelTenantEnd)', async () => {
-    const { actor, tenantId } = await setUp();
-    await setEndsOn(t.deps.db, tenantId, addDays(TODAY, 5));
-    const holder = await heldOpen(t.deps.db, async (tx) => {
-      await tx
-        .selectFrom('tenants')
-        .select('id')
-        .where('id', '=', tenantId)
-        .forNoKeyUpdate()
-        .execute();
-      await setEndsOn(tx, tenantId, null);
-    });
-    const running = cancelTenantEnd(t.deps, actor, tenantId);
-    const where = await blockedOrSettled(t.deps.db, 1, running);
+  async function twoOwnersAndATenant(endsOn: string) {
+    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const tenant = await makeBareTenant(t.deps);
+    await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+    await setEndsOn(t.deps.db, tenant.tenantId, endsOn);
+    return {
+      tenantId: tenant.tenantId,
+      first: { operatorId: a.operatorId, role: 'owner' } as const,
+      second: { operatorId: b.operatorId, role: 'owner' } as const,
+      holdBoth: () =>
+        heldOpen(t.deps.db, (tx) =>
+          tx
+            .selectFrom('operators')
+            .select('id')
+            .where('id', 'in', [a.operatorId, b.operatorId])
+            .forUpdate()
+            .execute(),
+        ),
+    };
+  }
+
+  it('records one cancel when two Owners cancel at once (guard: findTenantRowForUpdate in cancelTenantEnd)', async () => {
+    const { tenantId, first, second, holdBoth } = await twoOwnersAndATenant(addDays(TODAY, 5));
+    const holder = await holdBoth();
+    const racing = Promise.allSettled([
+      cancelTenantEnd(t.deps, first, tenantId),
+      cancelTenantEnd(t.deps, second, tenantId),
+    ]);
+    const where = await blockedOrSettled(t.deps.db, 2, racing);
     holder.release();
     await holder.done;
-    await running;
+    const results = await racing;
 
     expect(where).toBe('blocked');
-    await expectNothingWritten(tenantId);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await endsOnOf(t.deps.db, tenantId)).toBeNull();
+    for (const table of ['audit_events', 'operator_events'] as const) {
+      expect(await actionsOf(table, tenantId)).toEqual(['tenant.end_cancelled']);
+    }
+  });
+
+  it('keeps the stored date equal to the last event when a set races a cancel (a consistency check, not a guard proof)', async () => {
+    const { tenantId, first, second, holdBoth } = await twoOwnersAndATenant(addDays(TODAY, 5));
+    const newDate = addDays(TODAY, 20);
+    const holder = await holdBoth();
+    const racing = Promise.allSettled([
+      setTenantEndDate(t.deps, first, tenantId, { endsOn: newDate }),
+      cancelTenantEnd(t.deps, second, tenantId),
+    ]);
+    const where = await blockedOrSettled(t.deps.db, 2, racing);
+    holder.release();
+    await holder.done;
+    const results = await racing;
+
+    expect(where).toBe('blocked');
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    const events = await t.deps.db
+      .selectFrom('operator_events')
+      .select(['action', 'data'])
+      .where('tenant_id', '=', tenantId)
+      .orderBy('id')
+      .execute();
+    expect(events).toHaveLength(2);
+    const last = events.at(-1);
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(
+      last?.action === 'tenant.end_set' ? newDate : null,
+    );
   });
 
   it.each([

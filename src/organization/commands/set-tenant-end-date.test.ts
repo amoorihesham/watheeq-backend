@@ -48,6 +48,10 @@ const records = async (tenantId: string) => ({
     .execute(),
 });
 
+function assertNoDb(): never {
+  throw new Error('the database was used before the permission check');
+}
+
 async function setUp(role: 'owner' | 'billing' | 'support' = 'owner', contact = true) {
   const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
   const tenant = await makeBareTenant(t.deps);
@@ -144,6 +148,27 @@ describe('setTenantEndDate', () => {
 
       expect(error.kind).toBe('forbidden');
       await expectUnchanged(tenantId);
+    },
+  );
+
+  it.each(['billing', 'support'] as const)(
+    'refuses %s with 403 before the date check and before any database use (guard: requireOperatorPermission in setTenantEndDate)',
+    async (role) => {
+      const { actor } = await setUp(role);
+      const noDb = new Proxy({}, { get: () => assertNoDb() }) as typeof t.deps.db;
+
+      const error = await refusal(
+        setTenantEndDate(
+          { db: noDb, now: t.deps.now },
+          actor,
+          '00000000-0000-7000-8000-000000000000',
+          {
+            endsOn: addDays(TODAY, -1),
+          },
+        ),
+      );
+
+      expect(error.kind).toBe('forbidden');
     },
   );
 
@@ -244,7 +269,7 @@ describe('setTenantEndDate', () => {
     expect(await records(tenantId)).toEqual({ audit: [], operator: [] });
   });
 
-  it('keeps the stored date equal to the last event when two sets race', async () => {
+  it('keeps the stored date equal to the last event when two sets of different dates race (a consistency check; it does not fail without the tenant row lock)', async () => {
     const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
