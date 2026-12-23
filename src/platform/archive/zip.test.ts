@@ -173,6 +173,38 @@ describe('zipChunks', () => {
   });
 });
 
+describe('zipChunks when the reader stops early', () => {
+  /** A stream that never ends, so the entry is still being read when the reader gives up. */
+  const endless = () =>
+    new Readable({
+      read() {
+        this.push(ZEROS);
+      },
+    });
+
+  // Guards: `reading?.destroy()` and `iterator.return()` in the finally of zipChunks (zip.ts).
+  it('destroys the entry being read and closes the entries list', async () => {
+    const stream = endless();
+    let listClosed = false;
+    async function* entries(): AsyncGenerator<ZipEntry> {
+      try {
+        yield { name: 'endless.bin', content: () => stream, compress: false };
+        yield { name: 'never-reached.bin', content: new Uint8Array(1) };
+      } finally {
+        listClosed = true;
+      }
+    }
+
+    for await (const chunk of zipChunks(entries())) {
+      expect(chunk.length).toBeGreaterThan(0);
+      break; // the store failed: the reader stops
+    }
+
+    expect(stream.destroyed).toBe(true);
+    expect(listClosed).toBe(true);
+  });
+});
+
 describe('putZip (local compose stack)', () => {
   const settings = s3(loadConfig());
   const prefix = `test-zip/${randomUUID()}`;

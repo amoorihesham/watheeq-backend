@@ -26,13 +26,18 @@ export async function* zipChunks(entries: AsyncIterable<ZipEntry>): AsyncGenerat
   // yazl's types say NodeJS.ReadableStream; it is a node Readable.
   const out = zip.outputStream as Readable;
   let stopped = false;
+  let reading: Readable | null = null;
+  const iterator = entries[Symbol.asyncIterator]();
   const fail = (error: unknown) =>
     out.destroy(error instanceof Error ? error : new Error(String(error)));
   zip.on('error', fail);
 
   const feed = async () => {
-    for await (const entry of entries) {
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) break;
       if (stopped) return;
+      const entry = next.value;
       const { content } = entry;
       const open = async () =>
         content instanceof Uint8Array ? Readable.from([content]) : await content();
@@ -40,8 +45,11 @@ export async function* zipChunks(entries: AsyncIterable<ZipEntry>): AsyncGenerat
         zip.addReadStreamLazy(entry.name, { compress: entry.compress ?? true }, (cb) => {
           open().then(
             (stream) => {
+              reading = stream;
               stream.once('end', resolve);
               stream.once('error', reject);
+              // Destroyed before its end (the reader stopped): stop waiting for it.
+              stream.once('close', () => reject(new Error('The entry stream was closed')));
               cb(null, stream);
             },
             (error: unknown) => {
@@ -59,9 +67,12 @@ export async function* zipChunks(entries: AsyncIterable<ZipEntry>): AsyncGenerat
   try {
     for await (const chunk of out) yield chunk as Uint8Array;
   } finally {
-    // The reader stopped early (a failed store call): stop pulling entries too.
+    // The reader stopped early (a failed store call): stop pulling entries too, close the entry
+    // being read, and let the entries list release what it holds (an open store read).
     stopped = true;
     out.destroy();
+    (reading as Readable | null)?.destroy();
+    await iterator.return?.().catch(() => {});
   }
 }
 
