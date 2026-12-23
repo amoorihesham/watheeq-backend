@@ -296,7 +296,9 @@ beforeAll(async () => {
     path: `/tenants/${tenant.tenantId}/contacts`,
     cookie,
     payload: {
-      contacts: [{ name: 'Huda Al-Mutairi', email: `huda-${randomUUID()}@walk.sa`, locale: 'en' }],
+      contacts: [
+        { name: 'Alpha Example', email: `alpha-${randomUUID()}@customer.example`, locale: 'en' },
+      ],
     },
   });
   await send('listOperatorEvents', { path: '/operator-events', cookie });

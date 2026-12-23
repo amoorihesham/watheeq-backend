@@ -20,8 +20,8 @@ import { setTenantContacts } from './set-tenant-contacts.ts';
 const t = useTestDeps();
 beforeEach(() => clearOperators(t.ownerUrl));
 
-const huda = { name: 'Huda Al-Mutairi', email: 'huda@nakheel.sa', locale: 'ar' } as const;
-const sami = { name: 'Sami Barnes', email: 'sami@nakheel.sa', locale: 'en' } as const;
+const alpha = { name: 'Alpha Example', email: 'alpha@customer.example', locale: 'ar' } as const;
+const beta = { name: 'Beta Example', email: 'beta@customer.example', locale: 'en' } as const;
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(
@@ -69,9 +69,9 @@ describe('setTenantContacts', () => {
     async (role) => {
       const { actor, tenantId } = await setUp(role);
 
-      await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, sami] });
+      await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, beta] });
 
-      expect(await contactsOf(tenantId)).toEqual([huda, sami]);
+      expect(await contactsOf(tenantId)).toEqual([alpha, beta]);
       expect(await records(tenantId)).toEqual({
         audit: [],
         operator: [
@@ -91,24 +91,24 @@ describe('setTenantContacts', () => {
     const { actor, tenantId } = await setUp();
 
     await setTenantContacts(t.deps, actor, tenantId, {
-      contacts: [sami, { ...huda, email: 'Huda@Nakheel.SA' }],
+      contacts: [beta, { ...alpha, email: 'Alpha@Customer.EXAMPLE' }],
     });
 
     expect((await contactsOf(tenantId)).map((c) => c.email)).toEqual([
-      'sami@nakheel.sa',
-      'huda@nakheel.sa',
+      'beta@customer.example',
+      'alpha@customer.example',
     ]);
   });
 
   it('replaces the whole list and records each set', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, sami] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, beta] });
 
     await setTenantContacts(t.deps, actor, tenantId, {
-      contacts: [{ ...sami, name: 'Sami B.' }],
+      contacts: [{ ...beta, name: 'Beta B.' }],
     });
 
-    expect(await contactsOf(tenantId)).toEqual([{ ...sami, name: 'Sami B.' }]);
+    expect(await contactsOf(tenantId)).toEqual([{ ...beta, name: 'Beta B.' }]);
     expect((await records(tenantId)).operator.map((e) => e.data)).toEqual([
       { count: 2 },
       { count: 1 },
@@ -118,37 +118,37 @@ describe('setTenantContacts', () => {
   it('writes no name or address into either record', async () => {
     const { actor, tenantId } = await setUp();
 
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, sami] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, beta] });
 
     const written = JSON.stringify(await records(tenantId)).toLowerCase();
-    for (const text of ['huda', 'sami', 'nakheel', 'mutairi', 'barnes']) {
+    for (const text of ['alpha', 'beta', 'customer.example']) {
       expect(written).not.toContain(text);
     }
   });
 
   it('answers the same list again without writing anything more', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, sami] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, beta] });
     const before = await records(tenantId);
 
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, sami] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, beta] });
 
     expect(await records(tenantId)).toEqual(before);
   });
 
   it('records a list with the same contacts in another order', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, sami] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, beta] });
 
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [sami, huda] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [beta, alpha] });
 
-    expect(await contactsOf(tenantId)).toEqual([sami, huda]);
+    expect(await contactsOf(tenantId)).toEqual([beta, alpha]);
     expect((await records(tenantId)).operator).toHaveLength(2);
   });
 
   it('accepts five contacts', async () => {
     const { actor, tenantId } = await setUp();
-    const five = [1, 2, 3, 4, 5].map((n) => ({ ...huda, email: `c${n}@nakheel.sa` }));
+    const five = [1, 2, 3, 4, 5].map((n) => ({ ...alpha, email: `c${n}@customer.example` }));
 
     await setTenantContacts(t.deps, actor, tenantId, { contacts: five });
 
@@ -158,7 +158,9 @@ describe('setTenantContacts', () => {
   it('is 403 for Support before the tenant is judged, writing nothing (guard: requireOperatorPermission)', async () => {
     const { actor, tenantId } = await setUp('support');
 
-    const refused = await refusal(setTenantContacts(t.deps, actor, tenantId, { contacts: [huda] }));
+    const refused = await refusal(
+      setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha] }),
+    );
 
     expect(refused).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
     await expectNothingWritten(tenantId);
@@ -172,7 +174,7 @@ describe('setTenantContacts', () => {
 
     const refused = await refusal(
       setTenantContacts(t.deps, unknown, '00000000-0000-7000-8000-000000000000', {
-        contacts: [huda],
+        contacts: [alpha],
       }),
     );
 
@@ -181,7 +183,7 @@ describe('setTenantContacts', () => {
 
   it('is 422 too_few for an empty list, keeping the old list (guard: the lower bound)', async () => {
     const { actor, tenantId } = await setUp();
-    await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda] });
+    await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha] });
     const before = await records(tenantId);
 
     const refused = await refusal(setTenantContacts(t.deps, actor, tenantId, { contacts: [] }));
@@ -191,13 +193,13 @@ describe('setTenantContacts', () => {
       code: 'validation_failed',
       errors: [{ field: 'contacts', code: 'too_few' }],
     });
-    expect(await contactsOf(tenantId)).toEqual([huda]);
+    expect(await contactsOf(tenantId)).toEqual([alpha]);
     expect(await records(tenantId)).toEqual(before);
   });
 
   it('is 422 too_many for six contacts, writing nothing (guard: the upper bound)', async () => {
     const { actor, tenantId } = await setUp();
-    const six = [1, 2, 3, 4, 5, 6].map((n) => ({ ...huda, email: `c${n}@nakheel.sa` }));
+    const six = [1, 2, 3, 4, 5, 6].map((n) => ({ ...alpha, email: `c${n}@customer.example` }));
 
     const refused = await refusal(setTenantContacts(t.deps, actor, tenantId, { contacts: six }));
 
@@ -209,17 +211,17 @@ describe('setTenantContacts', () => {
   });
 
   it.each([
-    ['an address with no domain', { ...huda, email: 'huda' }, 'contacts.1.email'],
-    ['an address with a space', { ...huda, email: 'hu da@nakheel.sa' }, 'contacts.1.email'],
-    ['an empty name', { ...huda, email: 'a@nakheel.sa', name: '' }, 'contacts.1.name'],
-    ['a name of blanks', { ...huda, email: 'a@nakheel.sa', name: '   ' }, 'contacts.1.name'],
+    ['an address with no domain', { ...alpha, email: 'alpha' }, 'contacts.1.email'],
+    ['an address with a space', { ...alpha, email: 'hu da@customer.example' }, 'contacts.1.email'],
+    ['an empty name', { ...alpha, email: 'a@customer.example', name: '' }, 'contacts.1.name'],
+    ['a name of blanks', { ...alpha, email: 'a@customer.example', name: '   ' }, 'contacts.1.name'],
   ])(
     'is 422 invalid_format on the contact at fault for %s (guard: parseOperatorInput in checkContacts)',
     async (_what, bad, field) => {
       const { actor, tenantId } = await setUp();
 
       const refused = await refusal(
-        setTenantContacts(t.deps, actor, tenantId, { contacts: [huda, bad] }),
+        setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha, bad] }),
       );
 
       expect(refused).toMatchObject({
@@ -235,7 +237,7 @@ describe('setTenantContacts', () => {
 
     const refused = await refusal(
       setTenantContacts(t.deps, actor, tenantId, {
-        contacts: [huda, sami, { ...huda, name: 'Other', email: 'HUDA@nakheel.sa' }],
+        contacts: [alpha, beta, { ...alpha, name: 'Other', email: 'ALPHA@customer.example' }],
       }),
     );
 
@@ -250,7 +252,7 @@ describe('setTenantContacts', () => {
     const { actor } = await setUp();
     const missing = '00000000-0000-7000-8000-000000000000';
 
-    const refused = await refusal(setTenantContacts(t.deps, actor, missing, { contacts: [huda] }));
+    const refused = await refusal(setTenantContacts(t.deps, actor, missing, { contacts: [alpha] }));
 
     expect(refused).toMatchObject({ kind: 'not_found', code: 'not_found' });
     expect((await records(missing)).operator).toEqual([]);
@@ -272,16 +274,16 @@ describe('setTenantContacts', () => {
     'is 409 invalid_transition for a %s tenant, keeping its list (guard: the closed check)',
     async (_name, end) => {
       const { actor, tenantId } = await setUp();
-      await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda] });
+      await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha] });
       const before = await records(tenantId);
       await end(tenantId);
 
       const refused = await refusal(
-        setTenantContacts(t.deps, actor, tenantId, { contacts: [sami] }),
+        setTenantContacts(t.deps, actor, tenantId, { contacts: [beta] }),
       );
 
       expect(refused).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
-      expect(await contactsOf(tenantId)).toEqual([huda]);
+      expect(await contactsOf(tenantId)).toEqual([alpha]);
       expect(await records(tenantId)).toEqual(before);
     },
   );
@@ -299,9 +301,9 @@ describe('setTenantContacts', () => {
       const { actor, tenantId } = await setUp();
       await put(tenantId);
 
-      await setTenantContacts(t.deps, actor, tenantId, { contacts: [huda] });
+      await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha] });
 
-      expect(await contactsOf(tenantId)).toEqual([huda]);
+      expect(await contactsOf(tenantId)).toEqual([alpha]);
     },
   );
 
@@ -319,10 +321,10 @@ describe('setTenantContacts', () => {
     );
     const racing = Promise.allSettled([
       setTenantContacts(t.deps, { operatorId: a.operatorId, role: 'owner' }, tenant.tenantId, {
-        contacts: [huda, sami],
+        contacts: [alpha, beta],
       }),
       setTenantContacts(t.deps, { operatorId: b.operatorId, role: 'billing' }, tenant.tenantId, {
-        contacts: [huda],
+        contacts: [alpha],
       }),
     ]);
     const where = await blockedOrSettled(t.deps.db, 2, racing);
@@ -333,7 +335,7 @@ describe('setTenantContacts', () => {
     expect(where).toBe('blocked');
     expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
     const stored = await contactsOf(tenant.tenantId);
-    expect([[huda, sami], [huda]]).toContainEqual(stored);
+    expect([[alpha, beta], [alpha]]).toContainEqual(stored);
     expect((await records(tenant.tenantId)).operator).toHaveLength(2);
   });
 
@@ -345,7 +347,7 @@ describe('setTenantContacts', () => {
     async (change, kind) => {
       const tenant = await makeBareTenant(t.deps);
       const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
-        setTenantContacts(t.deps, actor, tenant.tenantId, { contacts: [huda] }),
+        setTenantContacts(t.deps, actor, tenant.tenantId, { contacts: [alpha] }),
       );
 
       expect(where).toBe('blocked');

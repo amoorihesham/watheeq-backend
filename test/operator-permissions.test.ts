@@ -195,7 +195,9 @@ const ROWS: Record<string, Row> = {
         method: 'PUT',
         url: `/tenants/${tenantId}/contacts`,
         payload: {
-          contacts: [{ name: 'Huda', email: `huda-${randomUUID()}@role-table.sa`, locale: 'ar' }],
+          contacts: [
+            { name: 'Alpha', email: `alpha-${randomUUID()}@customer.example`, locale: 'ar' },
+          ],
         },
       };
     },

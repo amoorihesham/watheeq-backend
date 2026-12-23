@@ -640,7 +640,7 @@ paths:
             schema: { $ref: '#/components/schemas/SetTenantContactsInput' }
             example:
               contacts:
-                - { name: Huda Al-Mutairi, email: huda@nakheel.sa, locale: ar }
+                - { name: Alpha Example, email: alpha@customer.example, locale: ar }
       responses:
         '200':
           description: The tenant after the change.
