@@ -16,6 +16,7 @@ import {
   markDeleted,
   openSuspensionRow,
   setEndsOn,
+  suspendInFlight,
 } from '../../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
@@ -400,15 +401,7 @@ describe('resendTenantAdminInvite on a tenant that cannot accept', () => {
   it('waits for a suspension in flight and then refuses (guard: lockTenantRowShared in requireTenantCanAcceptInvite)', async () => {
     const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
     const token = await newestInviteToken(t.deps.db, adminId);
-    const holder = await heldOpen(t.deps.db, async (tx) => {
-      await tx
-        .selectFrom('tenants')
-        .select('id')
-        .where('id', '=', tenantId)
-        .forNoKeyUpdate()
-        .execute();
-      await openSuspensionRow(tx, tenantId, DEMO_INSTANT);
-    });
+    const suspension = await suspendInFlight(t.deps, tenantId);
 
     const running = resendTenantAdminInvite(
       t.deps,
@@ -418,9 +411,9 @@ describe('resendTenantAdminInvite on a tenant that cannot accept', () => {
       () => null,
       (e: unknown) => e,
     );
-    const where = await blockedOrSettled(t.deps.db, 1, running);
-    holder.release();
-    await holder.done;
+    // The suspend and the resend both wait: the resend on the tenant row the suspend holds.
+    const where = await blockedOrSettled(t.deps.db, 2, running);
+    await suspension.finish();
 
     expect(where).toBe('blocked');
     expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_suspended' });
