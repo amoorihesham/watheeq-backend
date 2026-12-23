@@ -1,0 +1,372 @@
+import { randomUUID } from 'node:crypto';
+import { ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
+import { sql } from 'kysely';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { liveDay, useLiveDay, useTestDeps } from '../../test/support/deps.ts';
+import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
+import { addActiveOperator } from '../../test/support/operators.ts';
+import { makeTenant } from '../../test/support/tenant.ts';
+import type { Deps } from '../deps.ts';
+import { addDays } from '../organization/core/tenant-lifecycle.ts';
+import { replaceCustomerContacts } from '../organization/queries.ts';
+import { fixedNow } from '../platform/time/now.ts';
+import { createSweep } from './sweep.ts';
+
+/**
+ * The sweep's deletion step (T20, ADR 0017). End dates are set against the database's own Riyadh
+ * date, because "due" is decided by the database's clock (ADR 0016); the app clock is pinned to
+ * 09:00Z of that day, or moved by whole hours and days from it.
+ */
+const day = useLiveDay(() => t.deps.db);
+const t = useTestDeps();
+
+const logged: { fields: object; message: string }[] = [];
+const log = {
+  info: () => {},
+  warn: () => {},
+  error: (fields: object, message: string) => logged.push({ fields, message }),
+};
+const HOUR = 3_600_000;
+const atOffset = (ms: number) => new Date(day.instant.getTime() + ms);
+
+let owners: { a: string; b: string; deactivated: string; invited: string; billing: string };
+let ownerMail: { a: string; b: string };
+
+async function addOperator(role: 'owner' | 'billing', status: 'invited' | 'deactivated') {
+  const email = `op-${randomUUID()}@watheeq.sa`;
+  const row = await t.deps.db
+    .insertInto('operators')
+    .values({
+      email,
+      name: 'Operator',
+      role,
+      status,
+      created_at: day.instant,
+      deactivated_at: status === 'deactivated' ? day.instant : null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+beforeAll(async () => {
+  const at = new Date();
+  const a = await addActiveOperator(t.deps, { at, role: 'owner' });
+  const b = await addActiveOperator(t.deps, { at, role: 'owner' });
+  const billing = await addActiveOperator(t.deps, { at, role: 'billing' });
+  owners = {
+    a: a.operatorId,
+    b: b.operatorId,
+    billing: billing.operatorId,
+    deactivated: await addOperator('owner', 'deactivated'),
+    invited: await addOperator('owner', 'invited'),
+  };
+  ownerMail = { a: a.email, b: b.email };
+});
+
+beforeEach(async () => {
+  logged.length = 0;
+  await t.deps.db.deleteFrom('operator_outbox_emails').execute();
+  await t.deps.db.deleteFrom('contact_outbox_emails').execute();
+  // Other tenants of this file are not part of the case: no end date, nothing due.
+  await t.ownerDb
+    .updateTable('tenants')
+    .set({ ends_on: null })
+    .where('deleted_at', 'is', null)
+    .execute();
+  await clearMailTo(ownerMail.a);
+  await clearMailTo(ownerMail.b);
+});
+
+/** A tenant with two contacts, a file under each prefix, and an end date `daysSinceEnd` days back. */
+async function newTenant(daysSinceEnd: number, name = `Deleting ${randomUUID()}`) {
+  const tenant = await makeTenant(t.deps, { domain: `del-${randomUUID()}.sa`, name });
+  const contacts = [
+    { name: 'Alpha', email: `alpha-${randomUUID()}@customer.example`, locale: 'en' as const },
+    { name: 'Beta', email: `beta-${randomUUID()}@customer.example`, locale: 'ar' as const },
+  ];
+  await replaceCustomerContacts(t.deps.db, tenant.tenantId, contacts, day.instant);
+  for (const contact of contacts) await clearMailTo(contact.email);
+  await setEnd(tenant.tenantId, daysSinceEnd);
+  const key = `attachments/${tenant.tenantId}/${randomUUID()}`;
+  const { client, bucket } = t.deps.storage;
+  await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: 'file bytes' }));
+  return { ...tenant, name, contacts, key };
+}
+
+/** The end date that makes the database call today day `1 + daysSinceEnd`. */
+async function setEnd(tenantId: string, daysSinceEnd: number) {
+  const today = (await liveDay(t.deps.db)).date;
+  await t.ownerDb
+    .updateTable('tenants')
+    .set({ ends_on: addDays(today, -daysSinceEnd) })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+async function objectsOf(tenantId: string) {
+  const { client, bucket } = t.deps.storage;
+  const page = await client.send(
+    new ListObjectsV2Command({ Bucket: bucket, Prefix: `attachments/${tenantId}/` }),
+  );
+  return page.KeyCount ?? 0;
+}
+
+function sweepAt(at: Date, overrides: Partial<Deps> = {}) {
+  return createSweep({ ...t.deps, now: fixedNow(at), ...overrides }, { log });
+}
+
+const refusingStorage = () => ({
+  storage: { ...t.deps.storage, bucket: `no-such-bucket-${randomUUID()}` },
+});
+
+function tenantRow(tenantId: string) {
+  return t.deps.db
+    .selectFrom('tenants')
+    .select([
+      'deleted_at',
+      'backups_expire_on',
+      'deletion_attempts',
+      'deletion_failed_at',
+      'deletion_next_at',
+    ])
+    .where('id', '=', tenantId)
+    .executeTakeFirstOrThrow();
+}
+
+/** The outbox is emptied before each case, and each case has one failing tenant. */
+function alerts() {
+  return t.deps.db
+    .selectFrom('operator_outbox_emails')
+    .select(['operator_id', 'template', 'status'])
+    .where('template', '=', 'tenant_deletion_failed')
+    .orderBy('id')
+    .execute();
+}
+
+function failureEvents(tenantId: string) {
+  return t.deps.db
+    .selectFrom('operator_events')
+    .select(['operator_id', 'data'])
+    .where('tenant_id', '=', tenantId)
+    .where('action', '=', 'tenant.deletion_failed')
+    .orderBy('id')
+    .execute();
+}
+
+function certificates(tenantId: string) {
+  return t.deps.db
+    .selectFrom('contact_outbox_emails')
+    .select(['recipient_email', 'ends_on', 'status'])
+    .where('tenant_id', '=', tenantId)
+    .where('template', '=', 'tenant_deletion_certificate')
+    .orderBy('id')
+    .execute();
+}
+
+const ACTIVE_OWNERS = () => [owners.a, owners.b].sort();
+
+describe('the due decision (database clock)', () => {
+  it('does nothing on day 28', async () => {
+    const tenant = await newTenant(27);
+    await sweepAt(day.instant).tick();
+
+    expect((await tenantRow(tenant.tenantId)).deleted_at).toBeNull();
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(0);
+    expect(await objectsOf(tenant.tenantId)).toBe(1);
+    expect(await certificates(tenant.tenantId)).toEqual([]);
+    expect(await failureEvents(tenant.tenantId)).toEqual([]);
+  });
+
+  it('judges due on the database date, not the app clock: an app clock 40 days ahead deletes nothing on day 28', async () => {
+    const tenant = await newTenant(27);
+    await sweepAt(atOffset(40 * 24 * HOUR)).tick();
+    expect((await tenantRow(tenant.tenantId)).deleted_at).toBeNull();
+  });
+
+  it('judges due on the database date: an app clock 6 weeks behind still deletes on day 29', async () => {
+    const tenant = await newTenant(28);
+    await sweepAt(atOffset(-42 * 24 * HOUR)).tick();
+    expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
+  });
+});
+
+describe('a due tenant', () => {
+  it('is deleted on day 29, and the certificate states the run date and that date plus the retention', async () => {
+    const tenant = await newTenant(28);
+    const config = { ...t.deps.config, BACKUP_RETENTION_DAYS: 14 };
+
+    await sweepAt(day.instant, { config }).tick();
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deleted_at).toEqual(day.instant);
+    expect(row.backups_expire_on).toBe(addDays(day.date, 14));
+    expect(await objectsOf(tenant.tenantId)).toBe(0);
+    expect(await certificates(tenant.tenantId)).toHaveLength(2);
+
+    // Sent in the same pass, to both contacts, with both dates and the tenant's name.
+    for (const contact of tenant.contacts) {
+      const mail = await mailTo(contact.email);
+      expect(mail).toHaveLength(1);
+      expect(mail[0]?.text).toContain(day.date);
+      expect(mail[0]?.text).toContain(addDays(day.date, 14));
+      expect(mail[0]?.text).toContain(tenant.name);
+    }
+    expect(await certificates(tenant.tenantId)).toEqual([
+      expect.objectContaining({ status: 'sent' }),
+      expect.objectContaining({ status: 'sent' }),
+    ]);
+    expect(await alerts()).toEqual([]);
+  });
+
+  it('deletes one tenant per pass, and the next on the following pass', async () => {
+    const first = await newTenant(28);
+    const second = await newTenant(28);
+
+    await sweepAt(day.instant).tick();
+    const states = await Promise.all(
+      [first, second].map(async (x) => (await tenantRow(x.tenantId)).deleted_at !== null),
+    );
+    expect(states.filter(Boolean)).toHaveLength(1);
+
+    await sweepAt(day.instant).tick();
+    const after = await Promise.all(
+      [first, second].map(async (x) => (await tenantRow(x.tenantId)).deleted_at !== null),
+    );
+    expect(after).toEqual([true, true]);
+  });
+});
+
+describe('a failed deletion', () => {
+  it('alerts every active Owner once in that pass, never a deactivated, invited, or Billing operator, and queues no certificate', async () => {
+    const tenant = await newTenant(28);
+
+    await sweepAt(day.instant, refusingStorage()).tick();
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deleted_at).toBeNull();
+    expect(row.deletion_attempts).toBe(1);
+    expect(row.deletion_failed_at).toEqual(day.instant);
+    expect(row.deletion_next_at).toEqual(atOffset(HOUR));
+    expect(await objectsOf(tenant.tenantId)).toBe(1);
+    expect(await certificates(tenant.tenantId)).toEqual([]);
+    expect(await failureEvents(tenant.tenantId)).toEqual([
+      { operator_id: null, data: { attempts: 1 } },
+    ]);
+
+    const queued = await alerts();
+    expect(queued.map((a) => a.operator_id).sort()).toEqual(ACTIVE_OWNERS());
+    expect(queued.map((a) => a.operator_id)).not.toContain(owners.deactivated);
+    expect(queued.map((a) => a.operator_id)).not.toContain(owners.invited);
+    expect(queued.map((a) => a.operator_id)).not.toContain(owners.billing);
+
+    // Sent in the same pass, in both languages, with the tenant's ID in a link only: no name.
+    for (const address of [ownerMail.a, ownerMail.b]) {
+      const mail = await mailTo(address);
+      expect(mail).toHaveLength(1);
+      expect(mail[0]?.text).not.toContain(tenant.name);
+      expect(mail[0]?.text).not.toContain('customer.example');
+    }
+    expect(logged.map((l) => l.message)).toContain('sweep: deleting a tenant failed');
+  });
+
+  it('retries after an hour and not before, records each failure, and alerts only on the first', async () => {
+    const tenant = await newTenant(28);
+    await sweepAt(day.instant, refusingStorage()).tick();
+
+    await sweepAt(atOffset(HOUR - 1000), refusingStorage()).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(1);
+
+    await sweepAt(atOffset(HOUR), refusingStorage()).tick();
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_attempts).toBe(2);
+    expect(row.deletion_failed_at).toEqual(atOffset(HOUR));
+    expect(row.deletion_next_at).toEqual(atOffset(2 * HOUR));
+    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([
+      { attempts: 1 },
+      { attempts: 2 },
+    ]);
+
+    await sweepAt(atOffset(2 * HOUR), refusingStorage()).tick();
+    expect((await failureEvents(tenant.tenantId)).length).toBe(3);
+    // Three failed passes, one alert for each of the two Owners.
+    expect(await alerts()).toHaveLength(2);
+  });
+
+  it('is deleted by the retry on day 30, and the certificate then goes out', async () => {
+    const tenant = await newTenant(28);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    expect(await certificates(tenant.tenantId)).toEqual([]);
+
+    // A day later by the database's reckoning: day 30.
+    await setEnd(tenant.tenantId, 29);
+    await sweepAt(atOffset(24 * HOUR)).tick();
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deleted_at).toEqual(atOffset(24 * HOUR));
+    expect(row.deletion_attempts).toBe(2);
+    expect(await objectsOf(tenant.tenantId)).toBe(0);
+    expect(await certificates(tenant.tenantId)).toHaveLength(2);
+    for (const contact of tenant.contacts) expect(await mailTo(contact.email)).toHaveLength(1);
+  });
+
+  it('alerts the Owners a second time on the first failure after day 30 has ended', async () => {
+    const tenant = await newTenant(28);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    expect(await alerts()).toHaveLength(2);
+
+    // The database's date is now day 30; the app clock reads the first hour after day 30 ended.
+    await setEnd(tenant.tenantId, 29);
+    await sweepAt(atOffset(24 * HOUR), refusingStorage()).tick();
+    expect(await alerts()).toHaveLength(4);
+
+    await sweepAt(atOffset(25 * HOUR), refusingStorage()).tick();
+    expect(await alerts()).toHaveLength(4);
+  });
+
+  it('does not stop the others: a tenant waiting for its retry is skipped and the next one is deleted', async () => {
+    const failing = await newTenant(28);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    const other = await newTenant(28);
+    await setEnd(failing.tenantId, 29);
+
+    await sweepAt(atOffset(5 * 60_000)).tick();
+
+    expect((await tenantRow(failing.tenantId)).deleted_at).toBeNull();
+    expect((await tenantRow(other.tenantId)).deleted_at).not.toBeNull();
+  });
+
+  it('stays contained when recording the failure fails too, and the pass still sends its emails', async () => {
+    const tenant = await newTenant(28);
+    await sql`
+      create function refuse_deletion_failed_event() returns trigger language plpgsql as
+      $$ begin
+        if new.action = 'tenant.deletion_failed' then
+          raise exception 'event refused for the test';
+        end if;
+        return new;
+      end $$
+    `.execute(t.ownerDb);
+    await sql`
+      create trigger refuse_deletion_failed_event before insert on operator_events
+      for each row execute function refuse_deletion_failed_event()
+    `.execute(t.ownerDb);
+    try {
+      await expect(sweepAt(day.instant, refusingStorage()).tick()).resolves.toEqual({ ran: true });
+    } finally {
+      await sql`drop trigger refuse_deletion_failed_event on operator_events`.execute(t.ownerDb);
+      await sql`drop function refuse_deletion_failed_event()`.execute(t.ownerDb);
+    }
+
+    expect(logged.map((l) => l.message)).toEqual(
+      expect.arrayContaining([
+        'sweep: deleting a tenant failed',
+        'sweep: recording a failed deletion failed',
+      ]),
+    );
+    // Nothing was recorded, so the tenant is tried again on the next pass.
+    expect((await tenantRow(tenant.tenantId)).deletion_failed_at).toBeNull();
+    await sweepAt(day.instant).tick();
+    expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
+  });
+});

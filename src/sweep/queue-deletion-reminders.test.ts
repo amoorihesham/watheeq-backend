@@ -3,6 +3,7 @@ import type { KyselyPlugin } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import { holdDeletionRetry } from '../../test/support/tenant-lifecycle.ts';
 import { queueContactEmail } from '../notifications/commands/queue-contact-email.ts';
 import { queueDeletionReminders } from '../notifications/commands/queue-deletion-reminders.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
@@ -55,6 +56,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // END is long past by the database's date: keep the sweep's deletion step off the tenant.
+  await holdDeletionRetry(t.ownerDb);
   await t.deps.db.deleteFrom('contact_outbox_emails').execute();
   await contactsOf([`a-${randomUUID()}@customer.example`]);
   await setEnd(END);

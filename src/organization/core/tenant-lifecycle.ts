@@ -59,6 +59,14 @@ export function deletesOnOf(endsOn: string): string {
 }
 
 /**
+ * The instant day 30 is over (00:00 Riyadh of day 31): a deletion that is still not done then is
+ * overdue against the 30 days FR-8.12c promises, and Owners are alerted a second time.
+ */
+export function deletionOverdueFrom(endsOn: string): Date {
+  return new Date(Date.parse(addDays(endsOn, 30)) - RIYADH_OFFSET_MS);
+}
+
+/**
  * The end dates whose deletion reminder is due on a Riyadh date: day 22 through day 28, so a pass
  * that missed day 22 still sends it before deletion starts. `from` and `to` are inclusive.
  */

@@ -140,3 +140,16 @@ export async function endInFlight(deps: Pick<Deps, 'db' | 'config' | 'now'>, ten
     },
   };
 }
+
+/**
+ * Puts every live tenant's deletion retry time far ahead, so the sweep's deletion step skips it.
+ * For the sweep tests of other steps that fix an end date in the past of the real database date
+ * (the database's clock calls such a tenant due, ADR 0016) and must not see it deleted.
+ */
+export async function holdDeletionRetry(ownerDb: Db) {
+  await ownerDb
+    .updateTable('tenants')
+    .set({ deletion_next_at: new Date('2999-01-01T00:00:00Z') })
+    .where('deleted_at', 'is', null)
+    .execute();
+}

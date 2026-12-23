@@ -356,7 +356,8 @@ describe('deleteTenantData', () => {
     expect(await keysUnder(`exports/${other.tenantId}/`)).toHaveLength(1);
     // The kept list survives, and the tombstone reads deleted.
     expect(counts.customer_contacts).toBe(contactsBefore);
-    expect(counts.contact_outbox_emails).toBe(1);
+    // The seeded row, and the run's own certificate for each contact (queued in its transaction).
+    expect(counts.contact_outbox_emails).toBe(1 + (contactsBefore ?? 0));
     expect(counts.tenant_suspensions).toBe(1);
     expect(counts.operator_events).toBe(3); // created, suspended, deleted
     const row = await tenantRow(gone.tenantId);

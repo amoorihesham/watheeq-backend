@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import { holdDeletionRetry } from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
 import {
   type QueuedContactEmail,
@@ -36,6 +37,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // The fixed end dates are long past by the database's date: keep the deletion step off the tenant.
+  await holdDeletionRetry(t.ownerDb);
   logged.length = 0;
   await t.deps.db.deleteFrom('contact_outbox_emails').execute();
   await t.deps.db.deleteFrom('outbox_emails').execute();

@@ -1,5 +1,6 @@
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { queueContactEmail } from '../../notifications/commands/queue-contact-email.ts';
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
 import { deleteObjectsWithPrefix } from '../../platform/storage/delete-prefix.ts';
 import { fixedNow } from '../../platform/time/now.ts';
@@ -9,7 +10,9 @@ import {
   deleteRateLimitRowsOf,
   deleteTenantAuditEvents,
   deleteTenantRowsOf,
+  findCustomerContactsOf,
   findEmailDomainNamesOf,
+  findNextTenantDeletionDue,
   findTenantDeletionFacts,
   findTenantRowForUpdate,
   markTenantDeleted,
@@ -79,8 +82,8 @@ export type TenantDeletion = {
  *    cancel that read the app clock just before midnight can no longer commit after this check:
  *    it either ran first (the tenant has no end date, and this refuses) or waits and is refused.
  *    The same rule is in `delete_tenant_audit_events`, which refuses a not-due tenant too.
- *    The sweep (T20) builds its retry on the mark: this adds the attempt, the sweep records the
- *    failure and the next try.
+ *    The sweep builds its retry on the mark: this adds the attempt, `recordDeletionFailure`
+ *    records the failure and the next try.
  * 2. Delete the stored objects under `attachments/<tenantId>/` and `exports/<tenantId>/`, each
  *    store call under a 5 second limit. This is outside any transaction: a store call cannot be
  *    rolled back, so a failure here (thrown to the caller) leaves every row in place to retry
@@ -93,7 +96,10 @@ export type TenantDeletion = {
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
  *    then set `deleted_at` and `backups_expire_on` and write `tenant.deleted` to the operator
  *    record with no operator. Any failure rolls all of it back.
- * The caller (the sweep, T20) queues the certificate from the result.
+ *    The same transaction queues the deletion certificate (`tenant_deletion_certificate`) for each
+ *    of the tenant's contacts, which are kept, so a deleted tenant has its certificate queued and
+ *    a failed run has none (a rolled-back run writes no row). The sender reads the dates from the
+ *    tombstone when it sends, after this commits.
  *
  * Lock order exception: this deletes requests before users, since the foreign keys require it,
  * against the rule that user rows come before requests (codebase.md section 7). It cannot circle
@@ -156,8 +162,31 @@ export async function deleteTenantData(
         data: { deletedOn, backupsExpireOn },
       },
     );
+    // Due means an end date is set, so this holds; it narrows the type for the key of the row.
+    if (locked.ends_on === null) throw new Error('A tenant due for deletion has no end date');
+    const contacts = await findCustomerContactsOf(tx, [tenantId]);
+    for (const contact of contacts) {
+      await queueContactEmail(
+        { db: tx, now },
+        {
+          tenantId,
+          recipientEmail: contact.email,
+          locale: contact.locale,
+          template: 'tenant_deletion_certificate',
+          endsOn: locked.ends_on,
+        },
+      );
+    }
     return { deleted: true, deletedOn, backupsExpireOn };
   });
+}
+
+/**
+ * The tenant whose deletion is due now, if any: one per call, so one deletion per sweep pass. Due
+ * is the database's own rule and clock, never `now` (ADR 0016); `now` only gates the retry time.
+ */
+export function findTenantDeletionDue({ db, now }: Pick<Deps, 'db' | 'now'>) {
+  return findNextTenantDeletionDue(db, now());
 }
 
 function alreadyDeleted(row: { deleted_at: Date | null; backups_expire_on: string | null }) {

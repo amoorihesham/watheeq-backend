@@ -8,7 +8,7 @@ import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, localEnv, useLiveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
-import { openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
+import { holdDeletionRetry, openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../../test/support/zip-reader.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
@@ -379,8 +379,11 @@ describe('buildTenantExport', () => {
 
 describe('the sweep builds the export', () => {
   const log = { info: () => {}, warn: () => {}, error: () => {} };
-  const pass = (at: Date, over: Partial<Deps> = {}) =>
-    createSweep({ ...t.deps, ...over, now: fixedNow(at) }, { log }).tick();
+  // The fixed end dates here are long past by the database's date, so the deletion step is held off.
+  const pass = async (at: Date, over: Partial<Deps> = {}) => {
+    await holdDeletionRetry(t.ownerDb);
+    return createSweep({ ...t.deps, ...over, now: fixedNow(at) }, { log }).tick();
+  };
   const afterMinutes = (minutes: number) => new Date(DEMO_INSTANT.getTime() + minutes * 60_000);
 
   async function endedTenant(label: string, endsOn: string | null = END) {

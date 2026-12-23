@@ -78,8 +78,7 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 ## 6. Tenant lifecycle (phase 11)
 
 Decided on 2026-12-22; this section describes the plan in [phases/phase-11.md](phases/phase-11.md), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
-Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, the deletion reminder, and the export build, and the download of the export (`getTenantExport`, for the GC).
-Not built yet: the deletion run and the certificate.
+Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, the deletion reminder, the export build, the download of the export (`getTenantExport`, for the GC), and the deletion run with its alerts and certificate.
 The code and this section are brought together at the end of the phase.
 
 ### Data
@@ -120,7 +119,8 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
 - **Reminder:** queued on any pass from day 22 to day 28 of an end, once per end date and address (a unique key refuses the repeats).
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
-  It then writes `tenant.deleted` with no operator and queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, at most 25).
-  A failure is recorded, retried hourly, and alerts every active Owner by email on the first failure and again if day 30 ends undeleted.
+  It then writes `tenant.deleted` with no operator and, in the same transaction, queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, 1 to 25, default 25).
+  The step runs right after the escalations and before the outboxes, one tenant per pass, oldest end date first, so the certificate and any alert go out in the same pass.
+  A failure is recorded (`deletion_failed_at`, `deletion_next_at` an hour on, `tenant.deletion_failed` in the operator record), retried hourly with no cap, and alerts every active Owner by the operator email `tenant_deletion_failed` (a link to the tenant's page, no customer data) on the first failure and again on the first failure after day 30 has ended; invited and deactivated operators get none.
 - **Locks:** deletion deletes requests before users, against the users-before-requests rule; no tenant session or sweep step can hold the tenant's rows from day 29, and the exception is listed with that reason.
 - **Database roles:** the app runs as a member of `watheeq_app`, which cannot update, delete, or truncate `audit_events` or `operator_events`; only `delete_tenant_audit_events`, which checks the tenant's day 29 against the database clock, removes a tenant's audit rows (ADR 0016).
