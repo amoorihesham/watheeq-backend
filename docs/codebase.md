@@ -334,7 +334,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - [ ] A value added to a list a client reads (an event action, a field code, a refusal code, an enum value) is a minor bump and needs a `handoff` issue, even when it rides with an operation going live.
   Why: phase 10 counted these as patches twice, and operator contract 0.2.0 to 0.4.0 reached the frontend only at the retro (watheeq-front #69).
 - [ ] Migration, only if data changes: `migrations/NNNN_*.sql`, `pnpm db:migrate`, `pnpm db:types`.
-- [ ] A tenant operation that is not a `GET` and changes something needs no mark: the read-only gate refuses it in a suspended or read-only tenant. Mark `x-when-read-only: allowed` only for one that must still answer there (section 2); `test/tenant-read-only.test.ts` fails until the operation is classified in its walk.
+- [ ] A tenant operation that is not a `GET` and changes something needs no mark: the read-only gate refuses it in a suspended or read-only tenant.
+  Mark `x-when-read-only: allowed` only for one that must still answer there (section 2); `test/tenant-read-only.test.ts` fails until the operation is classified in its walk.
 - [ ] A migration that adds a table with a `tenant_id` puts it on `TENANT_DATA_TABLES` or the kept list (section 7).
 - [ ] Rule: the policy (`can<Action>`) and any stage rule in the feature's `core/`, with a row in the policy table test.
 - [ ] Queries: new SQL in the feature's `queries.ts`, `tenantId` required.
