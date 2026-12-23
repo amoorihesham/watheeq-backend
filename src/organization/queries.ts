@@ -1,5 +1,6 @@
+import { sql } from 'kysely';
 import type { Db } from '../platform/db/db.ts';
-import type { Priority, Role, ServiceType } from '../platform/db/schema.ts';
+import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 import type { CalendarSettings } from './core/settings-events.ts';
@@ -732,4 +733,110 @@ export async function findTenantExport(db: Db, tenantId: string, endsOn: string)
       .where('ends_on', '=', endsOn)
       .executeTakeFirst()) ?? null
   );
+}
+
+/**
+ * What the deletion run judges on: the end date, the deletion, and whether day 29 has come on the
+ * database's own Riyadh date (`tenant_deletion_due`, migration 0041), the clock the audit function
+ * checks, so the two never disagree. Null for no such tenant.
+ */
+export async function findTenantDeletionFacts(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('tenants')
+      .select([
+        'deleted_at',
+        'backups_expire_on',
+        sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`.as('due'),
+      ])
+      .where('id', '=', tenantId)
+      .executeTakeFirst()) ?? null
+  );
+}
+
+/** The tenants whose domain or users' emails the rate-limit tables may still hold: domains first. */
+export async function findEmailDomainNamesOf(db: Db, tenantId: string): Promise<string[]> {
+  const rows = await db
+    .selectFrom('email_domains')
+    .select('domain')
+    .where('tenant_id', '=', tenantId)
+    .execute();
+  return rows.map((row) => row.domain);
+}
+
+/**
+ * Deletes the sign-in and verification rate-limit rows (no `tenant_id`, keyed by the address
+ * typed) of the tenant's people and of anyone typing an address on its domains, returns how many.
+ * Call it before the users go: it reads their addresses.
+ */
+export async function deleteRateLimitRowsOf(
+  db: Db,
+  tenantId: string,
+  domains: readonly string[],
+): Promise<number> {
+  let removed = 0;
+  for (const table of ['login_failures', 'verification_resends'] as const) {
+    const result = await db
+      .deleteFrom(table)
+      .where((eb) =>
+        eb.or([
+          eb(
+            eb.fn('lower', ['email']),
+            'in',
+            eb
+              .selectFrom('users')
+              .select((u) => u.fn('lower', ['users.email']).as('email'))
+              .where('users.tenant_id', '=', tenantId)
+              .where('users.email', 'is not', null),
+          ),
+          ...domains.map((domain) =>
+            eb(eb.fn('lower', ['email']), 'like', `%@${domain.toLowerCase()}`),
+          ),
+        ]),
+      )
+      .executeTakeFirst();
+    removed += Number(result.numDeletedRows);
+  }
+  return removed;
+}
+
+/** Clears the pointer from the tombstone to a user, so the users can be deleted. */
+export async function clearWatheeqAdmin(db: Db, tenantId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ watheeq_admin_id: null })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+/** The tables whose rows all carry a `tenant_id` the tenant's deletion can filter by. */
+export type TenantRowsTable = {
+  [K in keyof DB]: DB[K] extends { tenant_id: string } ? K : never;
+}[keyof DB];
+
+/** Deletes every row of one table that carries the tenant's ID. */
+export async function deleteTenantRowsOf(db: Db, table: TenantRowsTable, tenantId: string) {
+  const result = await db.deleteFrom(table).where('tenant_id', '=', tenantId).executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
+/** `delete_tenant_audit_events` (migration 0041): the only path through the append-only rule. */
+export async function deleteTenantAuditEvents(db: Db, tenantId: string): Promise<number> {
+  const { rows } = await sql<{ removed: string }>`
+    SELECT delete_tenant_audit_events(${tenantId}::uuid) AS removed`.execute(db);
+  return Number(rows[0]?.removed ?? 0);
+}
+
+/** Marks the tombstone: deleted now, backups gone on the given date. */
+export async function markTenantDeleted(
+  db: Db,
+  tenantId: string,
+  at: Date,
+  backupsExpireOn: string,
+) {
+  await db
+    .updateTable('tenants')
+    .set({ deleted_at: at, backups_expire_on: backupsExpireOn })
+    .where('id', '=', tenantId)
+    .execute();
 }
