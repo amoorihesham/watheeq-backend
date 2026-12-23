@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { useTestDeps } from '../../test/support/deps.ts';
-import { addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { addActiveOperator } from '../../test/support/operators.ts';
+import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { openSuspensionRow, setEndsOn } from '../../test/support/tenant-lifecycle.ts';
+import { readZip } from '../../test/support/zip-reader.ts';
 import { buildApp } from '../app.ts';
+import { fixedNow } from '../platform/time/now.ts';
+import { buildTenantExport } from './commands/build-tenant-export.ts';
+import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
+import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
 
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
@@ -399,5 +406,226 @@ describe('SLA policy routes', () => {
     const anon = await call('GET', '/sla-policies', null);
     expect(anon.statusCode).toBe(401);
     assertMatchesContract('listSlaPolicies', anon);
+  });
+});
+
+/**
+ * getTenantExport, GET /tenant-export (FR-8.12b). Guards, each removed alone at its line in get-tenant-export.ts
+ * and restored after (results in docs/phases/phase-11.md notes): the `tenant.export` check, the
+ * read-only window, the `ready` status, the current `ends_on` of the lookup, and the tenant of the
+ * lookup (the last one in test/tenant-isolation.test.ts).
+ */
+const TODAY = riyadhDate(DEMO_INSTANT);
+const DAY_MS = 86_400_000;
+const apps: ReturnType<typeof buildApp>[] = [];
+
+function appAt(now: Date) {
+  const built = buildApp({ ...t.deps, now: fixedNow(now) });
+  apps.push(built);
+  return built;
+}
+
+afterAll(async () => {
+  await Promise.all(apps.map((a) => a.close()));
+});
+
+async function ask(email: string, at = app) {
+  const login = await at.inject({
+    method: 'POST',
+    url: '/auth/login',
+    payload: { email, password: TEST_PASSWORD },
+    headers: { origin: t.deps.config.APP_BASE_URL },
+  });
+  const session = login.cookies[0];
+  return at.inject({
+    method: 'GET',
+    url: '/tenant-export',
+    headers: session ? { cookie: `${session.name}=${session.value}` } : {},
+  });
+}
+
+const newTenant = () => makeTenant(t.deps, { domain: `export-${randomUUID()}.sa` });
+
+/** Rows a refused call must not touch, as counts. */
+async function written(tenantId: string) {
+  const count = async (table: 'audit_events' | 'outbox_emails' | 'tenant_exports') => {
+    const { n } = await t.deps.db
+      .selectFrom(table)
+      .select((eb) => eb.fn.countAll<string>().as('n'))
+      .where('tenant_id', '=', tenantId)
+      .executeTakeFirstOrThrow();
+    return n;
+  };
+  return [await count('audit_events'), await count('outbox_emails'), await count('tenant_exports')];
+}
+
+/** The tenant ends on `endsOn` and its export for that date is built and stored. */
+async function endedAndBuilt(tenantId: string, endsOn = TODAY) {
+  await setEndsOn(t.deps.db, tenantId, endsOn);
+  await buildTenantExport(t.deps, { tenantId, endsOn });
+}
+
+const startedBuilding = (tenantId: string, endsOn: string) =>
+  t.deps.db
+    .insertInto('tenant_exports')
+    .values({
+      tenant_id: tenantId,
+      ends_on: endsOn,
+      next_attempt_at: DEMO_INSTANT,
+      created_at: DEMO_INSTANT,
+    })
+    .execute();
+
+describe('GET /tenant-export', () => {
+  it('gives the GC a one-hour link that downloads the archive, matching the contract', async () => {
+    // The store checks the signature against its real clock, so this case runs at the real time.
+    const issuedAt = new Date();
+    const today = riyadhDate(issuedAt);
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId, today);
+
+    const res = await ask(site.gc.email, appAt(issuedAt));
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getTenantExport', res);
+    const { url, expiresAt, sizeBytes, deletesOn } = res.json();
+    expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
+    expect(new URL(url).pathname).toContain(`/exports/${site.tenantId}/${today}/export.zip`);
+    expect(expiresAt).toBe(new Date(issuedAt.getTime() + 3_600_000).toISOString());
+    expect(deletesOn).toBe(addDays(today, 28));
+    const stored = await fetch(url);
+    expect(stored.status).toBe(200);
+    expect(stored.headers.get('content-disposition')).toContain(`watheeq-export-${today}.zip`);
+    const bytes = Buffer.from(await stored.arrayBuffer());
+    expect(bytes.length).toBe(sizeBytes);
+    const archive = await readZip(bytes);
+    expect(JSON.parse(archive.get('export.json')?.toString() ?? '')).toEqual({ formatVersion: 1 });
+  });
+
+  it('answers 409 export_not_ready while the export is building and when none was started', async () => {
+    const building = await newTenant();
+    await setEndsOn(t.deps.db, building.tenantId, TODAY);
+    await startedBuilding(building.tenantId, TODAY);
+    const none = await newTenant();
+    await setEndsOn(t.deps.db, none.tenantId, TODAY);
+    // A row that is building but already names a file: the status alone says "not ready".
+    const named = await newTenant();
+    await setEndsOn(t.deps.db, named.tenantId, TODAY);
+    await startedBuilding(named.tenantId, TODAY);
+    await t.deps.db
+      .updateTable('tenant_exports')
+      .set({ storage_key: `exports/${named.tenantId}/${TODAY}/export.zip`, size_bytes: 10 })
+      .where('tenant_id', '=', named.tenantId)
+      .execute();
+    const before = [await written(building.tenantId), await written(none.tenantId)];
+
+    for (const site of [building, none, named]) {
+      const res = await ask(site.gc.email);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('export_not_ready');
+      assertMatchesContract('getTenantExport', res);
+    }
+
+    expect([await written(building.tenantId), await written(none.tenantId)]).toEqual(before);
+  });
+
+  it('answers 404 for a tenant with no end date, an end date to come, and a cancelled end', async () => {
+    const open = await newTenant();
+    const future = await newTenant();
+    await endedAndBuilt(future.tenantId, addDays(TODAY, 1));
+    const cancelled = await newTenant();
+    await endedAndBuilt(cancelled.tenantId);
+    await setEndsOn(t.deps.db, cancelled.tenantId, null);
+    const before = [await written(open.tenantId), await written(cancelled.tenantId)];
+
+    for (const site of [open, future, cancelled]) {
+      const res = await ask(site.gc.email);
+      expect(res.statusCode).toBe(404);
+      expect(res.json().code).toBe('not_found');
+      assertMatchesContract('getTenantExport', res);
+    }
+
+    expect([await written(open.tenantId), await written(cancelled.tenantId)]).toEqual(before);
+  });
+
+  it('serves the export of the current end date only, never the one of a cancelled end', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId, addDays(TODAY, -3));
+    await setEndsOn(t.deps.db, site.tenantId, null);
+    await setEndsOn(t.deps.db, site.tenantId, TODAY);
+    await startedBuilding(site.tenantId, TODAY);
+
+    const res = await ask(site.gc.email);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('export_not_ready');
+  });
+
+  it('answers 404 after the end is cancelled, since there is no end and the row is gone', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId);
+    expect((await ask(site.gc.email)).statusCode).toBe(200);
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+
+    await cancelTenantEnd(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      site.tenantId,
+    );
+
+    const res = await ask(site.gc.email);
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('not_found');
+    assertMatchesContract('getTenantExport', res);
+    const rows = await t.deps.db
+      .selectFrom('tenant_exports')
+      .select('ends_on')
+      .where('tenant_id', '=', site.tenantId)
+      .execute();
+    expect(rows).toEqual([]);
+  });
+
+  it('answers from day 1 through day 28 even when the tenant is also suspended', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId);
+    await openSuspensionRow(t.deps.db, site.tenantId, DEMO_INSTANT);
+
+    for (const day of [1, 28]) {
+      const at = appAt(new Date(DEMO_INSTANT.getTime() + (day - 1) * DAY_MS));
+      expect((await ask(site.gc.email, at)).statusCode, `day ${day}`).toBe(200);
+    }
+  });
+
+  it('is not reachable on day 29: the session is refused before the operation runs', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId);
+    const day29 = appAt(new Date(DEMO_INSTANT.getTime() + 28 * DAY_MS));
+
+    expect((await ask(site.gc.email, day29)).statusCode).toBe(401);
+  });
+
+  it('answers 403 to everyone but the GC, whatever the state of the export', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId);
+    const sami = await addRequester(t.deps, site, 'Sami');
+    const before = await written(site.tenantId);
+
+    for (const email of [
+      site.handlerOne.email,
+      site.tenantAdmin.email,
+      site.itAdmin.email,
+      sami.email,
+    ]) {
+      const res = await ask(email);
+      expect(res.statusCode, email).toBe(403);
+      expect(res.json().code).toBe('forbidden');
+    }
+
+    expect(await written(site.tenantId)).toEqual(before);
+  });
+
+  it('answers 401 without a session', async () => {
+    const res = await app.inject({ method: 'GET', url: '/tenant-export' });
+    expect(res.statusCode).toBe(401);
   });
 });

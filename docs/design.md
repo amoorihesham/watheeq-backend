@@ -103,7 +103,7 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 - A resource the caller may not see is `404`, so an investigation's existence never leaks; `403` means visible but not allowed; `409` means a state rule was broken.
 - Each request response carries `allowedActions`, computed by the server, so stage and permission rules live only here.
 - `clock` is derived on every read and is `null` for requesters.
-- Tenant lifecycle (phase 11, decided, not built yet): suspension, the read-only window, the export (FR-8.12b), and deletion (FR-8.12c) are designed in [operator-design.md](operator-design.md) section 6 and ADR 0016 and 0017.
+- Tenant lifecycle (phase 11, built in part: the gate, suspension, end and cancel, contacts, the reminder, the export and its download; the deletion run and the certificate are not built yet): suspension, the read-only window, the export (FR-8.12b), and deletion (FR-8.12c) are designed in [operator-design.md](operator-design.md) section 6 and ADR 0016 and 0017.
   The operator host starts and ends them.
   The tenant contract gains only the refusals (409 `tenant_suspended`, `tenant_ended`, `export_not_ready`) and `getTenantExport`, which the GC calls and operators never see.
 

@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { recordAuditEvent } from '../src/audit/commands/record-audit-event.ts';
 import { permissionsOf } from '../src/core/permissions.ts';
+import { buildTenantExport } from '../src/organization/commands/build-tenant-export.ts';
+import { riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import { decideErasureRequest } from '../src/privacy/commands/decide-erasure-request.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
@@ -1088,6 +1090,36 @@ const CASES: Record<string, () => Promise<void>> = {
 
     expect(res.status).toBe(404);
     expect(res.body.code).toBe('not_found');
+  },
+
+  // Two tenants of their own (an end date is a read-only tenant, which would stop the other cases)
+  // end on the same day; only B has a ready export. A's GC is told "not ready", never given B's
+  // file, and once A's own export exists the link is A's.
+  async getTenantExport() {
+    const own = async (label: string) =>
+      makeTenant(t.deps, { domain: `iso-export-${label}-${randomUUID()}.sa` });
+    const [one, two] = [await own('a'), await own('b')];
+    const endsOn = riyadhDate(t.deps.now());
+    for (const tenant of [one, two]) {
+      await t.deps.db
+        .updateTable('tenants')
+        .set({ ends_on: endsOn })
+        .where('id', '=', tenant.tenantId)
+        .execute();
+    }
+    await buildTenantExport(t.deps, { tenantId: two.tenantId, endsOn });
+
+    const early = await call('GET', '/tenant-export', { cookie: await sessionOf(one.gc) });
+
+    expect(early.status).toBe(409);
+    expect(early.body.code).toBe('export_not_ready');
+
+    await buildTenantExport(t.deps, { tenantId: one.tenantId, endsOn });
+    const mine = await call('GET', '/tenant-export', { cookie: await sessionOf(one.gc) });
+
+    expect(mine.status).toBe(200);
+    expect(new URL(mine.body.url).pathname).toContain(`/exports/${one.tenantId}/`);
+    expect(mine.body.url).not.toContain(two.tenantId);
   },
 
   // A's Tenant-Admin lists the record while B holds an event of its own, and a request event

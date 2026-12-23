@@ -1129,6 +1129,9 @@ describe('internal note guard', () => {
       'appointGc',
       // Ends the outgoing GC's access and replies 204 with no body, so no note can be in it.
       'endOutgoingGc',
+      // GC only, and replies with a link to the export file, so no note is in the reply; the
+      // archive's content is proved in build-tenant-export.test.ts.
+      'getTenantExport',
       // Lists tenant-level events only (never a request's), so no request note can be in it.
       'listAuditEvents',
       // Decisions about a person's own data (a person, a decision, the GC's reason); no request or

@@ -64,6 +64,7 @@ const TAG_TOUCHES_REQUESTS: Record<string, boolean> = {
   'legal-team': false,
   users: false,
   privacy: false,
+  'tenant-lifecycle': false, // a link to the GC's export file; the call is 403 for anyone else
 };
 
 const requestOperations = requestOperationsBy(TAG_TOUCHES_REQUESTS);
