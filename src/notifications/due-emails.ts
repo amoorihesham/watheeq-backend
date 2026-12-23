@@ -1,8 +1,10 @@
 import type { Deps } from '../deps.ts';
 import { findQuietTenantIds } from '../organization/tenant-access.ts';
+import type { ContactEmailRef } from './commands/send-contact-email.ts';
 import type { OperatorEmailRef } from './commands/send-operator-email.ts';
 import type { EmailRef } from './commands/send-outbox-email.ts';
 import {
+  selectDueContactEmailIds,
   selectDueEmailIds,
   selectDueOperatorEmailIds,
   selectTenantsWithDueHeldEmails,
@@ -29,4 +31,12 @@ export function findDueOperatorEmails({
   now,
 }: Pick<Deps, 'db' | 'now'>): Promise<OperatorEmailRef[]> {
   return selectDueOperatorEmailIds(db, now(), BATCH_SIZE);
+}
+
+/** The pending customer contact emails whose time has come, oldest first. */
+export function findDueContactEmails({
+  db,
+  now,
+}: Pick<Deps, 'db' | 'now'>): Promise<ContactEmailRef[]> {
+  return selectDueContactEmailIds(db, now(), BATCH_SIZE);
 }

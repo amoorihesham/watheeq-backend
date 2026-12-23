@@ -45,6 +45,8 @@ operator_links           operator_id, purpose (enrol | relink), token_hash, expi
 operator_sessions        id_hash, operator_id, created_at, last_seen_at
 operator_login_failures  id, email, ip, failed_at
 operator_outbox_emails   id, operator_id, template, link_path, status, attempts, next_attempt_at, ...
+contact_outbox_emails    id, tenant_id, recipient_email, locale, template, ends_on, status, attempts, next_attempt_at, ...
+                         (customer contacts' notices; keeps the address itself, survives the tenant)
 operator_events          id, operator_id?, action, tenant_id? (no foreign key), target_type, target_id, data, at
                          (append-only, same triggers as audit_events)
 audit_events             + actor_kind (user | system | watheeq); 'user' exactly when actor_id is set
