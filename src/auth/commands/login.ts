@@ -59,10 +59,14 @@ async function reserveAttempt(
 export async function login(
   { db, now, config }: Pick<Deps, 'db' | 'now' | 'config'>,
   input: LoginInput & { ip: string },
-): Promise<{ sessionId: string; tenantId: string; userId: string }> {
+): Promise<{ sessionId: string; tenantId: string; userId: string; at: Date }> {
   const lowerEmail = input.email.toLowerCase();
+  // One instant for the whole sign-in, returned so the caller reads the account at the same one:
+  // a clock that crosses midnight between two reads could pass the tenant check and then see it
+  // closed.
+  const at = now();
   // Every `invalid_credentials` below leaves the reserved row in place: that is the failure count.
-  const attemptId = await reserveAttempt(db, lowerEmail, input.ip, now());
+  const attemptId = await reserveAttempt(db, lowerEmail, input.ip, at);
   const account = await findLoginAccount(db, lowerEmail);
   // A pending account has no password yet (migration 0009), so it takes this path too: the same
   // scrypt cost and the same answer as an email nobody holds.
@@ -78,7 +82,7 @@ export async function login(
 
   // From day 29 of an ended tenant nobody signs in (FR-O6.2); the answer is the one an unknown
   // account gets, and it comes after the password check so it costs the same.
-  if ((await findTenantAccess(db, account.tenantId, now())) === 'closed') {
+  if ((await findTenantAccess(db, account.tenantId, at)) === 'closed') {
     throw new Refusal('unauthenticated', 'invalid_credentials');
   }
 
@@ -88,7 +92,7 @@ export async function login(
     userId: account.userId,
     tenantId: account.tenantId,
     passwordHash: account.passwordHash,
-    at: now(),
+    at,
   });
   // The password was right a moment ago, but a reset or a deactivation committed while it was
   // being checked: the answer is the one the account now gives.
@@ -98,5 +102,5 @@ export async function login(
   await deleteLoginFailuresOfEmailBefore(db, lowerEmail, attemptId);
   await deleteLoginFailure(db, attemptId);
 
-  return { sessionId: token, tenantId: account.tenantId, userId: account.userId };
+  return { sessionId: token, tenantId: account.tenantId, userId: account.userId, at };
 }

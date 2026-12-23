@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import { login as loginCommand } from '../src/auth/commands/login.ts';
 import { signup } from '../src/auth/commands/signup.ts';
 import { hashToken } from '../src/auth/verification-token.ts';
 import { addEmailDomain } from '../src/organization/commands/add-email-domain.ts';
@@ -9,7 +10,7 @@ import { removeEmailDomain } from '../src/organization/commands/remove-email-dom
 import { addDays, riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import type { Db } from '../src/platform/db/db.ts';
-import { fixedNow } from '../src/platform/time/now.ts';
+import { fixedNow, type Now } from '../src/platform/time/now.ts';
 import { createRequest } from '../src/requests/commands/create-request.ts';
 import { testActor } from './support/actors.ts';
 import { assertMatchesContract } from './support/contract-response.ts';
@@ -622,6 +623,33 @@ describe('the day an ended tenant closes', () => {
     expect(signIn.body.code).toBe('invalid_credentials');
     expect(wrong.status).toBe(401);
     expect(wrong.body.code).toBe('invalid_credentials');
+  });
+
+  it('signs in at 200 when the clock crosses midnight right after the sign-in judged the tenant', async () => {
+    // The sign-in reads the clock `n` times; the call after that is the first one past midnight.
+    let calls = 0;
+    const counting: Now = () => {
+      calls++;
+      return day28Late;
+    };
+    await loginCommand(
+      { ...t.deps, now: counting },
+      { email: s.handlerEmail, password: TEST_PASSWORD, ip: '10.0.0.1' },
+    );
+    const n = calls;
+    expect(n).toBeGreaterThan(0);
+    let step = 0;
+    const crossing: Now = () => new Date((++step <= n ? day28Late : day29Early).getTime());
+    const crossingApp = buildApp({ ...t.deps, now: crossing });
+    apps.push(crossingApp);
+
+    const res = await call(crossingApp, 'POST', '/auth/login', null, {
+      email: s.handlerEmail,
+      password: TEST_PASSWORD,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.tenant).toMatchObject({ state: 'read_only', deletesOn: '2026-12-06' });
   });
 
   it('refuses a session at day 29 without touching it', async () => {
