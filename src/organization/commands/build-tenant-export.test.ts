@@ -5,10 +5,16 @@ import type { AddressInfo } from 'node:net';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { DEMO_INSTANT, localEnv, useLiveDay, useTestDeps } from '../../../test/support/deps.ts';
+import {
+  DEMO_INSTANT,
+  liveDay,
+  localEnv,
+  useLiveDay,
+  useTestDeps,
+} from '../../../test/support/deps.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
-import { holdDeletionRetry, openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
+import { openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../../test/support/zip-reader.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
@@ -28,13 +34,19 @@ import { postMessage } from '../../requests/commands/post-message.ts';
 import { rejectRequest } from '../../requests/commands/reject-request.ts';
 import { createSweep } from '../../sweep/sweep.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
+import { addDays } from '../core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../queries.ts';
 import { buildTenantExport, exportKeyOf, tenantExportEntries } from './build-tenant-export.ts';
 import { cancelTenantEnd } from './cancel-tenant-end.ts';
 import { setTenantEndDate } from './set-tenant-end-date.ts';
 
 const t = useTestDeps();
-const END = '2026-11-08';
+/**
+ * The end date every tenant of this file shares: the database's own Riyadh date, read once the
+ * seeding starts, so it is day 1 by both clocks and the database never calls these tenants due
+ * (the sweep's deletion step, ADR 0016, would delete them and their files otherwise).
+ */
+let END = '';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 type Seeded = Awaited<ReturnType<typeof seed>>;
@@ -189,6 +201,7 @@ let b: Seeded;
 let zip: Map<string, Buffer>;
 
 beforeAll(async () => {
+  END = (await liveDay(t.deps.db)).date;
   a = await seed('Alpha');
   b = await seed('Bravo');
   await t.ownerDb
@@ -379,12 +392,13 @@ describe('buildTenantExport', () => {
 
 describe('the sweep builds the export', () => {
   const log = { info: () => {}, warn: () => {}, error: () => {} };
-  // The fixed end dates here are long past by the database's date, so the deletion step is held off.
-  const pass = async (at: Date, over: Partial<Deps> = {}) => {
-    await holdDeletionRetry(t.ownerDb);
-    return createSweep({ ...t.deps, ...over, now: fixedNow(at) }, { log }).tick();
-  };
-  const afterMinutes = (minutes: number) => new Date(DEMO_INSTANT.getTime() + minutes * 60_000);
+  // The app clock is moved from the database's day by whole days and minutes; the database keeps
+  // calling every tenant here day 1 of its end, so the deletion step leaves them alone.
+  const day = useLiveDay(() => t.deps.db);
+  const pass = (at: Date, over: Partial<Deps> = {}) =>
+    createSweep({ ...t.deps, ...over, now: fixedNow(at) }, { log }).tick();
+  const afterMinutes = (minutes: number) => new Date(day.instant.getTime() + minutes * 60_000);
+  const afterDays = (days: number) => afterMinutes(days * 1440);
 
   async function endedTenant(label: string, endsOn: string | null = END) {
     const tenant = await makeTenant(t.deps, { name: label, domain: `${label.toLowerCase()}.sa` });
@@ -398,7 +412,7 @@ describe('the sweep builds the export', () => {
           locale: 'en',
         },
       ],
-      DEMO_INSTANT,
+      day.instant,
     );
     await t.ownerDb
       .updateTable('tenants')
@@ -422,7 +436,7 @@ describe('the sweep builds the export', () => {
     const c = await endedTenant('Cedar');
     const d = await endedTenant('Dune');
 
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
     const builtAfterOne = [...(await exportRows(c.tenantId)), ...(await exportRows(d.tenantId))];
     expect(builtAfterOne.map((row) => row.status)).toEqual(['ready']);
     const firstReady = builtAfterOne[0]?.tenant_id;
@@ -435,14 +449,14 @@ describe('the sweep builds the export', () => {
     ]);
     expect(await notices(firstReady === c.tenantId ? d.tenantId : c.tenantId)).toEqual([]);
 
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
     expect((await exportRows(c.tenantId))[0]?.status).toBe('ready');
     expect((await exportRows(d.tenantId))[0]?.status).toBe('ready');
     expect(await notices(c.tenantId)).toHaveLength(1);
     expect(await notices(d.tenantId)).toHaveLength(1);
 
     // A third pass has nothing to build and queues nothing twice.
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
     expect(await notices(c.tenantId)).toHaveLength(1);
     expect((await exportRows(c.tenantId))[0]?.attempts).toBe(1);
   });
@@ -451,35 +465,50 @@ describe('the sweep builds the export', () => {
     const e = await endedTenant('Elm');
     const refusing = { storage: { ...t.deps.storage, bucket: 'watheeq-no-such-bucket' } };
 
-    await pass(DEMO_INSTANT, refusing);
+    await pass(day.instant, refusing);
     expect(await exportRows(e.tenantId)).toEqual([
       expect.objectContaining({ status: 'building', attempts: 1, storage_key: null }),
     ]);
     expect(await notices(e.tenantId)).toEqual([]);
 
     // Not due yet: the retry waits one minute, so a pass at the same instant does not try.
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
     expect((await exportRows(e.tenantId))[0]).toMatchObject({ status: 'building', attempts: 1 });
 
     await pass(afterMinutes(1));
     expect((await exportRows(e.tenantId))[0]).toMatchObject({ status: 'ready', attempts: 2 });
     expect(await notices(e.tenantId)).toHaveLength(1);
-    expect((await archiveOf(e.tenantId)).has('export.json')).toBe(true);
+    expect((await archiveOf(e.tenantId, END)).has('export.json')).toBe(true);
   });
 
   it('builds only inside the read-only window: not before day 1, not from day 29, not for a cancelled end', async () => {
-    const fresh = await endedTenant('Fir', '2026-11-09'); // day 0: tomorrow
-    const late = await endedTenant('Gum', '2026-10-11'); // day 29
+    // The database cannot be moved, so the app clock is: 28 days on, a tenant that ends today is
+    // on day 29 and one that ends tomorrow is on day 28, and the database still calls both day 1
+    // or day 0, so none is due for deletion.
+    const later = afterDays(28);
+    const fresh = await endedTenant('Fir', addDays(END, 29)); // day 0: tomorrow
+    const late = await endedTenant('Gum', END); // day 29
     const cancelled = await endedTenant('Holly', null);
+    const made = [fresh.tenantId, late.tenantId, cancelled.tenantId];
+    try {
+      await pass(later);
+      for (const tenant of [fresh, late, cancelled])
+        expect(await exportRows(tenant.tenantId)).toEqual([]);
 
-    await pass(DEMO_INSTANT);
-    for (const tenant of [fresh, late, cancelled])
-      expect(await exportRows(tenant.tenantId)).toEqual([]);
-
-    // Day 28 is still in the window.
-    const lastDay = await endedTenant('Ivy', '2026-10-12');
-    await pass(DEMO_INSTANT);
-    expect((await exportRows(lastDay.tenantId))[0]?.status).toBe('ready');
+      // Day 28 is still in the window.
+      const lastDay = await endedTenant('Ivy', addDays(END, 1));
+      made.push(lastDay.tenantId);
+      await pass(later);
+      expect((await exportRows(lastDay.tenantId))[0]?.status).toBe('ready');
+    } finally {
+      // At the database's day these tenants are in or near the window; the next cases must not
+      // find them.
+      await t.ownerDb
+        .updateTable('tenants')
+        .set({ ends_on: null })
+        .where('id', 'in', made)
+        .execute();
+    }
   });
 
   it('skips a deleted tenant, and builds for a tenant that is suspended and ended', async () => {
@@ -492,14 +521,14 @@ describe('the sweep builds the export', () => {
     const both = await endedTenant('Kauri');
     await openSuspensionRow(t.deps.db, both.tenantId, DEMO_INSTANT);
 
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
     expect(await exportRows(gone.tenantId)).toEqual([]);
     expect((await exportRows(both.tenantId))[0]?.status).toBe('ready');
   });
 
   it('sends the notice to a contact added after the first one, and to no one twice', async () => {
     const g = await endedTenant('Larch');
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
     expect(await notices(g.tenantId)).toHaveLength(1);
 
     await replaceCustomerContacts(
@@ -511,8 +540,8 @@ describe('the sweep builds the export', () => {
       ],
       DEMO_INSTANT,
     );
-    await pass(DEMO_INSTANT);
-    await pass(DEMO_INSTANT);
+    await pass(day.instant);
+    await pass(day.instant);
     expect((await notices(g.tenantId)).map((n) => n.recipient_email)).toEqual([
       'larch@customer.example',
       'new@customer.example',

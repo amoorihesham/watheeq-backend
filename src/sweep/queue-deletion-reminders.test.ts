@@ -1,28 +1,34 @@
 import { randomUUID } from 'node:crypto';
 import type { KyselyPlugin } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { useTestDeps } from '../../test/support/deps.ts';
+import { useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
-import { holdDeletionRetry } from '../../test/support/tenant-lifecycle.ts';
 import { queueContactEmail } from '../notifications/commands/queue-contact-email.ts';
 import { queueDeletionReminders } from '../notifications/commands/queue-deletion-reminders.ts';
+import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep } from './sweep.ts';
 
+/**
+ * The end date is the database's own Riyadh date (day 1 by both clocks), so the database never
+ * calls the tenant due and the sweep's deletion step leaves it alone (ADR 0016). The app clock is
+ * moved to the days of the reminder window, which are offsets from that date.
+ */
+const day = useLiveDay(() => t.deps.db);
 const t = useTestDeps();
 const log = { info: () => {}, warn: () => {}, error: () => {} };
-const END = '2026-11-08';
-// Riyadh midnight (UTC+3) opening each day of the window, for an end date of 2026-11-08 (day 1).
-const midnightOfDay = (day: number) =>
-  new Date(Date.parse(`${END}T00:00:00+03:00`) + (day - 1) * 24 * 3_600_000);
+// Riyadh midnight (UTC+3) opening each day of the window, for an end date (day 1).
+const midnightOfDay = (endsOn: string, dayNumber: number) =>
+  new Date(Date.parse(`${addDays(endsOn, dayNumber - 1)}T00:00:00+03:00`));
 const instants = {
-  day21Last: new Date(midnightOfDay(22).getTime() - 1000),
-  day22: midnightOfDay(22),
-  day25: midnightOfDay(25),
-  day28Last: new Date(midnightOfDay(29).getTime() - 1000),
-  day29: midnightOfDay(29),
+  day21Last: new Date(0),
+  day22: new Date(0),
+  day25: new Date(0),
+  day28Last: new Date(0),
+  day29: new Date(0),
 };
+let END = '';
 
 let tenantId: string;
 const contactsOf = (addresses: string[]) =>
@@ -56,8 +62,14 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // END is long past by the database's date: keep the sweep's deletion step off the tenant.
-  await holdDeletionRetry(t.ownerDb);
+  END = day.date;
+  Object.assign(instants, {
+    day21Last: new Date(midnightOfDay(END, 22).getTime() - 1000),
+    day22: midnightOfDay(END, 22),
+    day25: midnightOfDay(END, 25),
+    day28Last: new Date(midnightOfDay(END, 29).getTime() - 1000),
+    day29: midnightOfDay(END, 29),
+  });
   await t.deps.db.deleteFrom('contact_outbox_emails').execute();
   await contactsOf([`a-${randomUUID()}@customer.example`]);
   await setEnd(END);
@@ -128,10 +140,10 @@ describe('deletion reminder', () => {
   it('gives a new end date after a cancel its own reminder', async () => {
     await passAt(instants.day22);
     await setEnd(null);
-    await setEnd('2026-11-20');
-    // Day 22 of 2026-11-20 is 2026-12-11.
-    await passAt(new Date('2026-12-11T00:00:00+03:00'));
-    expect((await reminders()).map((r) => r.ends_on)).toEqual([END, '2026-11-20']);
+    const moved = addDays(END, 12);
+    await setEnd(moved);
+    await passAt(midnightOfDay(moved, 22));
+    expect((await reminders()).map((r) => r.ends_on)).toEqual([END, moved]);
   });
 
   it('does not stop the contact sender when it fails', async () => {
