@@ -13,6 +13,7 @@ import {
 } from './support/operators.ts';
 import { makeBareTenant, TEST_PASSWORD } from './support/tenant.ts';
 import { makeInvitedTenant } from './support/tenant-admin-invite.ts';
+import { addCustomerContact } from './support/tenant-lifecycle.ts';
 
 /**
  * FR-O1.6 as a table, one real HTTP call per cell, on the operator host. The rows are keyed by the
@@ -200,6 +201,25 @@ const ROWS: Record<string, Row> = {
           ],
         },
       };
+    },
+  },
+  setTenantEndDate: {
+    allowed: ownerOnly,
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      await addCustomerContact(t.deps.db, tenantId, DEMO_INSTANT);
+      return {
+        method: 'POST',
+        url: `/tenants/${tenantId}/end`,
+        payload: { endsOn: '2027-03-31' },
+      };
+    },
+  },
+  cancelTenantEnd: {
+    allowed: ownerOnly,
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return { method: 'POST', url: `/tenants/${tenantId}/end/cancel` };
     },
   },
   listOperatorEvents: {

@@ -13,6 +13,7 @@ import {
   newestInviteToken,
 } from '../../../test/support/tenant-admin-invite.ts';
 import {
+  endInFlight,
   markDeleted,
   openSuspensionRow,
   setEndsOn,
@@ -417,6 +418,28 @@ describe('resendTenantAdminInvite on a tenant that cannot accept', () => {
 
     expect(where).toBe('blocked');
     expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_suspended' });
+    expect(token).toBe(await newestInviteToken(t.deps.db, adminId));
+  });
+
+  it('waits for an end in flight and then refuses with tenant_ended (guard: lockTenantRowShared in requireTenantCanAcceptInvite, against a real setTenantEndDate)', async () => {
+    const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+    const token = await newestInviteToken(t.deps.db, adminId);
+    const ending = await endInFlight(t.deps, tenantId);
+
+    const running = resendTenantAdminInvite(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      tenantId,
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    // The set has paused before committing; the command waits on the tenant row it holds.
+    const where = await blockedOrSettled(t.deps.db, 1, running);
+    await ending.finish();
+
+    expect(where).toBe('blocked');
+    expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_ended' });
     expect(token).toBe(await newestInviteToken(t.deps.db, adminId));
   });
 });

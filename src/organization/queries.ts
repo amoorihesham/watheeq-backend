@@ -455,6 +455,11 @@ export async function lockTenantRowShared(db: Db, tenantId: string): Promise<boo
   return row !== undefined;
 }
 
+/** Sets or clears the end date (day 1 of the end window); call it with the tenant row locked. */
+export async function setTenantEndsOn(db: Db, tenantId: string, endsOn: string | null) {
+  await db.updateTable('tenants').set({ ends_on: endsOn }).where('id', '=', tenantId).execute();
+}
+
 /** Opens a suspension; the partial unique index allows one open per tenant. */
 export async function openSuspension(db: Db, tenantId: string, at: Date) {
   await db

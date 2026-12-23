@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OPERATOR_PERMISSIONS, operatorCan } from './operator-permissions.ts';
 
 describe('operatorCan', () => {
-  // FR-O1.6, written by hand: only an Owner manages operators and reads the operator record; Owner and Support manage tenants; Owner and Billing suspend and resume them.
+  // FR-O1.6, written by hand: only an Owner manages operators and reads the operator record; Owner and Support manage tenants; Owner and Billing suspend and resume them; only an Owner ends or cancels the end.
   const table = [
     ['owner', 'manage_operators', true],
     ['support', 'manage_operators', false],
@@ -16,6 +16,9 @@ describe('operatorCan', () => {
     ['owner', 'manage_tenant_account', true],
     ['support', 'manage_tenant_account', false],
     ['billing', 'manage_tenant_account', true],
+    ['owner', 'manage_tenant_end', true],
+    ['support', 'manage_tenant_end', false],
+    ['billing', 'manage_tenant_end', false],
   ] as const;
 
   it.each(table)('%s and %s is %s', (role, permission, allowed) => {

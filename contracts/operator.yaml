@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.7.0
+  version: 0.7.2
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -77,7 +77,6 @@ tags:
       - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); day 29 deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
       - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
       - Tenant-changing actions below appear in the tenant's own record of changes as done by Watheeq, except the contacts, which only the operator record holds.
-      - Operations marked `x-status: planned` are built in the order the phase 11 plan lists; until then the backend answers them with 404 `not_found`.
 
 paths:
   # ---------------------------------------------------------------- auth
@@ -660,15 +659,15 @@ paths:
     post:
       tags: [tenants]
       operationId: setTenantEndDate
-      x-status: planned
       summary: End a tenant's subscription on a date (FR-O6.1)
       description: |
         Roles: Owner only. Billing and Support are 403.
         From `endsOn` the tenant is read-only for 28 days (days 1 to 28), its General Counsel downloads the export, and from day 29 the system deletes its data.
         `endsOn` is a date today or later in Riyadh time and at most 2 years after today; any other date is 422 `validation_failed` with the field code `invalid_value` on `endsOn`.
         The tenant needs a customer contact first, else 409 `no_customer_contact`.
-        An end date that has not started may be moved by calling this again; while the tenant is read-only, or deleting or deleted, it is 409 `invalid_transition` (cancel first).
-        The same `endsOn` as already set changes nothing, writes nothing, and answers 200.
+        An end date that has not started may be moved by calling this again; with a different date, while the tenant is read-only, or deleting or deleted, it is 409 `invalid_transition` (cancel first).
+        The same `endsOn` as already set changes nothing, writes nothing, and answers 200, even while the tenant is read-only, but not once it is deleting or deleted.
+        Refusals come in the order 403, 422, 404, 409, except that a body that breaks the schema is 422 first; a refusal writes nothing.
         A suspended tenant can be ended.
         Writes `tenant.end_set` to the tenant's record of changes as done by Watheeq, and to the operator record.
       requestBody:
@@ -696,13 +695,13 @@ paths:
     post:
       tags: [tenants]
       operationId: cancelTenantEnd
-      x-status: planned
       summary: Cancel a tenant's end before deletion starts (FR-O6.1)
       description: |
         Roles: Owner only. Billing and Support are 403.
         Works until day 29 starts; nothing is lost, and the tenant returns to what its other facts say (ready, setting up, or suspended).
         A tenant with no end date changes nothing, writes nothing, and answers 200.
         From day 29 (deleting or deleted) it is 409 `invalid_transition`.
+        Refusals come in the order 403, 404, 409; a refusal writes nothing.
         Writes `tenant.end_cancelled` to the tenant's record of changes as done by Watheeq, and to the operator record.
       responses:
         '200':

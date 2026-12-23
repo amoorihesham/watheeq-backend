@@ -524,3 +524,25 @@ export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, user
     .where('status', '=', 'pending')
     .execute();
 }
+
+/**
+ * The contacts owed a deletion reminder: one row per contact of every live tenant whose end date is
+ * in `[from, to]`. One query for the whole pass, whatever the number of tenants.
+ */
+export function findReminderRecipients(db: Db, endDates: { from: string; to: string }) {
+  return db
+    .selectFrom('tenants')
+    .innerJoin('customer_contacts', 'customer_contacts.tenant_id', 'tenants.id')
+    .select([
+      'tenants.id as tenantId',
+      'tenants.ends_on as endsOn',
+      'customer_contacts.email as email',
+      'customer_contacts.locale as locale',
+    ])
+    .where('tenants.deleted_at', 'is', null)
+    .where('tenants.ends_on', '>=', endDates.from)
+    .where('tenants.ends_on', '<=', endDates.to)
+    .orderBy('tenants.id')
+    .orderBy('customer_contacts.id')
+    .execute();
+}

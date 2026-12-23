@@ -12,6 +12,7 @@ import {
   makeInvitedTenant,
   newestInviteToken,
 } from '../../test/support/tenant-admin-invite.ts';
+import { addCustomerContact } from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
 import { riyadhDate } from './core/tenant-lifecycle.ts';
@@ -596,5 +597,94 @@ describe('PUT /tenants/{id}/contacts', () => {
 
     expect(reply(schema).errors).toEqual([{ field: 'contacts.1.name', code: 'required' }]);
     expect(reply(command).errors).toEqual([{ field: 'contacts.1.email', code: 'invalid_value' }]);
+  });
+});
+
+describe('POST /tenants/{id}/end and /end/cancel', () => {
+  const today = riyadhDate(DEMO_INSTANT);
+  const endsOn = '2026-12-31';
+
+  async function withContact() {
+    const made = await makeBareTenant(t.deps);
+    await addCustomerContact(t.deps.db, made.tenantId, DEMO_INSTANT);
+    return made;
+  }
+
+  it('sets an end date, shows the tenant read-only when it is today, and cancels it back to ready', async () => {
+    const owner = await signedIn('owner');
+    const made = await withContact();
+
+    const set = await post(`/tenants/${made.tenantId}/end`, { endsOn: today }, owner.headers);
+    expect(set.statusCode).toBe(200);
+    assertMatchesContract('setTenantEndDate', set, contract);
+    expect(reply(set)).toMatchObject({
+      state: 'read_only',
+      endsOn: today,
+      readOnlyUntil: '2026-12-05',
+      deletesOn: '2026-12-06',
+    });
+
+    const cancel = await post(`/tenants/${made.tenantId}/end/cancel`, {}, owner.headers);
+    expect(cancel.statusCode).toBe(200);
+    assertMatchesContract('cancelTenantEnd', cancel, contract);
+    expect(reply(cancel)).toMatchObject({ endsOn: null, readOnlyUntil: null, deletesOn: null });
+    expect(reply(cancel).state).not.toBe('read_only');
+  });
+
+  it('refuses with the contract shape: 422 for a past date, one over 2 years, and a bad format; 409 for no contact; 403 for Billing and Support; 404; 401 - writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const support = await signedIn('support');
+    const made = await withContact();
+    const bare = await makeBareTenant(t.deps);
+    const missing = '00000000-0000-7000-8000-000000000000';
+    const before = await writes();
+
+    const attempts = [
+      [made.tenantId, { endsOn: '2026-11-07' }, owner.headers, 422, 'validation_failed'],
+      [made.tenantId, { endsOn: '2028-11-09' }, owner.headers, 422, 'validation_failed'],
+      [made.tenantId, { endsOn: 'soon' }, owner.headers, 422, 'validation_failed'],
+      [bare.tenantId, { endsOn }, owner.headers, 409, 'no_customer_contact'],
+      [made.tenantId, { endsOn }, billing.headers, 403, 'forbidden'],
+      [made.tenantId, { endsOn }, support.headers, 403, 'forbidden'],
+      [missing, { endsOn }, owner.headers, 404, 'not_found'],
+      [made.tenantId, { endsOn }, {}, 401, 'unauthenticated'],
+    ] as const;
+    for (const [id, payload, headers, status, code] of attempts) {
+      const res = await post(`/tenants/${id}/end`, payload, headers);
+      expect([status, reply(res).code, JSON.stringify(payload)]).toEqual([
+        res.statusCode,
+        code,
+        JSON.stringify(payload),
+      ]);
+      assertMatchesContract('setTenantEndDate', res, contract);
+    }
+    for (const [headers, status] of [
+      [billing.headers, 403],
+      [support.headers, 403],
+      [{}, 401],
+    ] as const) {
+      const res = await post(`/tenants/${made.tenantId}/end/cancel`, {}, headers);
+      expect(res.statusCode).toBe(status);
+      assertMatchesContract('cancelTenantEnd', res, contract);
+    }
+    expect(await writes()).toBe(before);
+  });
+
+  it('answers 409 invalid_transition to a cancel from day 29', async () => {
+    const owner = await signedIn('owner');
+    const made = await withContact();
+    await t.deps.db
+      .updateTable('tenants')
+      .set({ ends_on: '2026-10-11' })
+      .where('id', '=', made.tenantId)
+      .execute();
+    const before = await writes();
+
+    const res = await post(`/tenants/${made.tenantId}/end/cancel`, {}, owner.headers);
+
+    expect([res.statusCode, reply(res).code]).toEqual([409, 'invalid_transition']);
+    assertMatchesContract('cancelTenantEnd', res, contract);
+    expect(await writes()).toBe(before);
   });
 });

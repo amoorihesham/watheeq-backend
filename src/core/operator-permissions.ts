@@ -12,6 +12,7 @@ export const OPERATOR_PERMISSIONS = [
   'read_operator_events',
   'manage_tenants',
   'manage_tenant_account',
+  'manage_tenant_end',
 ] as const;
 
 export type OperatorPermission = (typeof OPERATOR_PERMISSIONS)[number];
@@ -19,7 +20,13 @@ export type OperatorPermission = (typeof OPERATOR_PERMISSIONS)[number];
 export const OPERATOR_ROLE_PERMISSIONS: Readonly<
   Record<OperatorRole, readonly OperatorPermission[]>
 > = {
-  owner: ['manage_operators', 'read_operator_events', 'manage_tenants', 'manage_tenant_account'],
+  owner: [
+    'manage_operators',
+    'read_operator_events',
+    'manage_tenants',
+    'manage_tenant_account',
+    'manage_tenant_end',
+  ],
   support: ['manage_tenants'],
   billing: ['manage_tenant_account'],
 };
