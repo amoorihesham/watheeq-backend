@@ -20,6 +20,8 @@ export type Config = {
    * Milliseconds allowed to read one stored file into the tenant export (default 60000, from 1000
    * to 600000). The client's 5 second limit is for an idle connection; a file of up to 25 MiB
    * needs longer to arrive in full, and the read still ends when this passes.
+   * The time also counts the upload of that file's parts, since the archive is written as the
+   * file is read and a slow store slows the read (backpressure).
    */
   S3_EXPORT_TIMEOUT_MS: number;
   SMTP_HOST: string;

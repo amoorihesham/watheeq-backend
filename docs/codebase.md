@@ -172,7 +172,7 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
 - Host and origin variables: `API_HOST` and `OPERATOR_API_HOST` (host names without a port, which must differ), `APP_BASE_URL` and `OPERATOR_APP_BASE_URL` (the two web origins, which must differ).
   `OPERATOR_SECRET_KEY` is 32 random bytes as base64; config refuses a key of any other length.
-  `S3_EXPORT_TIMEOUT_MS` (default 60000, from 1000 to 600000) limits the read of one stored file into the tenant export; the 5 second `S3_TIMEOUT_MS` only watches for an idle connection.
+  `S3_EXPORT_TIMEOUT_MS` (default 60000, from 1000 to 600000) limits the read of one stored file into the tenant export, and the time also counts the upload of that file's parts to the archive, because the read waits for the writer (backpressure); the 5 second `S3_TIMEOUT_MS` only watches for an idle connection.
 - Two database URLs: `DATABASE_URL` is the app's login, a member of `watheeq_app`, and is read by `loadConfig`; `MIGRATION_DATABASE_URL` is the table owner, is read only by `loadMigrationConfig` for `pnpm db:migrate`, and is never in the running app's environment (section 7, ADR 0016).
   `compose/init-roles.sql` creates the member login only on an empty data volume, so an existing dev database needs `pnpm infra:reset` once.
 - Secrets are environment variables only: a git-ignored `.env` locally, injected by the host in production; `.env.example` lists every variable without real values.
