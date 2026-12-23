@@ -14,13 +14,16 @@ export const DELETION_RETRY_MS = 3_600_000;
 
 /**
  * Records a deletion run that failed and alerts the Owners, in one transaction under the tenant
- * row lock: `deletion_failed_at` and `deletion_next_at` (one hour on), `tenant.deletion_failed`
- * with the attempt count in the operator record (no operator), and, only when this failure is
- * worth an email, one `tenant_deletion_failed` operator email to every active Owner.
+ * row lock: `deletion_failed_at` and `deletion_next_at` (one hour on) and, only when this failure
+ * is worth an email, `tenant.deletion_failed` with the attempt count in the operator record (no
+ * operator) and one `tenant_deletion_failed` operator email to every active Owner. The record
+ * cannot be deleted, so the hourly retries are not written to it: the attempt count is in
+ * `tenants.deletion_attempts` and the last failure time in `deletion_failed_at`.
  *
  * Worth an email: the first failure of the tenant (no earlier `deletion_failed_at`), and the
  * first failure after day 30 has ended, when the 30 days of FR-8.12c are over. Every other hourly
- * retry is recorded and sends nothing, so a store that is down for a day is two emails, not 24.
+ * retry updates the tenant row and sends nothing, so a store that is down for a day is two emails,
+ * not 24.
  * Invited and deactivated Owners get none. It never adds an attempt: `deleteTenantData` did, when
  * the run began. A tenant deleted meanwhile has nothing to record. Returns how many Owners it
  * alerted.
@@ -36,6 +39,13 @@ export async function recordDeletionFailure(
 
     const at = now();
     await markTenantDeletionFailed(tx, tenantId, at, new Date(at.getTime() + DELETION_RETRY_MS));
+
+    const earlier = facts.deletion_failed_at;
+    const overdue = facts.ends_on === null ? null : deletionOverdueFrom(facts.ends_on);
+    const worthAnEmail =
+      earlier === null || (overdue !== null && earlier < overdue && overdue <= at);
+    if (!worthAnEmail) return 0;
+
     await recordOperatorEvent(
       { db: tx, now },
       {
@@ -47,12 +57,6 @@ export async function recordDeletionFailure(
         data: { attempts: facts.deletion_attempts },
       },
     );
-
-    const earlier = facts.deletion_failed_at;
-    const overdue = facts.ends_on === null ? null : deletionOverdueFrom(facts.ends_on);
-    const worthAnEmail =
-      earlier === null || (overdue !== null && earlier < overdue && overdue <= at);
-    if (!worthAnEmail) return 0;
 
     const owners = await findActiveOwnerIds(tx);
     for (const operatorId of owners) {

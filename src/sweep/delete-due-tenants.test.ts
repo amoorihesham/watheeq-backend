@@ -295,7 +295,7 @@ describe('a failed deletion', () => {
     expect(logged.map((l) => l.message)).toContain('sweep: deleting a tenant failed');
   });
 
-  it('retries after an hour and not before, records each failure, and alerts only on the first', async () => {
+  it('retries after an hour and not before, records each failure on the tenant, and writes an event and alerts only on the first', async () => {
     const tenant = await newTenant(28);
     await sweepAt(day.instant, refusingStorage()).tick();
 
@@ -307,14 +307,14 @@ describe('a failed deletion', () => {
     expect(row.deletion_attempts).toBe(2);
     expect(row.deletion_failed_at).toEqual(atOffset(HOUR));
     expect(row.deletion_next_at).toEqual(atOffset(2 * HOUR));
-    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([
-      { attempts: 1 },
-      { attempts: 2 },
-    ]);
+    // The operator record cannot be deleted, so only the failure that alerts is written to it; the
+    // attempt count and the failure time are in the tenant row.
+    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([{ attempts: 1 }]);
 
     await sweepAt(atOffset(2 * HOUR), refusingStorage()).tick();
-    expect((await failureEvents(tenant.tenantId)).length).toBe(3);
-    // Three failed passes, one alert for each of the two Owners.
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(3);
+    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([{ attempts: 1 }]);
+    // Three failed passes, three attempts, one event and one alert for each of the two Owners.
     expect(await alerts()).toHaveLength(2);
   });
 
@@ -364,6 +364,7 @@ describe('a failed deletion', () => {
     await sweepAt(new Date(overdue.getTime() - 1000), refusingStorage()).tick();
     expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(2);
     expect(await alerts()).toHaveLength(2);
+    expect(await failureEvents(tenant.tenantId)).toHaveLength(1);
 
     // The hourly wait is not what this case is about: let the next pass at the exact instant run.
     await t.ownerDb
@@ -374,6 +375,10 @@ describe('a failed deletion', () => {
     await sweepAt(overdue, refusingStorage()).tick();
     expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(3);
     expect(await alerts()).toHaveLength(4);
+    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([
+      { attempts: 1 },
+      { attempts: 3 },
+    ]);
   });
 
   it('does not stop the others: a tenant waiting for its retry is skipped and the next one is deleted', async () => {
