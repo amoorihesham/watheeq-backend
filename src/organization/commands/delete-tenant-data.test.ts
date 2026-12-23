@@ -322,6 +322,27 @@ describe('deleteTenantData', () => {
     ]);
   });
 
+  it("keeps another tenant's sign-in failures when a domain holds an underscore (an exact domain match, not LIKE)", async () => {
+    // `_` is a one-character wildcard in LIKE: `ac_me.sa` would also match `acxme.sa`.
+    const id = randomUUID().slice(0, 8);
+    const doomed = await makeTenant(t.deps, { name: `Under ${id}`, domain: `ac_${id}.sa` });
+    const neighbour = await makeTenant(t.deps, { name: `Near ${id}`, domain: `acx${id}.sa` });
+    await setEndsOn(t.deps.db, doomed.tenantId, await dueEndDate());
+    const at = t.deps.now();
+    for (const email of [`typo@ac_${id}.sa`, `typo@acx${id}.sa`]) {
+      await sql`INSERT INTO login_failures (email, ip, failed_at) VALUES (${email}, '10.0.0.9', ${at})`.execute(
+        t.deps.db,
+      );
+    }
+
+    await deleteTenantData(t.deps, doomed.tenantId, options);
+
+    const left = await sql<{ email: string }>`
+      SELECT email FROM login_failures WHERE email LIKE ${`%${id}.sa`}`.execute(t.deps.db);
+    expect(left.rows.map((row) => row.email)).toEqual([`typo@acx${id}.sa`]);
+    expect((await tenantRow(neighbour.tenantId)).deleted_at).toBeNull();
+  });
+
   it('frees every domain of the tenant', async () => {
     const seeded = await seed('Free');
     await deleteTenantData(t.deps, seeded.tenantId, options);

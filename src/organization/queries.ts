@@ -754,7 +754,7 @@ export async function findTenantDeletionFacts(db: Db, tenantId: string) {
   );
 }
 
-/** The tenants whose domain or users' emails the rate-limit tables may still hold: domains first. */
+/** The domain names of the tenant (its `email_domains` rows). */
 export async function findEmailDomainNamesOf(db: Db, tenantId: string): Promise<string[]> {
   const rows = await db
     .selectFrom('email_domains')
@@ -789,9 +789,15 @@ export async function deleteRateLimitRowsOf(
               .where('users.tenant_id', '=', tenantId)
               .where('users.email', 'is not', null),
           ),
-          ...domains.map((domain) =>
-            eb(eb.fn('lower', ['email']), 'like', `%@${domain.toLowerCase()}`),
-          ),
+          ...(domains.length === 0
+            ? []
+            : [
+                eb(
+                  sql<string>`split_part(lower(email), '@', 2)`,
+                  'in',
+                  domains.map((domain) => domain.toLowerCase()),
+                ),
+              ]),
         ]),
       )
       .executeTakeFirst();
