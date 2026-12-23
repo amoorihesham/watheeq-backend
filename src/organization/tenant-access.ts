@@ -41,6 +41,24 @@ export async function findTenantAccess(
 }
 
 /**
+ * The tenants among `tenantIds` that are quiet right now: suspended, read-only, or deleting. The
+ * sweep sends them no alerts and holds their non-account emails (ADR 0017).
+ */
+export async function findQuietTenantIds(
+  db: Db,
+  tenantIds: readonly string[],
+  now: Date,
+): Promise<Set<string>> {
+  if (tenantIds.length === 0) return new Set();
+  const rows = await db
+    .selectFrom('tenants as t')
+    .select(['t.id', 't.ends_on', 't.deleted_at', hasOpenSuspension('t.id').as('suspended')])
+    .where('t.id', 'in', [...tenantIds])
+    .execute();
+  return new Set(rows.filter((row) => accessOfRow(row, now) !== 'open').map((row) => row.id));
+}
+
+/**
  * For a command that a link's holder runs without a session (accepting an invite, verifying an
  * email): a new person joining is a change, so a suspended or read-only tenant refuses it with
  * 409, and a closed or missing one answers as an unknown link (ADR 0017).

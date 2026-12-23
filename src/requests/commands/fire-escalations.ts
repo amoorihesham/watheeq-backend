@@ -4,6 +4,7 @@ import { findManagerOfStamp } from '../../legal-team/section-membership.ts';
 import { notifyUser } from '../../notifications/commands/notify-user.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import type { RequestTemplate } from '../../notifications/core/email-templates.ts';
+import { findQuietTenantIds, findTenantAccess } from '../../organization/tenant-access.ts';
 import { getWorkingCalendar } from '../../organization/working-calendar.ts';
 import { fixedNow } from '../../platform/time/now.ts';
 import { findTenantGcId } from '../../users/tenant-gc.ts';
@@ -91,8 +92,12 @@ export async function listEscalationCandidates(
   }
 
   const at = now();
+  // A suspended, read-only, or deleting tenant is skipped without recording anything, so what
+  // crossed meanwhile fires on the first pass after it is open again (FR-O5.2, Q2).
+  const quiet = await findQuietTenantIds(db, [...byTenant.keys()], at);
   const candidates: EscalationCandidate[] = [];
   for (const [tenantId, tenantRows] of byTenant) {
+    if (quiet.has(tenantId)) continue;
     const ids = tenantRows.map((row) => row.id);
     let tenantReads: Awaited<ReturnType<typeof readTenant>>;
     try {
@@ -171,6 +176,8 @@ export async function fireEscalations(
     // Read after the lock, so a pass that waited for a command is never stamped before it.
     const at = now();
     if (!request) return [];
+    // A suspension that committed since the listing silences this pass too.
+    if ((await findTenantAccess(tx, tenantId, at)) !== 'open') return [];
     const pauses = await findPausesByRequest(tx, tenantId, [id]);
     // The stamp and the manager as committed now: who is alerted is judged when the level fires.
     const sectionManagerId = await findManagerOfStamp(tx, tenantId, request.section_id);

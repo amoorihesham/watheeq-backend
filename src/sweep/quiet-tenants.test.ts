@@ -1,0 +1,198 @@
+import { randomUUID } from 'node:crypto';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
+import { addRequester, makeTenantWithoutSection } from '../../test/support/tenant.ts';
+import { permissionsOf } from '../core/permissions.ts';
+import { queueEmail } from '../notifications/commands/queue-email.ts';
+import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
+import { findDueEmails } from '../notifications/due-emails.ts';
+import { addDays, riyadhDate } from '../organization/core/tenant-lifecycle.ts';
+import { fixedNow } from '../platform/time/now.ts';
+import { createRequest } from '../requests/commands/create-request.ts';
+import {
+  fireEscalations,
+  listEscalationCandidates,
+} from '../requests/commands/fire-escalations.ts';
+
+/**
+ * FR-O5.2, ADR 0017: a suspended, read-only, or deleting tenant gets no escalation alerts and no
+ * request emails from the sweep, and nothing is recorded, so what crossed meanwhile fires on the
+ * first pass after it is open again. Its sign-in emails still go out.
+ *
+ * Mutations (each removed alone, restored after; results in docs/phases/phase-11.md notes):
+ * - the `quiet.has` skip in `listEscalationCandidates`: the "lists no escalation" cases go red;
+ * - the access check under the lock in `fireEscalations`: the "commits after the listing" case goes red;
+ * - the quiet filter in `selectDueEmailIds`: the held-email case goes red;
+ * - `reset_password` in `SENT_WHILE_QUIET`: the held-email case goes red (the reset is held).
+ */
+const t = useTestDeps();
+
+const LATER = new Date(DEMO_INSTANT.getTime() + 30 * 24 * 60 * 60_000);
+const getLater = () => ({ ...t.deps, now: fixedNow(LATER) });
+
+let tenant: Awaited<ReturnType<typeof makeTenantWithoutSection>>;
+let requestId: string;
+
+const suspend = () =>
+  t.deps.db
+    .insertInto('tenant_suspensions')
+    .values({ tenant_id: tenant.tenantId, started_at: t.deps.now() })
+    .execute();
+const resume = () =>
+  t.deps.db
+    .updateTable('tenant_suspensions')
+    .set({ ended_at: t.deps.now() })
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('ended_at', 'is', null)
+    .execute();
+const setEnd = (endsOn: string | null) =>
+  t.deps.db
+    .updateTable('tenants')
+    .set({ ends_on: endsOn })
+    .where('id', '=', tenant.tenantId)
+    .execute();
+const setDeletedAt = (at: Date | null) =>
+  t.deps.db
+    .updateTable('tenants')
+    .set({ deleted_at: at })
+    .where('id', '=', tenant.tenantId)
+    .execute();
+const escalationsOfRequest = () =>
+  t.deps.db.selectFrom('escalations').select('level').where('request_id', '=', requestId).execute();
+const gcAlerts = () =>
+  t.deps.db
+    .selectFrom('notifications')
+    .select('id')
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('user_id', '=', tenant.gc.id)
+    .execute();
+
+function queue(template: 'reset_password' | 'request_accepted') {
+  return t.deps.db.transaction().execute((tx) =>
+    queueEmail(
+      { db: tx, now: t.deps.now },
+      template === 'request_accepted'
+        ? {
+            tenantId: tenant.tenantId,
+            userId: tenant.gc.id,
+            template,
+            requestId,
+            linkPath: `/requests/${requestId}`,
+          }
+        : { tenantId: tenant.tenantId, userId: tenant.gc.id, template, linkPath: '/reset/x' },
+    ),
+  );
+}
+
+const dueOfTenant = async () =>
+  (await findDueEmails(getLater())).filter((email) => email.tenantId === tenant.tenantId);
+const listed = async () =>
+  (await listEscalationCandidates(getLater(), { error: () => {} })).filter(
+    (candidate) => candidate.tenantId === tenant.tenantId,
+  );
+
+async function resetCase() {
+  await t.deps.db.deleteFrom('escalations').where('request_id', '=', requestId).execute();
+  await t.deps.db.deleteFrom('notifications').where('tenant_id', '=', tenant.tenantId).execute();
+  await t.deps.db.deleteFrom('outbox_emails').where('tenant_id', '=', tenant.tenantId).execute();
+}
+
+describe('a quiet tenant in the sweep', () => {
+  beforeAll(async () => {
+    tenant = await makeTenantWithoutSection(t.deps, { domain: `quiet-${randomUUID()}.sa` });
+    await clearMailTo(tenant.gc.email);
+    const requester = await addRequester(t.deps, tenant, 'Quiet requester');
+    ({ id: requestId } = await createRequest(
+      t.deps,
+      {
+        tenantId: tenant.tenantId,
+        userId: requester.id,
+        roles: ['requester'],
+        permissions: permissionsOf(['requester']),
+      },
+      {
+        serviceType: 'legal_opinion',
+        priority: 'normal',
+        urgentReason: null,
+        subject: 'Quiet',
+        description: 'Quiet',
+        attachmentIds: [],
+        onBehalfOf: null,
+        acceptNow: null,
+      },
+    ));
+    await resetCase();
+  });
+
+  const quiet = [
+    ['suspended', suspend, resume],
+    ['read-only', () => setEnd(riyadhDate(LATER)), () => setEnd(null)],
+    ['deleting', () => setEnd(addDays(riyadhDate(LATER), -28)), () => setEnd(null)],
+    [
+      'deleted',
+      async () => {
+        await setEnd(addDays(riyadhDate(LATER), -29));
+        await setDeletedAt(LATER);
+      },
+      async () => {
+        await setDeletedAt(null);
+        await setEnd(null);
+      },
+    ],
+  ] as const;
+
+  it.each(quiet)(
+    'lists no escalation while %s and fires it once open again',
+    async (_, start, end) => {
+      await start();
+      expect(await listed()).toEqual([]);
+      expect(await escalationsOfRequest()).toEqual([]);
+      expect(await gcAlerts()).toEqual([]);
+
+      await end();
+      const [candidate] = await listed();
+      if (!candidate) throw new Error('The request is not listed after the tenant opened');
+      expect(candidate.id).toBe(requestId);
+      expect((await fireEscalations(getLater(), candidate)).length).toBeGreaterThan(0);
+      expect((await gcAlerts()).length).toBeGreaterThan(0);
+      await resetCase();
+    },
+  );
+
+  it('fires nothing when the suspension commits after the listing', async () => {
+    const [candidate] = await listed();
+    if (!candidate) throw new Error('The request is not listed');
+    await suspend();
+    expect(await fireEscalations(getLater(), candidate)).toEqual([]);
+    expect(await escalationsOfRequest()).toEqual([]);
+    expect(await gcAlerts()).toEqual([]);
+    await resume();
+  });
+
+  it('sends a password reset during a suspension and holds request_accepted until resume', async () => {
+    await queue('reset_password');
+    await queue('request_accepted');
+    await suspend();
+
+    const due = await dueOfTenant();
+    expect(due).toHaveLength(1);
+    expect(await sendOutboxEmail(getLater(), due[0] as (typeof due)[number])).toBe('sent');
+    expect(await mailTo(tenant.gc.email)).toHaveLength(1);
+
+    const held = await t.deps.db
+      .selectFrom('outbox_emails')
+      .select(['template', 'status', 'attempts'])
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('status', '=', 'pending')
+      .execute();
+    expect(held).toEqual([{ template: 'request_accepted', status: 'pending', attempts: 0 }]);
+    expect(await dueOfTenant()).toEqual([]);
+
+    await resume();
+    const after = await dueOfTenant();
+    expect(after).toHaveLength(1);
+    expect(await sendOutboxEmail(getLater(), after[0] as (typeof after)[number])).toBe('sent');
+    expect(await mailTo(tenant.gc.email)).toHaveLength(2);
+  });
+});

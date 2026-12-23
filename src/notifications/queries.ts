@@ -70,17 +70,44 @@ export async function insertNotification(
     .execute();
 }
 
-/** Pending emails whose time has come, oldest first, so a backlog drains in the order it formed. */
-export async function selectDueEmailIds(db: Db, now: Date, limit: number) {
+/** The only templates sent for a quiet tenant: the ones its people need to sign in (ADR 0017). */
+export const SENT_WHILE_QUIET: readonly EmailTemplate[] = ['reset_password', 'verify_email'];
+
+/** The tenants with a pending email due that a quiet tenant would hold. */
+export async function selectTenantsWithDueHeldEmails(db: Db, now: Date): Promise<string[]> {
   const rows = await db
+    .selectFrom('outbox_emails')
+    .select('tenant_id')
+    .distinct()
+    .where('status', '=', 'pending')
+    .where('next_attempt_at', '<=', now)
+    .where('template', 'not in', [...SENT_WHILE_QUIET])
+    .execute();
+  return rows.map((row) => row.tenant_id);
+}
+
+/** Pending emails whose time has come, oldest first, so a backlog drains in the order it formed. */
+export async function selectDueEmailIds(
+  db: Db,
+  now: Date,
+  limit: number,
+  quietTenantIds: readonly string[],
+) {
+  let query = db
     .selectFrom('outbox_emails')
     .select(['tenant_id', 'id'])
     .where('status', '=', 'pending')
-    .where('next_attempt_at', '<=', now)
-    .orderBy('next_attempt_at')
-    .orderBy('id')
-    .limit(limit)
-    .execute();
+    .where('next_attempt_at', '<=', now);
+  // A quiet tenant still gets its sign-in emails; everything else waits for it to open.
+  if (quietTenantIds.length > 0) {
+    query = query.where((eb) =>
+      eb.or([
+        eb('tenant_id', 'not in', [...quietTenantIds]),
+        eb('template', 'in', [...SENT_WHILE_QUIET]),
+      ]),
+    );
+  }
+  const rows = await query.orderBy('next_attempt_at').orderBy('id').limit(limit).execute();
   return rows.map((row) => ({ tenantId: row.tenant_id, id: row.id }));
 }
 
