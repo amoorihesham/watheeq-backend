@@ -193,6 +193,31 @@ describe('contact emails', () => {
     expect(await mailTo(recipientEmail)).toHaveLength(1);
   });
 
+  it('marks a certificate of a tenant not yet deleted failed, and still sends the notice after it (guard: the not_deleted check in sendContactEmail)', async () => {
+    await t.deps.db
+      .updateTable('tenants')
+      .set({ ends_on: '2026-11-08' })
+      .where('id', '=', tenant.tenantId)
+      .execute();
+    const early = await newContact();
+    const notice = await newContact();
+    await queue({ recipientEmail: early, template: 'tenant_deletion_certificate' });
+    await queue({ recipientEmail: notice });
+
+    await sweepWith({}).tick();
+    await sweepWith({}).tick();
+
+    expect(await mailTo(early)).toHaveLength(0);
+    expect(await mailTo(notice)).toHaveLength(1);
+    expect(await contactOutbox()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: 'failed', attempts: 0, last_error_code: 'not_deleted' }),
+        expect.objectContaining({ status: 'sent', attempts: 1 }),
+      ]),
+    );
+    expect(logged).toEqual([]);
+  });
+
   it('shows no request content and no tenant user: the tenant name and dates only (NFR-2)', async () => {
     const recipientEmail = await newContact();
     await queue({ recipientEmail, template: 'tenant_deletion_reminder' });
