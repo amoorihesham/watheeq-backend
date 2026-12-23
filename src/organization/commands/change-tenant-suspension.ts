@@ -25,10 +25,10 @@ export async function changeTenantSuspension(
   tenantId: string,
   change: 'suspend' | 'resume',
 ): Promise<void> {
-  requireOperatorPermission(actor, 'suspend_tenants');
+  requireOperatorPermission(actor, 'manage_tenant_account');
 
   await db.transaction().execute(async (tx) => {
-    await lockOperatorCaller(tx, actor, 'suspend_tenants');
+    await lockOperatorCaller(tx, actor, 'manage_tenant_account');
     if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
 
     const at = now();

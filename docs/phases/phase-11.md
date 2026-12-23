@@ -366,7 +366,7 @@ Estimates count source files, one test file per command or query, docs, and cont
   `requireTenantCanAcceptInvite` in `resendTenantAdminInvite` (line removed): 6 failed in `resend-tenant-admin-invite.test.ts` (five states: suspended, read-only, suspended and ended, deleting, deleted; and the wait for a suspension in flight).
   The same in `changeTenantAdminInvite`: 6 failed in `change-tenant-admin-invite.test.ts`, the same six.
   `lockTenantRowShared` in `requireTenantCanAcceptInvite` (plain read instead): 2 failed, one "waits for a suspension in flight" in each invite file.
-  Beyond the plan: a new operator permission `suspend_tenants` (Owner, Billing) in `core/operator-permissions.ts`, since no existing one fits (`manage_tenants` is Owner and Support); contacts (T11) can reuse it.
+  Beyond the plan: a new operator permission `manage_tenant_account` (Owner, Billing) in `core/operator-permissions.ts`, since no existing one fits (`manage_tenants` is Owner and Support); contacts (T11) will reuse it.
   The two invite commands refuse a deleting or deleted tenant with 409 `invalid_transition` as the contract says, not only the two codes the plan names; the check sits before the account is read, so a tenant with no invited account that is also suspended answers 409 and not 404.
   The invite commands take the tenant row `FOR SHARE` after the operator row and before the user row (lock order tenant, then users, kept), so a suspension in flight finishes before they judge.
   The Tenant reply of `suspendTenant` and `resumeTenant` still shows `ready` or `setting_up` until T10 adds the derived state; `Me.tenant.state` already shows `suspended`.

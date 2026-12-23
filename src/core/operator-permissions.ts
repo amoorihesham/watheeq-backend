@@ -11,7 +11,7 @@ export const OPERATOR_PERMISSIONS = [
   'manage_operators',
   'read_operator_events',
   'manage_tenants',
-  'suspend_tenants',
+  'manage_tenant_account',
 ] as const;
 
 export type OperatorPermission = (typeof OPERATOR_PERMISSIONS)[number];
@@ -19,9 +19,9 @@ export type OperatorPermission = (typeof OPERATOR_PERMISSIONS)[number];
 export const OPERATOR_ROLE_PERMISSIONS: Readonly<
   Record<OperatorRole, readonly OperatorPermission[]>
 > = {
-  owner: ['manage_operators', 'read_operator_events', 'manage_tenants', 'suspend_tenants'],
+  owner: ['manage_operators', 'read_operator_events', 'manage_tenants', 'manage_tenant_account'],
   support: ['manage_tenants'],
-  billing: ['suspend_tenants'],
+  billing: ['manage_tenant_account'],
 };
 
 export function roleCan(role: OperatorRole, permission: OperatorPermission): boolean {

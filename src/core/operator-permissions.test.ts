@@ -13,9 +13,9 @@ describe('operatorCan', () => {
     ['owner', 'manage_tenants', true],
     ['support', 'manage_tenants', true],
     ['billing', 'manage_tenants', false],
-    ['owner', 'suspend_tenants', true],
-    ['support', 'suspend_tenants', false],
-    ['billing', 'suspend_tenants', true],
+    ['owner', 'manage_tenant_account', true],
+    ['support', 'manage_tenant_account', false],
+    ['billing', 'manage_tenant_account', true],
   ] as const;
 
   it.each(table)('%s and %s is %s', (role, permission, allowed) => {
