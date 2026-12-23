@@ -7,6 +7,8 @@ import { changeTenantAdminInvite } from './commands/change-tenant-admin-invite.t
 import { type CreateTenantInput, createTenant } from './commands/create-tenant.ts';
 import { renameTenant } from './commands/rename-tenant.ts';
 import { resendTenantAdminInvite } from './commands/resend-tenant-admin-invite.ts';
+import { resumeTenant } from './commands/resume-tenant.ts';
+import { suspendTenant } from './commands/suspend-tenant.ts';
 import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
 
@@ -93,4 +95,22 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     },
     contract,
   );
+
+  for (const [operationId, run] of [
+    ['suspendTenant', suspendTenant],
+    ['resumeTenant', resumeTenant],
+  ] as const) {
+    registerOperation(
+      scope,
+      operationId,
+      async (request) => {
+        const { id } = request.params as { id: string };
+        await run(deps, operatorOf(request), id);
+        const tenant = await getTenantView(deps, id);
+        if (!tenant) throw new Refusal('not_found', 'not_found');
+        return tenant;
+      },
+      contract,
+    );
+  }
 }

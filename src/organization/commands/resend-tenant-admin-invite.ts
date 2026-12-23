@@ -9,6 +9,7 @@ import { queueEmail } from '../../notifications/commands/queue-email.ts';
 import { lockOperatorCaller } from '../../operators/commands/lock-operator-caller.ts';
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
 import type { DB } from '../../platform/db/schema.ts';
+import { requireTenantCanAcceptInvite } from '../tenant-access.ts';
 import { lockTenantAdminInvite } from './lock-tenant-admin-invite.ts';
 
 /**
@@ -16,7 +17,8 @@ import { lockTenantAdminInvite } from './lock-tenant-admin-invite.ts';
  * invite is unaccepted. Writes `user.invited` again to the tenant's record as Watheeq (no actor,
  * so the tenant never learns which operator) and `tenant.admin_invite_resent` to the operator
  * record, and queues the `user_invited` email (dropping one not yet sent, whose link is dead), in one transaction.
- * Refuses in the order 403, 404, 409 `invite_accepted`. Locks the caller's operator row, then the
+ * Refuses in the order 403, 404, 409 `tenant_suspended`, `tenant_ended`, or `invalid_transition` (a
+ * tenant that cannot accept a link: suspended, read-only, deleting, or deleted), 409 `invite_accepted`. Locks the caller's operator row, then the
  * Tenant-Admin's user row, before the link: an accept of the old link at the same moment queues
  * behind it, so exactly one of them wins.
  */
@@ -29,6 +31,7 @@ export async function resendTenantAdminInvite(
 
   await db.transaction().execute(async (tx) => {
     await lockOperatorCaller(tx, actor, 'manage_tenants');
+    await requireTenantCanAcceptInvite(tx, tenantId, now());
     const admin = await lockTenantAdminInvite(tx, tenantId, { movesAddress: false });
     await sendNewInviteLink(tx, now, actor, tenantId, admin);
   });

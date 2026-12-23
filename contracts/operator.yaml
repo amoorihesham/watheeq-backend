@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.5.0
+  version: 0.5.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -571,7 +571,6 @@ paths:
     post:
       tags: [tenants]
       operationId: suspendTenant
-      x-status: planned
       summary: Suspend a tenant, usually over an unpaid invoice (FR-O5.1)
       description: |
         Roles: Owner, Billing. Support is 403.
@@ -597,7 +596,6 @@ paths:
     post:
       tags: [tenants]
       operationId: resumeTenant
-      x-status: planned
       summary: Resume a suspended tenant (FR-O5.3)
       description: |
         Roles: Owner, Billing. Support is 403.

@@ -431,6 +431,38 @@ export async function findTenantRowForUpdate(db: Db, tenantId: string) {
   );
 }
 
+/**
+ * The tenant's row locked `FOR SHARE`: it waits for a suspension or an end in flight (they hold
+ * `FOR NO KEY UPDATE`) and holds one back until the caller commits, and two such callers do not
+ * wait for each other. True when the tenant exists.
+ */
+export async function lockTenantRowShared(db: Db, tenantId: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('tenants')
+    .select('id')
+    .where('id', '=', tenantId)
+    .forShare()
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** Opens a suspension; the partial unique index allows one open per tenant. */
+export async function openSuspension(db: Db, tenantId: string, at: Date) {
+  await db
+    .insertInto('tenant_suspensions')
+    .values({ tenant_id: tenantId, started_at: at })
+    .execute();
+}
+
+export async function closeSuspension(db: Db, tenantId: string, at: Date) {
+  await db
+    .updateTable('tenant_suspensions')
+    .set({ ended_at: at })
+    .where('tenant_id', '=', tenantId)
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
 /** Records the account an operator invited as the tenant's Tenant-Admin (see `createTenant`). */
 export async function setTenantWatheeqAdmin(db: Db, tenantId: string, userId: string) {
   await db

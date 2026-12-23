@@ -12,9 +12,15 @@ import {
   makeInvitedTenant,
   newestInviteToken,
 } from '../../../test/support/tenant-admin-invite.ts';
+import {
+  markDeleted,
+  openSuspensionRow,
+  setEndsOn,
+} from '../../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
+import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
 import { resendTenantAdminInvite } from './resend-tenant-admin-invite.ts';
 
 const asOwner = (operatorId: string) => ({ operatorId, role: 'owner' as const });
@@ -334,5 +340,90 @@ describe('resendTenantAdminInvite', () => {
       expect(await accepting).toMatchObject({ code: 'token_invalid' });
       await accept(await newestInviteToken(t.deps.db, adminId));
     });
+  });
+});
+
+describe('resendTenantAdminInvite on a tenant that cannot accept', () => {
+  const today = riyadhDate(DEMO_INSTANT);
+  const cases = [
+    [
+      'suspended',
+      'tenant_suspended',
+      (id: string) => openSuspensionRow(t.deps.db, id, DEMO_INSTANT),
+    ],
+    ['ended and read-only', 'tenant_ended', (id: string) => setEndsOn(t.deps.db, id, today)],
+    [
+      'suspended and ended',
+      'tenant_ended',
+      async (id: string) => {
+        await openSuspensionRow(t.deps.db, id, DEMO_INSTANT);
+        await setEndsOn(t.deps.db, id, today);
+      },
+    ],
+    [
+      'deleting',
+      'invalid_transition',
+      (id: string) => setEndsOn(t.deps.db, id, addDays(today, -28)),
+    ],
+    [
+      'deleted',
+      'invalid_transition',
+      async (id: string) => {
+        await setEndsOn(t.deps.db, id, addDays(today, -40));
+        await markDeleted(t.deps.db, id, DEMO_INSTANT);
+      },
+    ],
+  ] as const;
+
+  it.each(cases)(
+    'is 409 when the tenant is %s, writing nothing and leaving the old link alive (guard: requireTenantCanAcceptInvite in resendTenantAdminInvite)',
+    async (_state, code, put) => {
+      const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+      const token = await newestInviteToken(t.deps.db, adminId);
+      await put(tenantId);
+      const before = await writesOf(tenantId);
+
+      const refused = await refusal(
+        resendTenantAdminInvite(
+          t.deps,
+          { operatorId: operator.operatorId, role: 'owner' },
+          tenantId,
+        ),
+      );
+
+      expect(refused).toMatchObject({ kind: 'conflict', code });
+      expect(await writesOf(tenantId)).toBe(before);
+      expect(token).toBe(await newestInviteToken(t.deps.db, adminId));
+    },
+  );
+
+  it('waits for a suspension in flight and then refuses (guard: lockTenantRowShared in requireTenantCanAcceptInvite)', async () => {
+    const { tenantId, adminId, operator } = await makeInvitedTenant(t.deps);
+    const token = await newestInviteToken(t.deps.db, adminId);
+    const holder = await heldOpen(t.deps.db, async (tx) => {
+      await tx
+        .selectFrom('tenants')
+        .select('id')
+        .where('id', '=', tenantId)
+        .forNoKeyUpdate()
+        .execute();
+      await openSuspensionRow(tx, tenantId, DEMO_INSTANT);
+    });
+
+    const running = resendTenantAdminInvite(
+      t.deps,
+      { operatorId: operator.operatorId, role: 'owner' },
+      tenantId,
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    const where = await blockedOrSettled(t.deps.db, 1, running);
+    holder.release();
+    await holder.done;
+
+    expect(where).toBe('blocked');
+    expect(await running).toMatchObject({ kind: 'conflict', code: 'tenant_suspended' });
+    expect(token).toBe(await newestInviteToken(t.deps.db, adminId));
   });
 });

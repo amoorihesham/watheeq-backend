@@ -14,6 +14,7 @@ import {
 } from '../../test/support/tenant-admin-invite.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
+import { riyadhDate } from './core/tenant-lifecycle.ts';
 
 const t = useTestDeps();
 const contract = loadContract('operator');
@@ -387,5 +388,96 @@ describe('the Tenant-Admin invite fixes', () => {
       assertMatchesContract(operationId, res, contract);
     }
     expect(await inviteWrites()).toBe(afterAccept);
+  });
+});
+
+describe('POST /tenants/{id}/suspend and /resume', () => {
+  const suspensions = async () =>
+    JSON.stringify(await t.deps.db.selectFrom('tenant_suspensions').selectAll().execute());
+
+  it('answers 200 with the tenant for Owner and Billing, and the same call again 200 writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const billing = await signedIn('billing');
+    const made = await makeBareTenant(t.deps);
+    const suspend = `/tenants/${made.tenantId}/suspend`;
+    const resume = `/tenants/${made.tenantId}/resume`;
+
+    const first = await post(suspend, {}, owner.headers);
+    expect(first.statusCode).toBe(200);
+    assertMatchesContract('suspendTenant', first, contract);
+    expect(reply(first)).toMatchObject({ id: made.tenantId });
+    const afterSuspend = [await writes(), await suspensions()];
+
+    const second = await post(suspend, {}, billing.headers);
+    expect(second.statusCode).toBe(200);
+    assertMatchesContract('suspendTenant', second, contract);
+    expect([await writes(), await suspensions()]).toEqual(afterSuspend);
+
+    const resumed = await post(resume, {}, billing.headers);
+    expect(resumed.statusCode).toBe(200);
+    assertMatchesContract('resumeTenant', resumed, contract);
+    const afterResume = [await writes(), await suspensions()];
+    expect(afterResume).not.toEqual(afterSuspend);
+
+    const again = await post(resume, {}, owner.headers);
+    expect(again.statusCode).toBe(200);
+    assertMatchesContract('resumeTenant', again, contract);
+    expect([await writes(), await suspensions()]).toEqual(afterResume);
+  });
+
+  it('refuses with the contract shape: 403 for Support, 404, 401, and 409 invalid_transition for an ended tenant, writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const support = await signedIn('support');
+    const ended = await makeBareTenant(t.deps);
+    await t.deps.db
+      .updateTable('tenants')
+      .set({ ends_on: riyadhDate(DEMO_INSTANT) })
+      .where('id', '=', ended.tenantId)
+      .execute();
+    const before = [await writes(), await suspensions()];
+    const missing = '00000000-0000-7000-8000-000000000000';
+
+    for (const action of ['suspend', 'resume'] as const) {
+      const operationId = action === 'suspend' ? 'suspendTenant' : 'resumeTenant';
+      const attempts = [
+        [`/tenants/${ended.tenantId}/${action}`, support.headers, 403, 'forbidden'],
+        [`/tenants/${missing}/${action}`, owner.headers, 404, 'not_found'],
+        [`/tenants/${ended.tenantId}/${action}`, {}, 401, 'unauthenticated'],
+        [`/tenants/${ended.tenantId}/${action}`, owner.headers, 409, 'invalid_transition'],
+      ] as const;
+      for (const [url, headers, status, code] of attempts) {
+        const res = await post(url, {}, headers);
+        expect([operationId, res.statusCode, reply(res).code]).toEqual([operationId, status, code]);
+        assertMatchesContract(operationId, res, contract);
+      }
+    }
+
+    expect([await writes(), await suspensions()]).toEqual(before);
+  });
+
+  it('refuses the invite fixes of a suspended tenant with 409 tenant_suspended, in the contract shape, writing nothing', async () => {
+    const owner = await signedIn('owner');
+    const made = await makeInvitedTenant(t.deps);
+    const suspended = await post(`/tenants/${made.tenantId}/suspend`, {}, owner.headers);
+    expect(suspended.statusCode).toBe(200);
+    const before = await writes();
+
+    for (const [operationId, url, payload] of [
+      ['resendTenantAdminInvite', `/tenants/${made.tenantId}/admin-invite/resend`, {}],
+      [
+        'changeTenantAdminInvite',
+        `/tenants/${made.tenantId}/admin-invite/change`,
+        { adminEmail: `moved@${made.domain}` },
+      ],
+    ] as const) {
+      const res = await post(url, payload, owner.headers);
+      expect([operationId, res.statusCode, reply(res).code]).toEqual([
+        operationId,
+        409,
+        'tenant_suspended',
+      ]);
+      assertMatchesContract(operationId, res, contract);
+    }
+    expect(await writes()).toBe(before);
   });
 });
