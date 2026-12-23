@@ -57,7 +57,7 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 - `operator_events.data` follows ADR 0005: no person's name, no email, and no request text. A tenant's name and domain are allowed (they are not personal data). Migration 0034's header says "never names or text"; it is an applied file and stays, and this line is the rule.
 - `operator_events.tenant_id` has no foreign key, so the record outlives a deleted tenant and can hold events with no tenant.
 - A tenant's state is derived from its own rows, never stored: `deleted`, `deleting`, `read_only`, `suspended`, then `setting_up` until it has a domain and a GC, then `ready`.
-  The tenant view (`operator.yaml` 0.7.0) shows it with `suspendedSince`, `endsOn`, `readOnlyUntil`, `deletesOn`, `deletedOn`, `backupsExpireOn`, and the customer `contacts`, built for a page in a fixed number of queries.
+  The tenant view (`operator.yaml` 0.7.2) shows it with `suspendedSince`, `endsOn`, `readOnlyUntil`, `deletesOn`, `deletedOn`, `backupsExpireOn`, and the customer `contacts`, built for a page in a fixed number of queries.
 - An operator action that changes a tenant writes a tenant `audit_events` row in the same transaction with `actor_kind` `watheeq` and `actor_id` null, so the tenant sees "Watheeq" and never which operator.
 
 ## 5. Flows
@@ -77,7 +77,9 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 
 ## 6. Tenant lifecycle (phase 11)
 
-Decided on 2026-12-22 and not built yet; this section describes the plan in [phases/phase-11.md](phases/phase-11.md), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
+Decided on 2026-12-22; this section describes the plan in [phases/phase-11.md](phases/phase-11.md), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
+Built so far: the read-only gate, suspend and resume, customer contacts, end and cancel, and the deletion reminder.
+Not built yet: the export, the deletion run, and the certificate.
 The code and this section are brought together at the end of the phase.
 
 ### Data
@@ -110,12 +112,12 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
 - **Suspend, resume, end, cancel:** lock the operator caller, then the tenant row `FOR NO KEY UPDATE`, judge on it, write the rows and both records.
   Suspend, resume, and the contacts are for Owner and Billing; end and cancel are for Owner only (FR-O1.6).
   A suspend of a suspended tenant, or a resume of one not suspended, is 200 and writes nothing.
-  Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later; a cancel works until day 29 starts.
+  Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later and at most 2 years ahead (Riyadh time); a cancel works until day 29 starts.
 - **Quiet tenants:** the sweep skips escalations of suspended, read-only, and deleting tenants without recording them, and the tenant outbox holds every template except `password_reset` and `verify_email` for such a tenant until resume.
   SLA clocks keep running during a suspension.
 - **Export:** the sweep builds one ZIP per read-only tenant, one tenant per pass, stores it under `exports/<tenantId>/`, then queues the export notice to the contacts.
   The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
-- **Reminder:** queued once on day 22, unique per end date.
+- **Reminder:** queued on any pass from day 22 to day 28 of an end, once per end date and address (a unique key refuses the repeats).
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
   It then writes `tenant.deleted` with no operator and queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, at most 25).
   A failure is recorded, retried hourly, and alerts every active Owner by email on the first failure and again if day 30 ends undeleted.
