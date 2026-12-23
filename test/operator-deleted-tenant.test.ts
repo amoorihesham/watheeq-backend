@@ -39,7 +39,7 @@ const NEW_NAME = 'Renamed Co';
 const NEW_CONTACTS = [{ name: 'Beta Example', email: 'beta@customer.example', locale: 'en' }];
 
 /** Operations that change a tenant, with a body that passes the schema, so the 409 is what answers. */
-const REFUSED: Record<string, { body: () => object | undefined }> = {
+const REFUSED: Record<string, { body: () => Promise<object | undefined> | object | undefined }> = {
   renameTenant: { body: () => ({ name: NEW_NAME }) },
   resendTenantAdminInvite: { body: () => undefined },
   changeTenantAdminInvite: { body: () => ({ adminEmail: `new-${randomUUID()}@moved.example` }) },
@@ -47,7 +47,7 @@ const REFUSED: Record<string, { body: () => object | undefined }> = {
   resumeTenant: { body: () => undefined },
   setTenantContacts: { body: () => ({ contacts: NEW_CONTACTS }) },
   setTenantEndDate: {
-    body: () => ({ endsOn: addDays(new Date().toISOString().slice(0, 10), 60) }),
+    body: async () => ({ endsOn: addDays((await liveDay(t.deps.db)).date, 60) }),
   },
   cancelTenantEnd: { body: () => undefined },
 };
@@ -178,7 +178,7 @@ describe('operator commands on a deleting or deleted tenant', () => {
       async (id) => {
         const before = await written(tenantId);
 
-        const res = await send(id, tenantId, REFUSED[id]?.body());
+        const res = await send(id, tenantId, await REFUSED[id]?.body());
 
         expect(res.statusCode).toBe(409);
         expect(JSON.parse(res.body)).toMatchObject({ code: 'invalid_transition' });
