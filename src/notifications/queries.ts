@@ -443,6 +443,7 @@ export async function findContactEmail(db: Db, id: string) {
       'e.attempts',
       'e.status',
       't.name as tenant_name',
+      't.ends_on as tenant_ends_on',
       't.deleted_at',
       't.backups_expire_on',
     ])
@@ -457,6 +458,7 @@ export async function findContactEmail(db: Db, id: string) {
     attempts: row.attempts,
     status: row.status,
     tenantName: row.tenant_name,
+    tenantEndsOn: row.tenant_ends_on,
     deletedAt: row.deleted_at,
     backupsExpireOn: row.backups_expire_on,
   };

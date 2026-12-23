@@ -42,7 +42,7 @@ beforeEach(async () => {
   await t.deps.db.deleteFrom('operator_outbox_emails').execute();
   await t.deps.db
     .updateTable('tenants')
-    .set({ ends_on: null, deleted_at: null, backups_expire_on: null })
+    .set({ ends_on: '2026-11-08', deleted_at: null, backups_expire_on: null })
     .where('id', '=', tenant.tenantId)
     .execute();
   await clearMailTo(tenant.gc.email);
@@ -216,6 +216,40 @@ describe('contact emails', () => {
       ]),
     );
     expect(logged).toEqual([]);
+  });
+
+  it('marks a notice failed when its end date was cleared or moved, and sends the one for the current date (guard: the end date check in sendContactEmail)', async () => {
+    const setEnd = (endsOn: string | null) =>
+      t.deps.db
+        .updateTable('tenants')
+        .set({ ends_on: endsOn })
+        .where('id', '=', tenant.tenantId)
+        .execute();
+    const cancelled = await newContact();
+    const moved = await newContact();
+    const current = await newContact();
+    await queue({ recipientEmail: cancelled, template: 'tenant_deletion_reminder' });
+    await setEnd(null);
+    await sweepWith({}).tick();
+
+    await queue({ recipientEmail: moved, template: 'tenant_deletion_reminder' });
+    await setEnd('2026-11-20');
+    await queue({ recipientEmail: current, endsOn: '2026-11-20' });
+    await sweepWith({}).tick();
+
+    expect(await mailTo(cancelled)).toHaveLength(0);
+    expect(await mailTo(moved)).toHaveLength(0);
+    expect(await mailTo(current)).toHaveLength(1);
+    const rows = await t.deps.db
+      .selectFrom('contact_outbox_emails')
+      .select(['recipient_email', 'status', 'attempts', 'last_error_code'])
+      .orderBy('id')
+      .execute();
+    expect(rows).toEqual([
+      { recipient_email: cancelled, status: 'failed', attempts: 0, last_error_code: 'end_changed' },
+      { recipient_email: moved, status: 'failed', attempts: 0, last_error_code: 'end_changed' },
+      { recipient_email: current, status: 'sent', attempts: 1, last_error_code: null },
+    ]);
   });
 
   it('shows no request content and no tenant user: the tenant name and dates only (NFR-2)', async () => {
