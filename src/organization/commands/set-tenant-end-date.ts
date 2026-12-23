@@ -13,7 +13,7 @@ import {
   findTenantRowForUpdate,
   setTenantEndsOn,
 } from '../queries.ts';
-import { findTenantAccess, requireDeletionNotStarted } from '../tenant-access.ts';
+import { requireTenantNotClosed } from '../tenant-access.ts';
 
 /** The `SetTenantEndDateInput` body: the contract's schema has already checked its shape. */
 export type SetTenantEndDateInput = { endsOn: string };
@@ -60,9 +60,7 @@ export async function setTenantEndDate(
   await db.transaction().execute(async (tx) => {
     await lockOperatorCaller(tx, actor, 'manage_tenant_end');
     if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
-    const access = await findTenantAccess(tx, tenantId, at);
-    if (access === 'closed') throw new Refusal('conflict', 'invalid_transition');
-    await requireDeletionNotStarted(tx, tenantId);
+    const access = await requireTenantNotClosed(tx, tenantId, at);
     const row = await findTenantRow(tx, tenantId);
     if (row?.ends_on === input.endsOn) return;
     if (access === 'read_only') throw new Refusal('conflict', 'invalid_transition');

@@ -100,9 +100,8 @@ export type TenantDeletion = {
  * only while all of these hold:
  * - no tenant session can run, because the session hook refuses every session and sign-in from
  *   day 29;
- * - no operator command touches the tenant's rows: T21 (operator commands on a deleting or
- *   deleted tenant are 409) must be in before the sweep (T20) runs this command, and T20 must not
- *   run it before then;
+ * - no operator command touches the tenant's rows: operator commands on a deleting or deleted
+ *   tenant are 409 (`requireTenantNotClosed`, under the tenant row lock, T21, in place);
  * - no other sweep step touches the tenant's rows, because the sweep runs its steps one after
  *   another under one advisory lock and skips quiet tenants.
  * A caller outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.

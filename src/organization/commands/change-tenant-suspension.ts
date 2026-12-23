@@ -7,7 +7,7 @@ import { lockOperatorCaller } from '../../operators/commands/lock-operator-calle
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
 import { tenantResumed, tenantSuspended } from '../core/tenant-events.ts';
 import { closeSuspension, findTenantRowForUpdate, openSuspension } from '../queries.ts';
-import { findTenantAccess } from '../tenant-access.ts';
+import { requireTenantNotClosed } from '../tenant-access.ts';
 
 /**
  * Suspends a tenant for an operator (FR-O5.1), or resumes it (FR-O5.3), for `suspendTenant` and
@@ -33,8 +33,8 @@ export async function changeTenantSuspension(
 
     const at = now();
     // A separate statement after the lock, so it sees a suspension the lock waited for.
-    const access = await findTenantAccess(tx, tenantId, at);
-    if (access === 'read_only' || access === 'closed') {
+    const access = await requireTenantNotClosed(tx, tenantId, at);
+    if (access === 'read_only') {
       throw new Refusal('conflict', 'invalid_transition');
     }
     const suspended = access === 'suspended';

@@ -13,7 +13,7 @@ import {
   findTenantRowForUpdate,
   setTenantEndsOn,
 } from '../queries.ts';
-import { findTenantAccess, requireDeletionNotStarted } from '../tenant-access.ts';
+import { requireTenantNotClosed } from '../tenant-access.ts';
 
 /**
  * Cancels a tenant's end (FR-O6.1): it works until day 29 starts, nothing is lost, and the tenant
@@ -41,10 +41,7 @@ export async function cancelTenantEnd(
   await db.transaction().execute(async (tx) => {
     await lockOperatorCaller(tx, actor, 'manage_tenant_end');
     if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
-    if ((await findTenantAccess(tx, tenantId, at)) === 'closed') {
-      throw new Refusal('conflict', 'invalid_transition');
-    }
-    await requireDeletionNotStarted(tx, tenantId);
+    await requireTenantNotClosed(tx, tenantId, at);
     const row = await findTenantRow(tx, tenantId);
     if (!row || row.ends_on === null) return;
 

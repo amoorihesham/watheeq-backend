@@ -22,7 +22,7 @@ import {
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
+import { addDays } from '../core/tenant-lifecycle.ts';
 import { changeTenantAdminInvite } from './change-tenant-admin-invite.ts';
 
 const t = useTestDeps();
@@ -465,18 +465,22 @@ describe('changeTenantAdminInvite', () => {
 });
 
 describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
-  const today = riyadhDate(DEMO_INSTANT);
+  // End dates are the database's own day: the database judges deleting on its date, not the app's.
   const cases = [
     [
       'suspended',
       'tenant_suspended',
       (id: string) => openSuspensionRow(t.deps.db, id, DEMO_INSTANT),
     ],
-    ['ended and read-only', 'tenant_ended', (id: string) => setEndsOn(t.ownerDb, id, today)],
+    [
+      'ended and read-only',
+      'tenant_ended',
+      (id: string, today: string) => setEndsOn(t.ownerDb, id, today),
+    ],
     [
       'suspended and ended',
       'tenant_ended',
-      async (id: string) => {
+      async (id: string, today: string) => {
         await openSuspensionRow(t.deps.db, id, DEMO_INSTANT);
         await setEndsOn(t.ownerDb, id, today);
       },
@@ -484,12 +488,12 @@ describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
     [
       'deleting',
       'invalid_transition',
-      (id: string) => setEndsOn(t.ownerDb, id, addDays(today, -28)),
+      (id: string, today: string) => setEndsOn(t.ownerDb, id, addDays(today, -28)),
     ],
     [
       'deleted',
       'invalid_transition',
-      async (id: string) => {
+      async (id: string, today: string) => {
         await setEndsOn(t.ownerDb, id, addDays(today, -40));
         await markDeleted(t.deps.db, id, DEMO_INSTANT);
       },
@@ -501,11 +505,13 @@ describe('changeTenantAdminInvite on a tenant that cannot accept', () => {
     async (_state, code, put) => {
       const { tenantId, adminId, domain, operator } = await makeInvitedTenant(t.deps);
       const token = await newestInviteToken(t.deps.db, adminId);
-      await put(tenantId);
+      const day = await liveDay(t.deps.db);
+      const deps = { ...t.deps, now: fixedNow(day.instant) };
+      await put(tenantId, day.date);
       const before = await writesOf(tenantId, adminId);
 
       const refused = await refusal(
-        changeTenantAdminInvite(t.deps, asOwner(operator.operatorId), tenantId, {
+        changeTenantAdminInvite(deps, asOwner(operator.operatorId), tenantId, {
           adminEmail: `moved@${domain}`,
         }),
       );

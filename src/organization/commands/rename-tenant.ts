@@ -7,12 +7,13 @@ import { lockOperatorCaller } from '../../operators/commands/lock-operator-calle
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
 import { tenantRenamed } from '../core/tenant-events.ts';
 import { findTenantRowForUpdate, updateTenantName } from '../queries.ts';
+import { requireTenantNotClosed } from '../tenant-access.ts';
 
 /**
  * Changes a tenant's name for an operator (FR-O2.5). Writes `tenant.renamed` with
  * `{ fromName, toName }` to the tenant's record as Watheeq (no actor, so the tenant never learns
  * which operator) and to the operator record, in one transaction. The same name again writes
- * nothing. Refuses in the order 403, 422, 404.
+ * nothing. Refuses in the order 403, 422, 404, 409 `invalid_transition` (a deleting or deleted tenant).
  * Locks the caller's operator row, then the tenant row `FOR NO KEY UPDATE`, and reads the "from"
  * name on the locked row: two renames at once queue, and each event records the name it replaced.
  */
@@ -34,6 +35,7 @@ export async function renameTenant(
     await lockOperatorCaller(tx, actor, 'manage_tenants');
     const tenant = await findTenantRowForUpdate(tx, tenantId);
     if (!tenant) throw new Refusal('not_found', 'not_found');
+    await requireTenantNotClosed(tx, tenantId, now());
     if (tenant.name === name) return;
 
     await updateTenantName(tx, tenantId, name);
