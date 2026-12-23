@@ -262,7 +262,7 @@ Plan: [phases/phase-10.md](phases/phase-10.md).
 - FR-8.12b: the tenant export at subscription end, with every request, thread, attachment, and the record of changes.
 - FR-8.12c: tenant deletion within 30 days of the end, including stored files, with backups expiring within 25 days after (operator-prd.md D11).
 - Exit criterion carried from phase 9: the export of a seeded tenant contains every request with its history.
-- Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` needs an operator path (migration 0001 says it is added when deletion is built).
+- Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` has its path: `delete_tenant_audit_events` (migration 0041, ADR 0016).
 
 **First task of phase 10, from the phase 9 retro (2026-12-17).**
 - `test/lock-order.test.ts` reads the syntax tree and fails when a command, through any call it makes, locks a request before a user row.
