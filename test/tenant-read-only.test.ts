@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { signup } from '../src/auth/commands/signup.ts';
 import { hashToken } from '../src/auth/verification-token.ts';
+import { addEmailDomain } from '../src/organization/commands/add-email-domain.ts';
+import { removeEmailDomain } from '../src/organization/commands/remove-email-domain.ts';
 import { addDays, riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import type { Db } from '../src/platform/db/db.ts';
@@ -13,7 +15,12 @@ import { testActor } from './support/actors.ts';
 import { assertMatchesContract } from './support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
 import { NOT_BUILT } from './support/operations.ts';
-import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+import {
+  addRequester,
+  makeTenant,
+  makeTenantWithoutSection,
+  TEST_PASSWORD,
+} from './support/tenant.ts';
 
 /**
  * ADR 0017, FR-O5.1, FR-O6.2: a suspended tenant and an ended one (read-only from its end date
@@ -32,6 +39,8 @@ import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
  * - `access === 'closed'` in src/auth/session.ts: "day 29" session case goes red;
  * - the closed check in src/auth/commands/login.ts: "day 29" sign-in case goes red;
  * - the `isOpen` check at the top of src/auth/commands/signup.ts: the sign-up case goes red;
+ * - each `isOpen` check on the tenant that holds the address in `signupOnce` (prepared or invited,
+ *   pending, existing account): its own case of "an address that moved" goes red;
  * - `requireOpenTenant` in src/auth/commands/verify-email.ts and accept-invite.ts: their cases go red.
  */
 const t = useTestDeps();
@@ -631,5 +640,66 @@ describe('the day an ended tenant closes', () => {
 
     expect(res.status).toBe(401);
     expect(await lastSeen()).toEqual(day28Late);
+  });
+});
+
+describe('an address that moved from a suspended tenant to an open one', () => {
+  // B holds a prepared, a pending, and an active account on its domain, then drops the domain; A
+  // adds it, and B is suspended. A signs-up on the domain are judged against A (open) at the top,
+  // so only the holder checks inside `signupOnce` stop them.
+  let domain: string;
+  let preparedEmail: string;
+  let pendingEmail: string;
+  let activeEmail: string;
+  beforeAll(async () => {
+    const b = await makeTenantWithoutSection(t.deps, { domain: `moved-${randomUUID()}.sa` });
+    domain = b.domain;
+    preparedEmail = `prepared-${randomUUID()}@${domain}`;
+    pendingEmail = `pending-${randomUUID()}@${domain}`;
+    await createRequest(t.deps, testActor(b.tenantId, b.gc.id, ['gc']), {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Logged for a person without an account',
+      description: 'Leaves a prepared account behind.',
+      attachmentIds: [],
+      onBehalfOf: { email: preparedEmail, name: 'Prepared Person', channel: 'call' },
+      acceptNow: null,
+    });
+    await signup(t.deps, { email: pendingEmail, name: 'Pending Person', locale: 'en' });
+    activeEmail = (await addRequester(t.deps, b, 'Active')).email;
+
+    const { id: domainId } = await t.deps.db
+      .selectFrom('email_domains')
+      .select('id')
+      .where('domain', '=', domain)
+      .where('tenant_id', '=', b.tenantId)
+      .executeTakeFirstOrThrow();
+    await removeEmailDomain(t.deps, testActor(b.tenantId, b.tenantAdmin.id, ['tenant_admin']), {
+      domainId,
+    });
+    const a = await makeTenant(t.deps, { domain: `taker-${randomUUID()}.sa` });
+    await addEmailDomain(t.deps, testActor(a.tenantId, a.tenantAdmin.id, ['tenant_admin']), {
+      domain,
+    });
+    await suspend(b.tenantId);
+  });
+
+  it.each([
+    ['prepared', () => preparedEmail],
+    ['pending', () => pendingEmail],
+    ['active', () => activeEmail],
+  ] as const)('answers 202 for the %s account and writes nothing', async (_, emailOf) => {
+    const before = await snapshot(t.deps.db);
+    expect(Object.keys(before).length).toBeGreaterThan(30);
+
+    const res = await call(app, 'POST', '/auth/signup', null, {
+      email: emailOf(),
+      name: 'Someone Else',
+      locale: 'en',
+    });
+
+    expect(res.status).toBe(202);
+    expect(await snapshot(t.deps.db)).toEqual(before);
   });
 });
