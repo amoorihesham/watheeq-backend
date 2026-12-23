@@ -180,6 +180,17 @@ describe('setTenantEndDate', () => {
     expect(await records(tenantId)).toEqual(before);
   });
 
+  it('answers the same date again on day 1 (read-only) with nothing written (guard: the same-date check runs before the read-only refusal)', async () => {
+    const { actor, tenantId } = await setUp();
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: TODAY });
+    const before = await records(tenantId);
+
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: TODAY });
+
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(TODAY);
+    expect(await records(tenantId)).toEqual(before);
+  });
+
   it('ends a suspended tenant', async () => {
     const { actor, tenantId } = await setUp();
     await openSuspensionRow(t.deps.db, tenantId, DEMO_INSTANT);

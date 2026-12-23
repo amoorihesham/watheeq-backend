@@ -31,9 +31,10 @@ function addYears(date: string, years: number): string {
  * Ends a tenant's subscription on a date (FR-O6.1): from `endsOn` (day 1) the tenant is read-only,
  * and the day rules live in `tenant-lifecycle.ts`. `endsOn` is today (Riyadh) or later and at most
  * 2 years ahead, else 422 `invalid_value` on `endsOn`. Needs a customer contact first, else 409
- * `no_customer_contact`. A tenant already read-only, deleting, or deleted is 409
- * `invalid_transition` (cancel first); an end date that has not started may be moved; the same date
- * again writes nothing. Writes `tenant.end_set` to the tenant's record as Watheeq and to the
+ * `no_customer_contact`. A tenant deleting or deleted is 409
+ * `invalid_transition`; the same date again writes nothing, even when read-only; a different date on
+ * a read-only tenant is 409 `invalid_transition` (cancel first); an end date that has not started
+ * may be moved. Writes `tenant.end_set` to the tenant's record as Watheeq and to the
  * operator record. Refuses in the order 403, 422, 404, 409.
  * Locks the caller's operator row, then the tenant row `FOR NO KEY UPDATE`, and judges the state
  * on the locked row; "today" and the state both come from the one instant read at the start.
@@ -57,11 +58,10 @@ export async function setTenantEndDate(
     await lockOperatorCaller(tx, actor, 'manage_tenant_end');
     if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
     const access = await findTenantAccess(tx, tenantId, at);
-    if (access === 'read_only' || access === 'closed') {
-      throw new Refusal('conflict', 'invalid_transition');
-    }
+    if (access === 'closed') throw new Refusal('conflict', 'invalid_transition');
     const row = await findTenantRow(tx, tenantId);
     if (row?.ends_on === input.endsOn) return;
+    if (access === 'read_only') throw new Refusal('conflict', 'invalid_transition');
     if ((await findCustomerContactsOf(tx, [tenantId])).length === 0) {
       throw new Refusal('conflict', 'no_customer_contact');
     }
