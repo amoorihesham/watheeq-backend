@@ -112,6 +112,33 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
     expect(sequences.rows.filter((row) => !row.ok)).toEqual([]);
   });
 
+  it('lets only the owner and watheeq_app execute any function, and nobody else, PUBLIC included', async () => {
+    // acldefault is what a function with no stored ACL grants: its owner and PUBLIC.
+    const grants = await owner.query<{ fn: string; grantee: string }>(
+      `SELECT p.oid::regprocedure::text AS fn,
+              CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        WHERE n.nspname = 'public' AND p.prokind = 'f' AND a.privilege_type = 'EXECUTE'
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+          AND a.grantee <> p.proowner`,
+    );
+
+    expect(grants.rows.length).toBeGreaterThan(3);
+    expect(grants.rows.filter((row) => row.grantee !== 'watheeq_app')).toEqual([]);
+  });
+
+  it('gives delete_tenant_audit_events to watheeq_app, not PUBLIC, and keeps it owned by the owner', async () => {
+    const result = await owner.query<{ app: boolean; fn_owner: string }>(
+      `SELECT has_function_privilege('watheeq_app', 'delete_tenant_audit_events(uuid)', 'EXECUTE') AS app,
+              pg_get_userbyid(proowner) AS fn_owner
+         FROM pg_proc WHERE proname = 'delete_tenant_audit_events'`,
+    );
+    expect(result.rows[0]?.app).toBe(true);
+    expect(result.rows[0]?.fn_owner).not.toBe('watheeq_app');
+  });
+
   it('grants a table, sequence, and function that a later migration adds, to watheeq_app only', async () => {
     await owner.query('BEGIN');
     try {
