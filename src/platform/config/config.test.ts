@@ -24,6 +24,7 @@ describe('loadConfig', () => {
       PORT: 3000,
       SMTP_PORT: 51025,
       S3_EXPORT_TIMEOUT_MS: 60_000,
+      BACKUP_RETENTION_DAYS: 25,
       WATHEEQ_NOW: null,
       SWEEP_ENABLED: true,
       SWEEP_INTERVAL_MS: 60_000,
@@ -221,6 +222,28 @@ describe('S3_EXPORT_TIMEOUT_MS', () => {
       loadConfig({ ...valid, NODE_ENV: 'production', S3_EXPORT_TIMEOUT_MS: '120000' })
         .S3_EXPORT_TIMEOUT_MS,
     ).toBe(120_000);
+  });
+});
+
+describe('BACKUP_RETENTION_DAYS', () => {
+  it('defaults to 25 and takes a whole number of days from 1 to 25', () => {
+    expect(loadConfig(valid).BACKUP_RETENTION_DAYS).toBe(25);
+    expect(loadConfig({ ...valid, BACKUP_RETENTION_DAYS: '' }).BACKUP_RETENTION_DAYS).toBe(25);
+    expect(loadConfig({ ...valid, BACKUP_RETENTION_DAYS: '1' }).BACKUP_RETENTION_DAYS).toBe(1);
+    expect(loadConfig({ ...valid, BACKUP_RETENTION_DAYS: '25' }).BACKUP_RETENTION_DAYS).toBe(25);
+  });
+
+  it.each(['26', '0', '-5', '1.5', '100', 'a month', '25d'])('refuses %s', (value) => {
+    expect(problemsOf({ ...valid, BACKUP_RETENTION_DAYS: value })).toEqual([
+      `BACKUP_RETENTION_DAYS must be a whole number of days from 1 to 25, got "${value}"`,
+    ]);
+  });
+
+  it('is allowed in production, since the certificate states it', () => {
+    expect(
+      loadConfig({ ...valid, NODE_ENV: 'production', BACKUP_RETENTION_DAYS: '14' })
+        .BACKUP_RETENTION_DAYS,
+    ).toBe(14);
   });
 });
 
