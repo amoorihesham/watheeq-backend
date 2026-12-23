@@ -29,16 +29,16 @@ async function findVisibleRequest(db: Db, actor: Actor, requestId: string) {
     .executeTakeFirst();
 }
 
-/** Builds the contract's `Message` for each row: author, files, and `sendBack`. */
-async function messageReplies(db: Db, actor: Actor, rows: MessageRow[]) {
+/** Builds the contract's `Message` for each row: author, files, and `sendBack`. Shared with the tenant export. */
+export async function messageReplies(db: Db, tenantId: string, rows: MessageRow[]) {
   const people = new Map(
-    (await findPeople(db, actor.tenantId, [...new Set(rows.map((row) => row.author_id))])).map(
+    (await findPeople(db, tenantId, [...new Set(rows.map((row) => row.author_id))])).map(
       (person) => [person.id, person],
     ),
   );
   const files = await findMessageAttachments(
     db,
-    actor.tenantId,
+    tenantId,
     rows.map((row) => row.id),
   );
   const authorOf = (id: string): PersonRef => {
@@ -104,7 +104,7 @@ export async function listMessages(
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
-    items: await messageReplies(db, actor, page),
+    items: await messageReplies(db, actor.tenantId, page),
     nextCursor:
       rows.length > limit && last
         ? encodeTimeCursor(LIST, { at: last.created_at, id: last.id })
@@ -121,7 +121,7 @@ export async function getMessage(
 ) {
   const row = await findMessage(db, actor.tenantId, requestId, messageId);
   if (!row) throw new Error(`Message ${messageId} is missing`);
-  const [reply] = await messageReplies(db, actor, [row]);
+  const [reply] = await messageReplies(db, actor.tenantId, [row]);
   if (!reply) throw new Error(`Message ${messageId} has no reply`);
   return reply;
 }

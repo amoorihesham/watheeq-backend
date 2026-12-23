@@ -28,6 +28,10 @@ The export's file layout is what customers keep, and moving the gate later touch
 - The sweep builds one ZIP per tenant when its read-only window starts and stores it under `exports/<tenantId>/`.
   The GC downloads it straight from the store through a short-lived link; the API never streams it.
   The layout is `requests/<reference>/request.json` (the request, its history, thread, internal notes, questions and answers), `requests/<reference>/files/...`, `record-of-changes.json`, `people.json` (names and emails, erased people as erased), and `export.json` (`{ "formatVersion": 1 }`, the version marker of this layout).
+  A file sits at `requests/<reference>/files/<attachment id>/<file name>`, and each `request.json` lists its files with that path.
+  The file name is the person's own, made safe as one path part: `/`, `\`, `<>:"|?*`, and control characters become `_`; trailing dots and spaces are dropped; a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension, any case) gets a `_` in front; the name is cut to 200 UTF-8 bytes between characters, keeping a short extension; an empty result is `file`.
+  `people.json` and `record-of-changes.json` are arrays, as `GET /users` and the tenant's record of changes show them.
+  The object is stored at `exports/<tenantId>/<end date>/export.zip`, one per tenant and end date; a failed build is retried after 1, 5, 15, then every 60 minutes.
   Operators never see the link, since the file is request content (FR-O0.2).
 - `yazl` is added to `dependencies`, used only by the sweep to build the export, and `yauzl` to `devDependencies`, used only by tests to read the archive back with an independent reader.
   Both sit behind one wrapper module, `platform/archive/zip.ts`.

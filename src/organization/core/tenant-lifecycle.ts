@@ -69,6 +69,14 @@ export function reminderDueEndDates(today: string): { from: string; to: string }
   };
 }
 
+/**
+ * The end dates whose read-only window is open on a Riyadh date: today is day 1 through day 28 of
+ * them. `from` and `to` are inclusive. The export is built, and its notice queued, for these.
+ */
+export function readOnlyWindowEndDates(today: string): { from: string; to: string } {
+  return { from: addDays(today, -(READ_ONLY_LAST_DAY - 1)), to: today };
+}
+
 export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLifecycle {
   const { endsOn } = facts;
   const day =

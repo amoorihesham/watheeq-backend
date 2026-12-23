@@ -23,6 +23,7 @@ describe('loadConfig', () => {
       OPERATOR_SECRET_KEY: Buffer.from(valid.OPERATOR_SECRET_KEY, 'base64'),
       PORT: 3000,
       SMTP_PORT: 51025,
+      S3_EXPORT_TIMEOUT_MS: 60_000,
       WATHEEQ_NOW: null,
       SWEEP_ENABLED: true,
       SWEEP_INTERVAL_MS: 60_000,
@@ -197,6 +198,30 @@ describe('the WATHEEQ_NOW clock pin', () => {
       ]);
     },
   );
+});
+
+describe('S3_EXPORT_TIMEOUT_MS', () => {
+  it('defaults to 60 seconds and takes a value from 1 second to 10 minutes', () => {
+    expect(loadConfig(valid).S3_EXPORT_TIMEOUT_MS).toBe(60_000);
+    expect(loadConfig({ ...valid, S3_EXPORT_TIMEOUT_MS: '' }).S3_EXPORT_TIMEOUT_MS).toBe(60_000);
+    expect(loadConfig({ ...valid, S3_EXPORT_TIMEOUT_MS: '1000' }).S3_EXPORT_TIMEOUT_MS).toBe(1000);
+    expect(loadConfig({ ...valid, S3_EXPORT_TIMEOUT_MS: '600000' }).S3_EXPORT_TIMEOUT_MS).toBe(
+      600_000,
+    );
+  });
+
+  it.each(['999', '600001', '0', '-5', '1.5', 'a minute', '60s'])('refuses %s', (value) => {
+    expect(problemsOf({ ...valid, S3_EXPORT_TIMEOUT_MS: value })).toEqual([
+      `S3_EXPORT_TIMEOUT_MS must be a whole number of milliseconds from 1000 to 600000, got "${value}"`,
+    ]);
+  });
+
+  it('is allowed in production, unlike the dev-only overrides', () => {
+    expect(
+      loadConfig({ ...valid, NODE_ENV: 'production', S3_EXPORT_TIMEOUT_MS: '120000' })
+        .S3_EXPORT_TIMEOUT_MS,
+    ).toBe(120_000);
+  });
 });
 
 describe('the SWEEP_INTERVAL_MS dev override', () => {

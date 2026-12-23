@@ -3,6 +3,7 @@ import { purgeDeadSessions, purgeLoginFailures } from '../auth/commands/purge-ex
 import type { Deps } from '../deps.ts';
 import { purgeContactEmails } from '../notifications/commands/purge-contact-emails.ts';
 import { queueDeletionReminders } from '../notifications/commands/queue-deletion-reminders.ts';
+import { queueExportNotices } from '../notifications/commands/queue-export-notices.ts';
 import { sendContactEmail } from '../notifications/commands/send-contact-email.ts';
 import { sendOperatorEmail } from '../notifications/commands/send-operator-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
@@ -15,6 +16,10 @@ import {
   purgeOperatorLoginFailures,
   purgeOperatorSessions,
 } from '../operators/commands/purge-expired.ts';
+import {
+  buildTenantExport,
+  findTenantExportDue,
+} from '../organization/commands/build-tenant-export.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { serializeError } from '../platform/http/logging.ts';
 import {
@@ -28,6 +33,9 @@ export const SWEEP_LOCK_KEY = 7_291_002;
 
 /** An escalation pass slower than this is the Q2 trigger to store `next_check_at` (phase 6). */
 const ESCALATION_SLOW_MS = 1000;
+
+/** An export build slower than this is the trigger to give exports their own loop (ADR 0017). */
+const EXPORT_SLOW_MS = 30_000;
 
 /** The part of a Fastify or pino logger the sweep uses. */
 export type SweepLog = {
@@ -66,6 +74,8 @@ export function createSweep(
     // Three outboxes, each in its own try, so a failure in one never stops the other.
     await sendTenantEmails();
     await sendOperatorEmails();
+    await buildExport();
+    await queueNotices();
     await queueReminders();
     await sendContactEmails();
     await cleanUp();
@@ -108,6 +118,43 @@ export function createSweep(
           'sweep: sending an operator email failed',
         );
       }
+    }
+  }
+
+  /**
+   * Builds the export of one read-only tenant (ADR 0017), the next that is due. One per pass keeps a
+   * long build from stalling the rest for many tenants at once; the pass logs how long it took, and
+   * a build over 30 seconds is the trigger to give exports their own loop. A failure is logged and
+   * retried at the time the attempt recorded.
+   */
+  async function buildExport() {
+    let due: Awaited<ReturnType<typeof findTenantExportDue>> = null;
+    try {
+      due = await findTenantExportDue(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing the export due failed');
+    }
+    if (!due) return;
+    const started = elapsedClock();
+    try {
+      const built = await buildTenantExport(deps, due);
+      const durationMs = Math.round(elapsedClock() - started);
+      const report = durationMs > EXPORT_SLOW_MS ? log.warn : log.info;
+      report.call(log, { tenantId: due.tenantId, built, durationMs }, 'sweep: tenant export');
+    } catch (error) {
+      log.error(
+        { tenantId: due.tenantId, err: serializeError(error) },
+        'sweep: building a tenant export failed',
+      );
+    }
+  }
+
+  /** After the build and before the contact sender, so a notice queued now goes out in this pass. */
+  async function queueNotices() {
+    try {
+      await queueExportNotices(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: queuing export notices failed');
     }
   }
 

@@ -514,6 +514,16 @@ export async function deleteOldContactEmails(db: Db, before: Date): Promise<numb
   return Number(result.numDeletedRows);
 }
 
+/** Deletes every export notice of one end date, whatever its state; the next export for that date gets its own. */
+export async function deleteExportNoticesOf(db: Db, tenantId: string, endsOn: string) {
+  await db
+    .deleteFrom('contact_outbox_emails')
+    .where('tenant_id', '=', tenantId)
+    .where('template', '=', 'tenant_export_ready')
+    .where('ends_on', '=', endsOn)
+    .execute();
+}
+
 /** Deletes the person's invitation emails still waiting to be sent; a sent one stays. */
 export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, userId: string) {
   await db
@@ -522,6 +532,36 @@ export async function deletePendingInviteEmailsOf(db: Db, tenantId: string, user
     .where('user_id', '=', userId)
     .where('template', '=', 'user_invited')
     .where('status', '=', 'pending')
+    .execute();
+}
+
+/**
+ * The contacts owed the export notice: one row per contact of every live tenant whose export for
+ * its current end date is ready and whose read-only window is open (`ends_on` in `window`). A
+ * contact added after the first notice shows up here and gets one of their own. One query for
+ * the whole pass.
+ */
+export function findExportNoticeRecipients(db: Db, window: { from: string; to: string }) {
+  return db
+    .selectFrom('tenants')
+    .innerJoin('tenant_exports', (join) =>
+      join
+        .onRef('tenant_exports.tenant_id', '=', 'tenants.id')
+        .onRef('tenant_exports.ends_on', '=', 'tenants.ends_on'),
+    )
+    .innerJoin('customer_contacts', 'customer_contacts.tenant_id', 'tenants.id')
+    .select([
+      'tenants.id as tenantId',
+      'tenants.ends_on as endsOn',
+      'customer_contacts.email as email',
+      'customer_contacts.locale as locale',
+    ])
+    .where('tenant_exports.status', '=', 'ready')
+    .where('tenants.deleted_at', 'is', null)
+    .where('tenants.ends_on', '>=', window.from)
+    .where('tenants.ends_on', '<=', window.to)
+    .orderBy('tenants.id')
+    .orderBy('customer_contacts.id')
     .execute();
 }
 

@@ -147,12 +147,19 @@ export async function findPeople(db: Db, tenantId: string, userIds: string[]) {
     .execute();
 }
 
+/** Up to `limit` requests of the tenant after this ID, by ID, in every column; the tenant export reads them all this way. */
+export function findRequestsAfter(db: Db, tenantId: string, afterId: string | null, limit: number) {
+  let rows = db.selectFrom('requests').selectAll().where('tenant_id', '=', tenantId);
+  if (afterId !== null) rows = rows.where('id', '>', afterId);
+  return rows.orderBy('id').limit(limit).execute();
+}
+
 /** The files sent with a request, oldest first. */
 export async function findRequestAttachments(db: Db, tenantId: string, requestId: string) {
   return (
     db
       .selectFrom('attachments')
-      .select(['id', 'filename', 'content_type', 'size_bytes', 'uploaded_at'])
+      .select(['id', 'filename', 'content_type', 'size_bytes', 'storage_key', 'uploaded_at'])
       .where('tenant_id', '=', tenantId)
       .where('request_id', '=', requestId)
       // A message's files belong to that message; the request lists only what was sent with it.
@@ -535,7 +542,15 @@ export async function findMessageAttachments(db: Db, tenantId: string, messageId
   if (messageIds.length === 0) return [];
   return db
     .selectFrom('attachments')
-    .select(['id', 'message_id', 'filename', 'content_type', 'size_bytes', 'uploaded_at'])
+    .select([
+      'id',
+      'message_id',
+      'filename',
+      'content_type',
+      'size_bytes',
+      'storage_key',
+      'uploaded_at',
+    ])
     .where('tenant_id', '=', tenantId)
     .where('message_id', 'in', messageIds)
     .orderBy('uploaded_at')

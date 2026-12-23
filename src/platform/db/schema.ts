@@ -51,6 +51,8 @@ export type Role = "gc" | "handler" | "it_admin" | "outgoing_gc" | "requester" |
 
 export type ServiceType = "contract_review" | "draft_contract" | "investigation" | "legal_opinion" | "litigation_case";
 
+export type TenantExportStatus = "building" | "ready";
+
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export type UserStatus = "active" | "deactivated" | "invited" | "pending_verification" | "prepared";
@@ -369,6 +371,18 @@ export interface SlaPolicies {
   updated_at: Timestamp;
 }
 
+export interface TenantExports {
+  attempts: Generated<number>;
+  built_at: Timestamp | null;
+  created_at: Timestamp;
+  ends_on: string;
+  next_attempt_at: Timestamp;
+  size_bytes: Int8 | null;
+  status: Generated<TenantExportStatus>;
+  storage_key: string | null;
+  tenant_id: string;
+}
+
 export interface Tenants {
   backups_expire_on: string | null;
   created_at: Timestamp;
@@ -449,6 +463,7 @@ export interface DB {
   sections: Sections;
   sessions: Sessions;
   sla_policies: SlaPolicies;
+  tenant_exports: TenantExports;
   tenant_suspensions: TenantSuspensions;
   tenants: Tenants;
   users: Users;

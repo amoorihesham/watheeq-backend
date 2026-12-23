@@ -159,7 +159,11 @@ describe('deletion reminder', () => {
     await createSweep(broken, {
       log: { ...log, error: (_f: object, m: string) => errors.push(m) },
     }).tick();
-    expect(errors).toEqual(['sweep: queuing deletion reminders failed']);
+    // Both queuing steps read the contacts, and each fails on its own.
+    expect(errors).toEqual([
+      'sweep: queuing export notices failed',
+      'sweep: queuing deletion reminders failed',
+    ]);
     const rows = await t.deps.db.selectFrom('contact_outbox_emails').select('status').execute();
     expect(rows).toEqual([{ status: 'sent' }]);
   });
