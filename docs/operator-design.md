@@ -57,7 +57,7 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 - `operator_events.data` follows ADR 0005: no person's name, no email, and no request text. A tenant's name and domain are allowed (they are not personal data). Migration 0034's header says "never names or text"; it is an applied file and stays, and this line is the rule.
 - `operator_events.tenant_id` has no foreign key, so the record outlives a deleted tenant and can hold events with no tenant.
 - A tenant's state is derived from its own rows, never stored: `deleted`, `deleting`, `read_only`, `suspended`, then `setting_up` until it has a domain and a GC, then `ready`.
-  The tenant view (`operator.yaml` 0.7.2) shows it with `suspendedSince`, `endsOn`, `readOnlyUntil`, `deletesOn`, `deletedOn`, `backupsExpireOn`, and the customer `contacts`, built for a page in a fixed number of queries.
+  The tenant view (`operator.yaml` 0.8.0) shows it with `suspendedSince`, `endsOn`, `readOnlyUntil`, `deletesOn`, `deletedOn`, `backupsExpireOn`, and the customer `contacts`, built for a page in a fixed number of queries.
 - An operator action that changes a tenant writes a tenant `audit_events` row in the same transaction with `actor_kind` `watheeq` and `actor_id` null, so the tenant sees "Watheeq" and never which operator.
 
 ## 5. Flows
@@ -122,5 +122,7 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   It then writes `tenant.deleted` with no operator and, in the same transaction, queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, 1 to 25, default 25).
   The step runs right after the escalations and before the outboxes, one tenant per pass, oldest end date first, so the certificate and any alert go out in the same pass.
   A failure is recorded (`deletion_failed_at`, `deletion_next_at` an hour on, `tenant.deletion_failed` in the operator record), retried hourly with no cap, and alerts every active Owner by the operator email `tenant_deletion_failed` (a link to the tenant's page, no customer data) on the first failure and again on the first failure after day 30 has ended; invited and deactivated operators get none.
+  The alert's link holds no token, unlike the invitation and relink links (the comment in migration 0033 about a single-use token is true of those two only): the page needs sign-in, and sign-in returns to it (`operator.yaml` 0.8.0).
+  The outbox still clears the link once the email is sent or given up on.
 - **Locks:** deletion deletes requests before users, against the users-before-requests rule; no tenant session or sweep step can hold the tenant's rows from day 29, and the exception is listed with that reason.
 - **Database roles:** the app runs as a member of `watheeq_app`, which cannot update, delete, or truncate `audit_events` or `operator_events`; only `delete_tenant_audit_events`, which checks the tenant's day 29 against the database clock, removes a tenant's audit rows (ADR 0016).
