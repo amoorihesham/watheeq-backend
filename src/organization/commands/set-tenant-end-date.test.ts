@@ -107,6 +107,22 @@ describe('setTenantEndDate', () => {
     expect(await endsOnOf(t.deps.db, tenantId)).toBe(TODAY);
   });
 
+  it("is 422 invalid_value, writing nothing, when the app clock lags and the database's trigger refuses the date (guard: tenants_ends_on_guard through setTenantEndsOn)", async () => {
+    const { actor, tenantId } = await setUp();
+    const lagging = { ...t.deps, now: fixedNow(new Date(`${addDays(TODAY, -1)}T09:00:00Z`)) };
+
+    const error = await refusal(
+      setTenantEndDate(lagging, actor, tenantId, { endsOn: addDays(TODAY, -1) }),
+    );
+
+    expect(error).toMatchObject({
+      kind: 'invalid',
+      code: 'validation_failed',
+      errors: [{ field: 'endsOn', code: 'invalid_value' }],
+    });
+    await expectUnchanged(tenantId);
+  });
+
   it.each([
     ['a past date', addDays(TODAY, -1)],
     ['a date over 2 years ahead', `${Number(TODAY.slice(0, 4)) + 2}-12-31`],
