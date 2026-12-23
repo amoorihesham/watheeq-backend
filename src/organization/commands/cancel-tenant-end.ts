@@ -13,7 +13,7 @@ import {
   findTenantRowForUpdate,
   setTenantEndsOn,
 } from '../queries.ts';
-import { findTenantAccess } from '../tenant-access.ts';
+import { findTenantAccess, requireDeletionNotStarted } from '../tenant-access.ts';
 
 /**
  * Cancels a tenant's end (FR-O6.1): it works until day 29 starts, nothing is lost, and the tenant
@@ -26,7 +26,9 @@ import { findTenantAccess } from '../tenant-access.ts';
  * belongs in this transaction (a rollback could not restore it), the rebuild writes the same key,
  * and deletion removes the whole `exports/<tenantId>/` prefix.
  * Refuses in the order 403, 404, 409. Locks the caller's operator row, then the tenant row
- * `FOR NO KEY UPDATE`, and judges the state on the locked row at one instant.
+ * `FOR NO KEY UPDATE`, and judges the state on the locked row at one instant. It also refuses
+ * with 409 when the deletion run has begun or the database's own date says day 29 has come
+ * (`requireDeletionNotStarted`), since the app clock can lag it at midnight.
  */
 export async function cancelTenantEnd(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -42,6 +44,7 @@ export async function cancelTenantEnd(
     if ((await findTenantAccess(tx, tenantId, at)) === 'closed') {
       throw new Refusal('conflict', 'invalid_transition');
     }
+    await requireDeletionNotStarted(tx, tenantId);
     const row = await findTenantRow(tx, tenantId);
     if (!row || row.ends_on === null) return;
 

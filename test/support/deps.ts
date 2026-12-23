@@ -37,6 +37,19 @@ export const localEnv = {
 export const DEMO_INSTANT = new Date('2026-11-08T07:00:00Z');
 
 /**
+ * Midday in Riyadh on the database's current date, for a test whose commands also read the
+ * database's own clock (`tenant_deletion_due(ends_on, now())`, ADR 0016): the pinned app clock
+ * must name the same day as the database, or an end date set relative to `DEMO_INSTANT` is long
+ * past day 29 by the database's reckoning. This is the one place a test reads the real clock,
+ * because the database's `now()` cannot be pinned; a run that crosses Riyadh midnight is the
+ * only way it can disagree.
+ */
+export const LIVE_DAY_INSTANT = (() => {
+  const riyadhDay = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+  return new Date(`${riyadhDay}T09:00:00Z`);
+})();
+
+/**
  * The test version of the composition root: the same parts `server.ts` builds, from fixed values,
  * with the clock pinned. A test replaces only the part it is about, as in `testDeps({ now })`.
  * It is a test run (`NODE_ENV=test`), so every password hash costs 2^10 instead of 2^17: a

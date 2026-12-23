@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { columnsHolding } from '../../../test/support/column-walk.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { TENANT_KEPT_TABLES } from '../../../test/support/tenant-kept-tables.ts';
@@ -14,6 +15,7 @@ import { login } from '../../auth/commands/login.ts';
 import { requestPasswordReset } from '../../auth/commands/request-password-reset.ts';
 import { resendVerification } from '../../auth/commands/resend-verification.ts';
 import { signup } from '../../auth/commands/signup.ts';
+import type { OperatorActor } from '../../core/operator-actor.ts';
 import type { Deps } from '../../deps.ts';
 import { buildSectionAtSetup } from '../../legal-team/commands/build-section-at-setup.ts';
 import type { Db } from '../../platform/db/db.ts';
@@ -25,7 +27,9 @@ import { deactivateUser } from '../../users/commands/deactivate-user.ts';
 import { inviteUser } from '../../users/commands/invite-user.ts';
 import { ERASURE_COLUMNS } from '../../users/core/erasure-columns.ts';
 import { addDays, deriveTenantLifecycle } from '../core/tenant-lifecycle.ts';
-import { findTenantRow } from '../queries.ts';
+import { findTenantDeletionFacts, findTenantRow, findTenantRowForUpdate } from '../queries.ts';
+import { findTenantAccess } from '../tenant-access.ts';
+import { cancelTenantEnd } from './cancel-tenant-end.ts';
 import { createTenant } from './create-tenant.ts';
 import { deleteTenantData, TENANT_DATA_TABLES } from './delete-tenant-data.ts';
 
@@ -281,6 +285,10 @@ async function leftovers(seeded: Seeded) {
   );
 }
 
+async function attemptsOf(tenantId: string) {
+  return (await findTenantDeletionFacts(t.deps.db, tenantId))?.deletion_attempts;
+}
+
 async function tenantRow(tenantId: string) {
   const row = await findTenantRow(t.deps.db, tenantId);
   if (!row) throw new Error('no tenant');
@@ -450,6 +458,128 @@ describe('deleteTenantData', () => {
     expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toHaveLength(3);
     expect(await keysUnder(`exports/${seeded.tenantId}/`)).toHaveLength(1);
     expect((await tenantRow(seeded.tenantId)).deleted_at).toBeNull();
+  });
+
+  describe('against an Owner cancelling the end at the same time', () => {
+    // The app clock is pinned weeks behind the database's, as a cancel that read it just before
+    // midnight would be: by the app's clock the tenant is not at day 29, by the database's it is.
+    async function setUpRace(label: string) {
+      const seeded = await seed(label);
+      const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+      const actor = { operatorId: operator.operatorId, role: 'owner' as const };
+      expect(await findTenantAccess(t.deps.db, seeded.tenantId, t.deps.now())).not.toBe('closed');
+      return { seeded, actor };
+    }
+
+    /** Starts the two commands in `order` behind a held tenant row lock, then lets them go. */
+    async function race(order: 'run first' | 'cancel first', seeded: Seeded, actor: OperatorActor) {
+      const holder = await heldOpen(t.deps.db, (tx) => findTenantRowForUpdate(tx, seeded.tenantId));
+      const run = (): Promise<unknown> => deleteTenantData(t.deps, seeded.tenantId, options);
+      const cancel = (): Promise<unknown> => cancelTenantEnd(t.deps, actor, seeded.tenantId);
+      const settle = <T>(started: Promise<T>) =>
+        started.then(
+          (value) => ({ value, error: null }),
+          (error: unknown) => ({ value: null, error }),
+        );
+      const first = settle(order === 'run first' ? run() : cancel());
+      await waitForLockWaiters(t.deps.db, 1);
+      const second = settle(order === 'run first' ? cancel() : run());
+      await waitForLockWaiters(t.deps.db, 2);
+      holder.release();
+      await holder.done;
+      const [one, two] = await Promise.all([first, second]);
+      return order === 'run first' ? { run: one, cancel: two } : { run: two, cancel: one };
+    }
+
+    it.each(['run first', 'cancel first'] as const)(
+      'refuses the cancel and finishes the deletion, the %s (guards: requireDeletionNotStarted, the due check and mark under the lock)',
+      async (order) => {
+        const { seeded, actor } = await setUpRace(`Race${order[0]}`);
+
+        const result = await race(order, seeded, actor);
+
+        expect(result.cancel.error).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
+        expect(result.run.error).toBeNull();
+        expect(result.run.value).toMatchObject({ deleted: true });
+        expect((await tenantRow(seeded.tenantId)).deleted_at).not.toBeNull();
+        expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toEqual([]);
+        expect(await leftovers(seeded)).toEqual([]);
+      },
+    );
+
+    // A stand-in, because no test can move the database's clock across midnight while a real
+    // cancel is mid-flight: this transaction is what such a cancel looks like (it holds the tenant
+    // row and has cleared the end date, uncommitted). The run must wait for it, then refuse.
+    it('waits for a cancel in flight and then refuses before the store (guard: the tenant row lock in the first step)', async () => {
+      const { seeded } = await setUpRace('InFlight');
+      const holder = await heldOpen(t.deps.db, async (tx) => {
+        await findTenantRowForUpdate(tx, seeded.tenantId);
+        await setEndsOn(tx, seeded.tenantId, null);
+      });
+      const untouched = {
+        ...t.deps,
+        storage: {
+          bucket: t.deps.storage.bucket,
+          client: { send: neverCalled },
+        } as unknown as Deps['storage'],
+      };
+
+      const running = deleteTenantData(untouched, seeded.tenantId, options).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await waitForLockWaiters(t.deps.db, 1);
+      holder.release();
+      await holder.done;
+
+      expect(await running).toMatchObject({ code: 'invalid_transition' });
+      expect(await attemptsOf(seeded.tenantId)).toBe(0);
+      expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toHaveLength(3);
+    });
+
+    it('lets a cancel that came first win on a tenant not yet due, and the run then refuses before the store', async () => {
+      const { seeded, actor } = await setUpRace('CancelWins');
+      await setEndsOn(t.deps.db, seeded.tenantId, addDays(await databaseToday(), -27));
+      const before = await rowCounts(t.deps.db, seeded.tenantId);
+
+      await cancelTenantEnd(t.deps, actor, seeded.tenantId);
+      const untouched = {
+        ...t.deps,
+        storage: {
+          bucket: t.deps.storage.bucket,
+          client: { send: neverCalled },
+        } as unknown as Deps['storage'],
+      };
+
+      await expect(deleteTenantData(untouched, seeded.tenantId, options)).rejects.toMatchObject({
+        code: 'invalid_transition',
+      });
+      expect((await tenantRow(seeded.tenantId)).ends_on).toBeNull();
+      expect(await attemptsOf(seeded.tenantId)).toBe(0);
+      expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toHaveLength(3);
+      const after = await rowCounts(t.deps.db, seeded.tenantId);
+      for (const table of ['users', 'requests', 'messages', 'attachments'] as const) {
+        expect(after[table], table).toBe(before[table]);
+      }
+    });
+  });
+
+  it('adds one deletion attempt per run that begins, and none for a refused or a finished tenant', async () => {
+    const seeded = await seed('Attempts');
+    const failing = {
+      bucket: t.deps.storage.bucket,
+      client: { send: () => Promise.reject(new Error('the store is down')) },
+    } as unknown as Deps['storage'];
+
+    await expect(
+      deleteTenantData({ ...t.deps, storage: failing }, seeded.tenantId, options),
+    ).rejects.toThrow('the store is down');
+    expect(await attemptsOf(seeded.tenantId)).toBe(1);
+
+    await deleteTenantData(t.deps, seeded.tenantId, options);
+    expect(await attemptsOf(seeded.tenantId)).toBe(2);
+    await deleteTenantData(t.deps, seeded.tenantId, options);
+    expect(await attemptsOf(seeded.tenantId)).toBe(2);
   });
 
   it('refuses a tenant with no end date, and an unknown tenant', async () => {

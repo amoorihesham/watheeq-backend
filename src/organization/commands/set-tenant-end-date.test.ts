@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { LIVE_DAY_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
   addActiveOperator,
@@ -19,10 +19,10 @@ import { fixedNow } from '../../platform/time/now.ts';
 import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
 import { setTenantEndDate } from './set-tenant-end-date.ts';
 
-const t = useTestDeps();
+const t = useTestDeps({ now: fixedNow(LIVE_DAY_INSTANT) });
 beforeEach(() => clearOperators(t.ownerUrl));
 
-const TODAY = riyadhDate(DEMO_INSTANT);
+const TODAY = riyadhDate(LIVE_DAY_INSTANT);
 
 async function refusal(run: Promise<unknown>) {
   const error = await run.then(
@@ -53,9 +53,9 @@ function assertNoDb(): never {
 }
 
 async function setUp(role: 'owner' | 'billing' | 'support' = 'owner', contact = true) {
-  const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
+  const operator = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role });
   const tenant = await makeBareTenant(t.deps);
-  if (contact) await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+  if (contact) await addCustomerContact(t.deps.db, tenant.tenantId, LIVE_DAY_INSTANT);
   return { actor: { operatorId: operator.operatorId, role }, tenantId: tenant.tenantId };
 }
 
@@ -97,14 +97,14 @@ describe('setTenantEndDate', () => {
 
   it('uses the Riyadh date: 00:30 Riyadh is the new day, 23:30 UTC the day before is the same one', async () => {
     const { actor, tenantId } = await setUp();
-    const lateUtc = new Date('2026-11-07T21:30:00Z'); // 2026-11-08 00:30 Riyadh
+    const lateUtc = new Date(`${addDays(TODAY, -1)}T21:30:00Z`); // 00:30 Riyadh of TODAY
     const deps = { ...t.deps, now: fixedNow(lateUtc) };
 
     expect(
-      (await refusal(setTenantEndDate(deps, actor, tenantId, { endsOn: '2026-11-07' }))).code,
+      (await refusal(setTenantEndDate(deps, actor, tenantId, { endsOn: addDays(TODAY, -1) }))).code,
     ).toBe('validation_failed');
-    await setTenantEndDate(deps, actor, tenantId, { endsOn: '2026-11-08' });
-    expect(await endsOnOf(t.deps.db, tenantId)).toBe('2026-11-08');
+    await setTenantEndDate(deps, actor, tenantId, { endsOn: TODAY });
+    expect(await endsOnOf(t.deps.db, tenantId)).toBe(TODAY);
   });
 
   it.each([
@@ -218,7 +218,7 @@ describe('setTenantEndDate', () => {
 
   it('ends a suspended tenant', async () => {
     const { actor, tenantId } = await setUp();
-    await openSuspensionRow(t.deps.db, tenantId, DEMO_INSTANT);
+    await openSuspensionRow(t.deps.db, tenantId, LIVE_DAY_INSTANT);
 
     await setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 3) });
 
@@ -235,7 +235,7 @@ describe('setTenantEndDate', () => {
     async (_name, facts) => {
       const { actor, tenantId } = await setUp();
       await setEndsOn(t.deps.db, tenantId, facts.endsOn);
-      if ('deleted' in facts) await markDeleted(t.deps.db, tenantId, DEMO_INSTANT);
+      if ('deleted' in facts) await markDeleted(t.deps.db, tenantId, LIVE_DAY_INSTANT);
 
       const error = await refusal(
         setTenantEndDate(t.deps, actor, tenantId, { endsOn: addDays(TODAY, 5) }),
@@ -270,10 +270,10 @@ describe('setTenantEndDate', () => {
   });
 
   it('keeps the stored date equal to the last event when two sets of different dates race (a consistency check; it does not fail without the tenant row lock)', async () => {
-    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
-    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const a = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
-    await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+    await addCustomerContact(t.deps.db, tenant.tenantId, LIVE_DAY_INSTANT);
     const holder = await heldOpen(t.deps.db, (tx) =>
       tx
         .selectFrom('operators')
@@ -303,10 +303,10 @@ describe('setTenantEndDate', () => {
   });
 
   it('records one set when two Owners set the same date at once (guard: findTenantRowForUpdate in setTenantEndDate)', async () => {
-    const a = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
-    const b = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
+    const a = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role: 'owner' });
+    const b = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role: 'owner' });
     const tenant = await makeBareTenant(t.deps);
-    await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
+    await addCustomerContact(t.deps.db, tenant.tenantId, LIVE_DAY_INSTANT);
     const endsOn = addDays(TODAY, 10);
     const holder = await heldOpen(t.deps.db, (tx) =>
       tx
@@ -341,9 +341,12 @@ describe('setTenantEndDate', () => {
     'refuses a caller %s while the set waits, writing nothing (guard: lockOperatorCaller in setTenantEndDate)',
     async (change, kind) => {
       const tenant = await makeBareTenant(t.deps);
-      await addCustomerContact(t.deps.db, tenant.tenantId, DEMO_INSTANT);
-      const { where, error } = await runWhileActorChanges(t.deps, change, DEMO_INSTANT, (actor) =>
-        setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: addDays(TODAY, 5) }),
+      await addCustomerContact(t.deps.db, tenant.tenantId, LIVE_DAY_INSTANT);
+      const { where, error } = await runWhileActorChanges(
+        t.deps,
+        change,
+        LIVE_DAY_INSTANT,
+        (actor) => setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: addDays(TODAY, 5) }),
       );
 
       expect(where).toBe('blocked');

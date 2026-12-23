@@ -747,11 +747,24 @@ export async function findTenantDeletionFacts(db: Db, tenantId: string) {
       .select([
         'deleted_at',
         'backups_expire_on',
+        'deletion_attempts',
         sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`.as('due'),
       ])
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
+}
+
+/**
+ * Marks that a deletion run has begun on the tenant: one more `deletion_attempts`. A tenant with
+ * attempts above 0 is past the point where an operator may cancel or move its end.
+ */
+export async function markTenantDeletionAttempt(db: Db, tenantId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ deletion_attempts: sql`deletion_attempts + 1` })
+    .where('id', '=', tenantId)
+    .execute();
 }
 
 /** The domain names of the tenant (its `email_domains` rows). */

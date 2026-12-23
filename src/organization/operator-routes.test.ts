@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
-import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { LIVE_DAY_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import {
   addActiveOperator,
   authenticatorCode,
@@ -15,9 +15,10 @@ import {
 import { addCustomerContact } from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
-import { riyadhDate } from './core/tenant-lifecycle.ts';
+import { fixedNow } from '../platform/time/now.ts';
+import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
 
-const t = useTestDeps();
+const t = useTestDeps({ now: fixedNow(LIVE_DAY_INSTANT) });
 const contract = loadContract('operator');
 let app: ReturnType<typeof buildApp>;
 
@@ -40,11 +41,11 @@ const get = (url: string, headers: Record<string, string> = {}) =>
 const reply = (res: { body: string }) => JSON.parse(res.body) as Record<string, unknown>;
 
 async function signedIn(role: 'owner' | 'support' | 'billing') {
-  const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role });
+  const operator = await addActiveOperator(t.deps, { at: LIVE_DAY_INSTANT, role });
   const res = await post('/auth/login', {
     email: operator.email,
     password: TEST_PASSWORD,
-    code: authenticatorCode(operator.secret, DEMO_INSTANT),
+    code: authenticatorCode(operator.secret, LIVE_DAY_INSTANT),
   });
   const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value ?? '';
   return { ...operator, headers: { cookie: `watheeq_ops_session=${cookie}` } };
@@ -438,7 +439,7 @@ describe('POST /tenants/{id}/suspend and /resume', () => {
     const ended = await makeBareTenant(t.deps);
     await t.deps.db
       .updateTable('tenants')
-      .set({ ends_on: riyadhDate(DEMO_INSTANT) })
+      .set({ ends_on: riyadhDate(LIVE_DAY_INSTANT) })
       .where('id', '=', ended.tenantId)
       .execute();
     const before = [await writes(), await suspensions()];
@@ -534,7 +535,7 @@ describe('PUT /tenants/{id}/contacts', () => {
     const deleted = await makeBareTenant(t.deps);
     await t.deps.db
       .updateTable('tenants')
-      .set({ ends_on: '2020-01-01', deleted_at: DEMO_INSTANT })
+      .set({ ends_on: '2020-01-01', deleted_at: LIVE_DAY_INSTANT })
       .where('id', '=', deleted.tenantId)
       .execute();
     const six = [1, 2, 3, 4, 5, 6].map((n) => ({ ...alpha, email: `c${n}@customer.example` }));
@@ -601,12 +602,12 @@ describe('PUT /tenants/{id}/contacts', () => {
 });
 
 describe('POST /tenants/{id}/end and /end/cancel', () => {
-  const today = riyadhDate(DEMO_INSTANT);
-  const endsOn = '2026-12-31';
+  const today = riyadhDate(LIVE_DAY_INSTANT);
+  const endsOn = addDays(today, 30);
 
   async function withContact() {
     const made = await makeBareTenant(t.deps);
-    await addCustomerContact(t.deps.db, made.tenantId, DEMO_INSTANT);
+    await addCustomerContact(t.deps.db, made.tenantId, LIVE_DAY_INSTANT);
     return made;
   }
 
@@ -620,8 +621,8 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
     expect(reply(set)).toMatchObject({
       state: 'read_only',
       endsOn: today,
-      readOnlyUntil: '2026-12-05',
-      deletesOn: '2026-12-06',
+      readOnlyUntil: addDays(today, 27),
+      deletesOn: addDays(today, 28),
     });
 
     const cancel = await post(`/tenants/${made.tenantId}/end/cancel`, {}, owner.headers);
@@ -641,8 +642,8 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
     const before = await writes();
 
     const attempts = [
-      [made.tenantId, { endsOn: '2026-11-07' }, owner.headers, 422, 'validation_failed'],
-      [made.tenantId, { endsOn: '2028-11-09' }, owner.headers, 422, 'validation_failed'],
+      [made.tenantId, { endsOn: addDays(today, -1) }, owner.headers, 422, 'validation_failed'],
+      [made.tenantId, { endsOn: addDays(today, 800) }, owner.headers, 422, 'validation_failed'],
       [made.tenantId, { endsOn: 'soon' }, owner.headers, 422, 'validation_failed'],
       [bare.tenantId, { endsOn }, owner.headers, 409, 'no_customer_contact'],
       [made.tenantId, { endsOn }, billing.headers, 403, 'forbidden'],
@@ -676,7 +677,7 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
     const made = await withContact();
     await t.deps.db
       .updateTable('tenants')
-      .set({ ends_on: '2026-10-11' })
+      .set({ ends_on: addDays(today, -28) })
       .where('id', '=', made.tenantId)
       .execute();
     const before = await writes();

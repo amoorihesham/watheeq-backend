@@ -5,7 +5,12 @@ import type { AddressInfo } from 'node:net';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { DEMO_INSTANT, localEnv, useTestDeps } from '../../../test/support/deps.ts';
+import {
+  DEMO_INSTANT,
+  LIVE_DAY_INSTANT,
+  localEnv,
+  useTestDeps,
+} from '../../../test/support/deps.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import { openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
@@ -28,6 +33,7 @@ import { postMessage } from '../../requests/commands/post-message.ts';
 import { rejectRequest } from '../../requests/commands/reject-request.ts';
 import { createSweep } from '../../sweep/sweep.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
+import { riyadhDate } from '../core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../queries.ts';
 import { buildTenantExport, exportKeyOf, tenantExportEntries } from './build-tenant-export.ts';
 import { cancelTenantEnd } from './cancel-tenant-end.ts';
@@ -518,9 +524,12 @@ describe('the sweep builds the export', () => {
 });
 
 describe('a cancelled end', () => {
+  // The set and cancel commands also read the database's own date, so this block runs on its day.
+  const END = riyadhDate(LIVE_DAY_INSTANT);
+  const live = () => ({ ...t.deps, now: fixedNow(LIVE_DAY_INSTANT) });
   const log = { info: () => {}, warn: () => {}, error: () => {} };
   const pass = (over: Partial<Deps> = {}) =>
-    createSweep({ ...t.deps, ...over, now: fixedNow(DEMO_INSTANT) }, { log }).tick();
+    createSweep({ ...t.deps, ...over, now: fixedNow(LIVE_DAY_INSTANT) }, { log }).tick();
   const rows = (tenantId: string) =>
     t.deps.db.selectFrom('tenant_exports').selectAll().where('tenant_id', '=', tenantId).execute();
   const notices = (tenantId: string) =>
@@ -547,7 +556,7 @@ describe('a cancelled end', () => {
       ],
       DEMO_INSTANT,
     );
-    await setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: END });
+    await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn: END });
     return { tenant, actor };
   }
 
@@ -572,15 +581,15 @@ describe('a cancelled end', () => {
     expect((await rows(tenant.tenantId))[0]?.status).toBe('ready');
     expect(await notices(tenant.tenantId)).toHaveLength(1);
 
-    await cancelTenantEnd(t.deps, actor, tenant.tenantId);
+    await cancelTenantEnd(live(), actor, tenant.tenantId);
     expect(await rows(tenant.tenantId)).toEqual([]);
     expect(await notices(tenant.tenantId)).toEqual([]);
 
     const added = await newRequest(tenant, 'Added after the cancel');
-    await setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: END });
+    await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn: END });
     await pass();
 
-    const archive = await archiveOf(tenant.tenantId);
+    const archive = await archiveOf(tenant.tenantId, END);
     expect(archive.has(`requests/${added.reference}/request.json`)).toBe(true);
     expect((await rows(tenant.tenantId))[0]).toMatchObject({ status: 'ready', attempts: 1 });
     expect(await notices(tenant.tenantId)).toEqual([
@@ -601,7 +610,7 @@ describe('a cancelled end', () => {
             command instanceof PutObjectCommand &&
             command.input.Key === exportKeyOf(tenant.tenantId, END)
           ) {
-            await cancelTenantEnd(t.deps, actor, tenant.tenantId);
+            await cancelTenantEnd(live(), actor, tenant.tenantId);
             await t.deps.db
               .insertInto('tenant_exports')
               .values({

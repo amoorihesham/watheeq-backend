@@ -2,7 +2,7 @@ import { type RawBuilder, sql } from 'kysely';
 import { Refusal } from '../core/refusal.ts';
 import type { Db } from '../platform/db/db.ts';
 import { type TenantAccess, tenantAccessAt } from './core/tenant-lifecycle.ts';
-import { lockTenantRowShared } from './queries.ts';
+import { findTenantDeletionFacts, lockTenantRowShared } from './queries.ts';
 
 /**
  * The tenant's access (ADR 0017), read from its stored facts at `now`. The session lookup, the
@@ -89,4 +89,19 @@ export async function requireTenantCanAcceptInvite(
   if (access === 'suspended') throw new Refusal('conflict', 'tenant_suspended');
   if (access === 'read_only') throw new Refusal('conflict', 'tenant_ended');
   if (access === 'closed') throw new Refusal('conflict', 'invalid_transition');
+}
+
+/**
+ * For an operator command that changes a tenant's end (set, cancel): 409 `invalid_transition`
+ * when the deletion run has begun on the tenant (`deletion_attempts` above 0), or day 29 has come
+ * on the database's own Riyadh date, which is the clock the run and `delete_tenant_audit_events`
+ * judge on. The command's own check reads the app clock, which can be a second behind at
+ * midnight; this one cannot disagree with the run. Call it with the tenant row locked, so the
+ * run (which marks and re-checks under the same lock) and the command never both pass.
+ */
+export async function requireDeletionNotStarted(tx: Db, tenantId: string): Promise<void> {
+  const facts = await findTenantDeletionFacts(tx, tenantId);
+  if (facts && (facts.deletion_attempts > 0 || facts.due)) {
+    throw new Refusal('conflict', 'invalid_transition');
+  }
 }

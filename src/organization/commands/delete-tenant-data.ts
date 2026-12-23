@@ -13,6 +13,7 @@ import {
   findTenantDeletionFacts,
   findTenantRowForUpdate,
   markTenantDeleted,
+  markTenantDeletionAttempt,
   type TenantRowsTable,
 } from '../queries.ts';
 
@@ -69,18 +70,25 @@ export type TenantDeletion = {
  * keeps the tombstone and the kept tables above.
  *
  * Steps, in order:
- * 1. Read the tenant's facts. No such tenant is 404; one already deleted returns its stored dates
- *    and does nothing else (a second run changes nothing); one whose day 29 has not come on the
- *    database's Riyadh date is 409 `invalid_transition`, before anything is touched. The same
- *    rule is in `delete_tenant_audit_events`, which refuses a not-due tenant too.
+ * 1. A short transaction locks the tenant row `FOR NO KEY UPDATE` and reads its facts. No such
+ *    tenant is 404; one already deleted returns its stored dates and does nothing else (a second
+ *    run changes nothing); one whose day 29 has not come on the database's Riyadh date is 409
+ *    `invalid_transition`, before anything is touched. Otherwise it adds one to
+ *    `deletion_attempts`, the mark that the run has begun, and commits. `cancelTenantEnd` and
+ *    `setTenantEndDate` take the same lock and refuse on the mark or on the same due rule, so a
+ *    cancel that read the app clock just before midnight can no longer commit after this check:
+ *    it either ran first (the tenant has no end date, and this refuses) or waits and is refused.
+ *    The same rule is in `delete_tenant_audit_events`, which refuses a not-due tenant too.
+ *    The sweep (T20) builds its retry on the mark: this adds the attempt, the sweep records the
+ *    failure and the next try.
  * 2. Delete the stored objects under `attachments/<tenantId>/` and `exports/<tenantId>/`, each
- *    store call under a 5 second limit. This is first, outside any transaction: a store call
- *    cannot be rolled back, so a failure here (thrown to the caller) leaves every row in place
- *    to retry from, never files with no record of whose they were. The retry finds the files
- *    that are left and removes them.
- * 3. One transaction: lock the tenant row `FOR NO KEY UPDATE` and read the deletion again (a run
- *    that waited behind another finds it done; day 29 cannot be undone, since set and cancel refuse
- *    a closed tenant, so the due check is not repeated), clear the
+ *    store call under a 5 second limit. This is outside any transaction: a store call cannot be
+ *    rolled back, so a failure here (thrown to the caller) leaves every row in place to retry
+ *    from, never files with no record of whose they were. The retry finds the files that are
+ *    left and removes them.
+ * 3. One transaction: lock the tenant row again and read the deletion (a run that waited behind
+ *    another finds it done; day 29 cannot be undone, since set and cancel refuse once it has come
+ *    or the mark is set, so the due check is not repeated), clear the
  *    tombstone's Tenant-Admin pointer, delete the rate-limit rows of its people's addresses and
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
  *    then set `deleted_at` and `backups_expire_on` and write `tenant.deleted` to the operator
@@ -89,10 +97,15 @@ export type TenantDeletion = {
  *
  * Lock order exception: this deletes requests before users, since the foreign keys require it,
  * against the rule that user rows come before requests (codebase.md section 7). It cannot circle
- * only while both hold: no tenant session can run, because the session hook refuses every session
- * and sign-in from day 29; and no other sweep step touches the tenant's rows, because the sweep
- * runs its steps one after another under one advisory lock and skips quiet tenants. A caller
- * outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.
+ * only while all of these hold:
+ * - no tenant session can run, because the session hook refuses every session and sign-in from
+ *   day 29;
+ * - no operator command touches the tenant's rows: T21 (operator commands on a deleting or
+ *   deleted tenant are 409) must be in before the sweep (T20) runs this command, and T20 must not
+ *   run it before then;
+ * - no other sweep step touches the tenant's rows, because the sweep runs its steps one after
+ *   another under one advisory lock and skips quiet tenants.
+ * A caller outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.
  * `test/lock-order.test.ts` cannot list it: it sees explicit row locks, and this takes none on
  * requests or users beyond the deletes themselves.
  */
@@ -101,10 +114,16 @@ export async function deleteTenantData(
   tenantId: string,
   { backupRetentionDays }: { backupRetentionDays: number },
 ): Promise<TenantDeletion> {
-  const before = await findTenantDeletionFacts(db, tenantId);
-  if (!before) throw new Refusal('not_found', 'not_found');
-  if (before.deleted_at !== null) return alreadyDeleted(before);
-  if (!before.due) throw new Refusal('conflict', 'invalid_transition');
+  const finished = await db.transaction().execute(async (tx) => {
+    if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
+    const facts = await findTenantDeletionFacts(tx, tenantId);
+    if (!facts) throw new Refusal('not_found', 'not_found');
+    if (facts.deleted_at !== null) return alreadyDeleted(facts);
+    if (!facts.due) throw new Refusal('conflict', 'invalid_transition');
+    await markTenantDeletionAttempt(tx, tenantId);
+    return null;
+  });
+  if (finished) return finished;
 
   for (const prefix of tenantStoragePrefixes(tenantId)) {
     await deleteObjectsWithPrefix(storage, prefix);
