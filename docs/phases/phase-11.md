@@ -230,6 +230,10 @@ Each one shapes the system; the owner writes the resolution under each.
 - DEFAULT (taken in away mode, T17): the link lasts 1 hour (`EXPORT_LINK_SECONDS`, an optional last argument of `signDownloadLink`, default still 5 minutes) and saves the file as `watheeq-export-<endsOn>.zip`; `sizeBytes` is the stored `size_bytes`; the reply shape is the 0.20.0 one, unchanged.
   Why: the contract says 1 hour; the name tells the customer which end date the file is for.
 
+## Waiting for the owner
+
+- Whether to run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment (F1 review). Migration 0041 is safe without it; the revoke would stop every login creating temp tables. Also on the roadmap as a pre-deployment question.
+
 ## Mini design
 
 ### Data (migrations 0037 to 0041)
@@ -562,7 +566,7 @@ Estimates count source files, one test file per command or query, docs, and cont
   The download test runs at the real clock, since the store checks the signature against its own; the other cases use the pinned instant and never fetch.
   E2 check of E1's changes: `startExportAttempt` returns the attempt number and `markExportReady` needs it; T17's tests build through `buildTenantExport` or seed `ready` and `building` rows directly, neither depends on the number, so they stand. New case, cancel then download: the real `cancelTenantEnd`, then 404 and no `tenant_exports` row. Guard `deleteTenantExport` removed in `cancel-tenant-end.ts`: 1 failed of 29 in `routes.test.ts` (that case), 1 run; restored.
   Small fix: an unused `afterAll` import in `build-tenant-export.test.ts` (a lint warning) is removed in its own commit.
-- T18: migration 0041 adds `tenant_deletion_due(ends_on, at)` (the day-29 rule in Riyadh time, a pure SQL function) and `delete_tenant_audit_events(tenant_id)` (`SECURITY DEFINER`, owner-owned, `SET search_path = pg_catalog, public`, refuses with 55000 unless day 29 is on or before the database's Riyadh date, or when no end date is set).
+- T18: migration 0041 adds `tenant_deletion_due(ends_on, at)` (the day-29 rule in Riyadh time, a pure SQL function) and `delete_tenant_audit_events(tenant_id)` (`SECURITY DEFINER`, owner-owned, `SET search_path = pg_catalog, public, pg_temp`, refuses with 55000 unless day 29 is on or before the database's Riyadh date, or when no end date is set).
   The bypass: the function sets the transaction-local setting `watheeq.deleting_audit_tenant` to the tenant ID and clears it before returning; the new `audit_events_delete_guard` trigger (UPDATE keeps `audit_events_append_only`, TRUNCATE keeps its trigger) lets a row go only when the setting equals the row's tenant and `current_user` is the function's owner.
   A member cannot use it: it can set the setting but has no `DELETE` right and is not the owner; the owner is trusted and can do anything anyway.
   Decision: 0041 also runs `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC`, because the two trigger functions of 0001 and 0034 predate 0037's default and the new catalogue walk (`test/database-roles.test.ts`, every non-extension function in `public` is executable by the owner and `watheeq_app` only) found PUBLIC on them; a trigger fires without `EXECUTE`.
@@ -577,3 +581,8 @@ Estimates count source files, one test file per command or query, docs, and cont
   Bypass cleared at the end of the function removed: first run survived because the test only deleted another tenant; the test now re-inserts an event for the same tenant and then 1 failed.
   Bypass owner check removed: 1 failed (the other-role test).
   `SECURITY DEFINER` removed: 3 failed.
+- F1 review, item 1 (security): a member made a live tenant look due with `CREATE TEMP TABLE tenants`, because PostgreSQL searches the session's temp schema first for a relation when `pg_temp` is not in `search_path`.
+  Migration 0041 (edited in place, not merged or deployed; a local database that applied it needs `pnpm infra:reset`) now sets `search_path = pg_catalog, public, pg_temp` on its three functions and names every relation `public.` or `pg_catalog.`.
+  `refuse_audit_change` and `refuse_operator_event_change` (0001, 0034) read no relation, so they stay.
+  New tests: the temp `tenants` attack as a member (refused 55000, events stay), a temp `audit_events` shadow (the real events still go), each on a fresh session since a session that already ran the function holds its cached plan; and a catalogue walk in `test/database-roles.test.ts`: every `SECURITY DEFINER` function in `public` has a `search_path` ending in `pg_temp`.
+  Mutations, each 1 run over `test/audit-deletion-path.test.ts` and `test/database-roles.test.ts` (29 tests): `pg_temp` and every `public.` prefix removed from the migration: 4 failed (the temp `tenants` attack, the temp `audit_events` shadow, the config check, the walk); `pg_temp` removed from the definer function only: 2 failed (the config check and the walk; the attacks still pass, because the `public.` prefixes alone stop them).

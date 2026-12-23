@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deletesOnOf, riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { useTestDatabase } from './support/database.ts';
 import { DEMO_INSTANT } from './support/deps.ts';
@@ -145,7 +145,46 @@ describe('who may run the function', () => {
     const row = result.rows[0];
     expect(row?.owner).not.toBe('watheeq_app');
     expect(row?.definer).toBe(true);
-    expect(row?.config).toContain('search_path=pg_catalog, public');
+    expect(row?.config).toContain('search_path=pg_catalog, public, pg_temp');
+  });
+});
+
+describe('a member shadowing what the function reads with temp objects', () => {
+  // A fresh session each time: a session that already ran the function holds its cached plan,
+  // which would hide a missing search_path.
+  let attacker: pg.Client;
+  beforeEach(async () => {
+    attacker = new pg.Client({ connectionString: database.url });
+    await attacker.connect();
+  });
+  afterEach(async () => {
+    await attacker.end();
+  });
+
+  it('cannot make a live tenant look due with a temp tenants table', async () => {
+    const live = await tenantWithEvents(null);
+    try {
+      await attacker.query('CREATE TEMP TABLE tenants (id uuid, ends_on date)');
+      await attacker.query(`INSERT INTO tenants VALUES ($1, '2000-01-01')`, [live]);
+      await expect(
+        attacker.query('SELECT delete_tenant_audit_events($1)', [live]),
+      ).rejects.toMatchObject(NOT_DUE);
+    } finally {
+      await attacker.query('DROP TABLE IF EXISTS pg_temp.tenants');
+    }
+    expect(await eventCount(live)).toBe(2);
+  });
+
+  it('still deletes from the real audit_events when a temp audit_events exists', async () => {
+    const today = await databaseToday();
+    const due = await tenantWithEvents(shift(today, -28));
+    try {
+      await attacker.query('CREATE TEMP TABLE audit_events (LIKE public.audit_events)');
+      await attacker.query('SELECT delete_tenant_audit_events($1)', [due]);
+    } finally {
+      await attacker.query('DROP TABLE IF EXISTS pg_temp.audit_events');
+    }
+    expect(await eventCount(due)).toBe(0);
   });
 });
 

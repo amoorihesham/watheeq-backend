@@ -139,6 +139,21 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
     expect(result.rows[0]?.fn_owner).not.toBe('watheeq_app');
   });
 
+  it('gives every SECURITY DEFINER function a search_path that ends with pg_temp', async () => {
+    const definers = await owner.query<{ fn: string; config: string[] | null }>(
+      `SELECT p.oid::regprocedure::text AS fn, p.proconfig AS config
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.prosecdef
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')`,
+    );
+
+    expect(definers.rows.length).toBeGreaterThan(0);
+    for (const { fn, config } of definers.rows) {
+      const searchPath = config?.find((entry) => entry.startsWith('search_path='));
+      expect(searchPath, fn).toMatch(/^search_path=pg_catalog, .*pg_temp$/);
+    }
+  });
+
   it('grants a table, sequence, and function that a later migration adds, to watheeq_app only', async () => {
     await owner.query('BEGIN');
     try {

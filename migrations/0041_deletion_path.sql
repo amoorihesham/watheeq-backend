@@ -13,30 +13,33 @@
 --     that tenant's ID, and only for the function's owner. The function clears the mark before it
 --     returns. UPDATE and TRUNCATE stay refused for everyone.
 --   * EXECUTE is revoked from PUBLIC and granted to watheeq_app only.
+--   * Every function here sets search_path with pg_temp last and names its relations with their
+--     schema. Without that, PostgreSQL looks in the session's temp schema first for a relation, and a
+--     member could shadow `tenants` with a temp table that says a live tenant is due.
 
 -- The date rule in one place, so a test can feed it instants around Riyadh midnight.
 -- Riyadh is UTC+3 all year; day 29 is the end date plus 28 days.
 CREATE FUNCTION tenant_deletion_due(ends_on date, at timestamptz) RETURNS boolean
   LANGUAGE sql IMMUTABLE
-  SET search_path = pg_catalog, public
+  SET search_path = pg_catalog, public, pg_temp
   AS $$ SELECT ends_on + 28 <= (at AT TIME ZONE 'Asia/Riyadh')::date $$;
 
 CREATE FUNCTION delete_tenant_audit_events(target_tenant_id uuid) RETURNS bigint
   LANGUAGE plpgsql SECURITY DEFINER
-  SET search_path = pg_catalog, public
+  SET search_path = pg_catalog, public, pg_temp
   AS $$
 DECLARE
   tenant_ends_on date;
   removed bigint;
 BEGIN
-  SELECT t.ends_on INTO tenant_ends_on FROM tenants t WHERE t.id = target_tenant_id;
-  IF tenant_ends_on IS NULL OR NOT tenant_deletion_due(tenant_ends_on, now()) THEN
+  SELECT t.ends_on INTO tenant_ends_on FROM public.tenants t WHERE t.id = target_tenant_id;
+  IF tenant_ends_on IS NULL OR NOT public.tenant_deletion_due(tenant_ends_on, now()) THEN
     RAISE EXCEPTION 'the deletion day of tenant % has not come', target_tenant_id
       USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;
 
   PERFORM set_config('watheeq.deleting_audit_tenant', target_tenant_id::text, true);
-  DELETE FROM audit_events WHERE tenant_id = target_tenant_id;
+  DELETE FROM public.audit_events WHERE tenant_id = target_tenant_id;
   GET DIAGNOSTICS removed = ROW_COUNT;
   PERFORM set_config('watheeq.deleting_audit_tenant', '', true);
   RETURN removed;
@@ -52,11 +55,13 @@ GRANT EXECUTE ON FUNCTION delete_tenant_audit_events(uuid) TO watheeq_app;
 GRANT EXECUTE ON FUNCTION tenant_deletion_due(date, timestamptz) TO watheeq_app;
 
 -- DELETE gets its own trigger; UPDATE keeps refuse_audit_change.
-CREATE FUNCTION refuse_audit_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION refuse_audit_delete() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog, public, pg_temp
+  AS $$
 BEGIN
   IF current_setting('watheeq.deleting_audit_tenant', true) = OLD.tenant_id::text
-     AND current_user = (SELECT pg_get_userbyid(proowner) FROM pg_proc
-                          WHERE oid = 'delete_tenant_audit_events(uuid)'::regprocedure) THEN
+     AND current_user = (SELECT pg_catalog.pg_get_userbyid(proowner) FROM pg_catalog.pg_proc
+                          WHERE oid = 'public.delete_tenant_audit_events(uuid)'::pg_catalog.regprocedure) THEN
     RETURN OLD;
   END IF;
   RAISE EXCEPTION 'audit_events is append-only: % refused', TG_OP
