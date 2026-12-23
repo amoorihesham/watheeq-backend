@@ -24,11 +24,46 @@ export type ExportedRequest = {
   files: ExportedFile[];
 };
 
-/** A file name that is safe as one path part: no separators, no control characters, never empty. */
-function pathPartOf(filename: string): string {
+const MAX_NAME_BYTES = 200;
+const MAX_EXTENSION_BYTES = 20;
+const SAFE_NAME = 'file';
+const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const utf8Length = (text: string) => Buffer.byteLength(text, 'utf8');
+
+/** The first characters of `text` that fit in `bytes` UTF-8 bytes, never splitting a character. */
+function withinBytes(text: string, bytes: number): string {
+  let used = 0;
+  let kept = '';
+  for (const character of text) {
+    used += utf8Length(character);
+    if (used > bytes) break;
+    kept += character;
+  }
+  return kept;
+}
+
+/**
+ * A file name that is safe as one path part on every system that opens a ZIP: no separators,
+ * control characters, or `<>:"|?*` (each becomes `_`); no trailing dots or spaces; a Windows
+ * device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension) gets a `_` in
+ * front; at most 200 UTF-8 bytes, cut between characters, with a short extension kept; never empty.
+ */
+export function pathPartOf(filename: string): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is removed
-  const clean = filename.replace(/[/\\\u0000-\u001f\u007f]/g, '_').trim();
-  return clean === '' || clean === '.' || clean === '..' ? '_' : clean;
+  const cleaned = filename.replace(/[/\\<>:"|?*\u0000-\u001f\u007f]/g, '_').trim();
+  const trimmed = cleaned.replace(/[. ]+$/, '');
+  if (trimmed === '') return SAFE_NAME;
+
+  const stem = trimmed.split('.')[0]?.trimEnd() ?? '';
+  const named = RESERVED_WINDOWS_NAME.test(stem) ? `_${trimmed}` : trimmed;
+  if (utf8Length(named) <= MAX_NAME_BYTES) return named;
+
+  const dot = named.lastIndexOf('.');
+  const extension =
+    dot > 0 && utf8Length(named.slice(dot)) <= MAX_EXTENSION_BYTES ? named.slice(dot) : '';
+  const base = named.slice(0, named.length - extension.length);
+  const cut = withinBytes(base, MAX_NAME_BYTES - utf8Length(extension)).replace(/[. ]+$/, '');
+  return cut === '' ? SAFE_NAME + extension : cut + extension;
 }
 
 /** `files/<attachment id>/<name>`: the ID keeps two files of one name apart, the name stays the person's own. */
