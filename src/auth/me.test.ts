@@ -39,7 +39,7 @@ describe('getMe', () => {
 
     expect(me).toEqual({
       user: { id, name: 'Sara', email, locale: 'en' },
-      tenant: { id: acme.tenantId, name: expect.any(String) },
+      tenant: { id: acme.tenantId, name: expect.any(String), state: 'active', deletesOn: null },
       roles: ['requester'],
       permissions: ['request.submit', 'request.withdraw_own'],
       sectionId: null,

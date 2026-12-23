@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.20.0
+  version: 0.21.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -28,10 +28,10 @@ info:
     - An operation marked `x-status: planned` is specified but not built yet; the backend answers it with 404 `not_found` until the change that builds it removes the mark.
       Every operation without the mark is live on the branch this document comes from, so a client learns what went live by comparing two commits of this document; removing a mark bumps the patch version.
     - A tenant that Watheeq suspended, or whose subscription ended (read-only for 28 days from the end date), refuses every operation that changes something: 409 `tenant_suspended` or `tenant_ended`, answered after 401 and before 403, 404, and 422, and nothing is written; for `acceptInvite` it comes after 400 `token_invalid` and 422.
-      Every `GET` still answers, downloads included, and so does every operation marked `x-when-read-only: allowed`: sign-in, sign-out, password reset (request and confirm), email verification of an account that is already active, and its resend.
+      Every `GET` still answers, downloads included, and so does every operation marked `x-when-read-only: allowed`: sign-in, sign-out, password reset (request and confirm), email verification (a token that belongs to no pending account is answered as usual), and its resend.
       Accepting an invitation and uploads change something, so they are refused.
       `signup` is unauthenticated and always 202, so it reveals nothing: in a suspended or ended tenant it answers the same 202, creates nothing, and sends nothing.
-      A new person joining is a change: `verifyEmail` on the token of an account that is not yet active is 409 `tenant_suspended` or `tenant_ended`, and `resendVerification` keeps its 202 and sends nothing for such a tenant.
+      A new person joining is a change: `verifyEmail` on the token of a pending account is 409 `tenant_suspended` or `tenant_ended`, and `resendVerification` keeps its 202 and sends nothing for such a tenant.
       A client hides actions from `allowedActions`, which is empty for every request while the tenant is suspended or read-only, and never from `permissions`, which describe roles only.
 
     Links in emails point at these frontend pages; the first three carry a single-use token:
@@ -215,7 +215,8 @@ paths:
         A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and a password outside the length limits with `too_short` or `too_long`; the token is not used up by a refusal.
         A verification token is valid for 24 hours and works once.
         Sending a new one (`/auth/resend-verification`, or signing up again on an unverified address) invalidates the previous token.
-        In a suspended or ended tenant a token of an account that is not yet active is refused with 409 `tenant_suspended` or `tenant_ended`, since a new person joining is a change; the answer comes after 400 `token_invalid` and 422, and the token stays unused.
+        In a suspended or ended tenant a token that belongs to a pending account is refused with 409 `tenant_suspended` or `tenant_ended`, since a new person joining is a change; the answer comes after 400 `token_invalid` and 422, and the token stays unused.
+        A token that belongs to no pending account is answered as usual, with 400 `token_invalid`.
       security: []
       requestBody:
         required: true
@@ -2767,10 +2768,23 @@ components:
             locale: { $ref: '#/components/schemas/Locale' }
         tenant:
           type: object
-          required: [id, name]
+          required: [id, name, state, deletesOn]
           properties:
             id: { $ref: '#/components/schemas/Id' }
             name: { type: string }
+            state:
+              type: string
+              enum: [active, suspended, read_only]
+              description: |
+                `suspended`: Watheeq suspended the tenant (usually over payment); every operation that changes something is 409 `tenant_suspended` until it is resumed.
+                `read_only`: the subscription ended and the tenant is in its 28 read-only days; changes are 409 `tenant_ended`, and so is every change of a tenant that is both suspended and ended.
+                `active`: everything works.
+                A client shows its banner from this field, and hides actions from `allowedActions`, never from `permissions`.
+                From day 29 after the end date the tenant has no sessions and no sign-in, so `Me` is never answered for it.
+            deletesOn:
+              type: [string, 'null']
+              format: date
+              description: 'The date the tenant''s data is deleted (day 29 after the end date starts, Riyadh date), or null when no end date is set; present in every state, so a client can warn before the read-only days start.'
         roles:
           type: array
           description: |

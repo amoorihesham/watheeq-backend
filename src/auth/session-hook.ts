@@ -12,6 +12,7 @@ export function registerSessionHook(app: FastifyInstance, deps: Deps) {
   const allowedOrigin = new URL(deps.config.APP_BASE_URL).origin;
 
   app.decorateRequest('actor', null);
+  app.decorateRequest('tenantAccess', null);
   app.addHook('onRequest', async (request) => {
     if (request.routeOptions.url === undefined) return;
     // The operator host has its own Origin check and, later, its own session. The request's host
@@ -23,9 +24,10 @@ export function registerSessionHook(app: FastifyInstance, deps: Deps) {
 
     if (request.routeOptions.config.public) return;
     const sessionId = request.cookies[SESSION_COOKIE];
-    const actor = sessionId ? await resumeSession(deps, sessionId) : null;
-    if (!actor) throw new Refusal('unauthenticated', 'unauthenticated');
-    request.actor = actor;
+    const session = sessionId ? await resumeSession(deps, sessionId) : null;
+    if (!session) throw new Refusal('unauthenticated', 'unauthenticated');
+    request.actor = session.actor;
+    request.tenantAccess = session.access;
   });
 }
 

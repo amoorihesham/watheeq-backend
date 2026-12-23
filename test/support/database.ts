@@ -168,10 +168,18 @@ export function useTestDatabase() {
   };
 }
 
-/** The login that is a member of `watheeq_app` (compose/init-roles.sql), on the same database as `url`. */
+/**
+ * The member login (compose/init-roles.sql) on the same server and database as `url`.
+ * Its name and password come from `DATABASE_URL`, so no credential is written in test code.
+ */
 export function memberUrl(url: string) {
+  const source = process.env.DATABASE_URL;
+  if (!source) {
+    throw new Error('DATABASE_URL is not set; see .env.example and run `pnpm infra:up`');
+  }
+  const login = new URL(source);
   const member = new URL(url);
-  member.username = 'watheeq_member';
-  member.password = 'watheeq';
+  member.username = login.username;
+  member.password = login.password;
   return member.toString();
 }

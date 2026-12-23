@@ -28,6 +28,11 @@ export type Operation = {
    * removing that line; the coverage tests fail until the routes and this flag agree.
    */
   planned: boolean;
+  /**
+   * True when the operation says `x-when-read-only: allowed`: it still answers while the tenant
+   * is suspended or read-only. Every `GET` answers too; any other operation is refused (ADR 0017).
+   */
+  allowedWhenReadOnly: boolean;
 };
 
 export type Contract = {
@@ -159,6 +164,12 @@ function buildOperation(
   if (status !== undefined && status !== 'planned') {
     throw new Error(`${operationId} has x-status "${String(status)}"; the only value is "planned"`);
   }
+  const readOnly = op['x-when-read-only'];
+  if (readOnly !== undefined && readOnly !== 'allowed') {
+    throw new Error(
+      `${operationId} has x-when-read-only "${String(readOnly)}"; the only value is "allowed"`,
+    );
+  }
   const resolve = (value: unknown) =>
     isObject(value) && typeof value.$ref === 'string' ? pointer(doc, value.$ref) : value;
 
@@ -205,6 +216,7 @@ function buildOperation(
     responses,
     public: Array.isArray(op.security) && op.security.length === 0,
     planned: status === 'planned',
+    allowedWhenReadOnly: readOnly === 'allowed',
   };
 }
 

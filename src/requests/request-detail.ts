@@ -2,6 +2,7 @@ import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import { findManagerOfStamp } from '../legal-team/section-membership.ts';
+import { findTenantAccess } from '../organization/tenant-access.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
 import {
@@ -89,6 +90,8 @@ export async function getRequestDetail(
     openPause: open ? { kind: open.kind } : null,
   };
   const definition = definitionOf(request.service_type, request.definition_version);
+  // A suspended or read-only tenant changes nothing, so the client is offered no action (ADR 0017).
+  const readOnly = (await findTenantAccess(db, actor.tenantId, now())) !== 'open';
 
   return {
     id: request.id,
@@ -126,10 +129,12 @@ export async function getRequestDetail(
       uploadedAt: file.uploaded_at.toISOString(),
     })),
     openQuestion: openQuestionReply(openQuestionOf(request.state, pauses)),
-    allowedActions: allowedActionsFor(actor, policyRequest),
-    allowedMoveTargets: allowedMoveTargetsFor(actor, policyRequest, definition),
-    allowedCloseOutcomes: allowedCloseOutcomesFor(actor, policyRequest, definition),
-    allowedEditServiceTypes: allowedEditServiceTypesFor(actor, policyRequest, request.service_type),
+    allowedActions: readOnly ? [] : allowedActionsFor(actor, policyRequest),
+    allowedMoveTargets: readOnly ? [] : allowedMoveTargetsFor(actor, policyRequest, definition),
+    allowedCloseOutcomes: readOnly ? [] : allowedCloseOutcomesFor(actor, policyRequest, definition),
+    allowedEditServiceTypes: readOnly
+      ? []
+      : allowedEditServiceTypesFor(actor, policyRequest, request.service_type),
   };
 }
 

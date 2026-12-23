@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { Actor } from '../../core/actor.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
+import type { TenantAccess } from '../../organization/core/tenant-lifecycle.ts';
 import { type Contract, loadContract } from '../contract/contract.ts';
 import { inputValidatorOptions } from '../contract/register-operation.ts';
 import type { Now } from '../time/now.ts';
@@ -19,9 +20,13 @@ declare module 'fastify' {
   }
   interface FastifyContextConfig {
     public?: boolean;
+    /** The contract's `x-when-read-only: allowed`: the operation still answers in a suspended or read-only tenant. */
+    allowedWhenReadOnly?: boolean;
   }
   interface FastifyRequest {
     actor: Actor | null;
+    /** What the actor's tenant allows right now, read with the session; null when there is no actor. */
+    tenantAccess: TenantAccess | null;
     /** The signed-in operator on the operator host; null until that scope's session hook sets it. */
     operator: OperatorActor | null;
   }

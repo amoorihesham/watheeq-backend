@@ -70,7 +70,12 @@ describe('renameTenant', () => {
       tenantId: tenant.tenantId,
       userId: tenant.tenantAdmin.id,
     });
-    expect(me?.tenant).toEqual({ id: tenant.tenantId, name: 'New Name' });
+    expect(me?.tenant).toEqual({
+      id: tenant.tenantId,
+      name: 'New Name',
+      state: 'active',
+      deletesOn: null,
+    });
     expect(await tenantEvents(tenant.tenantId)).toEqual([
       {
         action: 'tenant.renamed',

@@ -5,7 +5,7 @@ import { createDb, type Db } from '../../src/platform/db/db.ts';
 import { createMail } from '../../src/platform/mail/mail.ts';
 import { s3 } from '../../src/platform/storage/s3.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
-import { useTestDatabase } from './database.ts';
+import { memberUrl, urlFor, useTestDatabase } from './database.ts';
 import { TEST_LOG2_N } from './tenant.ts';
 
 /**
@@ -18,7 +18,7 @@ import { TEST_LOG2_N } from './tenant.ts';
 export const localEnv = {
   HOST: '127.0.0.1',
   PORT: '3000',
-  DATABASE_URL: 'postgres://watheeq_member:watheeq@127.0.0.1:55433/watheeq_test_no_database',
+  DATABASE_URL: memberUrl(urlFor('watheeq_test_no_database')),
   S3_ENDPOINT: 'http://127.0.0.1:58333',
   S3_REGION: 'us-east-1',
   S3_BUCKET: 'watheeq-test',

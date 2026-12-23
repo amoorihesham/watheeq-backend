@@ -101,7 +101,7 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
 ### Flows
 
 - **Gate:** the tenant session hook adds the derived state, and a `preValidation` hook, which runs after the session hook and before the body is validated, refuses a non-`GET` operation without `x-when-read-only: allowed` with 409 `tenant_suspended` or `tenant_ended`.
-  Sign-up answers its usual 202 in such a tenant, creating and sending nothing; verifying the email of an account that is not yet active is 409, and its resend sends nothing.
+  Sign-up answers its usual 202 in such a tenant, creating and sending nothing; verifying the email of a pending account is 409, and its resend sends nothing.
   From day 29 the hook refuses the tenant's sessions and sign-in answers 401 `invalid_credentials`.
   `allowedActions` is empty for every request of a read-only tenant, and `Me.tenant` gains `state` and `deletesOn`.
 - **Suspend, resume, end, cancel:** lock the operator caller, then the tenant row `FOR NO KEY UPDATE`, judge on it, write the rows and both records.

@@ -2,6 +2,7 @@ import { secondsUntilFree } from '../../core/attempt-window.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { queueEmail } from '../../notifications/commands/queue-email.ts';
+import { findTenantAccess } from '../../organization/tenant-access.ts';
 import type { Db } from '../../platform/db/db.ts';
 import {
   findPendingUserByEmail,
@@ -77,6 +78,9 @@ export async function resendVerification(
     // registered domain.
     const pending = await findPendingUserByEmail(tx, email);
     if (!pending) return;
+    // A suspended or ended tenant gets the usual 202 and no email: a new person joining is a
+    // change (ADR 0017). The slot above stays spent, so the limit looks the same everywhere.
+    if ((await findTenantAccess(tx, pending.tenantId, at)) !== 'open') return;
     // The user row first, then the link, the order deactivation takes them in; judged again under
     // the lock, so a clearing that this call waited for leaves no link and no email.
     if ((await lockUserStatus(tx, pending.tenantId, pending.userId)) !== 'pending_verification') {

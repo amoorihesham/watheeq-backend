@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { hasOpenSuspension } from '../organization/tenant-access.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { Locale, Role } from '../platform/db/schema.ts';
 
@@ -343,7 +344,17 @@ export async function findUserWithTenant(db: Db, tenantId: string, userId: strin
   const row = await db
     .selectFrom('users as u')
     .innerJoin('tenants as t', 't.id', 'u.tenant_id')
-    .select(['u.id', 'u.name', 'u.email', 'u.locale', 't.id as tenant_id', 't.name as tenant_name'])
+    .select([
+      'u.id',
+      'u.name',
+      'u.email',
+      'u.locale',
+      't.id as tenant_id',
+      't.name as tenant_name',
+      't.ends_on',
+      't.deleted_at',
+      hasOpenSuspension('t.id').as('suspended'),
+    ])
     .where('u.tenant_id', '=', tenantId)
     .where('u.id', '=', userId)
     .executeTakeFirst();
@@ -438,6 +449,7 @@ export async function insertSession(
  * System-wide: the cookie is what identifies the tenant.
  * Returns expired sessions too: whether a session is still alive is a rule, decided by the caller
  * from `createdAt` and `lastSeenAt`, so the 30-minute and 12-hour limits are written once.
+ * It carries the tenant's lifecycle facts, so the gate costs no extra query (ADR 0017).
  * Every column is named: `SELECT *` over this join would let `users.created_at` overwrite the
  * session's, and would read the password hash on every request.
  */
@@ -447,7 +459,17 @@ export async function findSessionByHash(db: Db, idHash: Buffer) {
     .innerJoin('users as u', (join) =>
       join.onRef('u.tenant_id', '=', 's.tenant_id').onRef('u.id', '=', 's.user_id'),
     )
-    .select(['s.tenant_id', 's.user_id', 's.created_at', 's.last_seen_at', 'u.status'])
+    .innerJoin('tenants as t', 't.id', 's.tenant_id')
+    .select([
+      's.tenant_id',
+      's.user_id',
+      's.created_at',
+      's.last_seen_at',
+      'u.status',
+      't.ends_on',
+      't.deleted_at',
+      hasOpenSuspension('t.id').as('suspended'),
+    ])
     .where('s.id_hash', '=', idHash)
     .executeTakeFirst();
 
@@ -458,6 +480,7 @@ export async function findSessionByHash(db: Db, idHash: Buffer) {
         createdAt: row.created_at,
         lastSeenAt: row.last_seen_at,
         userStatus: row.status,
+        tenant: { ends_on: row.ends_on, deleted_at: row.deleted_at, suspended: row.suspended },
       }
     : null;
 }

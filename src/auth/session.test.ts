@@ -32,7 +32,7 @@ describe('resumeSession', () => {
     const sessionId = await loggedIn(tenant.gc.email);
     current = minutesLater(10);
 
-    const actor = await resumeSession(t.deps, sessionId);
+    const actor = (await resumeSession(t.deps, sessionId))?.actor;
 
     expect(actor).toEqual({
       tenantId: tenant.tenantId,
@@ -91,8 +91,8 @@ describe('resumeSession', () => {
       .execute();
 
     current = minutesLater(4);
-    expect((await resumeSession(t.deps, sessionId))?.roles).toEqual(['gc', 'outgoing_gc']);
+    expect((await resumeSession(t.deps, sessionId))?.actor.roles).toEqual(['gc', 'outgoing_gc']);
     current = minutesLater(6);
-    expect((await resumeSession(t.deps, sessionId))?.roles).toEqual(['gc']);
+    expect((await resumeSession(t.deps, sessionId))?.actor.roles).toEqual(['gc']);
   });
 });
