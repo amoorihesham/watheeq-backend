@@ -58,7 +58,7 @@ const REFUSED: Record<string, { body: () => Promise<object | undefined> | object
   cancelTenantEnd: { body: () => undefined },
 };
 /** Operations that only read the tenant. */
-const READS = new Set(['getTenant']);
+const READS = new Set(['getTenant', 'listTenantDeletionRuns']);
 
 type State = 'deleting by the database date' | 'deleting by the run mark' | 'deleted';
 const STATES: State[] = ['deleting by the database date', 'deleting by the run mark', 'deleted'];
