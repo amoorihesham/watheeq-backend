@@ -714,3 +714,155 @@ Estimates count source files, one test file per command or query, docs, and cont
   The owner approved joining it with its fix, so it is now be73788.
   The unit project does not include `test/import-rules.test.ts`, so only `CHECK_CMD="pnpm check"` with the stack up catches such a commit.
   Candidate to move to a mechanism: set `CHECK_CMD` in the profile to the full check, and have the script check the stack is up first, since a stopped database failed every commit.
+
+## Retro (2026-12-24)
+
+All slices are merged into `dev`: amoorihesham/watheeq-backend #85 (C1), #86 (C2), #87 (D1), #88 (D2), #89 (E1), #90 (E2), #91 (F1), #92 (F2), and #93 (G).
+Each was green on GitGuardian, `check`, and `e2e-profile`.
+The owner was away for slices D2 to G, so nothing global is changed here; the edits that would be global are listed under "Proposed for the owner".
+
+### Exit criteria
+
+- Demo: met.
+  `test/demo/phase-11.test.ts` runs suspend, resume, end, export, the day 22 reminder, and the day 29 deletion with the certificate against a listening server, every step asserted.
+  Its "opens a request" is read as "reads one it already has" (the task notes in T22).
+- Export holds every request with its history (FR-O6.3, carried from phase 9): met.
+  `src/organization/commands/build-tenant-export.test.ts`.
+- Read-only rule over every operation (FR-O5.1, FR-O6.2): met.
+  The operation walk in `test/tenant-read-only.test.ts`, which fails on an operation nobody classified.
+- No alerts at 70% while suspended, only account emails (FR-O5.2): met.
+  `src/sweep/quiet-tenants.test.ts`.
+- Day 28 reads and signs in, day 29 refuses sign-in: met.
+  Day 28 and day 29 are in `test/tenant-read-only.test.ts`; the demo asserts the day 29 sign-in is 401, and `src/sweep/delete-due-tenants.test.ts` proves nothing is deleted on day 28.
+- No trace after deletion (FR-O6.5): met.
+  `src/organization/commands/delete-tenant-data.test.ts` with `test/tenant-deletion-schema.test.ts` (a table nobody classified fails), and the demo's own walk.
+- Forced failure alerts every active Owner in that pass, and the day 30 retry deletes (NFR-O4): met.
+  `src/sweep/delete-due-tenants.test.ts`.
+- Audit records are append-only for the app user, and the deletion path removes only a due tenant's rows (NFR-O3): met.
+  `test/database-roles.test.ts` and `test/audit-deletion-path.test.ts`.
+- Permission cells (FR-O1.6): met.
+  `test/operator-permissions.test.ts`, with the per-command refusals in each command's test.
+- Both records for suspend, resume, end, and cancel (FR-O0.4): met.
+  `suspend-tenant.test.ts`, `resume-tenant.test.ts`, `set-tenant-end-date.test.ts`, and `cancel-tenant-end.test.ts` in `src/organization/commands/`.
+- No request content or export link in an operator reply (FR-O0.2): met.
+  `test/operator-no-content.test.ts`, with a deleted tenant in the list.
+- Every new operation answers contract-valid replies: met.
+  The route tests in `src/organization/operator-routes.test.ts` and `src/organization/routes.test.ts`, and `test/contract-coverage.test.ts`.
+
+No criterion is partly met, not met, or unverified; every named test file exists.
+
+### Changes versus plan
+
+- Slice E was cut into E1 (T15, T16) and E2 (T17): it reached 43 files against the limit of 40, because the export changed the shared readers, storage, config, and docs.
+- T21 moved before T20: the lock-order exception holds only while operator commands refuse a deleting tenant, and T21 needed T19's tombstone, not T20's list.
+- The review of F1 found that a member could shadow `tenants` with a temporary table and make a live tenant look due; migration 0041 now puts `pg_temp` last in `search_path` and names every relation.
+- The re-review of F1 found that a member could backdate `ends_on` and then call the audit deletion function on a live tenant; migration 0041 gained the `tenants_ends_on_guard` trigger.
+  Why: the due check trusted a column the app role can write.
+- A cancel could race the deletion run and lose files of a live tenant; both now take the tenant row lock and refuse on the database's due rule or the attempt mark (commit 86eccc1).
+- A cancelled end left its export and notices behind, so setting the same date again served the old archive with no notice; the cancel now deletes both rows (cc66fad).
+- Archive file names that Windows refuses (reserved names, `<>:"|?*`, trailing dots) are made safe (b01f7f2, ADR 0017).
+- The tombstone and certificate dates came from the app clock; they now come from the database's `now()` (7326010).
+- The phase 11 demo was pinned at 09:00Z, so its signed download links expired from 10:00Z; it now runs at the database's `now()` (a6977f4).
+- A failed hourly deletion retry no longer writes an operator event; only the two failures that alert do (fc43c13), so the append-only record does not grow 24 rows a day.
+- A failing tenant can no longer block the next due tenant when its failure cannot be recorded (be73788).
+- Commit fd6d873 passed the commit check but failed `test/import-rules.test.ts`; the owner approved joining it with its fix, which is now be73788.
+- The flake in `src/auth/routes.test.ts` compared whole header sets of two replies, and Node's `date` header changes each second; the comparison now drops `date` only (bcbc58e).
+- `startDemoServer` retries on `EADDRINUSE`, up to 3 tries (the phase 6 and phase 4 demo flakes).
+- Five test files that set or cancel an end moved from one clock read at import to `liveDay(db)` per case, after 14 tests failed for that reason.
+- `operator.yaml` 0.8.0 (the page link of the deletion-failure alert) and migration 0042 (the outbox check gains `tenant_deletion_failed`) were not in the plan's list; both came from T20.
+
+### Decisions taken in away mode
+
+All are open to the owner; each one is in "Defaults taken in this plan" above, with its reason.
+
+- Deletion safety: the cancel and set refusal under the tenant row lock, the attempt mark, and the end-date trigger raising 23514.
+- Order: T21 before T20; one tenant deleted per pass; an hourly retry with no cap; the tombstone's dates from the database clock.
+- Alerts: the first failure and the first failure from day 31, to active Owners only, by the operator email `tenant_deletion_failed` linking to `/tenants/<tenantId>` (the route is assumed and is for the frontend to confirm in #75).
+- Retention: `BACKUP_RETENTION_DAYS` is 1 to 25, default 25.
+- Test clock: tests that read the database's date pin the app clock to 09:00Z of that day with `liveDay(db)`.
+- What survives deletion: the tombstone, contacts, the contact outbox, suspensions, and the operator record with the tenant's name and domain (also under "Waiting for the owner").
+- Export and contacts: the archive layout and file-name rule, the stored key with the end date, retries at 1, 5, 15, then 60 minutes, `S3_EXPORT_TIMEOUT_MS` 1000 to 600000, a 1 hour link, and contact emails with their own outbox.
+- Also taken, and not written as a default before: a 35 day expiry rule for `exports/` in the bucket lifecycle (longer than the 29 days from the earliest build to the day 30 retry; it matters mainly for archives left by a cancelled end), on the roadmap's pre-deployment list.
+- Also taken: the deletion reminder step re-inserts one row per contact on every pass of days 22 to 28 and the outbox key refuses the repeat; the trigger to change it is more than 1 second spent in that step in one pass (under "Deferred hardening").
+
+### Issues
+
+- Handoffs we opened on watheeq-front this phase, all open and the frontend's to close: #70 (operator 0.5.0), #71 (tenant 0.20.0), #72 (tenant 0.21.0), #73 (operator 0.6.0), #74 (operator 0.7.0), #75 (operator 0.8.0).
+- No frontend issue was addressed to this backend phase, so none was closed.
+- Contract versions this phase: `openapi.yaml` 0.20.0, 0.21.0, 0.21.1; `operator.yaml` 0.5.0 to 0.8.0.
+  Every minor version has a handoff: 0.20.0 #71, 0.21.0 #72, operator 0.5.0 #70, 0.6.0 #73, 0.7.0 #74, 0.8.0 #75.
+  The patches (`openapi.yaml` 0.21.1, `operator.yaml` 0.5.1, 0.7.1, 0.7.2) change no reply shape and have none.
+  No gap.
+- #70 and #71 still say "(planned)" in their titles; the operations they describe are live now, which the later handoffs state.
+- No operation in either contract still has `x-status: planned`; only the contracts' description text mentions the mark.
+
+### Notes decided
+
+Each of the 54 bullets under "Notes for the retro" and each of the 14 items under "Deferred hardening" is decided here.
+Counts: next phase 0; later 14 deferred items and 6 notes; roadmap 2 notes; owner 3 notes; drop 43 notes.
+
+Later, each keeps its trigger as written in the plan:
+
+- All 14 items under "Deferred hardening" stay, one line each in that section; none is dropped or moved to phase 12.
+- Note "T14" (the reminder step re-inserts every pass), "E1 review, finding 6" (the export build stalls the sweep), "T15" (48 GiB part limit), and "T16" (streaming the JSON files): duplicates of deferred items, trigger kept there.
+- Note "T19" (not covered): an object an upload in flight at midnight of day 29 put after the prefix delete, trigger the first orphan under a deleted tenant's prefix; the unfinished multipart upload is covered by the lifecycle rule on the roadmap.
+- Note "Real-looking names and domains from older work": later, trigger the next change to any file it lists, then replace them with reserved domains and made-up names.
+
+Roadmap, already in docs/roadmap.md section 2 (pre-deployment list):
+
+- Note "T3" (an existing dev database needs `pnpm infra:reset`; the owner and app login steps): the role steps are on the list.
+- Note "T23": backups no older than `BACKUP_RETENTION_DAYS`, `S3_EXPORT_TIMEOUT_MS` against the real store, the 35 day `exports/` rule with the abort rule for multipart uploads.
+
+Owner, stays in "Waiting for the owner" or "Defaults taken":
+
+- Note "F1 review, item 1": whether to run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment.
+- Note "F1 review, item 4": whether the operator record keeps the tenant's name and domain after deletion, or gets a redaction path.
+- Note "T10": contacts shipped in `operator.yaml` 0.7.0 and not in 0.6.0, a default the owner can overrule.
+
+Drop, with why (43 notes):
+
+- The three flake notes (two `EADDRINUSE` sightings, the `date` header): fixed, the root cause is recorded in "Changes versus plan" and in Lessons.
+- Every mutation record for T2 to T23 and the review fixes (guard, caller, failing test): history; the tests stay and fail without their guard.
+- The notes that only restate what the code or its docs now say (T4, T5, T6 correction, T7 and T8 extras, T11, T12, T13 planned note, T16 sweep option, T17, T18, the F1 and F2 review items, T20, T21, T22): the decision is in "Defaults taken" or in the code.
+- Notes "E1 review, finding 8" and "Process": moved to Lessons.
+- Note "T23" handoff line: #75 is open.
+
+### Lessons
+
+- `check-commits.sh` ran only the typecheck by default.
+  Holds in every repo.
+  Commit fd6d873 failed `test/import-rules.test.ts` and passed the check, and a stopped database then made every commit fail with ECONNREFUSED.
+  Phase 10 also had commits that did not pass alone, so this is the second time, and it needs a mechanism, not more text.
+  Proposed for the owner: the script reads the check command from the repo's Agent profile and fails fast when the stack is not up.
+- A test compared whole header sets of two replies, including `date`.
+  Holds in every repo.
+  Proposed for the owner: one line in `~/.claude/rules/` on testing (exact text below).
+- A `SECURITY DEFINER` function was bypassed twice before merge: once by a temporary table shadowing a name, once by a backdated input it trusted.
+  Holds in every repo that uses Postgres.
+  Proposed for the owner: a rule (exact text below).
+- A test pinned to a fixed instant signed a link with an expiry, so the link expired from 10:00Z.
+  Holds only in this repo; the rule now sits in codebase.md section 8 next to the `liveDay` rule.
+- The slice estimate missed again.
+  Holds only in this repo's planning.
+  E reached 43 files despite the phase 10 lesson to cut near 30; the estimate missed docs and test files again.
+  Next time, count the test files per guard (each guard has its own test and its own mutation check) and the readers a task has to change, before estimating.
+
+### Proposed for the owner
+
+Nothing below is applied.
+
+1. In `~/agentic/scripts/check-commits.sh`: read the check command from the repo's Agent profile (the "Check command" line) instead of defaulting to `pnpm typecheck`, and stop with a clear message when the stack the check needs is not up.
+2. In `~/.claude/rules/` on testing: "When comparing two HTTP replies for sameness, exclude headers that vary by time (`date`), and say why."
+3. In `~/.claude/rules/` on Postgres: "A `SECURITY DEFINER` function sets `search_path = pg_catalog, public, pg_temp`, schema-qualifies every name, and re-checks every precondition from rows it locks, never from the caller."
+
+### Roadmap
+
+Phase 12 (seat-days counted and priced, O3) needs no change of scope.
+Two things from this phase help it: `tenant_suspensions` already stores intervals, so the seat report can leave out suspended days (FR-O3.3), and `customer_contacts` is the table its plan and prices hang beside.
+One question for the owner before phase 12 is planned: whether read-only days (day 1 to day 28 after an end) count as seat-days; the plan did not decide it.
+Proposed only; docs/roadmap.md is not edited.
+
+### Mistake most likely to repeat
+
+A commit that passes the weak check but fails the full one.
+The check that catches it: run `CHECK_CMD="pnpm check" check-commits.sh` with the stack up, before every push.
