@@ -3561,14 +3561,14 @@ components:
     MeRequester:
       value:
         user: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, email: sara@acme.sa, locale: ar }
-        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
+        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading, state: active, deletesOn: null }
         roles: [requester]
         permissions: [request.submit, request.withdraw_own]
         sectionId: null
     MeGc:
       value:
         user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
-        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
+        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading, state: active, deletesOn: null }
         roles: [gc, tenant_admin, handler]
         permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read, tenant.export]
         sectionId: null
