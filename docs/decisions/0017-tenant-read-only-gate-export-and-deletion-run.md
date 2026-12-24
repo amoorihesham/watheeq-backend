@@ -58,7 +58,7 @@ The owner changed the end timeline and what happens to the export of a cancelled
 The gate, the archive's file layout, and deletion as a sweep step stay as decided.
 Phase 12 builds the changes below.
 The new days are built (migration 0043).
-The daily retries, the stop, the attempt records, and the new handling of a stored export are not built yet; until they are, the code follows the decision above for them.
+The new handling of a stored export is not built yet; until it is, the code follows the decision above for it.
 
 ### Days
 - An ended tenant is read-only for 30 days, where its end date is day 1, and can read and download through day 30.

@@ -57,4 +57,3 @@ The two roles, the guarded function, and the trigger stay as decided; the day th
 - Each attempt has a record in `tenant_deletion_runs`.
   It is Watheeq's operator-side history with no tenant content, so the deletion keeps it.
 - The new days and the replaced function are built (migration 0043).
-  The daily retries, the stop, and the attempt records are not built yet; until they are, a failed run is retried hourly with no limit.
