@@ -19,9 +19,10 @@ import { createSweep, SWEEP_LOCK_KEY } from './sweep.ts';
 const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 const logged: { fields: object; message: string }[] = [];
+const warned: { fields: object; message: string }[] = [];
 const log = {
   info: () => {},
-  warn: () => {},
+  warn: (fields: object, message: string) => warned.push({ fields, message }),
   error: (fields: object, message: string) => logged.push({ fields, message }),
 };
 
@@ -34,6 +35,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   logged.length = 0;
+  warned.length = 0;
   await t.deps.db.deleteFrom('outbox_emails').execute();
   await Promise.all(
     [tenant.gc, tenant.handlerOne, tenant.handlerTwo].map((user) => clearMailTo(user.email)),
@@ -176,6 +178,61 @@ describe('the sweep sends each email once', () => {
     expect(result).toEqual({ ran: true });
     expect(await mailTo(tenant.gc.email)).toHaveLength(0);
     expect((await outbox())[0]?.status).toBe('pending');
+  });
+});
+
+describe('a pass that loses its lock', () => {
+  /** Ends the backend that holds the sweep's lock, as a database restart or a network drop does. */
+  async function dropLockConnection() {
+    const { rows } = await sql<{ ended: boolean }>`
+      SELECT pg_terminate_backend(l.pid, 5000) AS ended FROM pg_locks l
+       WHERE l.locktype = 'advisory' AND l.granted AND l.objid = ${SWEEP_LOCK_KEY}
+         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    `.execute(t.deps.db);
+    expect(rows).toEqual([{ ended: true }]);
+  }
+
+  it('finishes the email in progress, leaves the rest, and the next pass does them', async () => {
+    await queue(tenant.gc.id, '/verify-email?token=lost-1');
+    await queue(tenant.gc.id, '/verify-email?token=lost-2');
+    // Work of the last step, so a pass that only left the email step early would still do it.
+    const failure = await t.deps.db
+      .insertInto('login_failures')
+      .values({
+        email: 'lost@x.sa',
+        ip: '10.9.9.8',
+        failed_at: new Date(DEMO_INSTANT.getTime() - 16 * 60_000),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const oldFailures = () =>
+      t.deps.db.selectFrom('login_failures').select('id').where('id', '=', failure.id).execute();
+    const real = createMail(t.deps.config);
+    let sends = 0;
+    const mail: Mail = {
+      close: () => real.close(),
+      send: async (message) => {
+        sends += 1;
+        if (sends === 1) await dropLockConnection();
+        return real.send(message);
+      },
+    };
+
+    expect(await sweepWith({ mail }).tick()).toEqual({ ran: true });
+
+    expect((await outbox()).map((email) => email.status)).toEqual(['sent', 'pending']);
+    expect(await oldFailures()).toHaveLength(1);
+    expect(warned.map((entry) => entry.message)).toEqual([
+      'sweep: the pass lost its lock and stopped; the next pass does the rest',
+    ]);
+    expect(logged).toEqual([]);
+
+    expect(await sweepWith({ mail }).tick()).toEqual({ ran: true });
+
+    expect((await outbox()).map((email) => email.status)).toEqual(['sent', 'sent']);
+    expect(sends).toBe(2);
+    expect(await oldFailures()).toHaveLength(0);
+    real.close();
   });
 });
 

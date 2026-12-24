@@ -30,19 +30,31 @@ const stderrLog: PoolLog = {
 };
 
 /**
- * The connection pool. An idle connection can die (a database restart, a network drop); the pool
+ * The connection pool. A connection can die at any time (a database restart, a network drop) and
  * then emits `error`, and an emitter with no listener turns that into a crash of the whole process.
- * The pool drops the dead connection itself and connects again on the next query, so the listener
- * only logs: error name and code, never the message or a Postgres `detail` (row values).
+ * The pool listens only while a connection is idle in it, so each connection gets a listener of its
+ * own for the time it is checked out, such as the sweep's lock connection for a whole pass.
+ * The pool drops the dead connection itself and connects again on the next query, and whoever holds
+ * it fails on their next query, so the listeners only log, once per connection: error name and
+ * code, never the message or a Postgres `detail` (row values).
  */
 export function createPool(
   config: Pick<Config, 'DATABASE_URL'>,
   log: PoolLog = stderrLog,
 ): pg.Pool {
   const pool = new pg.Pool({ connectionString: config.DATABASE_URL, types });
-  pool.on('error', (error) => {
-    log.error({ err: serializeError(error) }, 'database pool: an idle connection failed');
-  });
+  // A dying connection emits twice (the server's reason, then the closed socket), and an idle one
+  // reaches both listeners; the first error is the one that says why.
+  const reported = new WeakSet<pg.PoolClient>();
+  function report(error: Error, client?: pg.PoolClient) {
+    if (client) {
+      if (reported.has(client)) return;
+      reported.add(client);
+    }
+    log.error({ err: serializeError(error) }, 'database pool: a connection failed');
+  }
+  pool.on('error', report);
+  pool.on('connect', (client) => client.on('error', (error) => report(error, client)));
   return pool;
 }
 

@@ -153,6 +153,7 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   It counts, is retried, alerts, and stops like any other failure, and its `finished_at` is when the pass closed it.
   This is safe only because every run happens inside the sweep, under its advisory lock, so a pass that holds the lock knows no run is still working.
   One case breaks that: the lock is held on one database connection and the work uses others, so if that connection drops, another instance can mark a live run failed.
+  A pass that lost its lock starts nothing new, but it does not cut a run already in progress.
   If the live run then succeeds, the tenant is deleted, though that run's record says `failed`.
   If it then fails, it can be counted a second time only when it crossed midnight (Riyadh time), or when a stop was cleared before it failed.
 - **When recording the failure fails too:** the sweep sets `deletion_next_at` to the next 00:00 Riyadh by the database's clock and leaves the record open, so the tenant cannot hold back other deletions.
