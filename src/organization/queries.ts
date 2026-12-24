@@ -910,7 +910,7 @@ export async function deleteTenantRowsOf(db: Db, table: TenantRowsTable, tenantI
   return Number(result.numDeletedRows);
 }
 
-/** `delete_tenant_audit_events` (migration 0041): the only path through the append-only rule. */
+/** `delete_tenant_audit_events` (migration 0041, replaced in 0043): the only path through the append-only rule. */
 export async function deleteTenantAuditEvents(db: Db, tenantId: string): Promise<number> {
   const { rows } = await sql<{ removed: string }>`
     SELECT delete_tenant_audit_events(${tenantId}::uuid) AS removed`.execute(db);
