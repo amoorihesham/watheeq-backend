@@ -21,6 +21,13 @@ import { clearMailTo, mailTo } from '../support/mailpit.ts';
 import { addActiveOperator, authenticatorCode } from '../support/operators.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from '../support/tenant.ts';
 import { TENANT_KEPT_TABLES } from '../support/tenant-kept-tables.ts';
+import {
+  dateOfDay,
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
+  reminderFirstDay,
+} from '../support/tenant-lifecycle.ts';
 import { readZip } from '../support/zip-reader.ts';
 
 /**
@@ -34,8 +41,8 @@ import { readZip } from '../support/zip-reader.ts';
  * Riyadh date through the API, and the app clock is pinned to the database's `now()`, read once in
  * `beforeAll` with that date. The instant must be near the real time because the export link is
  * signed at the app clock and the object store checks the signing time against its real clock (a
- * link signed at a fixed 09:00Z was refused from 10:00Z on). Day 22 and day
- * 29 cannot be reached by moving the app clock alone, so the demo moves the end date back from the
+ * link signed at a fixed 09:00Z was refused from 10:00Z on). The reminder's first day and the
+ * deletion day cannot be reached by moving the app clock alone, so the demo moves the end date back from the
  * owner connection (`t.ownerDb`), as the command tests do, and with it the dates of the rows that
  * name that end date (the export and its notice), which is what they would hold had the end date
  * been that day from the start. No guard is changed.
@@ -320,8 +327,8 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     expect(ended.json()).toMatchObject({
       state: 'read_only',
       endsOn: day.date,
-      readOnlyUntil: addDays(day.date, 27),
-      deletesOn: addDays(day.date, 28),
+      readOnlyUntil: dateOfDay(day.date, lastReadOnlyDay),
+      deletesOn: dateOfDay(day.date, deletionDay),
     });
 
     // Read-only: a change is refused with the ended code, a read answers.
@@ -339,14 +346,14 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     await sweepOnce();
     const notice = await contactMail('Your data export is ready');
     expect(notice.subject).toContain(NAME);
-    expect(notice.text).toContain(addDays(day.date, 27));
+    expect(notice.text).toContain(dateOfDay(day.date, lastReadOnlyDay));
   });
 
   it('6: the GC downloads an export holding every request with its history, thread, notes, files, and the record of changes', async () => {
     const gc = await tenantSignIn(world.tenant.gc.email);
     const link = await gc.call('getTenantExport', '/tenant-export');
     expect(link.status).toBe(200);
-    expect(link.json().deletesOn).toBe(addDays(day.date, 28));
+    expect(link.json().deletesOn).toBe(dateOfDay(day.date, deletionDay));
     // The store checks the signature against its real clock, so the link must be signed near it.
     const signedAt = new URL(link.json().url).searchParams.get('X-Amz-Date') ?? '';
     const signedMs = Date.parse(
@@ -397,16 +404,17 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     expect(json('people.json').length).toBeGreaterThanOrEqual(8);
   });
 
-  it('7: on day 22 the contact gets the reminder', async () => {
-    await moveEndDateTo(addDays(day.date, -21));
+  it("7: on the reminder's first day the contact gets the reminder", async () => {
+    const endsOn = endDateOnDay(day.date, reminderFirstDay);
+    await moveEndDateTo(endsOn);
     await sweepOnce();
     const reminder = await contactMail('Your data is deleted on');
-    expect(reminder.subject).toContain(addDays(day.date, 7));
+    expect(reminder.subject).toContain(dateOfDay(endsOn, deletionDay));
     expect(reminder.text).toContain(NAME);
     await contactMail('Your data export is ready');
   });
 
-  it('8: on day 29 the sweep deletes the tenant, leaves no trace, and the contact gets the certificate', async () => {
+  it('8: on the deletion day the sweep deletes the tenant, leaves no trace, and the contact gets the certificate', async () => {
     const { tenantId } = world.tenant;
     const needles = [
       world.requester.name,
@@ -464,7 +472,7 @@ describe('phase 11 exit demo, against a running server at full password cost', {
       expect(before[table], `${table} rows before the run`).toBeGreaterThan(0);
     }
 
-    await moveEndDateTo(addDays(day.date, -28));
+    await moveEndDateTo(endDateOnDay(day.date, deletionDay));
     await sweepOnce();
 
     const after = await rowCountsOf(t.deps.db, tenantId);

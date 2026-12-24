@@ -8,13 +8,16 @@ import {
 } from '../../../test/support/operators.ts';
 import { makeBareTenant } from '../../../test/support/tenant.ts';
 import {
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
   markDeleted,
   openSuspensionRow,
   setEndsOn,
 } from '../../../test/support/tenant-lifecycle.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
+import { riyadhDate } from '../core/tenant-lifecycle.ts';
 import { findCustomerContactsOf } from '../queries.ts';
 import { setTenantContacts } from './set-tenant-contacts.ts';
 
@@ -261,13 +264,13 @@ describe('setTenantContacts', () => {
 
   it.each([
     [
-      'deleting (day 29)',
-      (d: string) => setEndsOn(t.ownerDb, d, addDays(riyadhDate(DEMO_INSTANT), -28)),
+      'deleting (from the deletion day)',
+      (d: string) => setEndsOn(t.ownerDb, d, endDateOnDay(riyadhDate(DEMO_INSTANT), deletionDay)),
     ],
     [
       'deleted',
       async (d: string) => {
-        await setEndsOn(t.ownerDb, d, addDays(riyadhDate(DEMO_INSTANT), -40));
+        await setEndsOn(t.ownerDb, d, endDateOnDay(riyadhDate(DEMO_INSTANT), deletionDay + 12));
         await markDeleted(t.deps.db, d, DEMO_INSTANT);
       },
     ],
@@ -293,8 +296,8 @@ describe('setTenantContacts', () => {
     ['suspended', (d: string) => openSuspensionRow(t.deps.db, d, DEMO_INSTANT)],
     ['read-only (day 1)', (d: string, today: string) => setEndsOn(t.ownerDb, d, today)],
     [
-      'read-only (day 28)',
-      (d: string, today: string) => setEndsOn(t.ownerDb, d, addDays(today, -27)),
+      'read-only (its last day)',
+      (d: string, today: string) => setEndsOn(t.ownerDb, d, endDateOnDay(today, lastReadOnlyDay)),
     ],
   ])(
     'sets the list of a %s tenant, so a contact can be fixed before a notice',

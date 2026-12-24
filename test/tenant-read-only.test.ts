@@ -22,10 +22,11 @@ import {
   makeTenantWithoutSection,
   TEST_PASSWORD,
 } from './support/tenant.ts';
+import { dateOfDay, deletionDay, lastReadOnlyDay, startOfDay } from './support/tenant-lifecycle.ts';
 
 /**
  * ADR 0017, FR-O5.1, FR-O6.2: a suspended tenant and an ended one (read-only from its end date
- * through day 28) refuse every operation that changes something with 409 `tenant_suspended` or
+ * through its last read-only day) refuse every operation that changes something with 409 `tenant_suspended` or
  * `tenant_ended` and write nothing, while every read, download, and operation marked
  * `x-when-read-only: allowed` answers.
  *
@@ -37,8 +38,8 @@ import {
  *
  * Mutations (each removed alone, restored after; results in docs/phases/phase-11.md notes):
  * - the state check of src/organization/read-only-gate.ts: the walks go red;
- * - `access === 'closed'` in src/auth/session.ts: "day 29" session case goes red;
- * - the closed check in src/auth/commands/login.ts: "day 29" sign-in case goes red;
+ * - `access === 'closed'` in src/auth/session.ts: deletion day session case goes red;
+ * - the closed check in src/auth/commands/login.ts: deletion day sign-in case goes red;
  * - the `isOpen` check at the top of src/auth/commands/signup.ts: the sign-up case goes red;
  * - each `isOpen` check on the tenant that holds the address in `signupOnce` (prepared or invited,
  *   pending, existing account): its own case of "an address that moved" goes red;
@@ -589,7 +590,7 @@ describe.each([
       id: s.tenantId,
       name: expect.any(String),
       state: label === 'suspended' ? 'suspended' : 'read_only',
-      deletesOn: label === 'suspended' ? null : addDays(riyadhDate(DEMO_INSTANT), 28),
+      deletesOn: label === 'suspended' ? null : dateOfDay(riyadhDate(DEMO_INSTANT), deletionDay),
     });
     // Permissions describe roles only; the state decides what the client shows.
     expect(me.body.permissions.length).toBeGreaterThan(0);
@@ -627,7 +628,7 @@ describe('a tenant that works', () => {
 
     expect(later.body.tenant).toMatchObject({
       state: 'active',
-      deletesOn: addDays(riyadhDate(DEMO_INSTANT), 38),
+      deletesOn: dateOfDay(addDays(riyadhDate(DEMO_INSTANT), 10), deletionDay),
     });
   });
 
@@ -649,31 +650,33 @@ describe('a tenant that works', () => {
 });
 
 describe('the day an ended tenant closes', () => {
-  // End date E is day 1; day 28 is E + 27; day 29 starts at 00:00 Riyadh of E + 28 (21:00 UTC the evening before).
+  // The end date is day 1; the deletion day starts at 00:00 Riyadh, 21:00 UTC the evening before.
   const endsOn = '2026-11-08';
   let s: Seeded;
   beforeAll(async () => {
     s = await seed();
     await endOn(s.tenantId, endsOn);
   });
-  const day28Late = new Date('2026-12-05T20:50:00Z'); // 23:50 Riyadh on day 28
-  const day29Early = new Date('2026-12-05T21:10:00Z'); // 00:10 Riyadh on day 29
+  const deletesOn = dateOfDay(endsOn, deletionDay);
+  const readOnlyEnds = startOfDay(endsOn, lastReadOnlyDay + 1).getTime();
+  const lastReadOnlyLate = new Date(readOnlyEnds - 10 * 60_000); // 23:50, last read-only day
+  const dueEarly = new Date(startOfDay(endsOn, deletionDay).getTime() + 10 * 60_000); // 00:10 Riyadh
 
-  it('on day 28 reads and signs in; on day 29 the same session and a new sign-in are refused', async () => {
-    const day28 = appAt(day28Late);
-    const day29 = appAt(day29Early);
-    const cookie = await login(day28, s.handlerEmail);
-    const read = await call(day28, 'GET', '/me', cookie);
+  it('on the last read-only day reads and signs in; on the deletion day the same session and a new sign-in are refused', async () => {
+    const readOnlyApp = appAt(lastReadOnlyLate);
+    const dueApp = appAt(dueEarly);
+    const cookie = await login(readOnlyApp, s.handlerEmail);
+    const read = await call(readOnlyApp, 'GET', '/me', cookie);
     expect(read.status).toBe(200);
-    expect(read.body.tenant).toMatchObject({ state: 'read_only', deletesOn: '2026-12-06' });
+    expect(read.body.tenant).toMatchObject({ state: 'read_only', deletesOn });
 
     // Not `/me`: its own read answers 401 for a closed tenant too, which would hide the session hook.
-    const session = await call(day29, 'GET', '/service-types', cookie);
-    const signIn = await call(day29, 'POST', '/auth/login', null, {
+    const session = await call(dueApp, 'GET', '/service-types', cookie);
+    const signIn = await call(dueApp, 'POST', '/auth/login', null, {
       email: s.handlerEmail,
       password: TEST_PASSWORD,
     });
-    const wrong = await call(day29, 'POST', '/auth/login', null, {
+    const wrong = await call(dueApp, 'POST', '/auth/login', null, {
       email: s.handlerEmail,
       password: 'not-the-password',
     });
@@ -691,7 +694,7 @@ describe('the day an ended tenant closes', () => {
     let calls = 0;
     const counting: Now = () => {
       calls++;
-      return day28Late;
+      return lastReadOnlyLate;
     };
     await loginCommand(
       { ...t.deps, now: counting },
@@ -700,7 +703,7 @@ describe('the day an ended tenant closes', () => {
     const n = calls;
     expect(n).toBeGreaterThan(0);
     let step = 0;
-    const crossing: Now = () => new Date((++step <= n ? day28Late : day29Early).getTime());
+    const crossing: Now = () => new Date((++step <= n ? lastReadOnlyLate : dueEarly).getTime());
     const crossingApp = buildApp({ ...t.deps, now: crossing });
     apps.push(crossingApp);
 
@@ -710,11 +713,11 @@ describe('the day an ended tenant closes', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(res.body.tenant).toMatchObject({ state: 'read_only', deletesOn: '2026-12-06' });
+    expect(res.body.tenant).toMatchObject({ state: 'read_only', deletesOn });
   });
 
-  it('refuses a session at day 29 without touching it', async () => {
-    const cookie = await login(appAt(day28Late), s.handlerEmail);
+  it('refuses a session on the deletion day without touching it', async () => {
+    const cookie = await login(appAt(lastReadOnlyLate), s.handlerEmail);
     const lastSeen = async () =>
       (
         await t.deps.db
@@ -723,12 +726,12 @@ describe('the day an ended tenant closes', () => {
           .where('id_hash', '=', hashToken(cookie.split('=')[1] ?? ''))
           .executeTakeFirstOrThrow()
       ).last_seen_at;
-    expect(await lastSeen()).toEqual(day28Late);
+    expect(await lastSeen()).toEqual(lastReadOnlyLate);
 
-    const res = await call(appAt(day29Early), 'GET', '/service-types', cookie);
+    const res = await call(appAt(dueEarly), 'GET', '/service-types', cookie);
 
     expect(res.status).toBe(401);
-    expect(await lastSeen()).toEqual(day28Late);
+    expect(await lastSeen()).toEqual(lastReadOnlyLate);
   });
 });
 

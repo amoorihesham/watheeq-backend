@@ -6,8 +6,9 @@ import { liveDay, useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import { deletionDay, endDateOnDay, lastReadOnlyDay } from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
-import { addDays } from '../organization/core/tenant-lifecycle.ts';
+import { addDays, deletionOverdueFrom, riyadhDate } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep } from './sweep.ts';
@@ -27,6 +28,10 @@ const log = {
   error: (fields: object, message: string) => logged.push({ fields, message }),
 };
 const HOUR = 3_600_000;
+/** The last day of an end date before its deletion is overdue (`deletionOverdueFrom`). */
+const lastDayBeforeOverdue =
+  (Date.parse(riyadhDate(deletionOverdueFrom('2026-01-01'))) - Date.parse('2026-01-01')) /
+  (24 * HOUR);
 const atOffset = (ms: number) => new Date(day.instant.getTime() + ms);
 
 let owners: { a: string; b: string; deactivated: string; invited: string; billing: string };
@@ -78,8 +83,8 @@ beforeEach(async () => {
   await clearMailTo(ownerMail.b);
 });
 
-/** A tenant with two contacts, a file under each prefix, and an end date `daysSinceEnd` days back. */
-async function newTenant(daysSinceEnd: number, name = `Deleting ${randomUUID()}`) {
+/** A tenant with two contacts, a file under each prefix, and an end date that makes today day `endDay`. */
+async function newTenant(endDay: number, name = `Deleting ${randomUUID()}`) {
   const tenant = await makeTenant(t.deps, { domain: `del-${randomUUID()}.sa`, name });
   const contacts = [
     { name: 'Alpha', email: `alpha-${randomUUID()}@customer.example`, locale: 'en' as const },
@@ -87,19 +92,19 @@ async function newTenant(daysSinceEnd: number, name = `Deleting ${randomUUID()}`
   ];
   await replaceCustomerContacts(t.deps.db, tenant.tenantId, contacts, day.instant);
   for (const contact of contacts) await clearMailTo(contact.email);
-  await setEnd(tenant.tenantId, daysSinceEnd);
+  await setEnd(tenant.tenantId, endDay);
   const key = `attachments/${tenant.tenantId}/${randomUUID()}`;
   const { client, bucket } = t.deps.storage;
   await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: 'file bytes' }));
   return { ...tenant, name, contacts, key };
 }
 
-/** The end date that makes the database call today day `1 + daysSinceEnd`. */
-async function setEnd(tenantId: string, daysSinceEnd: number) {
+/** The end date that makes the database call today day `endDay`. */
+async function setEnd(tenantId: string, endDay: number) {
   const today = (await liveDay(t.deps.db)).date;
   await t.ownerDb
     .updateTable('tenants')
-    .set({ ends_on: addDays(today, -daysSinceEnd) })
+    .set({ ends_on: endDateOnDay(today, endDay) })
     .where('id', '=', tenantId)
     .execute();
 }
@@ -200,8 +205,8 @@ function certificates(tenantId: string) {
 const ACTIVE_OWNERS = () => [owners.a, owners.b].sort();
 
 describe('the due decision (database clock)', () => {
-  it('does nothing on day 28', async () => {
-    const tenant = await newTenant(27);
+  it('does nothing on the last read-only day', async () => {
+    const tenant = await newTenant(lastReadOnlyDay);
     await sweepAt(day.instant).tick();
 
     expect((await tenantRow(tenant.tenantId)).deleted_at).toBeNull();
@@ -211,14 +216,14 @@ describe('the due decision (database clock)', () => {
     expect(await failureEvents(tenant.tenantId)).toEqual([]);
   });
 
-  it('judges due on the database date, not the app clock: an app clock 40 days ahead deletes nothing on day 28', async () => {
-    const tenant = await newTenant(27);
+  it('judges due on the database date, not the app clock: an app clock 40 days ahead deletes nothing on the last read-only day', async () => {
+    const tenant = await newTenant(lastReadOnlyDay);
     await sweepAt(atOffset(40 * 24 * HOUR)).tick();
     expect((await tenantRow(tenant.tenantId)).deleted_at).toBeNull();
   });
 
-  it('judges due on the database date: an app clock 6 weeks behind still deletes on day 29', async () => {
-    const tenant = await newTenant(28);
+  it('judges due on the database date: an app clock 6 weeks behind still deletes on the deletion day', async () => {
+    const tenant = await newTenant(deletionDay);
     const config = { ...t.deps.config, BACKUP_RETENTION_DAYS: 25 };
     await sweepAt(atOffset(-42 * 24 * HOUR), { config }).tick();
 
@@ -235,8 +240,8 @@ describe('the due decision (database clock)', () => {
 });
 
 describe('a due tenant', () => {
-  it('is deleted on day 29, and the certificate states the run date and that date plus the retention', async () => {
-    const tenant = await newTenant(28);
+  it('is deleted on the deletion day, and the certificate states the run date and that date plus the retention', async () => {
+    const tenant = await newTenant(deletionDay);
     const config = { ...t.deps.config, BACKUP_RETENTION_DAYS: 14 };
 
     await sweepAt(day.instant, { config }).tick();
@@ -268,8 +273,8 @@ describe('a due tenant', () => {
   });
 
   it('deletes one tenant per pass, and the next on the following pass', async () => {
-    const first = await newTenant(28);
-    const second = await newTenant(28);
+    const first = await newTenant(deletionDay);
+    const second = await newTenant(deletionDay);
 
     await sweepAt(day.instant).tick();
     const states = await Promise.all(
@@ -304,7 +309,7 @@ describe('the deletion step timing', () => {
     };
     const deletions = () => lines.filter((l) => l.message === 'sweep: tenant deletion');
 
-    await newTenant(28);
+    await newTenant(deletionDay);
     await timed(30_000).tick();
     expect(deletions()).toEqual([
       {
@@ -315,7 +320,7 @@ describe('the deletion step timing', () => {
     ]);
 
     lines.length = 0;
-    await newTenant(28);
+    await newTenant(deletionDay);
     await timed(30_001).tick();
     expect(deletions()).toEqual([
       {
@@ -329,7 +334,7 @@ describe('the deletion step timing', () => {
 
 describe('a failed deletion', () => {
   it('alerts every active Owner once in that pass, never a deactivated, invited, or Billing operator, and queues no certificate', async () => {
-    const tenant = await newTenant(28);
+    const tenant = await newTenant(deletionDay);
 
     await sweepAt(day.instant, refusingStorage()).tick();
 
@@ -361,7 +366,7 @@ describe('a failed deletion', () => {
   });
 
   it('retries after an hour and not before, records each failure on the tenant, and writes an event and alerts only on the first', async () => {
-    const tenant = await newTenant(28);
+    const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
 
     await sweepAt(atOffset(HOUR - 1000), refusingStorage()).tick();
@@ -383,13 +388,13 @@ describe('a failed deletion', () => {
     expect(await alerts()).toHaveLength(2);
   });
 
-  it('is deleted by the retry on day 30, and the certificate then goes out', async () => {
-    const tenant = await newTenant(28);
+  it('is deleted by the retry the day after the deletion day, and the certificate then goes out', async () => {
+    const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
     expect(await certificates(tenant.tenantId)).toEqual([]);
 
-    // A day later by the database's reckoning: day 30.
-    await setEnd(tenant.tenantId, 29);
+    // A day later by the database's reckoning.
+    await setEnd(tenant.tenantId, deletionDay + 1);
     await sweepAt(atOffset(24 * HOUR)).tick();
 
     const row = await tenantRow(tenant.tenantId);
@@ -402,14 +407,14 @@ describe('a failed deletion', () => {
     for (const contact of tenant.contacts) expect(await mailTo(contact.email)).toHaveLength(1);
   });
 
-  it('alerts the Owners a second time on the first failure after day 30 has ended', async () => {
-    const tenant = await newTenant(28);
+  it('alerts the Owners a second time on the first failure once the deletion is overdue', async () => {
+    const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
     expect(await alerts()).toHaveLength(2);
 
-    // The database's date is now day 30; the app clock, a day on at 09:00Z, reads 12:00 Riyadh of
-    // day 31, twelve hours after day 30 ended.
-    await setEnd(tenant.tenantId, 29);
+    // The database's date is now the last day before the deletion is overdue; the app clock, a day
+    // on at 09:00Z, reads 12:00 Riyadh of the next day, twelve hours into being overdue.
+    await setEnd(tenant.tenantId, lastDayBeforeOverdue);
     await sweepAt(atOffset(24 * HOUR), refusingStorage()).tick();
     expect(await alerts()).toHaveLength(4);
 
@@ -417,13 +422,14 @@ describe('a failed deletion', () => {
     expect(await alerts()).toHaveLength(4);
   });
 
-  it('alerts the second time at exactly 00:00 Riyadh of day 31 and not one second before', async () => {
-    const tenant = await newTenant(28);
+  it('alerts the second time at the exact instant the deletion is overdue and not one second before', async () => {
+    const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
     expect(await alerts()).toHaveLength(2);
 
-    // Day 30 is today by the database; it ends at 00:00 Riyadh, which is 21:00Z of the same date.
-    await setEnd(tenant.tenantId, 29);
+    // The last day before the deletion is overdue is today by the database; it ends at 00:00
+    // Riyadh, which is 21:00Z of the same date.
+    await setEnd(tenant.tenantId, lastDayBeforeOverdue);
     const overdue = new Date(`${day.date}T21:00:00Z`);
 
     await sweepAt(new Date(overdue.getTime() - 1000), refusingStorage()).tick();
@@ -447,10 +453,10 @@ describe('a failed deletion', () => {
   });
 
   it('does not stop the others: a tenant waiting for its retry is skipped and the next one is deleted', async () => {
-    const failing = await newTenant(28);
+    const failing = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
-    const other = await newTenant(28);
-    await setEnd(failing.tenantId, 29);
+    const other = await newTenant(deletionDay);
+    await setEnd(failing.tenantId, deletionDay + 1);
 
     await sweepAt(atOffset(5 * 60_000)).tick();
 
@@ -459,7 +465,7 @@ describe('a failed deletion', () => {
   });
 
   it('stays contained when recording the failure fails too, and the pass still sends its emails', async () => {
-    const tenant = await newTenant(28);
+    const tenant = await newTenant(deletionDay);
     await withRefusedFailureEvents(async () => {
       await expect(sweepAt(day.instant, refusingStorage()).tick()).resolves.toEqual({ ran: true });
     });
@@ -479,8 +485,8 @@ describe('a failed deletion', () => {
   });
 
   it('does not let a tenant whose failure cannot be recorded hold the next due tenant', async () => {
-    const stuck = await newTenant(28);
-    const other = await newTenant(28);
+    const stuck = await newTenant(deletionDay);
+    const other = await newTenant(deletionDay);
 
     await withRefusedFailureEvents(async () => {
       await sweepAt(day.instant, refusingStorage()).tick();

@@ -9,7 +9,13 @@ import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { TENANT_KEPT_TABLES } from '../../../test/support/tenant-kept-tables.ts';
-import { addCustomerContact, setEndsOn } from '../../../test/support/tenant-lifecycle.ts';
+import {
+  addCustomerContact,
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
+  setEndsOn,
+} from '../../../test/support/tenant-lifecycle.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import { login } from '../../auth/commands/login.ts';
 import { requestPasswordReset } from '../../auth/commands/request-password-reset.ts';
@@ -49,9 +55,9 @@ async function databaseToday(): Promise<string> {
   return rows[0]?.today ?? '';
 }
 
-/** Day 29 of an end date of `today - 28`; `-27` is day 28, the last day it is read-only. */
+/** An end date whose deletion day is the database's today. */
 async function dueEndDate() {
-  return addDays(await databaseToday(), -28);
+  return endDateOnDay(await databaseToday(), deletionDay);
 }
 
 async function keysUnder(prefix: string): Promise<string[]> {
@@ -447,9 +453,13 @@ describe('deleteTenantData', () => {
     expect(events).toHaveLength(1);
   });
 
-  it('refuses a tenant whose day 29 has not come, and touches nothing (the due check in the command)', async () => {
+  it('refuses a tenant whose deletion day has not come, and touches nothing (the due check in the command)', async () => {
     const seeded = await seed('Early');
-    await setEndsOn(t.ownerDb, seeded.tenantId, addDays(await databaseToday(), -27));
+    await setEndsOn(
+      t.ownerDb,
+      seeded.tenantId,
+      endDateOnDay(await databaseToday(), lastReadOnlyDay),
+    );
     const before = await rowCountsOf(t.deps.db, seeded.tenantId);
 
     await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toMatchObject({
@@ -465,7 +475,8 @@ describe('deleteTenantData', () => {
 
   describe('against an Owner cancelling the end at the same time', () => {
     // The app clock is pinned weeks behind the database's, as a cancel that read it just before
-    // midnight would be: by the app's clock the tenant is not at day 29, by the database's it is.
+    // midnight would be: by the app's clock the tenant is not at its deletion day, by the
+    // database's it is.
     async function setUpRace(label: string) {
       const seeded = await seed(label);
       const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
@@ -544,7 +555,11 @@ describe('deleteTenantData', () => {
 
     it('lets a cancel that came first win on a tenant not yet due, and the run then refuses before the store', async () => {
       const { seeded, actor } = await setUpRace('CancelWins');
-      await setEndsOn(t.ownerDb, seeded.tenantId, addDays(await databaseToday(), -27));
+      await setEndsOn(
+        t.ownerDb,
+        seeded.tenantId,
+        endDateOnDay(await databaseToday(), lastReadOnlyDay),
+      );
       const before = await rowCountsOf(t.deps.db, seeded.tenantId);
 
       await cancelTenantEnd(t.deps, actor, seeded.tenantId);

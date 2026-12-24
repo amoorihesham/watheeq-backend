@@ -3,11 +3,12 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { addRequester, makeTenantWithoutSection } from '../../test/support/tenant.ts';
+import { deletionDay, endDateOnDay } from '../../test/support/tenant-lifecycle.ts';
 import { permissionsOf } from '../core/permissions.ts';
 import { queueEmail } from '../notifications/commands/queue-email.ts';
 import { sendOutboxEmail } from '../notifications/commands/send-outbox-email.ts';
 import { findDueEmails } from '../notifications/due-emails.ts';
-import { addDays, riyadhDate } from '../organization/core/tenant-lifecycle.ts';
+import { riyadhDate } from '../organization/core/tenant-lifecycle.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createRequest } from '../requests/commands/create-request.ts';
 import {
@@ -154,11 +155,11 @@ describe('a quiet tenant in the sweep', () => {
   const quiet = [
     ['suspended', suspend, resume],
     ['read-only', () => setEnd(riyadhDate(LATER)), () => setEnd(null)],
-    ['deleting', () => setEnd(addDays(riyadhDate(LATER), -28)), () => setEnd(null)],
+    ['deleting', () => setEnd(endDateOnDay(riyadhDate(LATER), deletionDay)), () => setEnd(null)],
     [
       'deleted',
       async () => {
-        await setEnd(addDays(riyadhDate(LATER), -29));
+        await setEnd(endDateOnDay(riyadhDate(LATER), deletionDay + 1));
         await setDeletedAt(LATER);
       },
       async () => {

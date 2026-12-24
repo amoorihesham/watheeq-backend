@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator, clearOperators } from '../../test/support/operators.ts';
 import { addUser, makeBareTenant, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
-import { setEndsOn } from '../../test/support/tenant-lifecycle.ts';
+import {
+  dateOfDay,
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
+  setEndsOn,
+} from '../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../auth/commands/accept-invite.ts';
 import { createTenant } from './commands/create-tenant.ts';
 import { listTenants } from './list-tenants.ts';
@@ -152,16 +158,16 @@ describe('the tenant view lifecycle', () => {
       state: 'ready',
       ...none,
       endsOn: daysFromToday(1),
-      readOnlyUntil: daysFromToday(28),
-      deletesOn: daysFromToday(29),
+      readOnlyUntil: dateOfDay(daysFromToday(1), lastReadOnlyDay),
+      deletesOn: dateOfDay(daysFromToday(1), deletionDay),
     });
   });
 
-  it('shows read_only on day 1 and day 28, and a suspension that is also owed as read_only', async () => {
+  it('shows read_only on day 1 and the last read-only day, and a suspension that is also owed as read_only', async () => {
     const first = await makeTenant(t.deps);
     await setEndsOn(t.ownerDb, first.tenantId, TODAY);
     const last = await makeTenant(t.deps);
-    await setEndsOn(t.ownerDb, last.tenantId, daysFromToday(-27));
+    await setEndsOn(t.ownerDb, last.tenantId, endDateOnDay(TODAY, lastReadOnlyDay));
     const both = await makeTenant(t.deps);
     await setEndsOn(t.ownerDb, both.tenantId, TODAY);
     await openSuspension(t.deps.db, both.tenantId, DEMO_INSTANT);
@@ -169,8 +175,8 @@ describe('the tenant view lifecycle', () => {
     expect(await lifecycleOf(first.tenantId)).toMatchObject({
       state: 'read_only',
       endsOn: TODAY,
-      readOnlyUntil: daysFromToday(27),
-      deletesOn: daysFromToday(28),
+      readOnlyUntil: dateOfDay(TODAY, lastReadOnlyDay),
+      deletesOn: dateOfDay(TODAY, deletionDay),
     });
     expect(await lifecycleOf(last.tenantId)).toMatchObject({
       state: 'read_only',
@@ -182,9 +188,9 @@ describe('the tenant view lifecycle', () => {
     });
   });
 
-  it('shows deleting from day 29, and a tenant ended but not set up as read_only, not setting_up', async () => {
+  it('shows deleting from the deletion day, and a tenant ended but not set up as read_only, not setting_up', async () => {
     const due = await makeTenant(t.deps);
-    await setEndsOn(t.ownerDb, due.tenantId, daysFromToday(-28));
+    await setEndsOn(t.ownerDb, due.tenantId, endDateOnDay(TODAY, deletionDay));
     const bare = await makeBareTenant(t.deps, { name: 'Ended Bare' });
     await setEndsOn(t.ownerDb, bare.tenantId, TODAY);
 
@@ -200,7 +206,8 @@ describe('the tenant view lifecycle', () => {
 
   it('shows a deleted tombstone as deleted with its dates, whatever else its rows say', async () => {
     const { tenantId } = await makeTenant(t.deps);
-    await setEndsOn(t.ownerDb, tenantId, daysFromToday(-29));
+    const endsOn = endDateOnDay(TODAY, deletionDay + 1);
+    await setEndsOn(t.ownerDb, tenantId, endsOn);
     await openSuspension(t.deps.db, tenantId, DEMO_INSTANT);
     await t.deps.db
       .updateTable('tenants')
@@ -214,9 +221,9 @@ describe('the tenant view lifecycle', () => {
     expect(await lifecycleOf(tenantId)).toEqual({
       state: 'deleted',
       suspendedSince: DEMO_INSTANT.toISOString(),
-      endsOn: daysFromToday(-29),
-      readOnlyUntil: daysFromToday(-2),
-      deletesOn: daysFromToday(-1),
+      endsOn,
+      readOnlyUntil: dateOfDay(endsOn, lastReadOnlyDay),
+      deletesOn: dateOfDay(endsOn, deletionDay),
       deletedOn: TODAY,
       backupsExpireOn: daysFromToday(24),
     });

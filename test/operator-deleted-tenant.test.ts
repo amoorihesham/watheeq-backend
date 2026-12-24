@@ -11,10 +11,15 @@ import { assertMatchesContract } from './support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from './support/deps.ts';
 import { addActiveOperator, authenticatorCode } from './support/operators.ts';
 import { TEST_PASSWORD } from './support/tenant.ts';
-import { addCustomerContact, setEndsOn } from './support/tenant-lifecycle.ts';
+import {
+  addCustomerContact,
+  deletionDay,
+  endDateOnDay,
+  setEndsOn,
+} from './support/tenant-lifecycle.ts';
 
 /**
- * FR-O6.5, NFR-O4: from day 29 (the database's Riyadh date, or once the deletion run has marked
+ * FR-O6.5, NFR-O4: from the deletion day (the database's Riyadh date, or once the deletion run has marked
  * the tenant) until its data is gone, and after that for the tombstone, every operator command
  * that takes a tenant is 409 `invalid_transition` and writes nothing. The read still answers, and
  * shows `deleting` or `deleted` with the dates.
@@ -23,7 +28,7 @@ import { addCustomerContact, setEndsOn } from './support/tenant-lifecycle.ts';
  * list below, so a new one fails `every tenant operation is classified` until a person decides.
  * The three states are built as production builds them: the database's own date moved with an end
  * date set through the owner connection (the app clock is pinned weeks behind, so only the
- * database's date can say day 29), the run's mark, and the real `deleteTenantData`.
+ * database's date can say the deletion day has come), the run's mark, and the real `deleteTenantData`.
  *
  * Mutations (each removed alone, restored after; counts in docs/phases/phase-11.md notes):
  * `requireTenantNotClosed` in each of renameTenant, changeTenantSuspension (suspend and resume),
@@ -94,7 +99,7 @@ async function seed(state: State): Promise<string> {
       .execute();
     return tenantId;
   }
-  await setEndsOn(t.ownerDb, tenantId, addDays(today, -28));
+  await setEndsOn(t.ownerDb, tenantId, endDateOnDay(today, deletionDay));
   if (state === 'deleted') {
     await deleteTenantData(t.deps, tenantId, { backupRetentionDays: 25 });
   }
@@ -148,7 +153,7 @@ describe('operator commands on a deleting or deleted tenant', () => {
     expect([...classified].filter((id) => !takingATenant.includes(id))).toEqual([]);
   });
 
-  it('refuses on the app clock too: day 29 by the app, day 5 of the end by the database (the closed check of requireTenantNotClosed)', async () => {
+  it('refuses on the app clock too: past the deletion day by the app, day 5 of the end by the database (the closed check of requireTenantNotClosed)', async () => {
     const tenantId = await seed('deleting by the run mark');
     const today = (await liveDay(t.deps.db)).date;
     await setEndsOn(t.ownerDb, tenantId, addDays(today, -4));

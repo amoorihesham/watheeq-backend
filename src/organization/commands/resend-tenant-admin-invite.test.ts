@@ -13,6 +13,8 @@ import {
   newestInviteToken,
 } from '../../../test/support/tenant-admin-invite.ts';
 import {
+  deletionDay,
+  endDateOnDay,
   endInFlight,
   markDeleted,
   openSuspensionRow,
@@ -22,7 +24,6 @@ import {
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
-import { addDays } from '../core/tenant-lifecycle.ts';
 import { resendTenantAdminInvite } from './resend-tenant-admin-invite.ts';
 
 const asOwner = (operatorId: string) => ({ operatorId, role: 'owner' as const });
@@ -369,13 +370,13 @@ describe('resendTenantAdminInvite on a tenant that cannot accept', () => {
     [
       'deleting',
       'invalid_transition',
-      (id: string, today: string) => setEndsOn(t.ownerDb, id, addDays(today, -28)),
+      (id: string, today: string) => setEndsOn(t.ownerDb, id, endDateOnDay(today, deletionDay)),
     ],
     [
       'deleted',
       'invalid_transition',
       async (id: string, today: string) => {
-        await setEndsOn(t.ownerDb, id, addDays(today, -40));
+        await setEndsOn(t.ownerDb, id, endDateOnDay(today, deletionDay + 12));
         await markDeleted(t.deps.db, id, DEMO_INSTANT);
       },
     ],

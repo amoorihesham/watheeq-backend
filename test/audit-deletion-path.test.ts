@@ -3,10 +3,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { deletesOnOf, riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { useTestDatabase } from './support/database.ts';
 import { DEMO_INSTANT } from './support/deps.ts';
+import { deletionDay, endDateOnDay, lastReadOnlyDay } from './support/tenant-lifecycle.ts';
 
 /**
  * Migration 0041 (ADR 0016, Q6): the only way a member of `watheeq_app` removes audit events is
- * `delete_tenant_audit_events`, and only for a tenant whose day 29 has come on the database's clock.
+ * `delete_tenant_audit_events`, and only for a tenant whose deletion day has come on the database's clock.
  * End dates are set relative to the database's own Riyadh date, never an app clock.
  */
 
@@ -71,9 +72,9 @@ describe('delete_tenant_audit_events, called as a member of watheeq_app', () => 
     expect(await eventCount(tenantId)).toBe(2);
   });
 
-  it('refuses a tenant whose day 29 has not come, and a tenant with no end date', async () => {
+  it('refuses a tenant whose deletion day has not come, and a tenant with no end date', async () => {
     const today = await databaseToday();
-    const notDue = await tenantWithEvents(shift(today, -27));
+    const notDue = await tenantWithEvents(endDateOnDay(today, lastReadOnlyDay));
     const noEnd = await tenantWithEvents(null);
 
     await expect(
@@ -88,8 +89,8 @@ describe('delete_tenant_audit_events, called as a member of watheeq_app', () => 
 
   it("deletes a due tenant's events only, and keeps another tenant's and operator_events", async () => {
     const today = await databaseToday();
-    const due = await tenantWithEvents(shift(today, -28), 3);
-    const other = await tenantWithEvents(shift(today, -28), 2);
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay), 3);
+    const other = await tenantWithEvents(endDateOnDay(today, deletionDay), 2);
     await member.query(
       `INSERT INTO operator_events (action, target_type, target_id, at)
        VALUES ('tenant.created', 'tenant', $1, $2)`,
@@ -112,7 +113,7 @@ describe('delete_tenant_audit_events, called as a member of watheeq_app', () => 
 
   it('cannot update or truncate audit_events, before or after a run', async () => {
     const today = await databaseToday();
-    const due = await tenantWithEvents(shift(today, -30));
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay + 2));
     await member.query('SELECT delete_tenant_audit_events($1)', [due]);
     for (const statement of ["UPDATE audit_events SET action = 'x'", 'TRUNCATE audit_events']) {
       await expect(member.query(statement), statement).rejects.toMatchObject(
@@ -125,7 +126,7 @@ describe('delete_tenant_audit_events, called as a member of watheeq_app', () => 
 describe('who may run the function', () => {
   it('gives a role outside watheeq_app 42501', async () => {
     const today = await databaseToday();
-    const due = await tenantWithEvents(shift(today, -28));
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay));
     await owner.query('BEGIN');
     try {
       await owner.query('CREATE ROLE outsider NOLOGIN');
@@ -180,7 +181,7 @@ describe('a member shadowing what the function reads with temp objects', () => {
 
   it('still deletes from the real audit_events when a temp audit_events exists', async () => {
     const today = await databaseToday();
-    const due = await tenantWithEvents(shift(today, -28));
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay));
     try {
       await attacker.query('CREATE TEMP TABLE audit_events (LIKE public.audit_events)');
       await attacker.query('SELECT delete_tenant_audit_events($1)', [due]);
@@ -203,8 +204,8 @@ describe('the bypass in the delete trigger is the function only', () => {
 
   it("lets a mark for one tenant delete only that tenant's events", async () => {
     const today = await databaseToday();
-    const marked = await tenantWithEvents(shift(today, -28));
-    const other = await tenantWithEvents(shift(today, -28));
+    const marked = await tenantWithEvents(endDateOnDay(today, deletionDay));
+    const other = await tenantWithEvents(endDateOnDay(today, deletionDay));
     await ownerTransaction(async () => {
       await owner.query(`SELECT set_config('watheeq.deleting_audit_tenant', $1, true)`, [marked]);
       await expect(
@@ -215,7 +216,7 @@ describe('the bypass in the delete trigger is the function only', () => {
 
   it('is cleared when the function returns, in the same transaction', async () => {
     const today = await databaseToday();
-    const first = await tenantWithEvents(shift(today, -28));
+    const first = await tenantWithEvents(endDateOnDay(today, deletionDay));
     await ownerTransaction(async () => {
       await owner.query('SELECT delete_tenant_audit_events($1)', [first]);
       await owner.query(
@@ -231,7 +232,7 @@ describe('the bypass in the delete trigger is the function only', () => {
 
   it('does not work for a role other than the function owner, even with the mark and DELETE', async () => {
     const today = await databaseToday();
-    const due = await tenantWithEvents(shift(today, -28));
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay));
     await ownerTransaction(async () => {
       await owner.query('CREATE ROLE deleter NOLOGIN');
       await owner.query('GRANT USAGE ON SCHEMA public TO deleter');
@@ -279,9 +280,9 @@ describe('the end date of a tenant, written as a member', () => {
     ).rejects.toMatchObject(CHECK_VIOLATION);
   });
 
-  it('refuses to clear or move an end date whose day 29 has come', async () => {
+  it('refuses to clear or move an end date whose deletion day has come', async () => {
     const today = await databaseToday();
-    const due = await tenantWithEvents(shift(today, -28));
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay));
     await expect(setEndsOn(due, null)).rejects.toMatchObject({
       ...CHECK_VIOLATION,
       constraint: 'tenants_ends_on_due',
@@ -316,7 +317,7 @@ describe('the end date of a tenant, written as a member', () => {
 });
 
 describe('the SQL date rule and deletesOnOf agree with a table written by hand', () => {
-  // An end date of 2027-03-10 is deleted on day 29, 2027-04-07 (March has 31 days: 10 + 28).
+  // An end date of 2027-03-10 has its deletion day on 2027-04-07 (March has 31 days: 10 + 28).
   // Riyadh is UTC+3, so its midnight of 2027-04-07 is 2027-04-06 21:00 UTC.
   const endsOn = '2027-03-10';
   const cases = [
@@ -330,7 +331,7 @@ describe('the SQL date rule and deletesOnOf agree with a table written by hand',
     { instant: '2027-04-08T12:00:00.000Z', due: true },
   ];
 
-  it('puts day 29 of 2027-03-10 on 2027-04-07', () => {
+  it('puts the deletion day of 2027-03-10 on 2027-04-07', () => {
     expect(deletesOnOf(endsOn)).toBe('2027-04-07');
   });
 

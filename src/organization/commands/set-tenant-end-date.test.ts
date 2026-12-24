@@ -9,7 +9,10 @@ import {
 import { makeBareTenant } from '../../../test/support/tenant.ts';
 import {
   addCustomerContact,
+  deletionDay,
+  endDateOnDay,
   endsOnOf,
+  lastReadOnlyDay,
   markDeleted,
   openSuspensionRow,
   setEndsOn,
@@ -243,15 +246,15 @@ describe('setTenantEndDate', () => {
   });
 
   it.each([
-    ['read-only (day 1)', { daysFromToday: 0 }],
-    ['read-only (day 28)', { daysFromToday: -27 }],
-    ['deleting (day 29)', { daysFromToday: -28 }],
-    ['deleted', { daysFromToday: -40, deleted: true }],
+    ['read-only (day 1)', { onDay: 1 }],
+    ['read-only (its last day)', { onDay: lastReadOnlyDay }],
+    ['deleting (from the deletion day)', { onDay: deletionDay }],
+    ['deleted', { onDay: deletionDay + 12, deleted: true }],
   ] as const)(
     'refuses a tenant that is %s with 409 invalid_transition, writing nothing (guard: the state check)',
     async (_name, facts) => {
       const { actor, tenantId } = await setUp();
-      const endsOn = addDays(day.date, facts.daysFromToday);
+      const endsOn = endDateOnDay(day.date, facts.onDay);
       await setEndsOn(t.ownerDb, tenantId, endsOn);
       if ('deleted' in facts) await markDeleted(t.deps.db, tenantId, day.instant);
 

@@ -4,7 +4,13 @@ import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
-import { openSuspensionRow, setEndsOn } from '../../test/support/tenant-lifecycle.ts';
+import {
+  dateOfDay,
+  deletionDay,
+  lastReadOnlyDay,
+  openSuspensionRow,
+  setEndsOn,
+} from '../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../test/support/zip-reader.ts';
 import { buildApp } from '../app.ts';
 import { fixedNow } from '../platform/time/now.ts';
@@ -492,7 +498,7 @@ describe('GET /tenant-export', () => {
     expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
     expect(new URL(url).pathname).toContain(`/exports/${site.tenantId}/${today}/export.zip`);
     expect(expiresAt).toBe(new Date(issuedAt.getTime() + 3_600_000).toISOString());
-    expect(deletesOn).toBe(addDays(today, 28));
+    expect(deletesOn).toBe(dateOfDay(today, deletionDay));
     const stored = await fetch(url);
     expect(stored.status).toBe(200);
     expect(stored.headers.get('content-disposition')).toContain(`watheeq-export-${today}.zip`);
@@ -588,23 +594,23 @@ describe('GET /tenant-export', () => {
     expect(rows).toEqual([]);
   });
 
-  it('answers from day 1 through day 28 even when the tenant is also suspended', async () => {
+  it('answers from day 1 through the last read-only day even when the tenant is also suspended', async () => {
     const site = await newTenant();
     await endedAndBuilt(site.tenantId);
     await openSuspensionRow(t.deps.db, site.tenantId, DEMO_INSTANT);
 
-    for (const day of [1, 28]) {
+    for (const day of [1, lastReadOnlyDay]) {
       const at = appAt(new Date(DEMO_INSTANT.getTime() + (day - 1) * DAY_MS));
       expect((await ask(site.gc.email, at)).statusCode, `day ${day}`).toBe(200);
     }
   });
 
-  it('is not reachable on day 29: the session is refused before the operation runs', async () => {
+  it('is not reachable on the deletion day: the session is refused before the operation runs', async () => {
     const site = await newTenant();
     await endedAndBuilt(site.tenantId);
-    const day29 = appAt(new Date(DEMO_INSTANT.getTime() + 28 * DAY_MS));
+    const due = appAt(new Date(DEMO_INSTANT.getTime() + (deletionDay - 1) * DAY_MS));
 
-    expect((await ask(site.gc.email, day29)).statusCode).toBe(401);
+    expect((await ask(site.gc.email, due)).statusCode).toBe(401);
   });
 
   it('answers 403 to everyone but the GC, whatever the state of the export', async () => {
