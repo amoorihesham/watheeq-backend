@@ -166,6 +166,7 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   A successful run also clears `deletion_stopped_at` and `deletion_next_at`, so a deleted tenant never shows as stopped.
 - **What operators see:** `getTenant` and `listTenants` answer `deletion` (`result`, `attempts`, `lastRunAt`, `nextRunAt`, `stopped`), derived from these columns of the tenant row alone, so it needs no run record.
   It is null until a counted run has ended and been recorded, and it has no `nextRunAt` for a stopped or deleted tenant.
+  `listTenantDeletionRuns` lists the records of one tenant, newest first, also after the tenant is deleted; Owner, Support, and Billing may call it, and it is not paged.
 
 ### After a stop (engineer's steps)
 
@@ -177,7 +178,8 @@ Do not use the owner's login, which is for migrations only (ADR 0016).
    Search the server log for the tenant ID: `sweep: deleting a tenant failed` carries the error's name, code, and stack.
    `sweep: a deletion run never finished, recording it as failed` means a run ended with nothing recorded, so look for why the process stopped or which `sweep: recording a failed deletion failed` came before it.
    A run deletes the stored files first and the rows after, so check both the file store and the database.
-2. Read what is recorded:
+2. Read what is recorded.
+   `listTenantDeletionRuns` shows the run records without database access; the queries below show the tenant row's marks too:
 
 ```sql
 SELECT ends_on, deletion_attempts, deletion_failed_at, deletion_next_at, deletion_stopped_at, deleted_at

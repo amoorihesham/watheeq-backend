@@ -193,6 +193,16 @@ describe('operator commands on a deleting or deleted tenant', () => {
       },
     );
 
+    it('listTenantDeletionRuns answers the records of its runs', async () => {
+      const res = await send('listTenantDeletionRuns', tenantId, undefined);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('listTenantDeletionRuns', res, contract);
+      const results = JSON.parse(res.body).items.map((x: { result: string }) => x.result);
+      // Only the deleted tenant was run: the other two states seed no record.
+      expect(results).toEqual(state === 'deleted' ? ['succeeded'] : []);
+    });
+
     // The view derives its state from the app clock, so it runs on an app at the database's day.
     // The mark alone (an end date still 60 days away) cannot happen in production: the database
     // refuses such a date once due, and the run marks only a due tenant. The view does not read the

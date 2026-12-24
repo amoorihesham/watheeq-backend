@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.11.0
+  version: 0.11.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -537,7 +537,6 @@ paths:
     get:
       tags: [tenants]
       operationId: listTenantDeletionRuns
-      x-status: planned
       summary: The record of a tenant's deletion runs (FR-O6.5)
       description: |
         Roles: Owner, Support, Billing.

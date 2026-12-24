@@ -149,6 +149,13 @@ const ROWS: Record<string, Row> = {
       return { method: 'GET', url: `/tenants/${tenantId}` };
     },
   },
+  listTenantDeletionRuns: {
+    allowed: 'any',
+    call: async () => {
+      const { tenantId } = await makeBareTenant(t.deps);
+      return { method: 'GET', url: `/tenants/${tenantId}/deletion-runs` };
+    },
+  },
   renameTenant: {
     allowed: ['owner', 'support'],
     call: async () => {
