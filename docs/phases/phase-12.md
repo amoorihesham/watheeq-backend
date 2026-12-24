@@ -576,3 +576,7 @@ The event in `listOperatorEvents`:
   the retry time check, `alreadyRecorded` removed from `recordDeletionFailure` (caller: the sweep's deletion step), failed `counts a live run once when another instance closed it as failed and it then fails the same day` (1 of 31);
   the deleted check, `facts.deleted_at !== null` removed there, failed `writes nothing` under `a failure recorded for a deleted tenant` (1 of 31);
   the stopped check and the due check of a run with no record, run again beside the new condition, each still failed its own case (1 of 31).
+- Older bug outside slice B3, logged in its second review and not fixed: the sweep's advisory-lock connection can end the Node process.
+  `pg-pool` removes its idle error listener from a checked-out client and `createPool` (`src/platform/db/db.ts`) adds none, so when the database drops that connection while it sits idle, the unhandled `error` event exits the process (the reviewer reproduced it with `pg` 8.23.1 against a fake server).
+  Candidate fix: add an error listener on the pool's `connect` event, with a test that terminates a checked-out backend.
+  It also needs a decision on whether a pass that lost its lock stops.
