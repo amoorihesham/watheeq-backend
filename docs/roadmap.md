@@ -65,11 +65,12 @@ Before the first deployment (collected during the build; each phase retro adds t
 - Put the export prefix in the bucket's lifecycle (phase 11, T19, T23): a rule that expires objects under `exports/` after 35 days, longer than the 29 days from the earliest build (day 1) to the day-30 retry, so an archive left by a cancelled end does not stay for good.
   The rule matters mainly for archives left by a cancelled end, because T19 removes the prefix when a tenant is deleted.
   The same bucket needs the abort-incomplete-multipart-uploads rule above, which also covers `exports/`, since the export is written as a multipart upload and the deletion run removes objects by prefix but not unfinished uploads.
-- Questions for the owner before the first deployment (phase 11):
-  - Run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment, so no login can create temp tables at all?
-    Migration 0041 already holds without it (its functions name their schema and put `pg_temp` last in `search_path`); the revoke would remove the whole class.
-  - Should the operator record keep a deleted tenant's name and domain (in the data of `tenant.created`), or should a redaction path remove them from `operator_events.data`?
-    Today it keeps them: the record is append-only and is Watheeq's own record of which customer it served, and keeping is the choice that can still be undone.
+
+Decided by the owner on 2026-12-24 (phase 11):
+- `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` is not run.
+  Migration 0041 holds without it (its functions name their schema and put `pg_temp` last in `search_path`).
+- The operator record keeps a deleted tenant's name and domain (in the data of `tenant.created`), and no redaction path is added.
+  The record is append-only and is Watheeq's own record of which customer it served.
 
 ## 3. Phase details
 
