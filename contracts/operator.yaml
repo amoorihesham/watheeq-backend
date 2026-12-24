@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.9.0
+  version: 0.10.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -36,7 +36,7 @@ info:
     - `/enrol?token=<token>`: the invitation email (`operator_invited`), valid 7 days. The page calls `POST /auth/enrol/start`, shows the returned `otpauthUri` as a QR code, asks for a password and the first code, and calls `POST /auth/enrol/finish`.
     - `/relink?token=<token>`: the email sent after an Owner resets a second factor (`operator_relink`), valid 24 hours. The page works as above, but asks for the existing password instead of a new one (`purpose` of the start reply says which).
     - `/login`: the sign-in page.
-    - `/tenants/<id>`: the deletion-failure alert (`tenant_deletion_failed`), no token, sign-in required, and sign-in returns to the page.
+    - `/tenants/<id>`: the deletion-failure alert (`tenant_deletion_failed`) and the urgent email sent when the retries stop (`tenant_deletion_stopped`), no token, sign-in required, and sign-in returns to the page.
 
     Sessions: see the `operatorSession` security scheme.
     Sign-in needs a password and a 6-digit authenticator code (TOTP, RFC 6238); there is no sign-in with a password alone.
@@ -76,7 +76,9 @@ tags:
       - A suspended tenant, and an ended tenant during its 30 read-only days, refuse every change and still read and download; the tenant sees 409 `tenant_suspended` or `tenant_ended`.
         A tenant that is both suspended and ended is read-only, so the code is `tenant_ended`, as `TenantState` reads `read_only`.
       - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); from day 31 the system deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
-        A deletion run that fails is tried again until one succeeds.
+        A deletion run that fails is retried once a day, at 00:00 Riyadh time, at most 5 times; the first failed run alerts every active Owner (`tenant_deletion_failed`).
+        When the fifth retry fails, the retries stop, every active Owner gets an urgent email (`tenant_deletion_stopped`), and the operator record gets `tenant.deletion_stopped`.
+        The tenant stays `deleting` until a run succeeds, also after the retries stopped; no operation of this API starts another run.
       - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
       - Tenant-changing actions below appear in the tenant's own record of changes as done by Watheeq, except the contacts, which only the operator record holds.
 
@@ -887,7 +889,7 @@ components:
       type: string
       enum: [setting_up, ready, suspended, read_only, deleting, deleted]
       description: |
-        Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (day 31 on, the run not done yet), `read_only` (ended: days 1 to 30), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
+        Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (from day 31 until a deletion run succeeds, also after the retries stopped), `read_only` (ended: days 1 to 30), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
         A suspended tenant that is also ended reads `read_only`, and its refusals are `tenant_ended`.
         Every value is sent from 0.6.0.
 
@@ -1053,13 +1055,14 @@ components:
         - `tenant.contacts_set`: `count` (how many contacts were set; no name or email, ADR 0005). `targetType` `tenant`. In the operator record only.
         - `tenant.deleted`: `deletedOn`, `backupsExpireOn` (both `YYYY-MM-DD`). `targetType` `tenant`. Written by the system when it deletes the tenant, from day 31, so `operator` is null.
         - `tenant.deletion_failed`: `attempts`. `targetType` `tenant`. Written by the system on the first failed deletion run of a tenant, not on later ones, so `operator` is null.
+        - `tenant.deletion_stopped`: `attempts` (how many deletion runs began, 6 when the first run and its 5 retries all failed). `targetType` `tenant`. Written by the system when the retries stop, so `operator` is null.
         - `tenant.admin_invite_resent`, `tenant.admin_invite_changed`: no keys. `targetType` `user`, `targetId` the ID of the Tenant-Admin account `createTenant` invited. No address is recorded (ADR 0005).
         A client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         action: { type: string, example: tenant.created }
-        operator: { oneOf: [{ $ref: '#/components/schemas/OperatorRef' }, { type: 'null' }], description: "Null for the first-Owner script and for the system's own actions (`tenant.deleted`, `tenant.deletion_failed`)." }
+        operator: { oneOf: [{ $ref: '#/components/schemas/OperatorRef' }, { type: 'null' }], description: "Null for the first-Owner script and for the system's own actions (`tenant.deleted`, `tenant.deletion_failed`, `tenant.deletion_stopped`)." }
         tenantId: { type: [string, 'null'], format: uuid, description: 'The tenant the action changed; null for an action on no tenant. Not a reference: the event outlives a deleted tenant.' }
         targetType: { type: string, example: tenant }
         targetId: { $ref: '#/components/schemas/Id' }

@@ -290,7 +290,7 @@ Every task is ticked only after `pnpm check` passes, run outside VS Code (`syste
 - [x] T8 The day rule moves, in SQL and TypeScript together - done when: migration 0043 replaces `tenant_deletion_due` (header states it supersedes the day comments of 0038 and 0041); 0043 also replaces `delete_tenant_audit_events` with `CREATE OR REPLACE`, same signature, `search_path`, and grants, reading the tenant row `FOR NO KEY UPDATE` and using `pg_catalog.now()` and `pg_catalog.set_config()` (the app's caller `deleteTenantData` already holds that lock, so there is no new wait); `deletionOverdueFrom` and the overdue alert are removed, so only the first failure alerts; `tenant-lifecycle.ts` reads 30, 31, and 24; both land in one commit, since either alone fails the suite; `test/demo/phase-11.test.ts` passes with no edit in this task; guards changed: the SQL rule, the end-date trigger's due check, the TS boundary used by the gate, the session hook, sign-in, the export window, and the reminder window; guard added: the row lock in `delete_tenant_audit_events` / test: `test/audit-deletion-path.test.ts`'s table rewritten by hand around 00:00 Riyadh of day 31 (day 31 of 2027-03-01: 2027-03-30T20:59:59Z false, 21:00:00Z true), compared with both rules; `tenant-lifecycle.test.ts` table at day 30 23:59 and day 31 00:00, reminder day 23 none and day 24 one; the closing-day block of `test/tenant-read-only.test.ts` rewritten by hand for an end date of 2026-11-08 (`deletesOn` 2026-12-08, 2026-12-07T20:50:00Z on day 30, 2026-12-07T21:10:00Z on day 31): day 30 reads and signs in, day 31 is 401; `delete-due-tenants.test.ts` day 30 nothing, day 31 deletes; the trigger refuses moving a date whose day 31 has come and accepts one on day 30; the owner connection clears a due `ends_on` without committing, a member calls `delete_tenant_audit_events`, and the call waits and then, after the commit, is refused with 55000; `delete-due-tenants.test.ts`: only the first failure alerts, and a tenant whose `deletion_failed_at` is before 00:00 of day 31 and fails again from day 31 alerts no one; mutations: removing `FOR NO KEY UPDATE` from 0043 fails the waiting-call case, restoring the overdue alert fails the no-second-alert case, `+ 30` to `+ 29` in 0043 fails the SQL table, `DELETION_DAY` to 30 fails the TS table, `READ_ONLY_LAST_DAY` to 29 fails the day 30 read case, the reminder start to 23 fails the day 23 case / needs: T6, T7
 - [x] T9 Tenants ended under the old rule - done when: no data migration, and a new `test/end-timeline-existing-data.test.ts` pins the behaviour with end dates seeded as the owner relative to `liveDay(db)` / test: (1) an end 28 days back with no marks (old day 29) is read-only, the GC signs in and gets the export link, the sweep deletes nothing, and a cancel succeeds and deletes nothing; (2) an end 29 days back with `deletion_attempts` 2, `deletion_failed_at` set, and `deletion_next_at` an hour on (old hourly retry): the sweep does nothing, and `cancelTenantEnd` and `setTenantEndDate` are 409 `invalid_transition` and write nothing; (3) an end 30 days back is due by the database and the sweep deletes it with its certificate; (4) the tenant of (2) on day 31: the sweep runs it and deletes it, with the tombstone's dates from the run / needs: T8
 - [x] T10 Docs for the new days - done when: operator-design.md section 6 (only the first failure alerts), design.md, codebase.md sections 2 and 7, and the roadmap's FR-8.12c line and `exports/` rule wording ("longer than the 30 days from the earliest build on day 1 to the last download on day 30") match the code / test: docs match the code by grep; `pnpm check` passes / needs: T8, T9
-- [ ] T11 Operator contract for the retries and the stop - done when: `operator.yaml` 0.10.0 carries the B3 changes of the Mini design, with `TenantState` unchanged and `deleting` described as lasting until an attempt succeeds; its `handoff` issue is drafted with one example of the urgent email and the `tenant.deletion_stopped` event, and opens when B3 merges / test: `redocly lint`; the contract tests pass / needs: T10
+- [x] T11 Operator contract for the retries and the stop - done when: `operator.yaml` 0.10.0 carries the B3 changes of the Mini design, with `TenantState` unchanged and `deleting` described as lasting until an attempt succeeds; its `handoff` issue is drafted with one example of the urgent email and the `tenant.deletion_stopped` event, and opens when B3 merges / test: `redocly lint`; the contract tests pass / needs: T10
 - [ ] T12 Daily retry, the cap, and the stop - done when: migration 0044 adds `deletion_stopped_at` and the new template to the outbox check; `recordDeletionFailure` sets the next 00:00 Riyadh, keeps alerting only on the first failure, and at `deletion_attempts >= 6` stops; `delayDeletionRetry` uses the next 00:00 Riyadh on the database clock; the due list skips a stopped tenant; `DELETION_RETRY_MS` is gone; guards added: the cap, the stop filter, the daily schedule / test: `delete-due-tenants.test.ts` with a bucket that refuses: day 31 alerts the active Owners once; a pass at 23:59 of day 31 does not retry and one at 00:00 of day 32 does; days 32 to 35 fail with no alert and no operator event; the day 36 failure stops; a pass on day 37 runs nothing; `deletion_attempts` is 6; a success on day 33 deletes with the certificate; the fallback case sets the next Riyadh midnight; a legacy tenant (T9 case 2) stops after 4 more failures; mutations: the cap removed (a seventh attempt runs), the stop filter removed (day 37 runs), next midnight replaced by one hour (the 23:59 case retries) / needs: T11
 - [ ] T13 One record per attempt - done when: migration 0045 adds `tenant_deletion_runs` as in the Mini design; `deleteTenantData` opens the record in the transaction that adds one to `deletion_attempts` and closes it as `succeeded` in the transaction that sets `deleted_at`; `recordDeletionFailure` closes it as `failed`; the deletion step closes every open record through `recordDeletionFailure` before it reads the due list; the table is in `TENANT_KEPT_TABLES` with its reason and `result` in `ERASURE_COLUMNS`; guards added: the open-record close, the one-open-record index, the success record in step 3's transaction / test: `delete-tenant-data.test.ts`: a success leaves one `succeeded` record after every tenant row is gone, and a step 3 that throws leaves the record open and no `deleted_at`; `delete-due-tenants.test.ts`: three failed passes leave three `failed` records and `deletion_attempts` equals their count; a run killed after its first step (the store wrapper throws an uncatchable stop, or the record is left open by hand) is closed as `failed` by the next pass, which then does not retry before the next 00:00 Riyadh and sends the first-failure alert if it was the first; a second open record for the same tenant is refused by the index; `test/tenant-deletion-schema.test.ts`, `test/erasure-leaves-no-trace.test.ts`, and `test/database-roles.test.ts` pass with the table classified; mutations: the open-record close removed fails the killed-run case, the success close moved out of step 3's transaction fails the throwing-step case, the table removed from `TENANT_KEPT_TABLES` fails the schema test / needs: T12
 - [ ] T14 The urgent email - done when: `tenant_deletion_stopped` is an operator template in English and Arabic with the subject and text of the default, queued once per active Owner in the stop's transaction with `tenant.deletion_stopped { attempts }`; `tenant_deletion_failed`'s text says once a day for 5 days and 35 days; guard added: the stop email is sent once / test: `operator-email-templates.test.ts` (both languages, the link, no tenant name, person, or date); `delete-due-tenants.test.ts` the stop delivers one urgent email to each active Owner and none to an invited, deactivated, or Billing operator, and a second pass sends none; mutation: the stop email queued on every failure past the cap fails the second-pass case / needs: T13
@@ -438,6 +438,51 @@ A screen that states "28 days", "day 22", or "day 29" is now wrong.
 
 - Show the dates from the reply; do not calculate them.
 - Change the text of the end and cancel screens to 30 days and day 31.
+
+## Handoff draft, slice B3
+
+Opens on watheeq-front with the label `handoff` when slice B3 merges; the backend PR number is added then.
+
+Title: `handoff: operator contract 0.10.0, daily deletion retries and the stop`
+
+`contracts/operator.yaml` goes from 0.9.0 to 0.10.0 (minor: a new event action and a new email that links to the tenant page).
+This is slice B3 of phase 12.
+
+#### What changed
+
+- A failed deletion run is retried once a day, at 00:00 Riyadh time, at most 5 times (was: tried again until one succeeds).
+- When the fifth retry fails, the retries stop.
+- At the stop, every active Owner gets the urgent email `tenant_deletion_stopped`, which links to `/tenants/<id>`.
+- At the stop, the operator record gets the new action `tenant.deletion_stopped` with `attempts`, and `operator` is null.
+- The tenant stays `deleting` until a run succeeds, also after the stop.
+- `TenantState` is unchanged, and no operation or reply shape changes.
+
+#### Breaking changes
+
+None.
+A screen that says a failed deletion is retried until it succeeds is now wrong.
+
+#### Example
+
+A tenant ended on 2027-03-01 whose six deletion runs all failed, the last one on 2027-04-05 Riyadh time.
+
+The urgent email is in Arabic and English, its subject starts with "URGENT" and "عاجل", it names no tenant, person, or date, and it links to this page:
+
+```
+<OPERATOR_APP_BASE_URL>/tenants/01933b6e-0000-7000-8000-000000000001
+```
+
+The event in `listOperatorEvents`:
+
+```json
+{ "id": "01933b6e-0000-7000-8000-0000000000e1", "action": "tenant.deletion_stopped", "operator": null, "tenantId": "01933b6e-0000-7000-8000-000000000001", "targetType": "tenant", "targetId": "01933b6e-0000-7000-8000-000000000001", "data": { "attempts": 6 }, "at": "2027-04-04T21:00:04Z" }
+```
+
+#### For the frontend
+
+- Open `/tenants/<id>` from the urgent email too, with sign-in first and a return to the page.
+- Show `tenant.deletion_stopped` in the operator record; a client that does not know it shows the raw text.
+- Do not say that a failed deletion is retried until it succeeds.
 
 ## Notes for the retro
 
