@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.8.0
+  version: 0.9.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -73,9 +73,10 @@ tags:
       | `setTenantEndDate`, `cancelTenantEnd` | Owner |
 
       Suspending, ending, and deleting a tenant (FR-O5.1 to FR-O5.3, FR-O6.1 to FR-O6.6, ADR 0017):
-      - A suspended tenant, and an ended tenant during its 28 read-only days, refuse every change and still read and download; the tenant sees 409 `tenant_suspended` or `tenant_ended`.
+      - A suspended tenant, and an ended tenant during its 30 read-only days, refuse every change and still read and download; the tenant sees 409 `tenant_suspended` or `tenant_ended`.
         A tenant that is both suspended and ended is read-only, so the code is `tenant_ended`, as `TenantState` reads `read_only`.
-      - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); day 29 deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
+      - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); from day 31 the system deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
+        A deletion run that fails is tried again until one succeeds.
       - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
       - Tenant-changing actions below appear in the tenant's own record of changes as done by Watheeq, except the contacts, which only the operator record holds.
 
@@ -396,7 +397,7 @@ paths:
         Roles: Owner, Support, Billing.
         Newest first, ties broken by ID, paged by a cursor.
         A tenant's `state` is derived from its own rows, never stored: `setting_up` until it has a registered email domain and a General Counsel, then `ready`.
-        `suspended`, `read_only` (ended, in its 28 days), `deleting`, and `deleted` are sent from 0.6.0, with the lifecycle dates of `Tenant`; a client shows an unknown state as its raw text.
+        `suspended`, `read_only` (ended, in its 30 days), `deleting`, and `deleted` are sent from 0.6.0, with the lifecycle dates of `Tenant`; a client shows an unknown state as its raw text.
         No reply holds request content (FR-O0.2).
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -626,7 +627,7 @@ paths:
       description: |
         Roles: Owner, Billing. Support is 403.
         Replaces the whole list: 1 to 5 contacts, each with a name, an email address, and the language of the emails they receive.
-        The contacts receive the export notice on the end date, the reminder on day 22, and the deletion certificate; they are kept after the tenant's data is deleted.
+        The contacts receive the export notice on the end date, the reminder 7 days before deletion (day 24, counting the end date as day 1), and the deletion certificate; they are kept after the tenant's data is deleted.
         An empty list, more than 5, or an address that is not valid is 422 `validation_failed`.
         The same email twice (compared without regard to case) is 422 `validation_failed` with the field code `invalid_value` on `contacts.n.email`, `n` being the zero-based position of the second one.
         A deleted or deleting tenant is 409 `invalid_transition`; every other state, a suspended or read-only tenant included, accepts the list.
@@ -663,7 +664,7 @@ paths:
       summary: End a tenant's subscription on a date (FR-O6.1)
       description: |
         Roles: Owner only. Billing and Support are 403.
-        From `endsOn` the tenant is read-only for 28 days (days 1 to 28), its General Counsel downloads the export, and from day 29 the system deletes its data.
+        From `endsOn` the tenant is read-only for 30 days (days 1 to 30), its General Counsel downloads the export, and from day 31 the system deletes its data.
         `endsOn` is a date today or later in Riyadh time and at most 2 years after today; any other date is 422 `validation_failed` with the field code `invalid_value` on `endsOn`.
         The tenant needs a customer contact first, else 409 `no_customer_contact`.
         An end date that has not started may be moved by calling this again; with a different date, while the tenant is read-only, or deleting or deleted, it is 409 `invalid_transition` (cancel first).
@@ -699,9 +700,9 @@ paths:
       summary: Cancel a tenant's end before deletion starts (FR-O6.1)
       description: |
         Roles: Owner only. Billing and Support are 403.
-        Works until day 29 starts; nothing is lost, and the tenant returns to what its other facts say (ready, setting up, or suspended).
+        Works until day 31 starts; nothing is lost, and the tenant returns to what its other facts say (ready, setting up, or suspended).
         A tenant with no end date changes nothing, writes nothing, and answers 200.
-        From day 29 (deleting or deleted) it is 409 `invalid_transition`.
+        From day 31 (deleting or deleted) it is 409 `invalid_transition`.
         Refusals come in the order 403, 404, 409; a refusal writes nothing.
         Writes `tenant.end_cancelled` to the tenant's record of changes as done by Watheeq, and to the operator record.
       responses:
@@ -792,7 +793,7 @@ components:
             code: is_last_owner
             errors: []
     TenantConflict:
-      description: 'The action breaks a tenant state rule. Codes: `invalid_transition` (suspending or resuming an ended tenant, moving an end date already started, cancelling from day 29, or any action on a deleting or deleted tenant), `no_customer_contact` (`setTenantEndDate` on a tenant with no customer contact).'
+      description: 'The action breaks a tenant state rule. Codes: `invalid_transition` (suspending or resuming an ended tenant, moving an end date already started, cancelling from day 31, or any action on a deleting or deleted tenant), `no_customer_contact` (`setTenantEndDate` on a tenant with no customer contact).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -886,7 +887,7 @@ components:
       type: string
       enum: [setting_up, ready, suspended, read_only, deleting, deleted]
       description: |
-        Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (day 29 on, the run not done yet), `read_only` (ended: days 1 to 28), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
+        Derived from the tenant's own rows, never stored, in this order: `deleted` (data removed; only the tombstone is left), `deleting` (day 31 on, the run not done yet), `read_only` (ended: days 1 to 30), `suspended`, `setting_up` (no domain or General Counsel yet), `ready`.
         A suspended tenant that is also ended reads `read_only`, and its refusals are `tenant_ended`.
         Every value is sent from 0.6.0.
 
@@ -1050,8 +1051,8 @@ components:
         - `tenant.suspended`, `tenant.resumed`, `tenant.end_cancelled`: no keys. `targetType` `tenant`.
         - `tenant.end_set`: `endsOn` (a `YYYY-MM-DD` date). `targetType` `tenant`.
         - `tenant.contacts_set`: `count` (how many contacts were set; no name or email, ADR 0005). `targetType` `tenant`. In the operator record only.
-        - `tenant.deleted`: `deletedOn`, `backupsExpireOn` (both `YYYY-MM-DD`). `targetType` `tenant`. Written by the system when day 29 deletes the tenant, so `operator` is null.
-        - `tenant.deletion_failed`: `attempts`. `targetType` `tenant`. Written by the system when a deletion run fails, so `operator` is null.
+        - `tenant.deleted`: `deletedOn`, `backupsExpireOn` (both `YYYY-MM-DD`). `targetType` `tenant`. Written by the system when it deletes the tenant, from day 31, so `operator` is null.
+        - `tenant.deletion_failed`: `attempts`. `targetType` `tenant`. Written by the system on the first failed deletion run of a tenant, not on later ones, so `operator` is null.
         - `tenant.admin_invite_resent`, `tenant.admin_invite_changed`: no keys. `targetType` `user`, `targetId` the ID of the Tenant-Admin account `createTenant` invited. No address is recorded (ADR 0005).
         A client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]
@@ -1089,8 +1090,8 @@ components:
         createdAt: { type: string, format: date-time }
         suspendedSince: { type: [string, 'null'], format: date-time, description: 'When the open suspension began; null when none is open. An ended tenant can still have one open (its state is then `read_only`, `deleting`, or `deleted`).' }
         endsOn: { type: [string, 'null'], format: date, description: 'The first read-only day (day 1), `YYYY-MM-DD` in Riyadh time; null when no end is set.' }
-        readOnlyUntil: { type: [string, 'null'], format: date, description: 'The last read-only day (day 28), `endsOn` plus 27 days; null when no end is set.' }
-        deletesOn: { type: [string, 'null'], format: date, description: 'The day deletion starts (day 29), `endsOn` plus 28 days; null when no end is set. Kept after deletion.' }
+        readOnlyUntil: { type: [string, 'null'], format: date, description: 'The last read-only day (day 30), `endsOn` plus 29 days; null when no end is set.' }
+        deletesOn: { type: [string, 'null'], format: date, description: 'The day deletion starts (day 31), `endsOn` plus 30 days; null when no end is set. Kept after deletion.' }
         deletedOn: { type: [string, 'null'], format: date, description: 'The Riyadh date the data was removed; null until `state` is `deleted`.' }
         backupsExpireOn: { type: [string, 'null'], format: date, description: 'The date the last backup holding the tenant''s data expires; null until `state` is `deleted`.' }
         domains:

@@ -283,7 +283,7 @@ Every task is ticked only after `pnpm check` passes, run outside VS Code (`syste
 - [x] T4 Phase 12 in the roadmap, billing and support renumbered - done when: the table in `docs/roadmap.md` gains row 12 ("A tenant's end follows the 35-day timeline, and a stuck deletion is stopped and escalated", journey O6 (changes), endpoints "end date, export window, deletion run, and certificate on the new days; the deletion summary on `Tenant` and `listTenantDeletionRuns`; the urgent deletion email", size M) and billing and support become rows 13 and 14; the heading reads "Operator API, phases 10 to 14", the split sentence names phase 12 (added 2026-12-24 at the owner's decision) and links this plan, and the billing entry records the two tenant kinds for phase 13 (a paid tenant with a contract record, a trial tenant for a potential customer; phase 13 planning settles trial length, seat limit, and how a trial ends or converts, qualifying the PRD default "no ready tenant without a contract record"); every mention listed under "Mentions of phase 12 and 13" is renumbered except migration 0038, which is never edited; `.product-sync` says `phase: 12` / test: `grep -rniE 'phase 1[234]' docs src test contracts migrations` finds only mentions that mean the phase they name, plus migration 0038's header and the retro line left as written; `pnpm check` passes / needs: none
 - [x] T5 Comments name the day by its role - done when: every comment listed under "Comments (T5)" names the day as "the last read-only day" or "the deletion day" and points at `tenant-lifecycle.ts`, with no behaviour change / test: `pnpm check` passes; a grep of `src/` for `\bday (2[0-9]|3[0-9])\b` outside `tenant-lifecycle.ts` and the `*.test.ts` files (T6 rewords those) finds nothing / needs: none
 - [x] T6 Tests seed the end window by name - done when: `tenant-lifecycle.ts` exports its day constants, `test/support/tenant-lifecycle.ts` has the named helpers (see Defaults taken), every test file listed under "Tests" except the two hand-written tables and the closing-day block of `test/tenant-read-only.test.ts` seeds through them, `test/demo/phase-11.test.ts` included (offsets, titles, and header comment by role), and test titles and comments name days by role; codebase.md section 8 states the rule / test: `pnpm check` passes whole, twice, outside VS Code (it touches about 20 test files, and every case in them counts); check: shift `DELETION_DAY` by one with the helpers following, and the TS hand-written table and the closing-day block fail while the helper-based tests that do not read the database's due rule still pass, which shows the helpers carry the rule (tests that read `tenant_deletion_due` fail too, since the SQL rule did not move) / needs: none
-- [ ] T7 Contracts for the new days - done when: `openapi.yaml` 0.22.0 and `operator.yaml` 0.9.0 carry the B2 changes of the Mini design at every line listed; the two `handoff` issues are drafted with one example each (a tenant ended on 2027-03-01: `deletesOn` 2027-03-31, `readOnlyUntil` 2027-03-30) and open when B2 merges / test: `redocly lint` on both contracts reports no errors; `pnpm vitest run src/platform/contract test/contract-coverage.test.ts` passes / needs: T1
+- [x] T7 Contracts for the new days - done when: `openapi.yaml` 0.22.0 and `operator.yaml` 0.9.0 carry the B2 changes of the Mini design at every line listed; the two `handoff` issues are drafted with one example each (a tenant ended on 2027-03-01: `deletesOn` 2027-03-31, `readOnlyUntil` 2027-03-30) and open when B2 merges / test: `redocly lint` on both contracts reports no errors; `pnpm vitest run src/platform/contract test/contract-coverage.test.ts` passes / needs: T1
 - [ ] T8 The day rule moves, in SQL and TypeScript together - done when: migration 0043 replaces `tenant_deletion_due` (header states it supersedes the day comments of 0038 and 0041); 0043 also replaces `delete_tenant_audit_events` with `CREATE OR REPLACE`, same signature, `search_path`, and grants, reading the tenant row `FOR NO KEY UPDATE` and using `pg_catalog.now()` and `pg_catalog.set_config()` (the app's caller `deleteTenantData` already holds that lock, so there is no new wait); `deletionOverdueFrom` and the overdue alert are removed, so only the first failure alerts; `tenant-lifecycle.ts` reads 30, 31, and 24; both land in one commit, since either alone fails the suite; `test/demo/phase-11.test.ts` passes with no edit in this task; guards changed: the SQL rule, the end-date trigger's due check, the TS boundary used by the gate, the session hook, sign-in, the export window, and the reminder window; guard added: the row lock in `delete_tenant_audit_events` / test: `test/audit-deletion-path.test.ts`'s table rewritten by hand around 00:00 Riyadh of day 31 (day 31 of 2027-03-01: 2027-03-30T20:59:59Z false, 21:00:00Z true), compared with both rules; `tenant-lifecycle.test.ts` table at day 30 23:59 and day 31 00:00, reminder day 23 none and day 24 one; the closing-day block of `test/tenant-read-only.test.ts` rewritten by hand for an end date of 2026-11-08 (`deletesOn` 2026-12-08, 2026-12-07T20:50:00Z on day 30, 2026-12-07T21:10:00Z on day 31): day 30 reads and signs in, day 31 is 401; `delete-due-tenants.test.ts` day 30 nothing, day 31 deletes; the trigger refuses moving a date whose day 31 has come and accepts one on day 30; the owner connection clears a due `ends_on` without committing, a member calls `delete_tenant_audit_events`, and the call waits and then, after the commit, is refused with 55000; `delete-due-tenants.test.ts`: only the first failure alerts, and a tenant whose `deletion_failed_at` is before 00:00 of day 31 and fails again from day 31 alerts no one; mutations: removing `FOR NO KEY UPDATE` from 0043 fails the waiting-call case, restoring the overdue alert fails the no-second-alert case, `+ 30` to `+ 29` in 0043 fails the SQL table, `DELETION_DAY` to 30 fails the TS table, `READ_ONLY_LAST_DAY` to 29 fails the day 30 read case, the reminder start to 23 fails the day 23 case / needs: T6, T7
 - [ ] T9 Tenants ended under the old rule - done when: no data migration, and a new `test/end-timeline-existing-data.test.ts` pins the behaviour with end dates seeded as the owner relative to `liveDay(db)` / test: (1) an end 28 days back with no marks (old day 29) is read-only, the GC signs in and gets the export link, the sweep deletes nothing, and a cancel succeeds and deletes nothing; (2) an end 29 days back with `deletion_attempts` 2, `deletion_failed_at` set, and `deletion_next_at` an hour on (old hourly retry): the sweep does nothing, and `cancelTenantEnd` and `setTenantEndDate` are 409 `invalid_transition` and write nothing; (3) an end 30 days back is due by the database and the sweep deletes it with its certificate; (4) the tenant of (2) on day 31: the sweep runs it and deletes it, with the tombstone's dates from the run / needs: T8
 - [ ] T10 Docs for the new days - done when: operator-design.md section 6 (only the first failure alerts), design.md, codebase.md sections 2 and 7, and the roadmap's FR-8.12c line and `exports/` rule wording ("longer than the 30 days from the earliest build on day 1 to the last download on day 30") match the code / test: docs match the code by grep; `pnpm check` passes / needs: T8, T9
@@ -360,6 +360,79 @@ One operation is added (`listTenantDeletionRuns`, B4) and none is removed; the o
 - A time bound on closing open records (only those older than the longest run): trigger, any caller of `deleteTenantData` outside the sweep.
 - An alert from `delayDeletionRetry` when recording a failure keeps failing: trigger, a stop found late.
 - Phase 11's deferred list stays as written there, except "delete the stored archive when an end is cancelled", which B5 does.
+
+## Handoff drafts, slice B2
+
+Both open on watheeq-front with the label `handoff` when slice B2 merges; the backend PR number is added then.
+
+### Draft 1
+
+Title: `handoff: tenant contract 0.22.0, 30 read-only days and deletion from day 31`
+
+`contracts/openapi.yaml` goes from 0.21.1 to 0.22.0 (minor: no shape changes, but the dates mean something new).
+This is slice B2 of phase 12.
+
+#### What changed
+
+- An ended tenant is read-only for 30 days, days 1 to 30 counting the end date as day 1 (was 28).
+- `getTenantExport` answers through day 30.
+- `Me.tenant.deletesOn` is day 31, the end date plus 30 days (was day 29).
+- From day 31 the tenant has no sessions and no sign-in.
+- A tenant that already has an end date follows the new days.
+
+#### Breaking changes
+
+None in shape.
+A screen that states "28 days" or "day 29", or works out a date from them, is now wrong.
+
+#### Example
+
+`GET /me` for a tenant ended on 2027-03-01, on any of its read-only days, through 2027-03-30 (fields not shown are unchanged):
+
+```json
+{ "tenant": { "id": "01933b6e-0000-7000-8000-000000000001", "name": "Example Co", "state": "read_only", "deletesOn": "2027-03-31" } }
+```
+
+#### For the frontend
+
+- Take the deletion date from `deletesOn`; do not calculate it.
+- Change any text that says 28 days to 30 days.
+
+### Draft 2
+
+Title: `handoff: operator contract 0.9.0, 30 read-only days and deletion from day 31`
+
+`contracts/operator.yaml` goes from 0.8.0 to 0.9.0 (minor: no shape changes, but the dates mean something new).
+This is slice B2 of phase 12.
+
+#### What changed
+
+- `readOnlyUntil` is `endsOn` plus 29 days, and `deletesOn` is `endsOn` plus 30 days.
+- `TenantState` `read_only` is days 1 to 30, and `deleting` starts on day 31.
+- `cancelTenantEnd` works through day 30; from day 31, `cancelTenantEnd` and `setTenantEndDate` are 409 `invalid_transition`.
+- The customer contacts get the reminder 7 days before deletion (day 24).
+- `tenant.deleted` is written from day 31.
+- `tenant.deletion_failed` is written on the first failed run only, and Owners are alerted once (the second alert on day 31 is gone).
+- A failed run is tried again until one succeeds; a daily schedule with a limit comes in a later version.
+- A tenant that already has an end date follows the new days.
+
+#### Breaking changes
+
+None in shape.
+A screen that states "28 days", "day 22", or "day 29" is now wrong.
+
+#### Example
+
+`getTenant` for a tenant ended on 2027-03-01, during its read-only days (fields not shown are unchanged):
+
+```json
+{ "state": "read_only", "endsOn": "2027-03-01", "readOnlyUntil": "2027-03-30", "deletesOn": "2027-03-31", "deletedOn": null, "backupsExpireOn": null }
+```
+
+#### For the frontend
+
+- Show the dates from the reply; do not calculate them.
+- Change the text of the end and cancel screens to 30 days and day 31.
 
 ## Notes for the retro
 
