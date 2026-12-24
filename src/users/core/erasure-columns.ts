@@ -82,6 +82,7 @@ export const ERASURE_COLUMNS: Readonly<Record<string, ErasureClass>> = {
   'schema_migrations.name': 'never_personal',
   'sections.name': 'never_personal',
   'tenant_deletion_runs.result': 'never_personal',
+  'tenant_export_discards.storage_key': 'never_personal',
   'tenant_exports.storage_key': 'never_personal',
   'tenants.name': 'never_personal',
   'users.email': 'erased',

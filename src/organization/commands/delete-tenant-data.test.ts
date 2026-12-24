@@ -231,6 +231,11 @@ async function seed(label: string) {
             VALUES (${tn.tenantId}, ${endsOn}, 'ready', ${exportKey}, 10, ${at}, 1, ${at}, ${at})`.execute(
     t.deps.db,
   );
+  // A discarded export not yet removed; its object is under the same folder as the others.
+  await sql`INSERT INTO tenant_export_discards (tenant_id, storage_key, created_at)
+            VALUES (${tn.tenantId}, ${`exports/${tn.tenantId}/${endsOn}/discarded/export.zip`}, ${at})`.execute(
+    t.deps.db,
+  );
   await addCustomerContact(t.deps.db, tn.tenantId, at);
   await sql`INSERT INTO tenant_suspensions (tenant_id, started_at, ended_at)
             VALUES (${tn.tenantId}, ${at}, ${at})`.execute(t.deps.db);

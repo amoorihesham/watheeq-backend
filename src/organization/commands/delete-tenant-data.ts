@@ -57,6 +57,7 @@ export const TENANT_DATA_TABLES = [
   'request_counters',
   'email_domains',
   'tenant_exports',
+  'tenant_export_discards',
 ] as const satisfies readonly TenantRowsTable[];
 
 /** The two folders of the store a tenant's files live in: uploads and the export archive. */

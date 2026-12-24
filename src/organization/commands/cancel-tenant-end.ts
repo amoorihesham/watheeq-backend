@@ -23,8 +23,8 @@ import { requireTenantNotClosed } from '../tenant-access.ts';
  * Watheeq and to the operator record. Contact emails still queued for the old date are dropped by
  * the sender (`end_changed`). The old date's export row and export notices are deleted, so the same
  * date set again builds a new export and notifies the contacts again. The stored object is not
- * touched here: no store call belongs in this transaction (a rollback could not restore it), the
- * rebuild writes the same key, and deletion removes the whole `exports/<tenantId>/` prefix.
+ * touched here: no store call belongs in this transaction (a rollback could not restore it), a
+ * rebuild writes its own key, and deletion removes the whole `exports/<tenantId>/` prefix.
  * Refuses in the order 403, 404, 409. Locks the caller's operator row, then the tenant row
  * `FOR NO KEY UPDATE`, and judges the state on the locked row at one instant. It also refuses
  * with 409 when the deletion run has begun or the database's own date says the deletion day has

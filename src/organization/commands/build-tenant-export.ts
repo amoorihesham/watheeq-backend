@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { allAuditEvents } from '../../audit/list-audit-events.ts';
 import type { Deps } from '../../deps.ts';
 import { putZip, type ZipEntry } from '../../platform/archive/zip.ts';
@@ -6,14 +7,24 @@ import { exportedRequests } from '../../requests/request-export.ts';
 import { allPeople } from '../../users/all-people.ts';
 import { exportRetryMinutes } from '../core/export-retry.ts';
 import { readOnlyWindowEndDates, riyadhDate } from '../core/tenant-lifecycle.ts';
-import { findNextExportDue, markExportReady, startExportAttempt } from '../queries.ts';
+import {
+  findNextExportDue,
+  findTenantExport,
+  insertExportDiscard,
+  markExportReady,
+  startExportAttempt,
+} from '../queries.ts';
 
 /** The version marker of the archive layout; a changed layout bumps it (ADR 0017). */
 export const EXPORT_FORMAT_VERSION = 1;
 
-/** Where a tenant's export for an end date is stored; deletion removes the `exports/<tenantId>/` prefix. */
-export const exportKeyOf = (tenantId: string, endsOn: string) =>
-  `exports/${tenantId}/${endsOn}/export.zip`;
+/**
+ * Where one build stores its file. Each build has its own key, so a late removal of one file can
+ * never take a newer one; deletion removes the `exports/<tenantId>/` prefix. Readers take the key
+ * from the row and never rebuild it, since older rows hold a key with no build folder.
+ */
+const newExportKey = (tenantId: string, endsOn: string) =>
+  `exports/${tenantId}/${endsOn}/${randomUUID()}/export.zip`;
 
 const json = (name: string, value: unknown): ZipEntry => ({
   name,
@@ -58,6 +69,11 @@ export async function* tenantExportEntries(
  * recorded first with the time of the next try, so a failure anywhere (the store, a file, a crash)
  * leaves a building row that the sweep retries, and a notice is queued only for a ready export.
  * A failure propagates to the sweep, which logs it. Returns false when it was already ready.
+ *
+ * A build that does not end with its key on a ready row records the key in
+ * `tenant_export_discards`, also after a failure, since the store or the database can have done
+ * the work and lost the reply. Removing an object that was never stored succeeds. Only a process
+ * that dies, or a database that cannot take the record, leaves a file with neither.
  */
 export async function buildTenantExport(
   deps: Pick<Deps, 'db' | 'now' | 'config' | 'storage'>,
@@ -74,11 +90,32 @@ export async function buildTenantExport(
   );
   if (attempt === null) return false;
 
-  const storageKey = exportKeyOf(tenantId, endsOn);
-  const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
-  // A cancel that landed during the build deleted the row: nothing is marked and no notice follows.
-  await markExportReady(db, tenantId, endsOn, attempt, { storageKey, sizeBytes, at: now() });
+  const storageKey = newExportKey(tenantId, endsOn);
+  try {
+    const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
+    const ready = { storageKey, sizeBytes, at: now() };
+    // No row to mark: a cancel or the tenant's deletion removed it, or a later attempt owns it.
+    // Nothing is marked, no notice follows, and nothing else names this file.
+    if (!(await markExportReady(db, tenantId, endsOn, attempt, ready))) {
+      await insertExportDiscard(db, tenantId, storageKey, now());
+    }
+  } catch (error) {
+    // The build's own failure is the one worth reporting.
+    await discardUnlessReady(deps, { tenantId, endsOn, storageKey }).catch(() => {});
+    throw error;
+  }
   return true;
+}
+
+/** A mark whose reply was lost has committed: the file of a ready row is never discarded. */
+async function discardUnlessReady(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  { tenantId, endsOn, storageKey }: { tenantId: string; endsOn: string; storageKey: string },
+) {
+  const row = await findTenantExport(db, tenantId, endsOn);
+  if (row?.storage_key !== storageKey) {
+    await insertExportDiscard(db, tenantId, storageKey, now());
+  }
 }
 
 /** The tenant whose export is due now, if any: one per call, so one build per sweep pass. */

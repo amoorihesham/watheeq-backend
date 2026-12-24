@@ -733,6 +733,18 @@ export async function markExportReady(
   return row !== undefined;
 }
 
+/**
+ * Records a stored export file to remove: one that no export row will name any more. A key is
+ * recorded once, however often it is given.
+ */
+export async function insertExportDiscard(db: Db, tenantId: string, storageKey: string, at: Date) {
+  await db
+    .insertInto('tenant_export_discards')
+    .values({ tenant_id: tenantId, storage_key: storageKey, created_at: at })
+    .onConflict((oc) => oc.column('storage_key').doNothing())
+    .execute();
+}
+
 /** Deletes the export row of one end date, so a new end date of the same value builds afresh. */
 export async function deleteTenantExport(db: Db, tenantId: string, endsOn: string) {
   await db

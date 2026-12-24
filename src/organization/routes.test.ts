@@ -496,7 +496,9 @@ describe('GET /tenant-export', () => {
     assertMatchesContract('getTenantExport', res);
     const { url, expiresAt, sizeBytes, deletesOn } = res.json();
     expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
-    expect(new URL(url).pathname).toContain(`/exports/${site.tenantId}/${today}/export.zip`);
+    expect(new URL(url).pathname).toMatch(
+      new RegExp(`/exports/${site.tenantId}/${today}/[0-9a-f-]{36}/export\\.zip$`),
+    );
     expect(expiresAt).toBe(new Date(issuedAt.getTime() + 3_600_000).toISOString());
     expect(deletesOn).toBe(dateOfDay(today, deletionDay));
     const stored = await fetch(url);
@@ -506,6 +508,23 @@ describe('GET /tenant-export', () => {
     expect(bytes.length).toBe(sizeBytes);
     const archive = await readZip(bytes);
     expect(JSON.parse(archive.get('export.json')?.toString() ?? '')).toEqual({ formatVersion: 1 });
+  });
+
+  it('links the file the row names, also one stored with no build folder', async () => {
+    const site = await newTenant();
+    await setEndsOn(t.ownerDb, site.tenantId, TODAY);
+    await startedBuilding(site.tenantId, TODAY);
+    const oldKey = `exports/${site.tenantId}/${TODAY}/export.zip`;
+    await t.deps.db
+      .updateTable('tenant_exports')
+      .set({ status: 'ready', storage_key: oldKey, size_bytes: 10, built_at: DEMO_INSTANT })
+      .where('tenant_id', '=', site.tenantId)
+      .execute();
+
+    const res = await ask(site.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(new URL(res.json().url).pathname.endsWith(`/${oldKey}`)).toBe(true);
   });
 
   it('answers 409 export_not_ready while the export is building and when none was started', async () => {

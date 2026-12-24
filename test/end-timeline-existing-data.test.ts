@@ -204,7 +204,7 @@ describe('a tenant ended under the old rule', () => {
     expect(link.statusCode).toBe(200);
     expect(link.json().deletesOn).toBe(addDays(day.date, 2));
     expect(new URL(link.json().url).pathname).toContain(
-      `/exports/${tenant.tenantId}/${tenant.endsOn}/export.zip`,
+      `/exports/${tenant.tenantId}/${tenant.endsOn}/`,
     );
 
     await cancelTenantEnd(t.deps, await ownerActor(), tenant.tenantId);
