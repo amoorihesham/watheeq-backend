@@ -50,12 +50,15 @@ const EXPORT_SLOW_MS = 30_000;
 const DELETION_SLOW_MS = 30_000;
 
 /** Whether the pass still holds the sweep's lock (`withAdvisoryLock`). */
-type IsHeld = () => Promise<boolean>;
+type IsHeld = () => boolean;
 
-/** The items one by one, ending early once the lock is lost; `pass` then stops too. */
-async function* whileHeld<Item>(items: Item[], isHeld: IsHeld) {
+/**
+ * The items one by one, ending early once the lock is lost. The step still runs what follows its
+ * loop, and `pass` stops after the step.
+ */
+function* whileHeld<Item>(items: Item[], isHeld: IsHeld) {
   for (const item of items) {
-    if (!(await isHeld())) return;
+    if (!isHeld()) return;
     yield item;
   }
 }
@@ -80,9 +83,10 @@ export type Sweep = {
  * The every-minute loop (design.md section 5). Each pass holds a Postgres advisory lock, so with
  * several app instances only one works at a time, and handles each item inside its own
  * try/catch, so one defect never stops the rest. Features add their work to `pass` as they arrive.
- * The lock goes with its database connection, so a pass asks before each step and each item whether
- * it still holds it. Once it is lost, another instance may be working: the item in progress is
- * finished, and the rest waits for the next pass.
+ * The lock goes with its database connection, so a pass asks before each item and after each step
+ * whether it still holds it. Once it is lost, another instance may be working: the item in progress
+ * is finished, and the rest waits for the next pass. The two queuing steps have no items to stop
+ * between and finish whole, which is safe because the outbox's unique key queues each email once.
  */
 export function createSweep(
   deps: Pick<Deps, 'db' | 'now' | 'mail' | 'config' | 'storage'>,
@@ -110,11 +114,11 @@ export function createSweep(
       sendContactEmails,
       cleanUp,
     ]) {
-      if (!(await isHeld())) {
+      await step(isHeld);
+      if (!isHeld()) {
         log.warn({}, 'sweep: the pass lost its lock and stopped; the next pass does the rest');
         return;
       }
-      await step(isHeld);
     }
   }
 
@@ -125,7 +129,7 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing due emails failed');
     }
-    for await (const email of whileHeld(due, isHeld)) {
+    for (const email of whileHeld(due, isHeld)) {
       try {
         await sendOutboxEmail(deps, email);
       } catch (error) {
@@ -146,7 +150,7 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing due operator emails failed');
     }
-    for await (const email of whileHeld(due, isHeld)) {
+    for (const email of whileHeld(due, isHeld)) {
       try {
         await sendOperatorEmail(deps, email);
       } catch (error) {
@@ -239,7 +243,7 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing unfinished deletion runs failed');
     }
-    for await (const tenantId of whileHeld(unfinished, isHeld)) {
+    for (const tenantId of whileHeld(unfinished, isHeld)) {
       log.warn({ tenantId }, 'sweep: a deletion run never finished, recording it as failed');
       await recordFailedDeletion(tenantId);
     }
@@ -292,7 +296,7 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing due contact emails failed');
     }
-    for await (const email of whileHeld(due, isHeld)) {
+    for (const email of whileHeld(due, isHeld)) {
       try {
         await sendContactEmail(deps, email);
       } catch (error) {
@@ -318,8 +322,10 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing escalation candidates failed');
     }
+    let checked = 0;
     let fired = 0;
-    for await (const candidate of whileHeld(candidates, isHeld)) {
+    for (const candidate of whileHeld(candidates, isHeld)) {
+      checked += 1;
       try {
         fired += (await fireEscalations(deps, candidate)).length;
       } catch (error) {
@@ -332,7 +338,11 @@ export function createSweep(
     const durationMs = Math.round(elapsedClock() - started);
     // Over the Q2 trigger the pass is a warning, so it is seen before it is a problem.
     const report = durationMs > ESCALATION_SLOW_MS ? log.warn : log.info;
-    report.call(log, { requests: candidates.length, fired, durationMs }, 'sweep: escalations');
+    report.call(
+      log,
+      { requests: candidates.length, checked, fired, durationMs },
+      'sweep: escalations',
+    );
   }
 
   /**
@@ -347,7 +357,7 @@ export function createSweep(
       purgeOperatorSessions,
       purgeContactEmails,
     ];
-    for await (const purge of whileHeld(purges, isHeld)) {
+    for (const purge of whileHeld(purges, isHeld)) {
       try {
         await purge(deps);
       } catch (error) {
@@ -360,7 +370,7 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing stale uploads failed');
     }
-    for await (const upload of whileHeld(stale, isHeld)) {
+    for (const upload of whileHeld(stale, isHeld)) {
       try {
         await removeStaleUpload(deps, upload);
       } catch (error) {
