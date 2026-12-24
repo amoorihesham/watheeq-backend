@@ -7,8 +7,8 @@ import { deletionDay, endDateOnDay, lastReadOnlyDay } from './support/tenant-lif
 
 /**
  * Migration 0041 (ADR 0016, Q6): the only way a member of `watheeq_app` removes audit events is
- * `delete_tenant_audit_events`, and only for a tenant whose deletion day has come on the database's clock.
- * End dates are set relative to the database's own Riyadh date, never an app clock.
+ * `delete_tenant_audit_events`, and only for a tenant whose deletion day has come on the database's
+ * clock. End dates are set relative to the database's own Riyadh date, never an app clock.
  */
 
 const database = useTestDatabase();

@@ -299,8 +299,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   Mailpit keeps its mail in memory too (`tmpfs` on its `/tmp`), since tests waiting for an email timed out behind the same flood; S3 (SeaweedFS) still writes to disk, because dev uploads share its server (see phase-5.notes.md).
 - A test that compares two HTTP replies for sameness leaves out the headers that vary by time (`date`), and a comment there says why.
   Why: Node's `date` header changes each second, so a comparison of the whole header sets fails at random (phase 11).
-- Tests seed a tenant's end window through the named helpers of `test/support/tenant-lifecycle.ts`, and their titles and comments name a day by its role (the last read-only day, the deletion day), never its number.
-  The exceptions are the hand-written tables of `src/organization/core/tenant-lifecycle.test.ts` and `test/audit-deletion-path.test.ts`, whose expected values are written by hand, and a phase demo that asserts the owner's timeline.
+- Tests seed a tenant's end window through the named helpers of `test/support/tenant-lifecycle.ts`, and their titles and comments name a day by its role, never by a number the rule can move.
+  Those numbers are the reminder's first day, the last read-only day, the deletion day, and days counted from them; day 1 is always the end date.
+  The exceptions are the hand-written tables of `src/organization/core/tenant-lifecycle.test.ts` and `test/audit-deletion-path.test.ts`, the closing-day block of `test/tenant-read-only.test.ts` (`the day an ended tenant closes`: session, sign-in, and `/me` at the boundary), whose dates and instants are all written by hand, and a phase demo that asserts the owner's timeline.
   Why: phase 11 spread the day numbers through about 20 test files, so a change of the rule had to touch each one.
 - Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.

@@ -8,7 +8,7 @@ import { addActiveOperator } from '../../test/support/operators.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import { deletionDay, endDateOnDay, lastReadOnlyDay } from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
-import { addDays, deletionOverdueFrom, riyadhDate } from '../organization/core/tenant-lifecycle.ts';
+import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep } from './sweep.ts';
@@ -28,10 +28,6 @@ const log = {
   error: (fields: object, message: string) => logged.push({ fields, message }),
 };
 const HOUR = 3_600_000;
-/** The last day of an end date before its deletion is overdue (`deletionOverdueFrom`). */
-const lastDayBeforeOverdue =
-  (Date.parse(riyadhDate(deletionOverdueFrom('2026-01-01'))) - Date.parse('2026-01-01')) /
-  (24 * HOUR);
 const atOffset = (ms: number) => new Date(day.instant.getTime() + ms);
 
 let owners: { a: string; b: string; deactivated: string; invited: string; billing: string };
@@ -414,7 +410,7 @@ describe('a failed deletion', () => {
 
     // The database's date is now the last day before the deletion is overdue; the app clock, a day
     // on at 09:00Z, reads 12:00 Riyadh of the next day, twelve hours into being overdue.
-    await setEnd(tenant.tenantId, lastDayBeforeOverdue);
+    await setEnd(tenant.tenantId, deletionDay + 1);
     await sweepAt(atOffset(24 * HOUR), refusingStorage()).tick();
     expect(await alerts()).toHaveLength(4);
 
@@ -429,7 +425,7 @@ describe('a failed deletion', () => {
 
     // The last day before the deletion is overdue is today by the database; it ends at 00:00
     // Riyadh, which is 21:00Z of the same date.
-    await setEnd(tenant.tenantId, lastDayBeforeOverdue);
+    await setEnd(tenant.tenantId, deletionDay + 1);
     const overdue = new Date(`${day.date}T21:00:00Z`);
 
     await sweepAt(new Date(overdue.getTime() - 1000), refusingStorage()).tick();

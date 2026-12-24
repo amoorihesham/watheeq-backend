@@ -22,13 +22,13 @@ import {
   makeTenantWithoutSection,
   TEST_PASSWORD,
 } from './support/tenant.ts';
-import { dateOfDay, deletionDay, lastReadOnlyDay, startOfDay } from './support/tenant-lifecycle.ts';
+import { dateOfDay, deletionDay } from './support/tenant-lifecycle.ts';
 
 /**
  * ADR 0017, FR-O5.1, FR-O6.2: a suspended tenant and an ended one (read-only from its end date
- * through its last read-only day) refuse every operation that changes something with 409 `tenant_suspended` or
- * `tenant_ended` and write nothing, while every read, download, and operation marked
- * `x-when-read-only: allowed` answers.
+ * through its last read-only day) refuse every operation that changes something with 409
+ * `tenant_suspended` or `tenant_ended` and write nothing, while every read, download, and operation
+ * marked `x-when-read-only: allowed` answers.
  *
  * The walk starts from the contract: every built operation must be in exactly one list below,
  * and the list must agree with the contract's method and mark, so a new operation fails
@@ -651,16 +651,16 @@ describe('a tenant that works', () => {
 
 describe('the day an ended tenant closes', () => {
   // The end date is day 1; the deletion day starts at 00:00 Riyadh, 21:00 UTC the evening before.
+  // Written by hand: a date or instant computed as production computes it would agree with its bugs.
   const endsOn = '2026-11-08';
   let s: Seeded;
   beforeAll(async () => {
     s = await seed();
     await endOn(s.tenantId, endsOn);
   });
-  const deletesOn = dateOfDay(endsOn, deletionDay);
-  const readOnlyEnds = startOfDay(endsOn, lastReadOnlyDay + 1).getTime();
-  const lastReadOnlyLate = new Date(readOnlyEnds - 10 * 60_000); // 23:50, last read-only day
-  const dueEarly = new Date(startOfDay(endsOn, deletionDay).getTime() + 10 * 60_000); // 00:10 Riyadh
+  const deletesOn = '2026-12-06';
+  const lastReadOnlyLate = new Date('2026-12-05T20:50:00Z'); // 23:50 Riyadh, last read-only day
+  const dueEarly = new Date('2026-12-05T21:10:00Z'); // 00:10 Riyadh, deletion day
 
   it('on the last read-only day reads and signs in; on the deletion day the same session and a new sign-in are refused', async () => {
     const readOnlyApp = appAt(lastReadOnlyLate);

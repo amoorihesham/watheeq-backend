@@ -42,10 +42,10 @@ import { readZip } from '../support/zip-reader.ts';
  * `beforeAll` with that date. The instant must be near the real time because the export link is
  * signed at the app clock and the object store checks the signing time against its real clock (a
  * link signed at a fixed 09:00Z was refused from 10:00Z on). The reminder's first day and the
- * deletion day cannot be reached by moving the app clock alone, so the demo moves the end date back from the
- * owner connection (`t.ownerDb`), as the command tests do, and with it the dates of the rows that
- * name that end date (the export and its notice), which is what they would hold had the end date
- * been that day from the start. No guard is changed.
+ * deletion day cannot be reached by moving the app clock alone, so the demo moves the end date back
+ * from the owner connection (`t.ownerDb`), as the command tests do, and with it the dates of the
+ * rows that name that end date (the export and its notice), which is what they would hold had the
+ * end date been that day from the start. No guard is changed.
  *
  * The sweep's pass, which builds the export, queues and sends the emails, and deletes, is called
  * from here; the server runs without a sweep so nothing else holds the pass lock.

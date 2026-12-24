@@ -19,16 +19,17 @@ import {
 } from './support/tenant-lifecycle.ts';
 
 /**
- * FR-O6.5, NFR-O4: from the deletion day (the database's Riyadh date, or once the deletion run has marked
- * the tenant) until its data is gone, and after that for the tombstone, every operator command
- * that takes a tenant is 409 `invalid_transition` and writes nothing. The read still answers, and
- * shows `deleting` or `deleted` with the dates.
+ * FR-O6.5, NFR-O4: from the deletion day (the database's Riyadh date, or once the deletion run has
+ * marked the tenant) until its data is gone, and after that for the tombstone, every operator
+ * command that takes a tenant is 409 `invalid_transition` and writes nothing. The read still
+ * answers, and shows `deleting` or `deleted` with the dates.
  *
  * The walk starts from the contract: every operation under `/tenants/{id}` must be in exactly one
  * list below, so a new one fails `every tenant operation is classified` until a person decides.
  * The three states are built as production builds them: the database's own date moved with an end
  * date set through the owner connection (the app clock is pinned weeks behind, so only the
- * database's date can say the deletion day has come), the run's mark, and the real `deleteTenantData`.
+ * database's date can say the deletion day has come), the run's mark, and the real
+ * `deleteTenantData`.
  *
  * Mutations (each removed alone, restored after; counts in docs/phases/phase-11.md notes):
  * `requireTenantNotClosed` in each of renameTenant, changeTenantSuspension (suspend and resume),
