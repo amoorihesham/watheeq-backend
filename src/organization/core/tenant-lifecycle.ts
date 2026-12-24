@@ -49,6 +49,11 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** The first 00:00 Riyadh after an instant; at 00:00 itself, the next day's. */
+export function nextRiyadhMidnight(at: Date): Date {
+  return new Date(Date.parse(addDays(riyadhDate(at), 1)) - RIYADH_OFFSET_MS);
+}
+
 /** The last read-only date (day 30) for an end date, which is day 1. */
 export function readOnlyUntilOf(endsOn: string): string {
   return addDays(endsOn, READ_ONLY_LAST_DAY - 1);

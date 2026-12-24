@@ -6,7 +6,12 @@ import { liveDay, useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
-import { deletionDay, endDateOnDay, lastReadOnlyDay } from '../../test/support/tenant-lifecycle.ts';
+import {
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
+  startOfDay,
+} from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
 import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
@@ -29,6 +34,9 @@ const log = {
 };
 const HOUR = 3_600_000;
 const atOffset = (ms: number) => new Date(day.instant.getTime() + ms);
+/** 00:00 Riyadh, `n` days after the deletion day of a tenant for which today is that day. */
+const midnight = (n: number) => startOfDay(endDateOnDay(day.date, deletionDay), deletionDay + n);
+const before = (at: Date) => new Date(at.getTime() - 1000);
 
 let owners: { a: string; b: string; deactivated: string; invited: string; billing: string };
 let ownerMail: { a: string; b: string };
@@ -130,6 +138,7 @@ function tenantRow(tenantId: string) {
       'deletion_attempts',
       'deletion_failed_at',
       'deletion_next_at',
+      'deletion_stopped_at',
     ])
     .where('id', '=', tenantId)
     .executeTakeFirstOrThrow();
@@ -338,7 +347,7 @@ describe('a failed deletion', () => {
     expect(row.deleted_at).toBeNull();
     expect(row.deletion_attempts).toBe(1);
     expect(row.deletion_failed_at).toEqual(day.instant);
-    expect(row.deletion_next_at).toEqual(atOffset(HOUR));
+    expect(row.deletion_next_at).toEqual(midnight(1));
     expect(await objectsOf(tenant.tenantId)).toBe(1);
     expect(await certificates(tenant.tenantId)).toEqual([]);
     expect(await failureEvents(tenant.tenantId)).toEqual([
@@ -361,26 +370,21 @@ describe('a failed deletion', () => {
     expect(logged.map((l) => l.message)).toContain('sweep: deleting a tenant failed');
   });
 
-  it('retries after an hour and not before, records each failure on the tenant, and writes an event and alerts only on the first', async () => {
+  it('retries at the next 00:00 Riyadh and not before, records each failure on the tenant, and writes an event and alerts only on the first', async () => {
     const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
 
-    await sweepAt(atOffset(HOUR - 1000), refusingStorage()).tick();
+    await sweepAt(before(midnight(1)), refusingStorage()).tick();
     expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(1);
 
-    await sweepAt(atOffset(HOUR), refusingStorage()).tick();
+    await sweepAt(midnight(1), refusingStorage()).tick();
     const row = await tenantRow(tenant.tenantId);
     expect(row.deletion_attempts).toBe(2);
-    expect(row.deletion_failed_at).toEqual(atOffset(HOUR));
-    expect(row.deletion_next_at).toEqual(atOffset(2 * HOUR));
+    expect(row.deletion_failed_at).toEqual(midnight(1));
+    expect(row.deletion_next_at).toEqual(midnight(2));
     // The operator record cannot be deleted, so only the failure that alerts is written to it; the
     // attempt count and the failure time are in the tenant row.
     expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([{ attempts: 1 }]);
-
-    await sweepAt(atOffset(2 * HOUR), refusingStorage()).tick();
-    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(3);
-    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([{ attempts: 1 }]);
-    // Three failed passes, three attempts, one event and one alert for each of the two Owners.
     expect(await alerts()).toHaveLength(2);
   });
 
@@ -462,11 +466,12 @@ describe('a failed deletion', () => {
         'sweep: recording a failed deletion failed',
       ]),
     );
-    // Nothing was recorded, but the tenant waits an hour, and the next pass after that retries it.
+    // Nothing was recorded, but the tenant waits for the next 00:00 Riyadh by the database's
+    // clock, and the pass after that retries it.
     const row = await tenantRow(tenant.tenantId);
     expect(row.deletion_failed_at).toBeNull();
-    expect(row.deletion_next_at).not.toBeNull();
-    await sweepAt(atOffset(24 * HOUR)).tick();
+    expect(row.deletion_next_at).toEqual(midnight(1));
+    await sweepAt(midnight(1)).tick();
     expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
   });
 
@@ -479,11 +484,108 @@ describe('a failed deletion', () => {
     });
     expect((await tenantRow(stuck.tenantId)).deleted_at).toBeNull();
 
-    // An app clock a day back: the stuck tenant's wait (an hour on the database's clock) has not
+    // An app clock a day back: the stuck tenant's wait (to the database's next midnight) has not
     // passed, so this pass skips it and deletes the other. The database says both are due.
     await sweepAt(atOffset(-24 * HOUR)).tick();
 
     expect((await tenantRow(stuck.tenantId)).deleted_at).toBeNull();
     expect((await tenantRow(other.tenantId)).deleted_at).not.toBeNull();
+  });
+});
+
+/** `DELETION_MAX_ATTEMPTS`, written by hand: the first run and 5 daily retries. */
+describe('the stop after the last retry', () => {
+  const eventsOf = async (tenantId: string) =>
+    (
+      await t.deps.db
+        .selectFrom('operator_events')
+        .select('action')
+        .where('tenant_id', '=', tenantId)
+        .execute()
+    ).map((e) => e.action);
+
+  /** The first run on the deletion day and the first four retries, all refused by the store. */
+  async function failedUpToTheLastRetry() {
+    const tenant = await newTenant(deletionDay);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    for (let n = 1; n <= 4; n++) await sweepAt(midnight(n), refusingStorage()).tick();
+    return tenant;
+  }
+
+  it('stops when the fifth retry fails (cap in record-deletion-failure.ts, stop filter in queries.ts): no run after it, and the retries alert no one', async () => {
+    const tenant = await failedUpToTheLastRetry();
+    const retried = await tenantRow(tenant.tenantId);
+    expect(retried.deletion_attempts).toBe(5);
+    expect(retried.deletion_stopped_at).toBeNull();
+    expect(await alerts()).toHaveLength(2);
+    expect(await eventsOf(tenant.tenantId)).toEqual(['tenant.deletion_failed']);
+
+    await sweepAt(midnight(5), refusingStorage()).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(6);
+
+    // A day on, with a store that works again: a seventh run would delete the tenant.
+    await sweepAt(midnight(6)).tick();
+    const after = await tenantRow(tenant.tenantId);
+    expect(after.deletion_attempts).toBe(6);
+    expect(after.deletion_stopped_at).toEqual(midnight(5));
+    expect(after.deleted_at).toBeNull();
+    expect(await objectsOf(tenant.tenantId)).toBe(1);
+  });
+
+  it('runs once more when the stop and the retry time are cleared, and a failure stops it again', async () => {
+    const tenant = await failedUpToTheLastRetry();
+    await sweepAt(midnight(5), refusingStorage()).tick();
+    const clear = () =>
+      t.ownerDb
+        .updateTable('tenants')
+        .set({ deletion_stopped_at: null, deletion_next_at: null })
+        .where('id', '=', tenant.tenantId)
+        .execute();
+
+    await clear();
+    await sweepAt(midnight(6), refusingStorage()).tick();
+    const again = await tenantRow(tenant.tenantId);
+    expect(again.deletion_attempts).toBe(7);
+    expect(again.deletion_stopped_at).toEqual(midnight(6));
+
+    await clear();
+    await sweepAt(midnight(6)).tick();
+    expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
+  });
+
+  it('is deleted with its certificate by a retry that succeeds before the stop', async () => {
+    const tenant = await newTenant(deletionDay);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    await sweepAt(midnight(1), refusingStorage()).tick();
+
+    await sweepAt(midnight(2)).tick();
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deleted_at).not.toBeNull();
+    expect(row.deletion_attempts).toBe(3);
+    expect(row.deletion_stopped_at).toBeNull();
+    expect(await certificates(tenant.tenantId)).toHaveLength(2);
+  });
+
+  it('stops a tenant that failed twice under the old hourly retry after 4 more failures', async () => {
+    const tenant = await newTenant(deletionDay);
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({
+        deletion_attempts: 2,
+        deletion_failed_at: day.instant,
+        deletion_next_at: atOffset(HOUR),
+      })
+      .where('id', '=', tenant.tenantId)
+      .execute();
+
+    await sweepAt(atOffset(HOUR), refusingStorage()).tick();
+    for (let n = 1; n <= 2; n++) await sweepAt(midnight(n), refusingStorage()).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_stopped_at).toBeNull();
+
+    await sweepAt(midnight(3), refusingStorage()).tick();
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_attempts).toBe(6);
+    expect(row.deletion_stopped_at).toEqual(midnight(3));
   });
 });

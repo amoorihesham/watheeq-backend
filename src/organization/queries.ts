@@ -777,7 +777,8 @@ export async function findTenantDeletionFacts(db: Db, tenantId: string) {
 /**
  * The tenant whose deletion run is due now, if any: one per call. Due is the database's own rule
  * and clock (`tenant_deletion_due(ends_on, now())`, ADR 0016), never the app's; only the retry
- * time, which the app wrote itself, is compared with the app's `now`. Oldest end date first.
+ * time, which the app wrote itself, is compared with the app's `now`. A tenant whose deletion
+ * stopped is never listed. Oldest end date first.
  */
 export async function findNextTenantDeletionDue(db: Db, now: Date) {
   return (
@@ -785,6 +786,7 @@ export async function findNextTenantDeletionDue(db: Db, now: Date) {
       .selectFrom('tenants')
       .select('id')
       .where('deleted_at', 'is', null)
+      .where('deletion_stopped_at', 'is', null)
       .where(sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`)
       .where((eb) => eb.or([eb('deletion_next_at', 'is', null), eb('deletion_next_at', '<=', now)]))
       .orderBy('ends_on')
@@ -814,14 +816,25 @@ export async function markTenantDeletionFailed(db: Db, tenantId: string, at: Dat
     .execute();
 }
 
+/** Stops the retries: the sweep skips the tenant until `deletion_stopped_at` is cleared. */
+export async function markTenantDeletionStopped(db: Db, tenantId: string, at: Date) {
+  await db
+    .updateTable('tenants')
+    .set({ deletion_stopped_at: at })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
 /**
- * The fallback when a failure could not be recorded: waits an hour on the database's own clock
- * and touches nothing else, so one tenant whose record fails cannot hold every other due tenant.
+ * The fallback when a failure could not be recorded: waits until the next 00:00 Riyadh on the
+ * database's own clock and touches nothing else, so one tenant whose record fails cannot hold every other due tenant.
  */
 export async function delayTenantDeletionRetry(db: Db, tenantId: string) {
   await db
     .updateTable('tenants')
-    .set({ deletion_next_at: sql<Date>`now() + interval '1 hour'` })
+    .set({
+      deletion_next_at: sql<Date>`((now() at time zone 'Asia/Riyadh')::date + 1)::timestamp at time zone 'Asia/Riyadh'`,
+    })
     .where('id', '=', tenantId)
     .execute();
 }

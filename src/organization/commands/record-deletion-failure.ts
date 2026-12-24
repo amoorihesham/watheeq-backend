@@ -2,26 +2,30 @@ import type { Deps } from '../../deps.ts';
 import { queueOperatorEmail } from '../../notifications/commands/queue-operator-email.ts';
 import { findActiveOwnerIds } from '../../operators/active-owners.ts';
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
+import { nextRiyadhMidnight } from '../core/tenant-lifecycle.ts';
 import {
   delayTenantDeletionRetry,
   findTenantDeletionFailureFacts,
   findTenantRowForUpdate,
   markTenantDeletionFailed,
+  markTenantDeletionStopped,
 } from '../queries.ts';
 
-/** A failed run is tried again this long after it failed. */
-export const DELETION_RETRY_MS = 3_600_000;
+/** The runs a tenant's deletion gets before it stops: the first and 5 daily retries. */
+export const DELETION_MAX_ATTEMPTS = 6;
 
 /**
  * Records a deletion run that failed and alerts the Owners, in one transaction under the tenant
- * row lock: `deletion_failed_at` and `deletion_next_at` (one hour on) and, only on the tenant's
+ * row lock: `deletion_failed_at` and `deletion_next_at` (the next 00:00 Riyadh, so one retry a
+ * day) and, only on the tenant's
  * first failure (no earlier `deletion_failed_at`), `tenant.deletion_failed` with the attempt count
  * in the operator record (no operator) and one `tenant_deletion_failed` operator email to every
- * active Owner. The record cannot be deleted, so the hourly retries are not written to it: the
+ * active Owner. The record cannot be deleted, so the retries are not written to it: the
  * attempt count is in `tenants.deletion_attempts` and the last failure time in
  * `deletion_failed_at`.
  *
- * Every retry updates the tenant row and sends nothing. Invited and deactivated Owners get none.
+ * A failure of run `DELETION_MAX_ATTEMPTS` or later also sets `deletion_stopped_at`: no more
+ * retries. Every retry before it updates the tenant row only and sends nothing. Invited and deactivated Owners get none.
  * It never adds an attempt: `deleteTenantData` did, when the run began. A tenant deleted meanwhile
  * has nothing to record.
  * Returns how many Owners it alerted.
@@ -36,7 +40,12 @@ export async function recordDeletionFailure(
     if (!facts || facts.deleted_at !== null) return 0;
 
     const at = now();
-    await markTenantDeletionFailed(tx, tenantId, at, new Date(at.getTime() + DELETION_RETRY_MS));
+    await markTenantDeletionFailed(tx, tenantId, at, nextRiyadhMidnight(at));
+
+    // The stop: whatever must happen with it goes in this block, in this transaction.
+    if (facts.deletion_attempts >= DELETION_MAX_ATTEMPTS) {
+      await markTenantDeletionStopped(tx, tenantId, at);
+    }
 
     if (facts.deletion_failed_at !== null) return 0;
 
@@ -64,8 +73,8 @@ export async function recordDeletionFailure(
 }
 
 /**
- * The fallback when `recordDeletionFailure` itself fails: the tenant waits an hour on the
- * database's clock, so it is not the oldest due tenant again on the next pass and cannot hold the
+ * The fallback when `recordDeletionFailure` itself fails: the tenant waits until the next 00:00
+ * Riyadh on the database's clock, so it is not the oldest due tenant again on the next pass and cannot hold the
  * others. One statement, nothing else touched.
  */
 export async function delayDeletionRetry({ db }: Pick<Deps, 'db'>, tenantId: string) {

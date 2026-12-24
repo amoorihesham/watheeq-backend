@@ -390,6 +390,7 @@ export interface Tenants {
   deletion_attempts: Generated<number>;
   deletion_failed_at: Timestamp | null;
   deletion_next_at: Timestamp | null;
+  deletion_stopped_at: Timestamp | null;
   ends_on: string | null;
   id: Generated<string>;
   name: string;

@@ -3,6 +3,7 @@ import {
   addDays,
   deletesOnOf,
   deriveTenantLifecycle,
+  nextRiyadhMidnight,
   readOnlyUntilOf,
   readOnlyWindowEndDates,
   reminderDueEndDates,
@@ -152,5 +153,16 @@ describe('readOnlyWindowEndDates', () => {
     expect(readOnlyWindowEndDates('2026-12-30').from).toBe('2026-12-01');
     expect(readOnlyWindowEndDates('2026-12-31').from > '2026-12-01').toBe(true);
     expect(readOnlyWindowEndDates('2027-01-07')).toEqual({ from: '2026-12-09', to: '2027-01-07' });
+  });
+});
+
+describe('nextRiyadhMidnight', () => {
+  it.each([
+    ['one second before 00:00 Riyadh', '2027-03-31T20:59:59Z', '2027-03-31T21:00:00Z'],
+    ['exactly 00:00 Riyadh', '2027-03-31T21:00:00Z', '2027-04-01T21:00:00Z'],
+    ['midday', '2027-04-01T09:00:00Z', '2027-04-01T21:00:00Z'],
+    ['the last day of a year', '2027-12-31T12:00:00Z', '2027-12-31T21:00:00Z'],
+  ])('at %s is the next 00:00 Riyadh', (_name, at, expected) => {
+    expect(nextRiyadhMidnight(new Date(at))).toEqual(new Date(expected));
   });
 });
