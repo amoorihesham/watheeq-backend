@@ -983,13 +983,14 @@ export async function deleteTenantAuditEvents(db: Db, tenantId: string): Promise
 
 /**
  * Marks the tombstone as deleted at the database's `now()`, the clock that decided the tenant was
- * due, and returns that instant. The date of the backups' expiry follows in `setBackupsExpireOn`,
- * since it is the Riyadh date of this instant plus the retention.
+ * due, and returns that instant. A deleted tenant is neither stopped nor waiting for a retry. The
+ * date of the backups' expiry follows in `setBackupsExpireOn`, since it is the Riyadh date of this
+ * instant plus the retention.
  */
 export async function markTenantDeleted(db: Db, tenantId: string): Promise<Date> {
   const row = await db
     .updateTable('tenants')
-    .set({ deleted_at: sql<Date>`now()` })
+    .set({ deleted_at: sql<Date>`now()`, deletion_stopped_at: null, deletion_next_at: null })
     .where('id', '=', tenantId)
     .returning('deleted_at')
     .executeTakeFirstOrThrow();

@@ -92,12 +92,15 @@ Both are resolved; the resolution is written under each.
   Today it reads with no lock, so a direct call as `watheeq_app` can act on an end date whose cancel, begun before midnight, has not committed yet.
   The app's caller, `deleteTenantData`, already holds that lock, so it waits no longer than before.
   Why: a migration that has run is never edited, and one function is the one SQL home of the rule; `CREATE OR REPLACE` keeps the ACL, which the catalogue walk of `test/database-roles.test.ts` checks.
-- A failed run is retried at 00:00 Riyadh of the next day (`deletion_next_at`, from the app clock), not 24 hours after the failure.
+- A failed run is retried from 00:00 Riyadh of the day after the run started (`deletion_next_at`, from the app clock), not 24 hours after the failure.
+  When the failure is recorded after that time (a run that crossed midnight, or a crash closed the next day), the retry is due at once, and still at most one run starts per Riyadh day.
   Why: one retry per calendar day keeps the fifth retry on day 36, the deadline, even when the first attempt ran late in day 31.
-- The cap is 6 begun runs (`DELETION_MAX_ATTEMPTS = 6`: the first and 5 retries), counted by the existing `tenants.deletion_attempts`, which stays the counter; it is not derived from the run records (Q1).
+- The cap is 6 counted runs (`DELETION_MAX_ATTEMPTS = 6`: the first and 5 retries), counted by the existing `tenants.deletion_attempts`, which stays the counter; it is not derived from the run records (Q1).
   Why: the cancel, the end-date guard, and `tenantAccessAt` already read it under the tenant lock; a tenant ended under the old hourly retry has attempts and no run records (T9 case 2), so a count of records would let a cancel revive a tenant whose files a run may have removed; and the summary stays a read of the tenant row with no join.
 - Each attempt's record is opened in the same transaction that adds one to `deletion_attempts`, so the counter and the records agree for every run since migration 0045; a test pins `deletion_attempts` equal to the count of records for a tenant with no legacy marks.
   Why: two writes in one transaction cannot drift, and the pin catches a path that writes one without the other.
+- A run that failed before it could open its record is counted and recorded as `failed` in the failure's own transaction, unless the tenant is stopped, deleted, or no longer due by the database's rule.
+  Why: without the count such a tenant would fail daily with no stop and no urgent email; without the checks a cancel that landed after the due list would leave a failure mark on a live tenant.
 - The success record is closed as `succeeded` in step 3's transaction, the one that sets `deleted_at`, deletes `TENANT_DATA_TABLES`, and writes `tenant.deleted`; `tenant_deletion_runs` is in `TENANT_KEPT_TABLES` with the reason "Watheeq's operator-side history of each deletion attempt, with no tenant content", so the run never deletes it and `test/tenant-deletion-schema.test.ts` classifies it.
   Why: the record and the deletion commit together or roll back together, so a deleted tenant always shows its success and a rolled-back run never does.
 - A run whose process died after it began is recorded like this: its record was written as started (`finished_at` and `result` null), and the deletion step of the next pass, before it reads the due list, closes every open record as `failed` through `recordDeletionFailure`, which sets the next retry, sends the first-failure alert, or stops at the cap as for any failure.
@@ -113,7 +116,7 @@ Both are resolved; the resolution is written under each.
 - The stop is a new column `tenants.deletion_stopped_at`, set by `recordDeletionFailure` in the same transaction that closes the record as `failed`, writes `tenant.deletion_stopped`, and queues the urgent emails; the due list skips a stopped tenant, and the summary's `stopped` reads it.
   Why: the column makes the stop, its record, and its alert happen together or not at all, and it is the one fact the engineer clears to allow one more run; deriving the stop from `deletion_attempts >= 6` would leave nothing to clear.
 - When `recordDeletionFailure` itself fails, the fallback `delayDeletionRetry` sets `deletion_next_at` to the next 00:00 Riyadh by the database's clock (today one hour) and leaves the record open, so the next pass closes it as `failed` like a crashed run.
-  Why: the cap counts begun runs, so an hourly fallback would spend the five retries in five hours, and closing the record late keeps the alert and the stop on the normal path.
+  Why: the cap counts attempts, so an hourly fallback would spend the five retries in five hours, and closing the record late keeps the alert and the stop on the normal path.
 - Alerts: the first failure keeps `tenant_deletion_failed` (its text now says Watheeq retries once a day for 5 days and promises deletion within 35 days of the end); the day-31 "overdue" alert and `deletionOverdueFrom` are removed in B2 (T8), since with the new days the overdue instant is the deletion day itself; the stop sends the new operator email `tenant_deletion_stopped` once to every active Owner.
   Why: the owner's decision.
 - The urgent email's subject starts with "URGENT" and "عاجل"; its text says the deletion of a tenant's data keeps failing (no count, since 6 runs have failed at the first stop and more at a later one), the retries have stopped, the deadline of 35 days after the end date promised to the customer has come, and someone must act now, with the `/tenants/<tenantId>` link; it names no tenant, person, or date.
@@ -229,8 +232,8 @@ deleted   state deleted   { result: succeeded, attempts: 2, lastRunAt: 2027-03-3
 
 - Open records first: the deletion step of each pass, under the sweep's advisory lock and before it reads the due list, finds every record with `finished_at` null and runs `recordDeletionFailure` on its tenant, which closes it as `failed`.
 - Deletion run: the first step as today (lock, re-check due on the database clock, add one to `deletion_attempts`) also inserts the run's record as started; the due list also needs `deletion_stopped_at is null`.
-- Success: step 3's transaction, which sets `deleted_at`, also closes the record as `succeeded` with `finished_at` the database's `now()`.
-- Failure: under the tenant lock, `recordDeletionFailure` closes the open record as `failed` and sets `deletion_failed_at` (the same instant) and `deletion_next_at` (next 00:00 Riyadh); on the first failure it writes `tenant.deletion_failed` and alerts; when `deletion_attempts >= 6` it also sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues `tenant_deletion_stopped` to every active Owner; otherwise nothing else.
+- Success: step 3's transaction, which sets `deleted_at`, also closes the record as `succeeded` with `finished_at` from the app clock, the one that wrote `started_at`; `deleted_at` stays on the database clock, and the success clears `deletion_stopped_at` and `deletion_next_at`.
+- Failure: under the tenant lock, `recordDeletionFailure` closes the open record as `failed`, or, when there is none and the tenant is not stopped, deleted, or no longer due, adds one to `deletion_attempts` and inserts a record already closed as `failed`; it sets `deletion_failed_at` (the same instant) and `deletion_next_at` (the first 00:00 Riyadh after the run started); on the first failure it writes `tenant.deletion_failed` and alerts; when `deletion_attempts >= 6` it also sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues `tenant_deletion_stopped` to every active Owner; otherwise nothing else.
 - Reads: `getTenant` and `listTenants` derive `deletion` from columns they already select plus `deletion_stopped_at`; `listTenantDeletionRuns` reads `tenant_deletion_runs` for one tenant after the same existence check as `getTenant`.
 - Cancel (Q2 (c)): in the transaction as today, plus one `tenant_export_discards` row per stored key of the cancelled date; after the commit, delete the object by its build prefix under `S3_TIMEOUT_MS`, then the discard row; any failure is swallowed and the sweep's discard step, which runs every pass, finishes it.
 
@@ -339,9 +342,9 @@ One operation is added (`listTenantDeletionRuns`, B4) and none is removed; the o
 - `tenant_deletion_due` is `IMMUTABLE` and its result for the same inputs changes; no index, generated column, or check uses it today (grep of migrations 0038 to 0042), and a later one must not, or the replace leaves stale stored values.
 - During a deploy the migration runs before the new code starts, so for a moment old code says day 29 while the database says day 31: old sessions close two days early and old code cannot delete early, since both the due list and the audit function read the database; the safe direction, no step needed.
 - A tenant whose run began under the old rule can be readable again on days 29 and 30 with some of its files already removed; only development databases can hold one, and T9 pins what it does; trigger to make a begun run close the tenant in `tenantAccessAt`: a deployed environment holds such a tenant.
-- If `recordDeletionFailure` keeps failing (the database is down), the stop and the urgent email never happen and the daily retries continue past day 36; the fallback logs at error each time; trigger to alert from the fallback path: a stop that should have happened is found late.
+- If `recordDeletionFailure` keeps failing for a run that began, its record stays open and the tenant is never retried, stopped, or alerted; for a run that never began, the daily tries go on and nothing is counted; the only sign is the error log line of each pass or try (Deferred hardening).
 - The urgent email rides the operator outbox; if mail is down on day 36, it is retried with the outbox's schedule, and the summary's `stopped` on the tenant page is the second sign (Q1).
-- Closing every open record as failed relies on the sweep's advisory lock being the only way a run starts; a caller of `deleteTenantData` outside the sweep, or a pass that loses its lock while a run is still working, would see a live run as crashed and record a false failure; trigger to close only records older than a time bound: any caller of `deleteTenantData` outside the sweep.
+- Closing every open record as failed relies on the sweep's advisory lock being the only way a run starts; a caller of `deleteTenantData` outside the sweep, or a pass that loses its lock while a run is still working, would see a live run as crashed and record a false failure; the advisory lock is held on one connection while the work uses others, so if that one connection drops, another instance can mark a live run failed, and a failure of that live run is then counted a second time; trigger to close only records older than a time bound: any caller of `deleteTenantData` outside the sweep, or a second app instance in a deployed environment.
 - A tenant ended under the old rule can have `deletion_attempts` above the number of its records, so its attempt list is shorter than its summary's `attempts`; only development databases can hold one, and T17 pins its summary.
 - The summary and the records are written by the same transactions but read from different places (the tenant row and `tenant_deletion_runs`); a later path that writes one without the other makes the page and the list disagree, which T13's pin of `deletion_attempts` against the record count catches.
 - The run records are a new kept table whose rows outlive the tenant; if a later change adds tenant content to them (an error text, a file name), the deletion would keep that content; `test/operator-no-content.test.ts` and the "no failure reason" default guard it.
@@ -360,8 +363,8 @@ One operation is added (`listTenantDeletionRuns`, B4) and none is removed; the o
 - A backoff per discard row: trigger, the discard step spends more than 5 seconds in one pass.
 - Pagination of `listTenantDeletionRuns`: trigger, a tenant with more than 50 records.
 - A failure reason on each run record, kept free of tenant content: trigger, an operator asks why a run failed.
-- A time bound on closing open records (only those older than the longest run): trigger, any caller of `deleteTenantData` outside the sweep.
-- An alert from `delayDeletionRetry` when recording a failure keeps failing: trigger, a stop found late.
+- A time bound on closing open records (only those older than the longest run): trigger, any caller of `deleteTenantData` outside the sweep, or a second app instance in a deployed environment (a dropped lock connection lets it mark a live run failed).
+- An alert when a failed run cannot be recorded (today only log lines, and a tenant whose record stays open is never retried, stopped, or alerted): trigger, `sweep: recording a failed deletion failed` in a deployed environment, or a tenant still `deleting` after day 36 that is not stopped.
 - Phase 11's deferred list stays as written there, except "delete the stored archive when an end is cancelled", which B5 does.
 
 ## Handoff drafts, slice B2
@@ -451,6 +454,8 @@ This is slice B3 of phase 12.
 #### What changed
 
 - A failed deletion run is retried once a day, at 00:00 Riyadh time, at most 5 times (was: tried again until one succeeds).
+  A failure recorded after that time is retried at once, still at most one run per Riyadh day.
+- A run that fails before it can begin counts as one of the runs.
 - When the fifth retry fails, the retries stop.
 - At the stop, every active Owner gets the urgent email `tenant_deletion_stopped`, which links to `/tenants/<id>`.
 - At the stop, the operator record gets the new action `tenant.deletion_stopped` with `attempts`, and `operator` is null.
@@ -555,3 +560,12 @@ The event in `listOperatorEvents`:
 - T14 mutations (2026-12-24, each alone in `record-deletion-failure.ts` (caller: the sweep's deletion step), only `delete-due-tenants.test.ts` run, restored after):
   the stop email sent once, `facts.deletion_stopped_at === null` removed, failed `sends each active Owner one urgent email at the stop, and none after it` (1 of 25, 4 emails for 2);
   the stop in one transaction, its event and emails moved to a second transaction after the commit, failed 2 of 25, `stops, records the stop, and queues the urgent email together or not at all` among them.
+- Slice B3 review (2026-12-24): a run that never began is now counted, the retry is computed from the run's start, both ends of a success record use the app clock, and a success clears the stop.
+  A real `cancelTenantEnd` cannot commit between the due list and the lock in a test, since the database's clock cannot be moved before midnight, so the case clears the end date as the owner in a held transaction.
+- Slice B3 review mutations (2026-12-24, each alone, restored after):
+  the count, `markTenantDeletionAttempt` removed from `recordDeletionFailure` (caller: the sweep's deletion step), failed `is counted and recorded as failed, so it stops after 6 like any other` (1 of 27 of `delete-due-tenants.test.ts`);
+  the due check, `!facts.due` removed there, failed `records nothing when the end is cancelled between the due list and the lock` (1 of 27);
+  the stopped check of a run with no record, `facts.deletion_stopped_at !== null` removed there, failed `sends each active Owner one urgent email at the stop, and none after it` (1 of 27);
+  the not-yet-stopped check of the stop, `facts.deletion_stopped_at === null` removed there, failed the same case, through a run begun outside the sweep on the stopped tenant (1 of 27);
+  the retry from the run's start, `nextRiyadhMidnight(at)` instead of the start, failed the midnight-crossing case and the crash-closed-a-day-later case (2 of 29);
+  the step 3 row lock, `findTenantRowForUpdate` removed from step 3 of `deleteTenantData`, failed only `makes a run wait while another is deleting, then records nothing more` (1 of 18 of `delete-tenant-data.test.ts`); the earlier late-run case passes without it.

@@ -130,14 +130,16 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
 
 ### A deletion run that fails
 
-- **Count:** `deletion_attempts` counts the runs that began, not the runs that failed.
+- **Count:** `deletion_attempts` counts every run, also one that failed before it could begin.
   A run adds one and opens its record in `tenant_deletion_runs` in one transaction, before it touches any file.
   A partial unique index refuses a second open record for a tenant, so two runs of one tenant never overlap.
   A successful run closes its record in the transaction that marks the tenant deleted.
   No record holds a failure reason, since an error text can carry object keys or row values; the reason is in the server log.
-- **Failure:** one transaction sets `deletion_failed_at`, sets `deletion_next_at` to the next 00:00 Riyadh, and closes the open record as `failed`.
+- **Failure:** one transaction sets `deletion_failed_at`, sets `deletion_next_at` to the first 00:00 Riyadh after the run started, and closes the open record as `failed`.
   The retry runs on the first pass from that time, so a deletion gets at most one run per Riyadh day.
-  A failure before the run began counts no run and has no record.
+  When the failure is recorded after that time (a run that crossed midnight, or a crash closed the next day), the retry is due at once.
+- **A failure before the run began** (there is no open record): the same transaction adds one to `deletion_attempts` and inserts a record already closed as `failed`, then goes on as any failure.
+  It writes nothing for a tenant that is stopped, deleted, or no longer due by the database's rule, such as one whose end was cancelled after the sweep listed it.
 - **First failure:** the same transaction writes `tenant.deletion_failed` to the operator record and queues the operator email `tenant_deletion_failed` to every active Owner.
   The retries between the first failure and the stop write nothing to the operator record, which cannot be trimmed, and alert no one.
 - **Stop:** when a run fails and `deletion_attempts` is 6 or more (the first run and 5 retries), the same transaction sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues the urgent operator email `tenant_deletion_stopped` to every active Owner.
@@ -147,14 +149,18 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   The link holds no token, unlike the invitation and relink links (the comment in migration 0033 about a single-use token is true of those two only): the page needs sign-in, and sign-in returns to it (`operator.yaml`).
   The outbox clears the link once the email is sent or given up on.
 - **A run that never finished** (the process died, or its failure could not be recorded): every pass starts by recording each open record as a failure, before it lists what is due.
-  It counts, waits for the next 00:00 Riyadh, alerts, and stops like any other failure, and its `finished_at` is when the pass closed it.
+  It counts, is retried, alerts, and stops like any other failure, and its `finished_at` is when the pass closed it.
   This is safe only because every run happens inside the sweep, under its advisory lock, so a pass that holds the lock knows no run is still working.
+  One case breaks that: the lock is held on one database connection and the work uses others, so if that connection drops, another instance can mark a live run failed.
+  If the live run then succeeds, the tenant is deleted, though that run's record says `failed`; if it then fails, it is counted a second time.
 - **When recording the failure fails too:** the sweep sets `deletion_next_at` to the next 00:00 Riyadh by the database's clock and leaves the record open, so the tenant cannot hold back other deletions.
-  The later passes try again to close the record, and until one does there is no alert and no stop; each failed try is logged.
+  The later passes try again to close the record, and until one does the tenant is never retried, stopped, or alerted; the only sign is the log line of each failed try.
+  A run that never began has no open record, so it is tried again daily, with nothing counted while recording keeps failing.
 - **Clocks:** the database's clock decides whether a tenant is due.
-  `started_at`, `deletion_failed_at`, `deletion_stopped_at`, and `deletion_next_at` come from the app's clock, which is also what `deletion_next_at` is compared with.
+  `started_at`, `finished_at`, `deletion_failed_at`, `deletion_stopped_at`, and `deletion_next_at` come from the app's clock, which is also what `deletion_next_at` is compared with.
   The one exception for `deletion_next_at` is the fallback above, which uses the database's clock.
-  A successful run's `finished_at` is `deleted_at`, from the database's clock.
+  `deleted_at` comes from the database's clock.
+  A successful run also clears `deletion_stopped_at` and `deletion_next_at`, so a deleted tenant never shows as stopped.
 
 ### After a stop (engineer's steps)
 

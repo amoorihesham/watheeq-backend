@@ -76,7 +76,7 @@ tags:
       - A suspended tenant, and an ended tenant during its 30 read-only days, refuse every change and still read and download; the tenant sees 409 `tenant_suspended` or `tenant_ended`.
         A tenant that is both suspended and ended is read-only, so the code is `tenant_ended`, as `TenantState` reads `read_only`.
       - The end date is the first read-only day (a `YYYY-MM-DD` date in Riyadh time); from day 31 the system deletes every row and stored file of the tenant without an operator step, and the tenant stays listed as `deleted`.
-        A deletion run that fails is retried once a day, at 00:00 Riyadh time, at most 5 times; the first failed run alerts every active Owner (`tenant_deletion_failed`).
+        A deletion run that fails is retried once a day, at 00:00 Riyadh time (at once when the failure is recorded after that time), at most 5 times; the first failed run alerts every active Owner (`tenant_deletion_failed`).
         When the fifth retry fails, the retries stop, every active Owner gets an urgent email (`tenant_deletion_stopped`), and the operator record gets `tenant.deletion_stopped`.
         The tenant stays `deleting` until a run succeeds, also after the retries stopped; no operation of this API starts another run.
       - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
@@ -1055,7 +1055,7 @@ components:
         - `tenant.contacts_set`: `count` (how many contacts were set; no name or email, ADR 0005). `targetType` `tenant`. In the operator record only.
         - `tenant.deleted`: `deletedOn`, `backupsExpireOn` (both `YYYY-MM-DD`). `targetType` `tenant`. Written by the system when it deletes the tenant, from day 31, so `operator` is null.
         - `tenant.deletion_failed`: `attempts`. `targetType` `tenant`. Written by the system on the first failed deletion run of a tenant, not on later ones, so `operator` is null.
-        - `tenant.deletion_stopped`: `attempts` (how many deletion runs began, 6 when the first run and its 5 retries all failed). `targetType` `tenant`. Written by the system when the retries stop, so `operator` is null.
+        - `tenant.deletion_stopped`: `attempts` (how many deletion runs were counted, including any that failed before it could begin; 6 when the first run and its 5 retries all failed). `targetType` `tenant`. Written by the system when the retries stop, so `operator` is null.
         - `tenant.admin_invite_resent`, `tenant.admin_invite_changed`: no keys. `targetType` `user`, `targetId` the ID of the Tenant-Admin account `createTenant` invited. No address is recorded (ADR 0005).
         A client shows an unknown code as its raw text.
       required: [id, action, operator, tenantId, targetType, targetId, data, at]

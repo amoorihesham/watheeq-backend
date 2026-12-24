@@ -599,18 +599,44 @@ describe('deleteTenantData', () => {
     );
   });
 
-  it('leaves one succeeded record, ended when the tenant was deleted, after every tenant row is gone', async () => {
+  it("leaves one succeeded record, started and ended on the app's clock, after every tenant row is gone", async () => {
     const seeded = await seed('Recorded');
 
     await deleteTenantData(t.deps, seeded.tenantId, options);
 
     const row = await tenantRow(seeded.tenantId);
+    // The tombstone is dated by the database's clock, the record by the app's (pinned) clock.
     expect(row.deleted_at).not.toBeNull();
-    expect(await runsOf(seeded.tenantId)).toEqual([
-      { finished_at: row.deleted_at, result: 'succeeded' },
+    expect(row.deleted_at).not.toEqual(DEMO_INSTANT);
+    const records = await t.deps.db
+      .selectFrom('tenant_deletion_runs')
+      .select(['started_at', 'finished_at', 'result'])
+      .where('tenant_id', '=', seeded.tenantId)
+      .execute();
+    expect(records).toEqual([
+      { started_at: DEMO_INSTANT, finished_at: DEMO_INSTANT, result: 'succeeded' },
     ]);
     const counts = await rowCountsOf(t.deps.db, seeded.tenantId);
     expect(TENANT_DATA_TABLES.filter((table) => counts[table])).toEqual([]);
+  });
+
+  it('leaves a deleted tenant neither stopped nor waiting for a retry', async () => {
+    const seeded = await seed('Unstopped');
+    // What a live run finds when another instance took it for dead and stopped the deletion.
+    await t.deps.db
+      .updateTable('tenants')
+      .set({ deletion_stopped_at: DEMO_INSTANT, deletion_next_at: DEMO_INSTANT })
+      .where('id', '=', seeded.tenantId)
+      .execute();
+
+    await deleteTenantData(t.deps, seeded.tenantId, options);
+
+    const row = await t.deps.db
+      .selectFrom('tenants')
+      .select(['deletion_stopped_at', 'deletion_next_at'])
+      .where('id', '=', seeded.tenantId)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ deletion_stopped_at: null, deletion_next_at: null });
   });
 
   it('refuses a tenant whose deletion day has not come, and touches nothing (the due check in the command)', async () => {

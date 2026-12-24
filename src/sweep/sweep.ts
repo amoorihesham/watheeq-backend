@@ -167,7 +167,7 @@ export function createSweep(
    * Deletes the data of one tenant whose deletion day has come (ADR 0017), the next that is due:
    * one per pass, because a run deletes every stored file and row of a tenant and must not stall
    * the rest for many tenants at once. A tenant that failed is skipped until its recorded retry
-   * time, the next 00:00 Riyadh, so it never blocks the others, and for good once its deletion
+   * time, the first 00:00 Riyadh after the run started, so it never blocks the others, and for good once its deletion
    * stopped (`DELETION_MAX_ATTEMPTS`). It runs right after the escalations and before
    * every outbox; from the deletion day (`tenant-lifecycle.ts`) no session, operator command, or
    * other step touches the tenant (the lock order exception of `deleteTenantData`). A failure is
@@ -177,7 +177,7 @@ export function createSweep(
    * is the trigger for its own loop.
    *
    * First, every run record still open is recorded as failed, before the due list is read, so a
-   * run that died waits for the next midnight like any failure and still alerts or stops.
+   * run that died is retried like any failure and still alerts or stops.
    */
   async function deleteDueTenant() {
     await closeUnfinishedDeletionRuns();

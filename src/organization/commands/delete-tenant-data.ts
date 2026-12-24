@@ -29,7 +29,8 @@ import {
  * `audit_events` goes through `delete_tenant_audit_events` (migration 0041, replaced in 0043) and never a direct
  * delete. `test/tenant-deletion-schema.test.ts` reads the database's own `tenant_id` columns and
  * foreign keys to `tenants` and fails when a table is in neither this list nor the kept list of `test/support/tenant-kept-tables.ts`
- * (the tombstone, the customer's contacts and their outbox, the suspensions, and the operator record).
+ * (the tombstone, the customer's contacts and their outbox, the suspensions, the operator record,
+ * and the deletion run records).
  */
 export const TENANT_DATA_TABLES = [
   'clock_pauses',
@@ -102,8 +103,8 @@ export type TenantDeletion = {
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
  *    then set `deleted_at` (the database's `now()`, as the due check; `deletedOn` is its Riyadh date and
  *    `backups_expire_on` that date plus the retention) and write `tenant.deleted` to the operator
- *    record with no operator, and closes the run's record as succeeded at `deleted_at`. Any
- *    failure rolls all of it back.
+ *    record with no operator, and closes the run's record as succeeded on the app's clock, the
+ *    one that dated its start. Any failure rolls all of it back.
  *    The same transaction queues the deletion certificate (`tenant_deletion_certificate`) for each
  *    of the tenant's contacts, which are kept, so a deleted tenant has its certificate queued and
  *    a failed run has none (a rolled-back run writes no row). The sender reads the dates from the
@@ -161,7 +162,8 @@ export async function deleteTenantData(
     const deletedOn = riyadhDate(at);
     const backupsExpireOn = addDays(deletedOn, backupRetentionDays);
     await setBackupsExpireOn(tx, tenantId, backupsExpireOn);
-    await closeTenantDeletionRun(tx, tenantId, 'succeeded', at);
+    // The record is on the app's clock at both ends, unlike the tombstone.
+    await closeTenantDeletionRun(tx, tenantId, 'succeeded', now());
     await recordOperatorEvent(
       { db: tx, now: fixedNow(at) },
       {
