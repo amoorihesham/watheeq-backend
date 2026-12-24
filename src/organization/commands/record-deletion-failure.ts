@@ -38,8 +38,9 @@ export const DELETION_MAX_ATTEMPTS = 6;
  * A run that began has an open record, and `deleteTenantData` already counted it. With no open
  * record the run failed before it began: it is counted and recorded here, so it reaches the stop
  * like any other. Nothing is written then for a tenant already stopped or no longer due by the
- * database's rule, such as one whose end was cancelled after the sweep listed it. A tenant
- * deleted meanwhile has nothing to record.
+ * database's rule, such as one whose end was cancelled after the sweep listed it, nor for one
+ * whose retry time is still ahead: this run's failure was already recorded, by an instance that
+ * closed its record while it was still working. A tenant deleted meanwhile has nothing to record.
  */
 export async function recordDeletionFailure(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -54,7 +55,8 @@ export async function recordDeletionFailure(
     let attempts = facts.deletion_attempts;
     let startedAt = await closeTenantDeletionRun(tx, tenantId, 'failed', at);
     if (startedAt === null) {
-      if (facts.deletion_stopped_at !== null || !facts.due) return;
+      const alreadyRecorded = facts.deletion_next_at !== null && facts.deletion_next_at > at;
+      if (facts.deletion_stopped_at !== null || !facts.due || alreadyRecorded) return;
       await markTenantDeletionAttempt(tx, tenantId);
       await insertFailedTenantDeletionRun(tx, tenantId, at);
       attempts += 1;

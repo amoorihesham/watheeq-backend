@@ -712,6 +712,34 @@ describe('the stop after the last retry', () => {
   });
 });
 
+describe('a failure recorded for a deleted tenant', () => {
+  it('writes nothing (the deleted check in record-deletion-failure.ts)', async () => {
+    const tenant = await newTenant(deletionDay);
+    await sweepAt(day.instant).tick();
+    const written = async () => ({
+      row: await tenantRow(tenant.tenantId),
+      runs: await runsOf(tenant.tenantId),
+      events: await t.deps.db
+        .selectFrom('operator_events')
+        .select(['action', 'data'])
+        .where('tenant_id', '=', tenant.tenantId)
+        .orderBy('id')
+        .execute(),
+      emails: await t.deps.db
+        .selectFrom('operator_outbox_emails')
+        .select(['operator_id', 'template'])
+        .orderBy('id')
+        .execute(),
+    });
+    const before = await written();
+    expect(before.row.deleted_at).not.toBeNull();
+
+    await recordDeletionFailure({ ...t.deps, now: fixedNow(midnight(1)) }, tenant.tenantId);
+
+    expect(await written()).toEqual(before);
+  });
+});
+
 /** The database refuses to open a run record, so the run's first transaction rolls back whole. */
 async function withRefusedRunStart(run: () => Promise<void>) {
   await sql`
@@ -841,6 +869,47 @@ describe('the record of each run', () => {
     await sweepAt(midnight(1)).tick();
     expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
     expect(await resultsOf(tenant.tenantId)).toEqual(['failed', 'succeeded']);
+  });
+
+  // Two instances: the second sweep has the lock the first one lost, and closes its live run.
+  it('counts a live run once when another instance closed it as failed and it then fails the same day (the retry time check in record-deletion-failure.ts)', async () => {
+    const tenant = await newTenant(deletionDay);
+    const store = { reached: () => {}, fail: () => {} };
+    const sending = new Promise<void>((resolve) => {
+      store.reached = resolve;
+    });
+    const heldStorage = {
+      bucket: t.deps.storage.bucket,
+      client: {
+        send: () =>
+          new Promise((_resolve, reject) => {
+            store.fail = () => reject(new Error('the store is down'));
+            store.reached();
+          }),
+      },
+    } as unknown as Deps['storage'];
+    const run = deleteTenantData(
+      { ...t.deps, now: fixedNow(day.instant), storage: heldStorage },
+      tenant.tenantId,
+      { backupRetentionDays: 25 },
+    );
+    const failed = expect(run).rejects.toThrow('the store is down');
+    await sending;
+
+    await recordDeletionFailure({ ...t.deps, now: fixedNow(atOffset(60_000)) }, tenant.tenantId);
+    store.fail();
+    await failed;
+    await recordDeletionFailure({ ...t.deps, now: fixedNow(atOffset(HOUR)) }, tenant.tenantId);
+
+    expect(await attemptsOf(tenant.tenantId)).toBe(1);
+    expect(await runsOf(tenant.tenantId)).toEqual([
+      { started_at: day.instant, finished_at: atOffset(60_000), result: 'failed' },
+    ]);
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_failed_at).toEqual(atOffset(60_000));
+    expect(row.deletion_next_at).toEqual(midnight(1));
+    expect(await failureEvents(tenant.tenantId)).toHaveLength(1);
+    expect((await alerts()).map((a) => a.operator_id).sort()).toEqual(ACTIVE_OWNERS());
   });
 
   const startDaysOf = async (tenantId: string) =>

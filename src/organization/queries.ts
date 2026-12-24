@@ -805,6 +805,7 @@ export async function findTenantDeletionFailureFacts(db: Db, tenantId: string) {
         'deleted_at',
         'deletion_attempts',
         'deletion_failed_at',
+        'deletion_next_at',
         'deletion_stopped_at',
         sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`.as('due'),
       ])
