@@ -12,6 +12,7 @@ import { resumeTenant } from './commands/resume-tenant.ts';
 import { type SetTenantContactsInput, setTenantContacts } from './commands/set-tenant-contacts.ts';
 import { type SetTenantEndDateInput, setTenantEndDate } from './commands/set-tenant-end-date.ts';
 import { suspendTenant } from './commands/suspend-tenant.ts';
+import { listTenantDeletionRuns } from './list-tenant-deletion-runs.ts';
 import { type ListTenantsQuery, listTenants } from './list-tenants.ts';
 import { getTenantView } from './tenant-view.ts';
 
@@ -61,6 +62,18 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
       const tenant = await getTenantView(deps, id);
       if (!tenant) throw new Refusal('not_found', 'not_found');
       return tenant;
+    },
+    contract,
+  );
+
+  registerOperation(
+    scope,
+    'listTenantDeletionRuns',
+    async (request) => {
+      const { id } = request.params as { id: string };
+      const runs = await listTenantDeletionRuns(deps, id);
+      if (!runs) throw new Refusal('not_found', 'not_found');
+      return runs;
     },
     contract,
   );

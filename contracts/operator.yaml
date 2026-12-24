@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.10.0
+  version: 0.11.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -67,7 +67,7 @@ tags:
 
       | Operation | Roles allowed |
       |---|---|
-      | `listTenants`, `getTenant` | Owner, Support, Billing |
+      | `listTenants`, `getTenant`, `listTenantDeletionRuns` | Owner, Support, Billing |
       | `createTenant`, `renameTenant`, `resendTenantAdminInvite`, `changeTenantAdminInvite` | Owner, Support |
       | `suspendTenant`, `resumeTenant`, `setTenantContacts` | Owner, Billing |
       | `setTenantEndDate`, `cancelTenantEnd` | Owner |
@@ -79,6 +79,7 @@ tags:
         A deletion run that fails is retried once a day, at 00:00 Riyadh time (at once when the failure is recorded after that time), at most 5 times; the first failed run alerts every active Owner (`tenant_deletion_failed`).
         When the fifth retry fails, the retries stop, every active Owner gets an urgent email (`tenant_deletion_stopped`), and the operator record gets `tenant.deletion_stopped`.
         The tenant stays `deleting` until a run succeeds, also after the retries stopped; no operation of this API starts another run.
+        `Tenant.deletion` sums up the runs, and `listTenantDeletionRuns` lists their records, which the deletion keeps.
       - Suspension and end are independent: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
       - Tenant-changing actions below appear in the tenant's own record of changes as done by Watheeq, except the contacts, which only the operator record holds.
 
@@ -460,12 +461,102 @@ paths:
         Roles: Owner, Support, Billing.
         Shows name, state, the days since creation while the tenant is setting up, its domains, user counts by status, and the first Tenant-Admin invite's address and state.
         Shows no request content and no person's name (FR-O0.2).
+        `deletion` sums up the deletion runs, once a counted one has ended and been recorded.
       responses:
         '200':
           description: The tenant.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Tenant' }
+              examples:
+                retrying:
+                  summary: Three runs failed and the next one is scheduled
+                  value:
+                    id: 01933b6e-0000-7000-8000-000000000001
+                    name: Nakheel
+                    state: deleting
+                    setupDays: null
+                    createdAt: '2026-11-02T08:15:00Z'
+                    suspendedSince: null
+                    endsOn: '2027-03-01'
+                    readOnlyUntil: '2027-03-30'
+                    deletesOn: '2027-03-31'
+                    deletedOn: null
+                    backupsExpireOn: null
+                    domains: [nakheel.sa]
+                    contacts: [{ name: Sara Al-Harbi, email: sara@nakheel.sa, locale: ar }]
+                    userCounts: { prepared: 0, invited: 0, pendingVerification: 0, active: 12, deactivated: 1 }
+                    adminInvite: null
+                    deletion: { result: failed, attempts: 3, lastRunAt: '2027-04-01T21:00:04Z', nextRunAt: '2027-04-02T21:00:00Z', stopped: false }
+                stopped:
+                  summary: The fifth retry failed and the retries stopped
+                  value:
+                    id: 01933b6e-0000-7000-8000-000000000001
+                    name: Nakheel
+                    state: deleting
+                    setupDays: null
+                    createdAt: '2026-11-02T08:15:00Z'
+                    suspendedSince: null
+                    endsOn: '2027-03-01'
+                    readOnlyUntil: '2027-03-30'
+                    deletesOn: '2027-03-31'
+                    deletedOn: null
+                    backupsExpireOn: null
+                    domains: [nakheel.sa]
+                    contacts: [{ name: Sara Al-Harbi, email: sara@nakheel.sa, locale: ar }]
+                    userCounts: { prepared: 0, invited: 0, pendingVerification: 0, active: 12, deactivated: 1 }
+                    adminInvite: null
+                    deletion: { result: failed, attempts: 6, lastRunAt: '2027-04-04T21:00:04Z', nextRunAt: null, stopped: true }
+                deleted:
+                  summary: The second run deleted the tenant
+                  value:
+                    id: 01933b6e-0000-7000-8000-000000000001
+                    name: Nakheel
+                    state: deleted
+                    setupDays: null
+                    createdAt: '2026-11-02T08:15:00Z'
+                    suspendedSince: null
+                    endsOn: '2027-03-01'
+                    readOnlyUntil: '2027-03-30'
+                    deletesOn: '2027-03-31'
+                    deletedOn: '2027-04-01'
+                    backupsExpireOn: '2027-04-26'
+                    domains: []
+                    contacts: [{ name: Sara Al-Harbi, email: sara@nakheel.sa, locale: ar }]
+                    userCounts: { prepared: 0, invited: 0, pendingVerification: 0, active: 0, deactivated: 0 }
+                    adminInvite: null
+                    deletion: { result: succeeded, attempts: 2, lastRunAt: '2027-03-31T21:00:06Z', nextRunAt: null, stopped: false }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /tenants/{id}/deletion-runs:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [tenants]
+      operationId: listTenantDeletionRuns
+      summary: The record of a tenant's deletion runs (FR-O6.5)
+      description: |
+        Roles: Owner, Support, Billing.
+        One record for each run, newest first by `startedAt`, with no pagination; an empty list for a tenant no run has touched.
+        A record holds an ID, two times, and a result: no failure reason and no tenant content (FR-O0.2).
+        The records are Watheeq's own history and outlive the deleted tenant.
+        A record is open, with `finishedAt` and `result` null, while its run works, and also after a run died, until a later pass of the sweep closes it as `failed`; `finishedAt` is then when it was closed.
+        A run that failed before it could begin has the same `startedAt` and `finishedAt`.
+        A tenant whose runs started under the old hourly retry, before these records existed, can have more `deletion.attempts` than records.
+        A deleted tenant's records need not hold a `succeeded` one: a run that was recorded as `failed` while it was still working can go on to delete the tenant.
+      responses:
+        '200':
+          description: The runs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDeletionRunList' }
+              example:
+                items:
+                  - { id: 01933b6e-0000-7000-8000-0000000000d2, startedAt: '2027-03-31T21:00:01Z', finishedAt: '2027-03-31T21:00:06Z', result: succeeded }
+                  - { id: 01933b6e-0000-7000-8000-0000000000d1, startedAt: '2027-03-30T21:00:01Z', finishedAt: '2027-03-30T21:00:04Z', result: failed }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1084,7 +1175,7 @@ components:
     Tenant:
       type: object
       description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite and the customer contacts show names and addresses because an operator typed them.'
-      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, contacts, userCounts, adminInvite]
+      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, contacts, userCounts, adminInvite, deletion]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
@@ -1124,6 +1215,41 @@ components:
               properties:
                 email: { type: string, format: email }
                 state: { type: string, enum: [pending, accepted], description: '`pending` until the Tenant-Admin accepts; resend and change work only while pending.' }
+        deletion:
+          description: 'The summary of the deletion runs; null until the first counted run has ended and been recorded. Kept after deletion.'
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/TenantDeletion'
+    TenantDeletion:
+      type: object
+      required: [result, attempts, lastRunAt, nextRunAt, stopped]
+      properties:
+        result: { type: string, enum: [succeeded, failed], description: '`succeeded` once the tenant is deleted, else `failed`: the result of the last run that ended.' }
+        attempts: { type: integer, minimum: 1, description: 'The runs counted so far, one still working among them.' }
+        lastRunAt:
+          type: string
+          format: date-time
+          description: 'When the last ended run ended; for a run that died, when a later pass recorded it as failed. For a deleted tenant this is the time the tenant was marked deleted, on the database clock, so it can differ slightly from the `finishedAt` of the newest record.'
+        nextRunAt:
+          type: [string, 'null']
+          format: date-time
+          description: 'The earliest time of the next run. It can be in the past: that retry is due or already working, and the sweep, which runs one deletion per pass, takes it up on a coming pass. Null when deleted, when stopped, and after Watheeq cleared a stop, until the run that follows has ended.'
+        stopped: { type: boolean, description: 'True while the retries are stopped; false once the tenant is deleted.' }
+    TenantDeletionRunList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TenantDeletionRun' }
+    TenantDeletionRun:
+      type: object
+      required: [id, startedAt, finishedAt, result]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time, description: 'Null while the record is open.' }
+        result: { type: [string, 'null'], enum: [succeeded, failed, null], description: 'Null while the record is open.' }
     CustomerContact:
       type: object
       required: [name, email, locale]

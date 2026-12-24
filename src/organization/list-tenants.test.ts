@@ -1,3 +1,4 @@
+import type { KyselyPlugin } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
@@ -152,6 +153,55 @@ describe('listTenants', () => {
       state: 'setting_up',
       userCounts: { prepared: 0, invited: 1, pendingVerification: 0, active: 0, deactivated: 0 },
       adminInvite: { email: invited.adminEmail, state: 'pending' },
+    });
+  });
+
+  it('gives each row of a page its own deletion summary, in the same number of queries', async () => {
+    const same = clockAt(35);
+    const untouched = await makeBareTenant(same, { name: 'Summary None' });
+    const failed = await makeBareTenant(same, { name: 'Summary Failed' });
+    const stopped = await makeBareTenant(same, { name: 'Summary Stopped' });
+    const failure = {
+      ends_on: '2020-01-01',
+      deletion_failed_at: at(1),
+      deletion_next_at: at(2),
+    };
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({ ...failure, deletion_attempts: 2 })
+      .where('id', '=', failed.tenantId)
+      .execute();
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({ ...failure, deletion_attempts: 6, deletion_stopped_at: at(1) })
+      .where('id', '=', stopped.tenantId)
+      .execute();
+    let queries = 0;
+    const counter: KyselyPlugin = {
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => {
+        queries += 1;
+        return result;
+      },
+    };
+
+    const page = await listTenants({ ...same, db: same.db.withPlugin(counter) }, { limit: 100 });
+
+    expect(queries).toBe(7);
+    const summaryOf = (id: string) => page.items.find((tenant) => tenant.id === id)?.deletion;
+    expect(summaryOf(untouched.tenantId)).toBeNull();
+    const summary = { result: 'failed', lastRunAt: at(1).toISOString() };
+    expect(summaryOf(failed.tenantId)).toEqual({
+      ...summary,
+      attempts: 2,
+      nextRunAt: at(2).toISOString(),
+      stopped: false,
+    });
+    expect(summaryOf(stopped.tenantId)).toEqual({
+      ...summary,
+      attempts: 6,
+      nextRunAt: null,
+      stopped: true,
     });
   });
 

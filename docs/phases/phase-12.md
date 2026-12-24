@@ -66,7 +66,7 @@ Both are resolved; the resolution is written under each.
   Resolution (2026-12-24, replacing the one above): no new `TenantState` value; the states stay `setting_up` and `ready` (active), `suspended`, `read_only` (ended, day 1 to day 30), `deleting` (from day 31 until an attempt succeeds), and `deleted`.
   Each deletion attempt gets its own record in a new table `tenant_deletion_runs` (when it started and ended, and its result, `succeeded` or `failed`), which is Watheeq's operator-side history, not tenant data, so the deletion keeps it.
   `getTenant` and `listTenants` show a deletion summary, `Tenant.deletion` = `{ result, attempts, lastRunAt, nextRunAt, stopped }`, null until the first attempt ends.
-  Operators read the list of attempts through a new read-only operation, `GET /tenants/{tenantId}/deletion-runs` (`listTenantDeletionRuns`), with `getTenant`'s permissions and no tenant content.
+  Operators read the list of attempts through a new read-only operation, `GET /tenants/{id}/deletion-runs` (`listTenantDeletionRuns`), with `getTenant`'s permissions and no tenant content.
   Unchanged: the stop after the 6th attempt (the first run plus 5 daily retries), the urgent email `tenant_deletion_stopped` to every active Owner, the first-failure alert, and the operator events `tenant.deletion_failed` and `tenant.deletion_stopped`; retries stop when `tenants.deletion_stopped_at` is set.
   The choices the owner left to the plan (the counter, a crashed run, the success record, and where the list lives) are under Defaults taken.
 - **Q2. How the export file of a cancelled end is deleted.**
@@ -207,7 +207,7 @@ deletion: {
 The attempt list (Q1):
 
 ```
-GET /tenants/{tenantId}/deletion-runs   listTenantDeletionRuns   Owner, Support, Billing (as getTenant)
+GET /tenants/{id}/deletion-runs   listTenantDeletionRuns   Owner, Support, Billing (as getTenant)
 200 { items: [{ id, startedAt, finishedAt: date-time | null, result: 'succeeded' | 'failed' | null }] }   newest first
 404 not_found, as getTenant
 ```
@@ -226,6 +226,7 @@ deleted   state deleted   { result: succeeded, attempts: 2, lastRunAt: 2027-03-3
 - Operator `operator.yaml` 0.9.0 (minor, B2, handoff): `readOnlyUntil` is `endsOn` plus 29 days, `deletesOn` plus 30; `read_only` is days 1 to 30, `deleting` from day 31; cancel until day 31; the reminder 7 days before deletion; `tenant.deleted` from day 31; a failed run is tried again until one succeeds.
 - Operator 0.10.0 (minor, B3, handoff): the deletion run is retried once a day up to 5 times and then stops; the action `tenant.deletion_stopped { attempts }`; the urgent email `tenant_deletion_stopped` links to `/tenants/<id>`; `deleting` lasts from day 31 until an attempt succeeds, including after a stop; `TenantState` is unchanged.
 - Operator 0.11.0 (minor, B4, handoff): `Tenant.deletion`, the nullable deletion summary, with the three examples above; the new read-only operation `listTenantDeletionRuns` and its row in the permission table (Owner, Support, Billing).
+- Operator 0.11.1 (patch, B4, same handoff): `listTenantDeletionRuns` is served, so its `x-status: planned` mark is gone (codebase.md section 9).
 - Tenant 0.22.1 (patch, B5, no handoff): the `getTenantExport` example key gains the build folder.
 
 ### Flows
@@ -234,7 +235,7 @@ deleted   state deleted   { result: succeeded, attempts: 2, lastRunAt: 2027-03-3
 - Deletion run: the first step as today (lock, re-check due on the database clock, add one to `deletion_attempts`) also inserts the run's record as started; the due list also needs `deletion_stopped_at is null`.
 - Success: step 3's transaction, which sets `deleted_at`, also closes the record as `succeeded` with `finished_at` from the app clock, the one that wrote `started_at`; `deleted_at` stays on the database clock, and the success clears `deletion_stopped_at` and `deletion_next_at`.
 - Failure: under the tenant lock, `recordDeletionFailure` closes the open record as `failed`, or, when there is none and the tenant is not stopped, deleted, or no longer due, adds one to `deletion_attempts` and inserts a record already closed as `failed`; it sets `deletion_failed_at` (the same instant) and `deletion_next_at` (the first 00:00 Riyadh after the run started); on the first failure it writes `tenant.deletion_failed` and alerts; when `deletion_attempts >= 6` it also sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues `tenant_deletion_stopped` to every active Owner; otherwise nothing else.
-- Reads: `getTenant` and `listTenants` derive `deletion` from columns they already select plus `deletion_stopped_at`; `listTenantDeletionRuns` reads `tenant_deletion_runs` for one tenant after the same existence check as `getTenant`.
+- Reads: `getTenant` and `listTenants` derive `deletion` from the tenant row they already read, with four more columns (`deletion_attempts`, `deletion_failed_at`, `deletion_next_at`, `deletion_stopped_at`); `listTenantDeletionRuns` reads `tenant_deletion_runs` for one tenant after the same existence check as `getTenant`.
 - Cancel (Q2 (c)): in the transaction as today, plus one `tenant_export_discards` row per stored key of the cancelled date; after the commit, delete the object by its build prefix under `S3_TIMEOUT_MS`, then the discard row; any failure is swallowed and the sweep's discard step, which runs every pass, finishes it.
 
 ### Where the old days live (grep of 2026-12-24)
@@ -298,9 +299,9 @@ Every task is ticked only after `pnpm check` passes, run outside VS Code (`syste
 - [x] T13 One record per attempt - done when: migration 0045 adds `tenant_deletion_runs` as in the Mini design; `deleteTenantData` opens the record in the transaction that adds one to `deletion_attempts` and closes it as `succeeded` in the transaction that sets `deleted_at`; `recordDeletionFailure` closes it as `failed`; the deletion step closes every open record through `recordDeletionFailure` before it reads the due list; the table is in `TENANT_KEPT_TABLES` with its reason and `result` in `ERASURE_COLUMNS`; guards added: the open-record close, the one-open-record index, the success record in step 3's transaction / test: `delete-tenant-data.test.ts`: a success leaves one `succeeded` record after every tenant row is gone, and a step 3 that throws leaves the record open and no `deleted_at`; `delete-due-tenants.test.ts`: three failed passes leave three `failed` records and `deletion_attempts` equals their count; a run killed after its first step (the store wrapper throws an uncatchable stop, or the record is left open by hand) is closed as `failed` by the next pass, which then does not retry before the next 00:00 Riyadh and sends the first-failure alert if it was the first; a second open record for the same tenant is refused by the index; `test/tenant-deletion-schema.test.ts`, `test/erasure-leaves-no-trace.test.ts`, and `test/database-roles.test.ts` pass with the table classified; mutations: the open-record close removed fails the killed-run case, the success close moved out of step 3's transaction fails the throwing-step case, the table removed from `TENANT_KEPT_TABLES` fails the schema test / needs: T12
 - [x] T14 The urgent email - done when: `tenant_deletion_stopped` is an operator template in English and Arabic with the subject and text of the default, queued once per active Owner in the stop's transaction with `tenant.deletion_stopped { attempts }`; `tenant_deletion_failed`'s text says once a day for 5 days and 35 days; guard added: the stop email is sent once / test: `operator-email-templates.test.ts` (both languages, the link, no tenant name, person, or date); `delete-due-tenants.test.ts` the stop delivers one urgent email to each active Owner and none to an invited, deactivated, or Billing operator, and a second pass sends none; mutation: the stop email queued on every failure past the cap fails the second-pass case / needs: T13
 - [x] T15 Docs for the retries, the records, and the stop - done when: operator-design.md describes the daily retry, the cap, the stop, the run records and how a crashed run is closed, the urgent email, and the engineer's steps to clear the stop; codebase.md section 7 follows; in the amendment of ADR 0016, the sentence "The daily retries, the stop, and the attempt records are not built yet; until they are, a failed run is retried hourly with no limit." is removed; in the amendment of ADR 0017, the sentence "The daily retries, the stop, the attempt records, and the new handling of a stored export are not built yet; until they are, the code follows the decision above for them." is reworded to name only the new handling of a stored export / test: docs match the code; `pnpm check` passes / needs: T14
-- [ ] T16 Operator contract for the deletion record - done when: `operator.yaml` 0.11.0 adds `Tenant.deletion` (nullable) with the three examples of the Mini design, the operation `listTenantDeletionRuns` with its reply, its 404, and its row in the permission table; its `handoff` issue is drafted with the retrying, stopped, and deleted examples and one attempt list, and opens when B4 merges / test: `redocly lint`; `test/contract-coverage.test.ts` fails until T18 serves the operation and passes after; the contract tests pass / needs: T15
-- [ ] T17 The deletion summary on the tenant page - done when: `getTenant` and `listTenants` answer `deletion` derived from the tenant row as in Defaults taken, with no new query / test: `tenant-view.test.ts`: null before any attempt and while the first attempt is open; the three contract examples from seeded facts; a legacy tenant with attempts and no records shows failed with its attempts; the page's query count unchanged; `list-tenants.test.ts`: the same summary for each row with the list's query count unchanged; guard changed: `nextRunAt` null when stopped or deleted; mutation: `nextRunAt` read without the stop check fails the stopped example / needs: T16
-- [ ] T18 The attempt list - done when: `listTenantDeletionRuns` serves `GET /tenants/{tenantId}/deletion-runs` to Owner, Support, and Billing, newest first, with no tenant content; operator-design.md and codebase.md section 7 follow; guard added: the operation's permission / test: a new test next to the query: an unknown tenant is 404, a tenant that never ran answers an empty list, a stopped tenant answers 6 `failed` records newest first, a deleted tenant answers its records with the last `succeeded`, an open record has null `finishedAt` and `result`; `test/operator-permissions.test.ts` covers the operation; `test/operator-no-content.test.ts` finds no tenant content in its reply; `test/operator-deleted-tenant.test.ts` reads it on a tombstone; mutation: the permission removed fails the permission test / needs: T17
+- [x] T16 Operator contract for the deletion record - done when: `operator.yaml` 0.11.0 adds `Tenant.deletion` (nullable) with the three examples of the Mini design, the operation `listTenantDeletionRuns` with its reply, its 404, and its row in the permission table; its `handoff` issue is drafted with the retrying, stopped, and deleted examples and one attempt list, and opens when B4 merges / test: `redocly lint`; `test/contract-coverage.test.ts` fails until T18 serves the operation and passes after; the contract tests pass / needs: T15
+- [x] T17 The deletion summary on the tenant page - done when: `getTenant` and `listTenants` answer `deletion` derived from the tenant row as in Defaults taken, with no new query / test: `tenant-view.test.ts`: null before any attempt and while the first attempt is open; the three contract examples from seeded facts; a legacy tenant with attempts and no records shows failed with its attempts; the page's query count unchanged; `list-tenants.test.ts`: the same summary for each row with the list's query count unchanged; guard changed: `nextRunAt` null when stopped or deleted; mutation: `nextRunAt` read without the stop check fails the stopped example / needs: T16
+- [x] T18 The attempt list - done when: `listTenantDeletionRuns` serves `GET /tenants/{id}/deletion-runs` to Owner, Support, and Billing, newest first, with no tenant content; operator-design.md and codebase.md section 7 follow; guard added: the operation's permission / test: a new test next to the query: an unknown tenant is 404, a tenant that never ran answers an empty list, a stopped tenant answers 6 `failed` records newest first, a deleted tenant answers its records with the last `succeeded`, an open record has null `finishedAt` and `result`; `test/operator-permissions.test.ts` covers the operation; `test/operator-no-content.test.ts` finds no tenant content in its reply; `test/operator-deleted-tenant.test.ts` reads it on a tombstone; mutation: the permission removed fails the permission test / needs: T17
 - [ ] T19 One key per build and the discard list - done when: migration 0046 adds `tenant_export_discards`; the build stores at `exports/<tenantId>/<endsOn>/<buildId>/export.zip`; a build whose ready mark matches no row records its key as a discard; the table is in `TENANT_DATA_TABLES` and its text column in `ERASURE_COLUMNS`; guards added: the unique key, the orphan discard / test: `build-tenant-export.test.ts` two builds of the same date get different keys; a build cancelled in flight (the existing race, the store wrapper running the real cancel) leaves a discard row for its key; `test/tenant-deletion-schema.test.ts` and `test/erasure-leaves-no-trace.test.ts` pass with the table classified; mutations: a fixed key fails the two-builds case, the orphan discard removed fails the in-flight case / needs: T18
 - [ ] T20 The cancel deletes the export at once - done when: `cancelTenantEnd` records the cancelled date's key as a discard in its transaction and, after the commit, deletes the object under `S3_TIMEOUT_MS` and then the discard row; a store failure or timeout leaves the row and the reply is still 200; guard added: the discard insert / test: `cancel-tenant-end.test.ts` after a cancel no object sits under the build folder and no discard row is left; with a store that refuses or hangs past the timeout the cancel is 200 within the timeout plus a margin, the tenant is ready, and one discard row is left; mutation: the discard insert removed fails the hanging-store case / needs: T19
 - [ ] T21 The sweep finishes the discards - done when: a sweep step, in its own try, deletes up to 20 discards per pass oldest first, each object before its row, each call under `S3_TIMEOUT_MS`; `openapi.yaml` 0.22.1 (patch) updates the example key; operator-design.md, codebase.md, and the roadmap's `exports/` paragraph follow, and phase 11's deferred item "delete the stored archive when an end is cancelled" is marked done; in the amendment of ADR 0017, what T15 left of the sentence "The daily retries, the stop, the attempt records, and the new handling of a stored export are not built yet; until they are, the code follows the decision above for them." (the new handling of a stored export) is removed, and the sentences "Phase 12 builds the changes below." and "The new days are built (migration 0043)." are reworded to say that all the changes below are built; guards added: object before row, the limit / test: `src/sweep/discard-exports.test.ts`: a left discard is deleted on the next pass; the same date set again and rebuilt keeps its new export while the old discard is deleted (the scenario Q2 (b) loses); a store still down leaves the row; a throwing step does not stop the tenant emails; mutations: row deleted before the object fails the store-down case, the key compared by date prefix fails the rebuilt case / needs: T20
@@ -317,7 +318,7 @@ Estimates count source files, one test file per command or guard, docs, and cont
 | B1. Test days by name | `feat/phase-12b1-test-days` | T6 | The suite, the phase 11 demo included, seeds every end window by name and is green with no behaviour change | 24 (lifecycle constants, the support helper, about 21 test files, codebase.md) | none |
 | B2. The new days | `feat/phase-12b2-days` | T7 to T10 | A tenant reads through day 30 and is deleted on day 31 | 17 (migration, lifecycle, `record-deletion-failure.ts`, 6 test files, the existing-data test, 2 contracts, 4 docs, plus the support helper if it changes) | `openapi.yaml` 0.22.0 and `operator.yaml` 0.9.0, both minor with handoffs |
 | B3. Retries, attempt records, and the stop | `feat/phase-12b3-stop` | T11 to T15 | A failing deletion retries daily, records each attempt, closes a crashed one as failed, and stops after 5 retries with an urgent email | 23 (2 migrations, 6 source files, `erasure-columns.ts`, 4 test files, 3 schema and role tests if their lists need an entry, the support helper and `tenant-kept-tables.ts`, contract, 2 docs, 2 ADRs) | `operator.yaml` 0.10.0 minor with handoff |
-| B4. The deletion record for operators | `feat/phase-12b4-deletion-record` | T16 to T18 | The tenant page shows the deletion summary and operators read the attempt list | 15 (5 source files with the new query, 7 test files with the new one, contract, 2 docs) | `operator.yaml` 0.11.0 minor with handoff |
+| B4. The deletion record for operators | `feat/phase-12b4-deletion-record` | T16 to T18 | The tenant page shows the deletion summary and operators read the attempt list | 15 (5 source files with the new query, 7 test files with the new one, contract, 2 docs) | `operator.yaml` 0.11.0 minor and 0.11.1 patch with one handoff |
 | B5. Cancelled exports and the demo | `feat/phase-12b5-discards` | T19 to T22 | A cancel removes the export file at once, the sweep finishes any it could not, and the phase 12 demo runs the whole timeline | 20 (migration, 6 source files, 1 new command and its test, 4 test files, the demo, contract, 3 docs, 1 ADR, this plan's exit ticks) | `openapi.yaml` 0.22.1 patch |
 
 - A carries this plan, so the plan and the owner's decisions merge together, the roadmap names phase 12 before any code, and the comments lose their numbers before any number moves.
@@ -333,7 +334,7 @@ One operation is added (`listTenantDeletionRuns`, B4) and none is removed; the o
 1. Tenant host (B2): `GET /me` (`tenant.deletesOn` is day 31), `getTenantExport` (answers through day 30), sign-in and sessions (refused from day 31).
 2. Operator (B2): `getTenant` and `listTenants` (`readOnlyUntil`, `deletesOn`, the state days), `setTenantEndDate` and `cancelTenantEnd` (allowed through day 30).
 3. Operator (B3): no reply changes; the operator record gains `tenant.deletion_stopped`, and the urgent email links to `/tenants/<id>`.
-4. Operator (B4): `getTenant` and `listTenants` gain `Tenant.deletion`; the new `listTenantDeletionRuns` (`GET /tenants/{tenantId}/deletion-runs`).
+4. Operator (B4): `getTenant` and `listTenants` gain `Tenant.deletion`; the new `listTenantDeletionRuns` (`GET /tenants/{id}/deletion-runs`).
 5. Operator (B5): `cancelTenantEnd` deletes the export at once, with its reply unchanged; tenant `getTenantExport`'s example key gains the build folder.
 
 ## Risks
@@ -361,7 +362,7 @@ One operation is added (`listTenantDeletionRuns`, B4) and none is removed; the o
 - The deadline date in the urgent email (needs data on the operator outbox row): trigger, the owner asks for it.
 - A begun deletion run closes the tenant regardless of the day (`tenantAccessAt` reading `deletion_attempts`): trigger, a deployed environment holds a tenant whose run began before its deletion day.
 - A backoff per discard row: trigger, the discard step spends more than 5 seconds in one pass.
-- Pagination of `listTenantDeletionRuns`: trigger, a tenant with more than 50 records.
+- Pagination of `listTenantDeletionRuns`: trigger, a tenant with more than 50 records (the stop bounds a tenant at 6 records, plus one for each stop an engineer clears).
 - A failure reason on each run record, kept free of tenant content: trigger, an operator asks why a run failed.
 - A time bound on closing open records (only those older than the longest run): trigger, any caller of `deleteTenantData` outside the sweep, or a second app instance in a deployed environment (a dropped lock connection lets it mark a live run failed).
 - An alert when a failed run cannot be recorded (today only log lines, and a tenant whose record stays open is never retried, stopped, or alerted): trigger, `sweep: recording a failed deletion failed` in a deployed environment, or a tenant still `deleting` after day 36 that is not stopped.
@@ -490,6 +491,72 @@ The event in `listOperatorEvents`:
 - Show `tenant.deletion_stopped` in the operator record; a client that does not know it shows the raw text.
 - Do not say that a failed deletion is retried until it succeeds.
 
+## Handoff draft, slice B4
+
+Opens on watheeq-front with the label `handoff` when slice B4 merges; the backend PR number is added then.
+
+Title: `handoff: operator contract 0.11.1, the deletion record of a tenant`
+
+`contracts/operator.yaml` goes from 0.10.0 to 0.11.1 (0.11.0 minor: a new field and a new read-only operation; 0.11.1 patch: the operation is served).
+This is slice B4 of phase 12.
+
+#### What changed
+
+- `Tenant` gains `deletion`, so `getTenant`, `listTenants`, and every other reply that is a `Tenant` carry it.
+- It is `{ result, attempts, lastRunAt, nextRunAt, stopped }`, and null until the first counted deletion run has ended and been recorded.
+- `attempts` counts the runs so far, one still working among them.
+- `lastRunAt` of a run that died is when a later pass recorded it as failed.
+- `lastRunAt` of a deleted tenant is the time it was marked deleted, on the database clock, so it can differ slightly from the `finishedAt` of the newest record.
+- `nextRunAt` can be in the past: that retry is due or already working, and the sweep takes it up on a coming pass.
+- `nextRunAt` is null when deleted, when stopped, and after Watheeq clears a stop, until the run that follows has ended.
+- The new operation `listTenantDeletionRuns` (`GET /tenants/{id}/deletion-runs`, Owner, Support, and Billing) lists one record per run, newest first, without pagination, and 404 for an unknown tenant.
+- A record is `{ id, startedAt, finishedAt, result }`, with `finishedAt` and `result` null while it is open.
+- A tenant whose runs started under the old hourly retry can have more `attempts` than records.
+- A deleted tenant's records need not hold a `succeeded` one, in the rare case of a run recorded as `failed` while it was still working.
+
+#### Breaking changes
+
+None.
+
+#### Example
+
+`deletion` of a tenant ended on 2027-03-01 (fields of `Tenant` not shown are unchanged).
+
+Retrying, `state` is `deleting`:
+
+```json
+{ "deletion": { "result": "failed", "attempts": 3, "lastRunAt": "2027-04-01T21:00:04Z", "nextRunAt": "2027-04-02T21:00:00Z", "stopped": false } }
+```
+
+Stopped, `state` is `deleting`:
+
+```json
+{ "deletion": { "result": "failed", "attempts": 6, "lastRunAt": "2027-04-04T21:00:04Z", "nextRunAt": null, "stopped": true } }
+```
+
+Deleted, `state` is `deleted`:
+
+```json
+{ "deletion": { "result": "succeeded", "attempts": 2, "lastRunAt": "2027-03-31T21:00:06Z", "nextRunAt": null, "stopped": false } }
+```
+
+The attempt list of that deleted tenant:
+
+```json
+{ "items": [
+  { "id": "01933b6e-0000-7000-8000-0000000000d2", "startedAt": "2027-03-31T21:00:01Z", "finishedAt": "2027-03-31T21:00:06Z", "result": "succeeded" },
+  { "id": "01933b6e-0000-7000-8000-0000000000d1", "startedAt": "2027-03-30T21:00:01Z", "finishedAt": "2027-03-30T21:00:04Z", "result": "failed" }
+] }
+```
+
+#### For the frontend
+
+- Show the summary on the tenant page and make a stopped deletion stand out.
+- Do not show a past `nextRunAt` as a missed run; show it as due.
+- Show an open record as not finished yet, with its `startedAt`, and do not claim it is running: the run is working, or it died and no later pass has closed it yet.
+- `finishedAt` of a run that died is when a later pass closed it.
+- Show the runs from `listTenantDeletionRuns`, and do not count them to get `attempts`.
+
 ## Notes for the retro
 
 - This plan was written on 2026-12-24 as `docs/plans/tenant-end-timeline.md`, a feature between phases, and moved here the same day when the owner made it phase 12; billing moved to phase 13 and support to phase 14.
@@ -596,3 +663,27 @@ The event in `listOperatorEvents`:
   both conditions of the unlock removed from `withAdvisoryLock`, failed the four drop cases (4 of 15);
   the lost condition alone, failed the two `after the process has heard` cases (2 of 15);
   the session-ending condition alone, failed the two `before the process has heard` cases (2 of 15).
+- T16 (2026-12-24): `listTenantDeletionRuns` is marked `x-status: planned`; T18 removes the mark, which bumps the contract to 0.11.1 (codebase.md section 9).
+  Until then the `no operation is still planned` case of `test/operator-no-content.test.ts` fails.
+  `deletion` is in `Tenant.properties` and not in `Tenant.required`, so replies still match before T17; T17 adds it to `required` in the change that sends it.
+  The path parameter is `{id}`, as on every tenant path; the plan's text said `{tenantId}` and was corrected in the slice B4 review.
+- T17 (2026-12-24): `deletion` comes from `summarizeDeletion` (`src/organization/core/deletion-summary.ts`), from the tenant row alone, so the page keeps its 7 queries; `Tenant.required` now holds it.
+  It is also null for a row with a failure time and no counted run, which the old hourly retry could leave for a run that failed before it began, since `attempts` is at least 1 in the contract.
+  A tenant deleted before the success cleared the retry time can still hold one, so `nextRunAt` checks the deletion as well as the stop.
+  Guards, each removed alone in `summarizeDeletion`, counted over `tenant-view.test.ts` and `list-tenants.test.ts`, and restored:
+  the stop check of `nextRunAt` failed `shows a stopped deletion with no next run` and `gives each row of a page its own deletion summary` (2 of 26);
+  the deletion check of `nextRunAt` failed `shows a deleted tenant as succeeded` (1 of 26);
+  the null until a run ended failed `is null before any run and while the first run is open` (1 of 26);
+  the null with no counted run failed `is null when no run was counted` (1 of 26).
+- T18 (2026-12-24): the contract is 0.11.1, since codebase.md section 9 bumps the patch for each operation that goes live, also within one slice.
+  Owner, Support, and Billing are every operator role, so `listTenantDeletionRuns` checks no permission, as `getTenant`, and `operator-permissions.ts` gets no entry.
+  The guard of "guard added: the operation's permission" is therefore the operator session the contract requires.
+- T18 mutations (2026-12-24, each alone and restored after; 550 cases: `list-tenant-deletion-runs.test.ts`, `operator-routes.test.ts`, `src/platform/contract`, and the contract coverage, permissions, no content, deleted tenant, tenant isolation, host constraints, and import rules tests):
+  the session, `security: []` added to the operation in `operator.yaml`, failed 2: the `as nobody` cell of `test/operator-permissions.test.ts` and the route test;
+  the order, both `orderBy` removed from `findTenantDeletionRuns` (caller: `listTenantDeletionRuns`), failed 3: the stopped, the deleted, and the same-instant cases;
+  the tie-break, `orderBy('id', 'desc')` removed there, failed the same-instant case (1);
+  the tenant filter, `tenant_id` removed there, failed 5: every case of `list-tenant-deletion-runs.test.ts` but the unknown tenant;
+  the 404 check, `findTenantRow` removed from `listTenantDeletionRuns`, failed 2: the unknown-tenant case and the route test.
+- Slice B4 review mutations (2026-12-24, each alone and restored after; `list-tenant-deletion-runs.test.ts` and `test/operator-deleted-tenant.test.ts` run, 37 cases):
+  the stop, `markTenantDeletionStopped` removed from `recordDeletionFailure` (caller: the test's six failed runs), failed `answers the 6 failed runs of a stopped tenant, newest first` (1 of 37);
+  the success result, `summarizeDeletion` made to answer `failed` for a deleted tenant (callers: `getTenant` and `listTenants`), failed `getTenant and listTenants show it with its dates` of the deleted tenant (1 of 37).

@@ -198,6 +198,30 @@ describe('GET /tenants/{id}', () => {
   });
 });
 
+describe('GET /tenants/{id}/deletion-runs', () => {
+  it('answers 200 with the list to every role, 404 for a stranger, 401 with no session', async () => {
+    const made = await makeBareTenant(t.deps);
+    for (const role of ['owner', 'support', 'billing'] as const) {
+      const operator = await signedIn(role);
+      const res = await get(`/tenants/${made.tenantId}/deletion-runs`, operator.headers);
+
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('listTenantDeletionRuns', res, contract);
+      expect(reply(res)).toEqual({ items: [] });
+    }
+    const owner = await signedIn('owner');
+    const missing = await get(
+      '/tenants/00000000-0000-7000-8000-000000000000/deletion-runs',
+      owner.headers,
+    );
+    expect([missing.statusCode, reply(missing).code]).toEqual([404, 'not_found']);
+    assertMatchesContract('listTenantDeletionRuns', missing, contract);
+    const anonymous = await get(`/tenants/${made.tenantId}/deletion-runs`);
+    expect(anonymous.statusCode).toBe(401);
+    assertMatchesContract('listTenantDeletionRuns', anonymous, contract);
+  });
+});
+
 describe('POST /tenants/{id}/rename', () => {
   it('answers 200 with the renamed tenant, and the same name again 200 writing nothing', async () => {
     const support = await signedIn('support');

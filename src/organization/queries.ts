@@ -413,6 +413,10 @@ const TENANT_VIEW_COLUMNS = [
   'ends_on',
   'deleted_at',
   'backups_expire_on',
+  'deletion_attempts',
+  'deletion_failed_at',
+  'deletion_next_at',
+  'deletion_stopped_at',
 ] as const;
 
 /** A tenant's own row, with the lifecycle facts the view derives from, or null. */
@@ -889,6 +893,20 @@ export async function closeTenantDeletionRun(
     .returning('started_at')
     .executeTakeFirst();
   return closed?.started_at ?? null;
+}
+
+/**
+ * The records of the tenant's deletion runs, newest first; two that started at the same instant
+ * are ordered by ID, newest first, so the order is total.
+ */
+export async function findTenantDeletionRuns(db: Db, tenantId: string) {
+  return db
+    .selectFrom('tenant_deletion_runs')
+    .select(['id', 'started_at', 'finished_at', 'result'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('started_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
 }
 
 /** The tenants whose run record is still open, oldest run first. */

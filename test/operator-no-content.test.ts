@@ -285,6 +285,8 @@ beforeAll(async () => {
   const createdId = String(body(created).id);
   await send('listTenants', { path: '/tenants', cookie });
   await send('getTenant', { path: `/tenants/${tenant.tenantId}`, cookie });
+  // The deleted tenant, so the list has a record to search.
+  await send('listTenantDeletionRuns', { path: `/tenants/${gone.tenantId}/deletion-runs`, cookie });
   await send('renameTenant', {
     path: `/tenants/${tenant.tenantId}/rename`,
     cookie,
@@ -335,6 +337,11 @@ describe('the walk covers the contract', () => {
 
   it('calls every operation exactly once', () => {
     expect([...calledOrder].sort()).toEqual([...liveOperations].sort());
+  });
+
+  it('reads a deletion run list that holds a record', () => {
+    const reply = replies.get('listTenantDeletionRuns');
+    expect(JSON.parse(reply?.text ?? '{}').items).toHaveLength(1);
   });
 
   it('is a walk over real data: the token is distinct and matched whatever its case', () => {

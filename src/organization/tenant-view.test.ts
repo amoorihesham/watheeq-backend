@@ -11,7 +11,9 @@ import {
   setEndsOn,
 } from '../../test/support/tenant-lifecycle.ts';
 import { acceptInvite } from '../auth/commands/accept-invite.ts';
+import { fixedNow } from '../platform/time/now.ts';
 import { createTenant } from './commands/create-tenant.ts';
+import type { DeletionFacts } from './core/deletion-summary.ts';
 import { listTenants } from './list-tenants.ts';
 import { openSuspension } from './queries.ts';
 import { getTenantView } from './tenant-view.ts';
@@ -226,6 +228,118 @@ describe('the tenant view lifecycle', () => {
       deletesOn: dateOfDay(endsOn, deletionDay),
       deletedOn: TODAY,
       backupsExpireOn: daysFromToday(24),
+    });
+  });
+
+  describe('the deletion summary', () => {
+    // The contract's examples: an end on 2027-03-01, read on 2 April.
+    const ENDS_ON = '2027-03-01';
+    const at = (iso: string) => new Date(iso);
+    const RETRYING = {
+      deletion_attempts: 3,
+      deletion_failed_at: at('2027-04-01T21:00:04Z'),
+      deletion_next_at: at('2027-04-02T21:00:00Z'),
+    };
+    const retrying = {
+      result: 'failed',
+      attempts: 3,
+      lastRunAt: '2027-04-01T21:00:04.000Z',
+      nextRunAt: '2027-04-02T21:00:00.000Z',
+      stopped: false,
+    };
+    // A stop leaves the retry time of its failure on the row.
+    const STOPPED = {
+      deletion_attempts: 6,
+      deletion_failed_at: at('2027-04-04T21:00:04Z'),
+      deletion_next_at: at('2027-04-05T21:00:00Z'),
+      deletion_stopped_at: at('2027-04-04T21:00:04Z'),
+    };
+
+    async function viewWith(facts: Partial<DeletionFacts>, readAt = '2027-04-02T09:00:00Z') {
+      const { tenantId } = await makeTenant(t.deps);
+      await setEndsOn(t.ownerDb, tenantId, ENDS_ON);
+      await t.ownerDb.updateTable('tenants').set(facts).where('id', '=', tenantId).execute();
+      return getTenantView({ ...t.deps, now: fixedNow(at(readAt)) }, tenantId);
+    }
+
+    it('is null before any run and while the first run is open', async () => {
+      expect((await viewWith({ deletion_attempts: 0 }))?.deletion).toBeNull();
+      expect((await viewWith({ deletion_attempts: 1 }))?.deletion).toBeNull();
+      // The retry time a failure that could not be recorded leaves behind.
+      const unrecorded = { deletion_attempts: 1, deletion_next_at: at('2027-03-31T21:00:00Z') };
+      expect((await viewWith(unrecorded))?.deletion).toBeNull();
+    });
+
+    it('shows a tenant between retries, and the next run in the past while that retry works', async () => {
+      expect(await viewWith(RETRYING)).toMatchObject({ state: 'deleting', deletion: retrying });
+
+      const working = await viewWith({ ...RETRYING, deletion_attempts: 4 }, '2027-04-02T21:00:30Z');
+      expect(working?.deletion).toEqual({ ...retrying, attempts: 4 });
+    });
+
+    it('shows a stopped deletion with no next run', async () => {
+      expect(await viewWith(STOPPED, '2027-04-06T09:00:00Z')).toMatchObject({
+        state: 'deleting',
+        deletion: {
+          result: 'failed',
+          attempts: 6,
+          lastRunAt: '2027-04-04T21:00:04.000Z',
+          nextRunAt: null,
+          stopped: true,
+        },
+      });
+    });
+
+    it('shows no next run and no stop once an engineer has cleared the stop', async () => {
+      const cleared = { ...STOPPED, deletion_stopped_at: null, deletion_next_at: null };
+
+      expect((await viewWith(cleared))?.deletion).toMatchObject({
+        attempts: 6,
+        nextRunAt: null,
+        stopped: false,
+      });
+    });
+
+    it('shows a deleted tenant as succeeded, with no next run even from a retry time left on its row', async () => {
+      const view = await viewWith({
+        deletion_attempts: 2,
+        deletion_failed_at: at('2027-03-30T21:00:04Z'),
+        deletion_next_at: at('2027-03-31T21:00:00Z'),
+        deleted_at: at('2027-03-31T21:00:06Z'),
+      });
+
+      expect(view).toMatchObject({
+        state: 'deleted',
+        deletion: {
+          result: 'succeeded',
+          attempts: 2,
+          lastRunAt: '2027-03-31T21:00:06.000Z',
+          nextRunAt: null,
+          stopped: false,
+        },
+      });
+    });
+
+    it('is null when no run was counted, whatever failure time the row holds', async () => {
+      const uncounted = { deletion_failed_at: at('2027-03-30T21:00:04Z') };
+
+      expect((await viewWith(uncounted))?.deletion).toBeNull();
+    });
+
+    it('shows a tenant that failed under the old hourly retry, which has no run records', async () => {
+      const view = await viewWith({
+        deletion_attempts: 9,
+        deletion_failed_at: at('2027-03-31T05:00:00Z'),
+        deletion_next_at: at('2027-03-31T06:00:00Z'),
+      });
+
+      expect(view?.deletion).toEqual({
+        result: 'failed',
+        attempts: 9,
+        lastRunAt: '2027-03-31T05:00:00.000Z',
+        nextRunAt: '2027-03-31T06:00:00.000Z',
+        stopped: false,
+      });
     });
   });
 

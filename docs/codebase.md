@@ -249,6 +249,7 @@ Why this shape: the transaction boundary is the action, and it is written where 
   The run deletes the stored files first, outside the transaction, with 5 second calls (`deleteObjectsWithPrefix`): a failed store leaves every row for the retry.
   The success closes the record in the transaction that marks the tenant deleted; `recordDeletionFailure` closes it as failed under the same tenant row lock, or counts and records a run that never began, with the next retry, the alert, and the stop in one transaction.
   The sweep records every open record as a failure in a step just before its deletion step, which is right only while no run can happen outside the sweep's advisory lock.
+  Operators read the records through `listTenantDeletionRuns` (`organization/list-tenant-deletion-runs.ts`), newest first by start time and then ID.
   When a failed deletion is retried and when it stops, with the engineer's steps after a stop, is in operator-design.md section 6.
 - Every table with a `tenant_id` is on exactly one of two lists, so a table added later cannot be forgotten by the deletion run.
   `TENANT_DATA_TABLES` (`organization/commands/delete-tenant-data.ts`) is the tables the run empties of the tenant's rows, children before parents, because no foreign key cascades; `audit_events` goes through `delete_tenant_audit_events` (ADR 0016) and never a direct delete.
