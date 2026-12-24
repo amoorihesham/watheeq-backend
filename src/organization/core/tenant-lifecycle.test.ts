@@ -34,22 +34,22 @@ describe('addDays', () => {
 });
 
 describe('deletesOnOf', () => {
-  it('is day 29, 28 days after the end date, and agrees with the lifecycle', () => {
+  it('is the deletion day, and agrees with the lifecycle', () => {
     expect(deletesOnOf('2026-12-01')).toBe('2026-12-29');
     expect(deletesOnOf('2026-12-20')).toBe('2027-01-17');
   });
 });
 
 describe('deletionOverdueFrom', () => {
-  it('is 00:00 Riyadh of day 31, 30 days after the end date', () => {
+  it('is 00:00 Riyadh once the promised days after the end date are over', () => {
     expect(deletionOverdueFrom('2026-12-01').toISOString()).toBe('2026-12-30T21:00:00.000Z');
     expect(deletionOverdueFrom('2026-12-20').toISOString()).toBe('2027-01-18T21:00:00.000Z');
   });
 });
 
 describe('reminderDueEndDates', () => {
-  it('holds the end dates now on day 22 through day 28', () => {
-    // End date 2026-12-01 is day 22 on 2026-12-22 and day 28 on 2026-12-28.
+  it('holds the end dates now in their reminder days', () => {
+    // For end date 2026-12-01 the reminder starts on 2026-12-22; 2026-12-28 is the last read-only day.
     expect(reminderDueEndDates('2026-12-22')).toEqual({ from: '2026-11-25', to: '2026-12-01' });
     expect(reminderDueEndDates('2026-12-28').from).toBe('2026-12-01');
     expect(reminderDueEndDates('2026-12-21').to).toBe('2026-11-30');
@@ -57,23 +57,23 @@ describe('reminderDueEndDates', () => {
 });
 
 describe('readOnlyUntilOf', () => {
-  it('is day 28, 27 days after the end date', () => {
+  it('is the last read-only day', () => {
     expect(readOnlyUntilOf('2026-12-01')).toBe('2026-12-28');
     expect(readOnlyUntilOf('2026-12-20')).toBe('2027-01-16');
   });
 });
 
 describe('deriveTenantLifecycle around Riyadh midnight', () => {
-  // End date 2026-12-01 is day 1; day 28 is 2026-12-28; day 29 is 2026-12-29 (deletesOn).
+  // End date 2026-12-01 is day 1; 2026-12-28 is the last read-only day, 2026-12-29 the deletion day.
   const cases: [string, string, string, number | null][] = [
     ['the last second before day 1', '2026-11-30T20:59:59Z', 'ready', null],
     ['00:00 Riyadh of day 1', '2026-11-30T21:00:00Z', 'read_only', 1],
     ['day 1 late evening', '2026-12-01T20:59:59Z', 'read_only', 1],
     ['day 2 at 00:00', '2026-12-01T21:00:00Z', 'read_only', 2],
-    ['day 28 at 23:59', '2026-12-28T20:59:00Z', 'read_only', 28],
-    ['day 29 at 00:00', '2026-12-28T21:00:00Z', 'deleting', 29],
-    ['day 30', '2026-12-29T21:00:00Z', 'deleting', 30],
-    ['day 31 with no run done', '2026-12-30T21:00:00Z', 'deleting', 31],
+    ['the last read-only day at 23:59', '2026-12-28T20:59:00Z', 'read_only', 28],
+    ['the deletion day at 00:00', '2026-12-28T21:00:00Z', 'deleting', 29],
+    ['the day after the deletion day', '2026-12-29T21:00:00Z', 'deleting', 30],
+    ['two days after the deletion day with no run done', '2026-12-30T21:00:00Z', 'deleting', 31],
   ];
   it.each(cases)('%s', (_name, instant, state, day) => {
     expect(deriveTenantLifecycle(ended(), new Date(instant))).toEqual({
@@ -100,7 +100,7 @@ describe('deriveTenantLifecycle facts', () => {
     });
   });
 
-  it('puts the last read-only day 27 days after the end date, across a year end', () => {
+  it('puts the last read-only day and the deletion day right across a year end', () => {
     const facts = ended({ endsOn: '2026-12-20' });
     expect(deriveTenantLifecycle(facts, now)).toMatchObject({
       readOnlyUntil: '2027-01-16',
@@ -134,7 +134,7 @@ describe('deriveTenantLifecycle facts', () => {
 });
 
 describe('tenantAccessAt', () => {
-  // End date 2026-12-01: day 1 starts 2026-11-30T21:00Z, day 29 starts 2026-12-28T21:00Z.
+  // End date 2026-12-01: day 1 starts 2026-11-30T21:00Z, the deletion day 2026-12-28T21:00Z.
   const cases: [string, Partial<TenantFacts>, string, string][] = [
     ['no end, not suspended', { endsOn: null }, '2026-12-01T00:00:00Z', 'open'],
     ['suspended, no end', { endsOn: null, suspended: true }, '2026-12-01T00:00:00Z', 'suspended'],
@@ -142,9 +142,9 @@ describe('tenantAccessAt', () => {
     ['end set for later, suspended', { suspended: true }, '2026-11-30T20:59:59Z', 'suspended'],
     ['day 1', {}, '2026-11-30T21:00:00Z', 'read_only'],
     ['day 1, suspended too: ended wins', { suspended: true }, '2026-11-30T21:00:00Z', 'read_only'],
-    ['day 28 at 23:59', {}, '2026-12-28T20:59:00Z', 'read_only'],
-    ['day 29 at 00:00', {}, '2026-12-28T21:00:00Z', 'closed'],
-    ['day 29, suspended too', { suspended: true }, '2026-12-28T21:00:00Z', 'closed'],
+    ['the last read-only day at 23:59', {}, '2026-12-28T20:59:00Z', 'read_only'],
+    ['the deletion day at 00:00', {}, '2026-12-28T21:00:00Z', 'closed'],
+    ['the deletion day, suspended too', { suspended: true }, '2026-12-28T21:00:00Z', 'closed'],
     ['deleted', { deletedAt: new Date('2026-12-29T00:00:00Z') }, '2026-12-30T00:00:00Z', 'closed'],
   ];
   it.each(cases)('%s', (_name, over, at, expected) => {
@@ -154,9 +154,9 @@ describe('tenantAccessAt', () => {
 });
 
 describe('readOnlyWindowEndDates', () => {
-  it('is the end dates whose day 1 to day 28 holds the date', () => {
+  it('is the end dates whose read-only window holds the date', () => {
     expect(readOnlyWindowEndDates('2026-12-29')).toEqual({ from: '2026-12-02', to: '2026-12-29' });
-    // End date 2026-12-01: day 28 is 2026-12-28, day 29 is 2026-12-29.
+    // End date 2026-12-01: its last read-only day is 2026-12-28, its deletion day 2026-12-29.
     expect(readOnlyWindowEndDates('2026-12-28').from).toBe('2026-12-01');
     expect(readOnlyWindowEndDates('2026-12-29').from > '2026-12-01').toBe(true);
     expect(readOnlyWindowEndDates('2027-01-05')).toEqual({ from: '2026-12-09', to: '2027-01-05' });

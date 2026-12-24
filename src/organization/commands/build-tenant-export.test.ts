@@ -14,7 +14,13 @@ import {
 } from '../../../test/support/deps.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
-import { openSuspensionRow } from '../../../test/support/tenant-lifecycle.ts';
+import {
+  dateOfDay,
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
+  openSuspensionRow,
+} from '../../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../../test/support/zip-reader.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
 import type { Actor } from '../../core/actor.ts';
@@ -34,7 +40,6 @@ import { postMessage } from '../../requests/commands/post-message.ts';
 import { rejectRequest } from '../../requests/commands/reject-request.ts';
 import { createSweep } from '../../sweep/sweep.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
-import { addDays } from '../core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../queries.ts';
 import { buildTenantExport, exportKeyOf, tenantExportEntries } from './build-tenant-export.ts';
 import { cancelTenantEnd } from './cancel-tenant-end.ts';
@@ -481,13 +486,14 @@ describe('the sweep builds the export', () => {
     expect((await archiveOf(e.tenantId, END)).has('export.json')).toBe(true);
   });
 
-  it('builds only inside the read-only window: not before day 1, not from day 29, not for a cancelled end', async () => {
-    // The database cannot be moved, so the app clock is: 28 days on, a tenant that ends today is
-    // on day 29 and one that ends tomorrow is on day 28, and the database still calls both day 1
-    // or day 0, so none is due for deletion.
-    const later = afterDays(28);
-    const fresh = await endedTenant('Fir', addDays(END, 29)); // day 0: tomorrow
-    const late = await endedTenant('Gum', END); // day 29
+  it('builds only inside the read-only window: not before day 1, not from the deletion day, not for a cancelled end', async () => {
+    // The database cannot be moved, so the app clock is: on to the deletion day of a tenant that
+    // ends today, where one that ends tomorrow is on its last read-only day, and the database still
+    // calls both day 1 or day 0, so none is due for deletion.
+    const later = afterDays(deletionDay - 1);
+    const laterDate = dateOfDay(END, deletionDay);
+    const fresh = await endedTenant('Fir', endDateOnDay(laterDate, 0)); // starts tomorrow
+    const late = await endedTenant('Gum', endDateOnDay(laterDate, deletionDay));
     const cancelled = await endedTenant('Holly', null);
     const made = [fresh.tenantId, late.tenantId, cancelled.tenantId];
     try {
@@ -495,8 +501,8 @@ describe('the sweep builds the export', () => {
       for (const tenant of [fresh, late, cancelled])
         expect(await exportRows(tenant.tenantId)).toEqual([]);
 
-      // Day 28 is still in the window.
-      const lastDay = await endedTenant('Ivy', addDays(END, 1));
+      // The last read-only day is still in the window.
+      const lastDay = await endedTenant('Ivy', endDateOnDay(laterDate, lastReadOnlyDay));
       made.push(lastDay.tenantId);
       await pass(later);
       expect((await exportRows(lastDay.tenantId))[0]?.status).toBe('ready');

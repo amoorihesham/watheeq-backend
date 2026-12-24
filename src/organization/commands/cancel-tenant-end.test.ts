@@ -1,6 +1,5 @@
-import { sql } from 'kysely';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useLiveDay, useTestDeps } from '../../../test/support/deps.ts';
+import { liveDay, useLiveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
   addActiveOperator,
@@ -10,7 +9,10 @@ import {
 import { makeBareTenant } from '../../../test/support/tenant.ts';
 import {
   addCustomerContact,
+  deletionDay,
+  endDateOnDay,
   endsOnOf,
+  lastReadOnlyDay,
   markDeleted,
   openSuspensionRow,
   setEndsOn,
@@ -62,15 +64,11 @@ async function expectNothingWritten(tenantId: string) {
 }
 
 /**
- * Day 29 on the database's own date while the pinned app clock still says the tenant is only read
- * only or open: the case of a cancel that read the app clock just before midnight.
+ * The deletion day on the database's own date while the pinned app clock still says the tenant is
+ * only read only or open: the case of a cancel that read the app clock just before midnight.
  */
 async function databaseDueEndDate(): Promise<string> {
-  const { rows } = await sql<{ ends_on: string }>`
-    SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date - 28, 'YYYY-MM-DD') AS ends_on`.execute(
-    t.deps.db,
-  );
-  return rows[0]?.ends_on ?? '';
+  return endDateOnDay((await liveDay(t.deps.db)).date, deletionDay);
 }
 
 async function setAttempts(tenantId: string, attempts: number) {
@@ -82,14 +80,14 @@ async function setAttempts(tenantId: string, attempts: number) {
 }
 
 describe('an end change against the deletion run (requireDeletionNotStarted)', () => {
-  // An app clock 40 days behind the database: by it, a tenant that ended 28 days ago by the
+  // An app clock 40 days behind the database: by it, a tenant on its deletion day by the
   // database's date has not even started its end, so only the database's date can refuse.
   const behind = () => ({
     ...t.deps,
     now: fixedNow(new Date(day.instant.getTime() - 40 * 86_400_000)),
   });
 
-  it('refuses cancel and set when the database date says day 29 has come, the app clock behind', async () => {
+  it('refuses cancel and set when the database date says the deletion day has come, the app clock behind', async () => {
     const { actor, tenantId } = await setUp();
     const endsOn = await databaseDueEndDate();
     await setEndsOn(t.ownerDb, tenantId, endsOn);
@@ -171,9 +169,9 @@ describe('cancelTenantEnd', () => {
     expect(contacts).toHaveLength(1);
   });
 
-  it('works on day 28 of the window', async () => {
+  it('works on the last read-only day of the window', async () => {
     const { actor, tenantId } = await setUp();
-    await setEndsOn(t.ownerDb, tenantId, addDays(day.date, -27));
+    await setEndsOn(t.ownerDb, tenantId, endDateOnDay(day.date, lastReadOnlyDay));
 
     await cancelTenantEnd(t.deps, actor, tenantId);
 
@@ -181,14 +179,14 @@ describe('cancelTenantEnd', () => {
   });
 
   it.each([
-    ['deleting (day 29)', -28, false],
-    ['deleting (day 30)', -29, false],
-    ['deleted', -40, true],
+    ['deleting (on the deletion day)', deletionDay, false],
+    ['deleting (the day after it)', deletionDay + 1, false],
+    ['deleted', deletionDay + 12, true],
   ] as const)(
-    'refuses a tenant that is %s with 409 invalid_transition, writing nothing (guard: the day 29 check)',
-    async (_name, daysFromToday, deleted) => {
+    'refuses a tenant that is %s with 409 invalid_transition, writing nothing (guard: the deletion day check)',
+    async (_name, onDay, deleted) => {
       const { actor, tenantId } = await setUp();
-      const endsOn = addDays(day.date, daysFromToday);
+      const endsOn = endDateOnDay(day.date, onDay);
       await setEndsOn(t.ownerDb, tenantId, endsOn);
       if (deleted) await markDeleted(t.deps.db, tenantId, day.instant);
 

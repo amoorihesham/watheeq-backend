@@ -35,9 +35,9 @@ export type TenantLifecycle = {
 
 export const DAY_MS = 24 * 3_600_000;
 const RIYADH_OFFSET_MS = 3 * 3_600_000;
-const READ_ONLY_LAST_DAY = 28;
-const DELETION_DAY = 29;
-const REMINDER_DAY = 22;
+export const READ_ONLY_LAST_DAY = 28;
+export const DELETION_DAY = 29;
+export const REMINDER_DAY = 22;
 
 /** The Riyadh calendar date of an instant, `YYYY-MM-DD`. Riyadh is UTC+3 all year. */
 export function riyadhDate(at: Date): string {

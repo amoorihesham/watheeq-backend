@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import { dateOfDay, deletionDay, lastReadOnlyDay } from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
 import {
   type QueuedContactEmail,
@@ -101,8 +102,8 @@ describe('contact emails', () => {
       .updateTable('tenants')
       .set({
         ends_on: day.date,
-        deleted_at: new Date(`${addDays(day.date, 28)}T07:00:00Z`),
-        backups_expire_on: addDays(day.date, 58),
+        deleted_at: new Date(`${dateOfDay(day.date, deletionDay)}T07:00:00Z`),
+        backups_expire_on: addDays(dateOfDay(day.date, deletionDay), 30),
       })
       .where('id', '=', tenant.tenantId)
       .execute();
@@ -115,12 +116,12 @@ describe('contact emails', () => {
         const [mail, ...rest] = await mailTo(recipientEmail);
         expect(rest).toEqual([]);
         expect(`${mail?.subject}\n${mail?.text}`).toContain(TENANT_NAME);
-        // For an end date of today (day 1), day 28 is 27 days on, day 29 is 28 days on, and the
-        // backups expire 30 days after day 29.
+        // For an end date of today (day 1): the last read-only day, the deletion day, and the
+        // backup expiry 30 days after it.
         const date = {
-          tenant_export_ready: addDays(day.date, 27),
-          tenant_deletion_reminder: addDays(day.date, 28),
-          tenant_deletion_certificate: addDays(day.date, 58),
+          tenant_export_ready: dateOfDay(day.date, lastReadOnlyDay),
+          tenant_deletion_reminder: dateOfDay(day.date, deletionDay),
+          tenant_deletion_certificate: addDays(dateOfDay(day.date, deletionDay), 30),
         }[template];
         expect(mail?.text).toContain(date);
         expect(mail?.text).toMatch(locale === 'ar' ? /[؀-ۿ]/ : /^[^؀-ۿ]+$/);
@@ -305,7 +306,7 @@ describe('contact emails', () => {
     const [mail] = await mailTo(recipientEmail);
     const shown = `${mail?.subject}\n${mail?.text}`
       .replaceAll(TENANT_NAME, '')
-      .replaceAll(addDays(day.date, 28), '');
+      .replaceAll(dateOfDay(day.date, deletionDay), '');
     expect(shown).not.toMatch(/\d/);
     expect(shown).not.toContain(tenant.gc.email);
     expect(shown).not.toContain('http');

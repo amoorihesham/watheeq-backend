@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { insertAttachment } from '../src/attachments/queries.ts';
 import { deleteTenantData } from '../src/organization/commands/delete-tenant-data.ts';
-import { addDays } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import { createRequest } from '../src/requests/commands/create-request.ts';
@@ -19,7 +18,7 @@ import {
   secretOfUri,
 } from './support/operators.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
-import { setEndsOn } from './support/tenant-lifecycle.ts';
+import { deletionDay, endDateOnDay, setEndsOn } from './support/tenant-lifecycle.ts';
 
 /**
  * FR-O0.2, NFR-O2: no operator reply carries request content. A full tenant is seeded so that
@@ -173,7 +172,8 @@ beforeAll(async () => {
   const tenant = await seedTenant();
   // A tenant with the same content, deleted by the real run, so the list holds a tombstone.
   const gone = await seedTenant();
-  await setEndsOn(t.ownerDb, gone.tenantId, addDays((await liveDay(t.deps.db)).date, -28));
+  const today = (await liveDay(t.deps.db)).date;
+  await setEndsOn(t.ownerDb, gone.tenantId, endDateOnDay(today, deletionDay));
   await deleteTenantData(t.deps, gone.tenantId, { backupRetentionDays: 25 });
 
   // Proves the token is in every seeded column, so a clean reply means "not sent", not "not there".

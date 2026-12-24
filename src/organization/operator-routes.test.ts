@@ -12,7 +12,13 @@ import {
   makeInvitedTenant,
   newestInviteToken,
 } from '../../test/support/tenant-admin-invite.ts';
-import { addCustomerContact } from '../../test/support/tenant-lifecycle.ts';
+import {
+  addCustomerContact,
+  dateOfDay,
+  deletionDay,
+  endDateOnDay,
+  lastReadOnlyDay,
+} from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
 import { addDays } from './core/tenant-lifecycle.ts';
@@ -625,8 +631,8 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
     expect(reply(set)).toMatchObject({
       state: 'read_only',
       endsOn: today,
-      readOnlyUntil: addDays(today, 27),
-      deletesOn: addDays(today, 28),
+      readOnlyUntil: dateOfDay(today, lastReadOnlyDay),
+      deletesOn: dateOfDay(today, deletionDay),
     });
 
     const cancel = await post(`/tenants/${made.tenantId}/end/cancel`, {}, owner.headers);
@@ -676,12 +682,12 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
     expect(await writes()).toBe(before);
   });
 
-  it('answers 409 invalid_transition to a cancel from day 29', async () => {
+  it('answers 409 invalid_transition to a cancel from the deletion day', async () => {
     const owner = await signedIn('owner');
     const made = await withContact();
     await t.ownerDb
       .updateTable('tenants')
-      .set({ ends_on: addDays(today, -28) })
+      .set({ ends_on: endDateOnDay(today, deletionDay) })
       .where('id', '=', made.tenantId)
       .execute();
     const before = await writes();

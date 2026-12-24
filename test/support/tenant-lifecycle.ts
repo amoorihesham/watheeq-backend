@@ -2,11 +2,36 @@ import type { KyselyPlugin, RootOperationNode } from 'kysely';
 import type { Deps } from '../../src/deps.ts';
 import { setTenantEndDate } from '../../src/organization/commands/set-tenant-end-date.ts';
 import { suspendTenant } from '../../src/organization/commands/suspend-tenant.ts';
-import { riyadhDate } from '../../src/organization/core/tenant-lifecycle.ts';
+import {
+  addDays,
+  DELETION_DAY,
+  READ_ONLY_LAST_DAY,
+  REMINDER_DAY,
+  riyadhDate,
+} from '../../src/organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../../src/organization/queries.ts';
 import type { Db } from '../../src/platform/db/db.ts';
 import { waitForLockWaiters } from './lock-waiters.ts';
 import { addActiveOperator } from './operators.ts';
+
+/**
+ * Days of the end window, counted as the lifecycle counts them: the end date is day 1. A test
+ * names a day by its role through these, so a change of the rule does not touch it (codebase.md
+ * section 8).
+ */
+export const reminderFirstDay = REMINDER_DAY;
+export const lastReadOnlyDay = READ_ONLY_LAST_DAY;
+export const deletionDay = DELETION_DAY;
+
+/** The date that is day `day` of the end date `endsOn`. */
+export const dateOfDay = (endsOn: string, day: number) => addDays(endsOn, day - 1);
+
+/** The end date that makes `today` day `day` of it. */
+export const endDateOnDay = (today: string, day: number) => addDays(today, 1 - day);
+
+/** 00:00 Riyadh, the instant day `day` of the end date `endsOn` begins. */
+export const startOfDay = (endsOn: string, day: number) =>
+  new Date(`${dateOfDay(endsOn, day)}T00:00:00+03:00`);
 
 /** The stored facts of a tenant's lifecycle, set directly so a test can start from any of them. */
 export async function openSuspensionRow(db: Db, tenantId: string, at: Date) {

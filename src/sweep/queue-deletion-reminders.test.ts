@@ -3,6 +3,12 @@ import type { KyselyPlugin } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import {
+  deletionDay,
+  lastReadOnlyDay,
+  reminderFirstDay,
+  startOfDay,
+} from '../../test/support/tenant-lifecycle.ts';
 import { queueContactEmail } from '../notifications/commands/queue-contact-email.ts';
 import { queueDeletionReminders } from '../notifications/commands/queue-deletion-reminders.ts';
 import { addDays } from '../organization/core/tenant-lifecycle.ts';
@@ -18,15 +24,12 @@ import { createSweep } from './sweep.ts';
 const day = useLiveDay(() => t.deps.db);
 const t = useTestDeps();
 const log = { info: () => {}, warn: () => {}, error: () => {} };
-// Riyadh midnight (UTC+3) opening each day of the window, for an end date (day 1).
-const midnightOfDay = (endsOn: string, dayNumber: number) =>
-  new Date(Date.parse(`${addDays(endsOn, dayNumber - 1)}T00:00:00+03:00`));
 const instants = {
-  day21Last: new Date(0),
-  day22: new Date(0),
-  day25: new Date(0),
-  day28Last: new Date(0),
-  day29: new Date(0),
+  beforeReminder: new Date(0),
+  reminderStart: new Date(0),
+  reminderLater: new Date(0),
+  lastReadOnlyEnd: new Date(0),
+  deletionStart: new Date(0),
 };
 let END = '';
 
@@ -64,11 +67,11 @@ beforeAll(async () => {
 beforeEach(async () => {
   END = day.date;
   Object.assign(instants, {
-    day21Last: new Date(midnightOfDay(END, 22).getTime() - 1000),
-    day22: midnightOfDay(END, 22),
-    day25: midnightOfDay(END, 25),
-    day28Last: new Date(midnightOfDay(END, 29).getTime() - 1000),
-    day29: midnightOfDay(END, 29),
+    beforeReminder: new Date(startOfDay(END, reminderFirstDay).getTime() - 1000),
+    reminderStart: startOfDay(END, reminderFirstDay),
+    reminderLater: startOfDay(END, reminderFirstDay + 3),
+    lastReadOnlyEnd: new Date(startOfDay(END, lastReadOnlyDay + 1).getTime() - 1000),
+    deletionStart: startOfDay(END, deletionDay),
   });
   await t.deps.db.deleteFrom('contact_outbox_emails').execute();
   await contactsOf([`a-${randomUUID()}@customer.example`]);
@@ -76,29 +79,31 @@ beforeEach(async () => {
 });
 
 describe('deletion reminder', () => {
-  it('queues nothing on day 21 and one on day 22, and a second pass queues none', async () => {
-    await passAt(instants.day21Last);
+  it("queues nothing before the reminder's first day and one on it, and a second pass queues none", async () => {
+    await passAt(instants.beforeReminder);
     expect(await reminders()).toEqual([]);
 
-    await passAt(instants.day22);
+    await passAt(instants.reminderStart);
     expect(await reminders()).toEqual([
       expect.objectContaining({ ends_on: END, template: 'tenant_deletion_reminder' }),
     ]);
 
-    await passAt(instants.day22);
-    await passAt(instants.day25);
+    await passAt(instants.reminderStart);
+    await passAt(instants.reminderLater);
     expect(await reminders()).toHaveLength(1);
     // Asked directly, the second pass writes nothing and says so.
-    expect(await queueDeletionReminders({ ...t.deps, now: fixedNow(instants.day25) })).toBe(0);
+    expect(await queueDeletionReminders({ ...t.deps, now: fixedNow(instants.reminderLater) })).toBe(
+      0,
+    );
   });
 
-  it('still queues it when the sweep was down on day 22, through day 28', async () => {
-    await passAt(instants.day28Last);
+  it('still queues it when the sweep was down on the first day, through the last read-only day', async () => {
+    await passAt(instants.lastReadOnlyEnd);
     expect(await reminders()).toHaveLength(1);
   });
 
-  it('queues nothing from day 29, when deletion starts', async () => {
-    await passAt(instants.day29);
+  it('queues nothing from the deletion day', async () => {
+    await passAt(instants.deletionStart);
     expect(await reminders()).toEqual([]);
   });
 
@@ -109,26 +114,26 @@ describe('deletion reminder', () => {
       string,
     ];
     await contactsOf([a, b]);
-    await passAt(instants.day22);
+    await passAt(instants.reminderStart);
     expect((await reminders()).map((r) => r.recipient_email)).toEqual([a, b]);
 
     await contactsOf([a, b, c]);
-    await passAt(instants.day25);
+    await passAt(instants.reminderLater);
     expect((await reminders()).map((r) => r.recipient_email)).toEqual([a, b, c]);
   });
 
   it('queues none for a cancelled end, and none for a deleted tenant', async () => {
     await setEnd(null);
-    await passAt(instants.day22);
+    await passAt(instants.reminderStart);
     expect(await reminders()).toEqual([]);
 
     await setEnd(END);
     await t.deps.db
       .updateTable('tenants')
-      .set({ deleted_at: instants.day22 })
+      .set({ deleted_at: instants.reminderStart })
       .where('id', '=', tenantId)
       .execute();
-    await passAt(instants.day22);
+    await passAt(instants.reminderStart);
     expect(await reminders()).toEqual([]);
     await t.deps.db
       .updateTable('tenants')
@@ -138,11 +143,11 @@ describe('deletion reminder', () => {
   });
 
   it('gives a new end date after a cancel its own reminder', async () => {
-    await passAt(instants.day22);
+    await passAt(instants.reminderStart);
     await setEnd(null);
     const moved = addDays(END, 12);
     await setEnd(moved);
-    await passAt(midnightOfDay(moved, 22));
+    await passAt(startOfDay(moved, reminderFirstDay));
     expect((await reminders()).map((r) => r.ends_on)).toEqual([END, moved]);
   });
 
@@ -150,7 +155,7 @@ describe('deletion reminder', () => {
     const errors: string[] = [];
     const broken = {
       ...t.deps,
-      now: fixedNow(instants.day22),
+      now: fixedNow(instants.reminderStart),
       db: t.deps.db.withPlugin({
         transformQuery: ({ node }) => {
           if (JSON.stringify(node).includes('customer_contacts')) throw new Error('boom');
@@ -192,7 +197,11 @@ describe('deletion reminder', () => {
       },
       transformResult: async ({ result }) => result,
     };
-    const deps = { ...t.deps, db: t.deps.db.withPlugin(counter), now: fixedNow(instants.day22) };
+    const deps = {
+      ...t.deps,
+      db: t.deps.db.withPlugin(counter),
+      now: fixedNow(instants.reminderStart),
+    };
 
     await queueDeletionReminders(deps);
     const one = selects;
