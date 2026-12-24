@@ -73,7 +73,7 @@ In a small department the GC is often also the Tenant-Admin and a handler.
 3. Open work of a deactivated handler moves to the GC.
 4. When the GC changes, the new GC takes over and the outgoing GC hands over for one month.
 5. When a person asks for their data to be deleted, the GC handles the request.
-6. When the subscription ends, the tenant can read and download its data for 28 days, including a full export, and its data is deleted within 30 days (operator side: [operator-prd.md](operator-prd.md), journey O6).
+6. When the subscription ends, the tenant can read and download its data for 30 days, including a full export, and its data is deleted within 35 days of the end date (operator side: [operator-prd.md](operator-prd.md), journey O6).
 
 ## 4. Functional requirements
 
@@ -407,11 +407,11 @@ A user cleared at deactivation because they never finished sign-up cannot be rea
 **FR-8.12a.** The system must let the GC delete a closed request, and must record the deletion with who did it and when, without keeping the deleted content.
 *Check:* the deleted request no longer exists, and the record shows the deletion event only.
 
-**FR-8.12b.** The system must provide the tenant, when its subscription ends, with a complete export of its requests, threads, attachments, and record of changes, downloadable by the GC during the 28-day read-only window (FR-O6.2 and FR-O6.3 in operator-prd.md).
+**FR-8.12b.** The system must provide the tenant, when its subscription ends, with a complete export of its requests, threads, attachments, and record of changes, downloadable by the GC during the 30-day read-only window (FR-O6.2 and FR-O6.3 in operator-prd.md).
 *Check:* the export contains every request of the tenant with its full history.
 
-**FR-8.12c.** The system must delete all of a tenant's live data within 30 days after its subscription ends, and every backup holding it must expire within 25 days after that deletion (operator-prd.md decision D11).
-*Check:* 30 days after the end date, no live data of the tenant exists; 25 days after the deletion, no backup holds it.
+**FR-8.12c.** The system must delete all of a tenant's live data within 35 days after its subscription ends, and every backup holding it must expire within 25 days after that deletion (operator-prd.md decision D11).
+*Check:* 35 days after the end date, no live data of the tenant exists; 25 days after the deletion, no backup holds it.
 
 **FR-8.13.** The system must let the GC carry out a person's deletion request by replacing their personal data (name, email, and their own text) with "deleted user" everywhere, including the record of changes, while keeping the requests as company records.
 Scope: the person's name, email, and password; the text of the messages they wrote; and the names of the files they attached to messages are removed.

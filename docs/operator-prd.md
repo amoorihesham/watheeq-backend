@@ -56,8 +56,8 @@ One operator holds exactly one role.
 
 ### O6. End a customer
 1. The customer does not renew; an operator sets the end date.
-2. From the end date, the tenant is read-only for 28 days, and its export is available from the first day.
-3. On day 29 the system deletes the tenant; day 30 is kept for a retry.
+2. From the end date, which is day 1, the tenant is read-only for 30 days, and its export is available from the first day.
+3. On day 31 the system deletes the tenant; a failed run is retried once a day, at most 5 times.
 4. The customer contact receives a deletion certificate.
 
 ## 4. Functional requirements
@@ -186,17 +186,18 @@ One operator holds exactly one role.
 **FR-O6.1.** The system must let an Owner set a tenant's end date, today or later, and cancel it before deletion starts.
 *Check:* a cancelled end returns the tenant to ready, with nothing lost.
 
-**FR-O6.2.** The system must make the tenant read-only, as in FR-O5.1, for exactly 28 days from the end date (decision D4b).
-*Check:* on day 28 users can still read; on day 29 nobody can sign in.
+**FR-O6.2.** The system must make the tenant read-only, as in FR-O5.1, for exactly 30 days, counting the end date as day 1 (decision D4b).
+*Check:* on day 30 users can still read; on day 31 nobody can sign in.
 
-**FR-O6.3.** The system must let the GC download the tenant's complete export, with every request, thread, attachment, and the record of changes (FR-8.12b), from the first read-only day until deletion.
+**FR-O6.3.** The system must let the GC download the tenant's complete export, with every request, thread, attachment, and the record of changes (FR-8.12b), from the first read-only day through day 30, the last one.
 *Check:* the export of a seeded tenant contains every request with its full history.
 
 **FR-O6.4.** The system must notify the customer contacts on the end date that the export is ready and when deletion will happen, and again 7 days before deletion.
 *Check:* both emails are sent once and contain no request content (NFR-2 of prd.md).
 
-**FR-O6.5.** The system must delete every piece of the tenant's live data, including stored files and records of changes, on day 29 without an operator step, retry on day 30 if the run fails, and alert every Owner within 1 hour of a failed run.
-*Check:* after the run, no row and no file of the tenant exists; a forced failure alerts every Owner within 1 hour.
+**FR-O6.5.** The system must delete every piece of the tenant's live data, including stored files and records of changes, from day 31 without an operator step, retry a failed run once a day at most 5 times, on days 32 to 36, and alert every Owner within 1 hour of the first failed run.
+When the fifth retry fails, the system must stop retrying and send every Owner an urgent email.
+*Check:* after the run, no row and no file of the tenant exists; a forced failure alerts every Owner within 1 hour; a run that keeps failing is retried 5 times, then stops and sends the urgent email.
 
 **FR-O6.6.** The system must keep, after deletion, only the tenant's contract record and seat reports, and must issue the customer contacts a deletion certificate stating the deletion date and the date the last backup holding the tenant expires, at most 25 days later (decision D11).
 *Check:* the certificate's dates match the deletion run and the backup schedule.
@@ -219,10 +220,10 @@ No operator, of any role, can change or delete an entry in the operator record o
 *Check:* every attempt to change or remove an entry is refused.
 
 **NFR-O4. Deletion is never late.**
-A tenant's live data is gone by the end of day 30 after its end date.
-Backups holding it expire within 25 days after that, so by day 55 at the latest (decision D11).
+A tenant's live data is gone within 35 days of its end date, so by the end of day 36, where the end date is day 1.
+Backups holding it expire within 25 days after that, so within 60 days of the end date at the latest (decision D11).
 *Reason:* both dates are in the customer contract and in what PDPL expects of Watheeq as processor.
-*Check:* a test with a pinned clock deletes on day 29, retries on day 30, and alerts on failure; the backup schedule keeps no backup longer than 25 days.
+*Check:* a test with a pinned clock deletes on day 31, retries on days 32 to 36, alerts on the first failure, and stops with an urgent email when the fifth retry fails; the backup schedule keeps no backup longer than 25 days.
 
 **NFR-O5. Billing numbers are exact.**
 Seat-days are exact to the day and amounts exact to the halala, with rounding only on the final amount of each line.
@@ -271,7 +272,7 @@ Operator data, contract records, and seat reports follow NFR-1 of prd.md.
 | Minimum commitment | The committed seats of an annual plan, paid whether used or not. |
 | Overage | Seat-days above the minimum commitment, charged per day. |
 | Suspension | A read-only, unbilled state over an unpaid invoice; it can be resumed. |
-| Read-only window | The 28 days after the end date when users can read and download but not change anything. |
+| Read-only window | The 30 days, starting on the end date, when users can read and download but not change anything. |
 | Deletion certificate | The notice to the customer stating when their data was deleted and when the last backup holding it expires. |
 | ZATCA | The Saudi Zakat, Tax and Customs Authority, whose e-invoicing rules apply to Watheeq's invoices. |
 | Halala | One hundredth of a Saudi riyal. |
@@ -281,7 +282,8 @@ Operator data, contract records, and seat reports follow NFR-1 of prd.md.
 - D2 (2026-12-15): operators see metadata only, never request content; support happens by screen-share.
 - D3 (2026-12-15): operator accounts are separate from tenant accounts, with a second factor at every sign-in and no sign-up; the first operator is created by a script.
 - D4 (2026-12-15): after the end date the tenant is read-only and its days are not billed.
-- D4b (2026-12-15): read-only for exactly 28 days; deletion runs on day 29, and day 30 is kept for a retry.
+- D4b (2026-12-15): read-only for exactly 30 days, where the end date is day 1; deletion is due from day 31, and a failed run is retried once a day, at most 5 times.
+  Amended 2026-12-24 at the owner's decision: the window grew from 28 to 30 days, and the single retry became 5 daily retries.
 - D6 (2026-12-15): fixed operator roles now; custom operator roles are built together with tenant custom roles.
 - D7 (2026-12-15): on a signed request from the customer's GC, an operator can invite a new Tenant-Admin, and nothing else inside a tenant.
 - D8 (2026-12-15): Watheeq produces seat numbers and amounts; invoices are issued in an accounting tool that meets ZATCA's rules. Seats are charged per day for the days they exist.
@@ -290,6 +292,7 @@ Operator data, contract records, and seat reports follow NFR-1 of prd.md.
 - D8c (2026-12-15): both monthly and annual plans are supported.
 - D10 (2026-12-15): an annual plan has a minimum commitment paid at the start; seats above it are charged per day at the annual day price; unused committed seats are not refunded.
 - Q9 (2026-12-15): (c), the system keeps every tenant's calendar two Hijri years ahead; this is tenant-side and goes into prd.md.
-- D11 (2026-12-15): the deletion promise changes: live data is deleted within 30 days of the end, and backups holding it expire within 25 days after that; the deletion certificate states both dates. FR-8.12c in prd.md follows.
+- D11 (2026-12-15): the deletion promise changes: live data is deleted within 35 days of the end, and backups holding it expire within 25 days after that; the deletion certificate states both dates. FR-8.12c in prd.md follows.
+  Amended 2026-12-24 at the owner's decision: the limit for live data moved from 30 to 35 days.
 - Defaults (2026-12-15), accepted as drafted: the three fixed roles and their table (FR-O1.6); the last Owner cannot be removed (FR-O1.5); an invited user is not a seat until active (FR-O3.2); the GC downloads the export (FR-O6.3); no alerts or emails in suspended or read-only tenants (FR-O5.2); no ready tenant without a contract record (FR-O3.1); an end can be cancelled before deletion (FR-O6.1); tenant-changing operator actions appear in the tenant's record as Watheeq (FR-O0.4).
 - Q1 and Q5: open, parked for the roadmap and system design.
