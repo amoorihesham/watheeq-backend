@@ -711,6 +711,6 @@ Estimates count source files, one test file per command or query, docs, and cont
   Pre-deployment list (roadmap section 2): backups, `S3_EXPORT_TIMEOUT_MS` against the real store, the `exports/` lifecycle (35 days, a number the plan chose: longer than the 29 days from the earliest build (day 1) to the day-30 retry; the rule matters mainly for archives left by a cancelled end, because T19 removes the prefix) with the multipart abort rule, and the two questions still waiting for the owner; the `REVOKE TEMPORARY` question was on the roadmap only in the phase 11 paragraph and now sits in the list once.
   The ADR 0016 database steps were already listed.
 - Process, for the retro: `~/agentic/scripts/check-commits.sh` runs only `pnpm typecheck` by default (`CHECK_CMD` overrides it), so commit fd6d873 in slice F2 passed the commit check while failing `test/import-rules.test.ts`.
-  Candidate to move to a mechanism: set `CHECK_CMD` in the profile, or have the script run the unit project.
-- Possible flake, seen once in slice F1: a comparison of a contract response's headers in a contract-response test failed once and did not repeat.
-  No test name or load figure was kept, so there is nothing to loop on; trigger to investigate: a second sighting, with the date, load, and test name written here.
+  The owner approved joining it with its fix, so it is now be73788.
+  The unit project does not include `test/import-rules.test.ts`, so only `CHECK_CMD="pnpm check"` with the stack up catches such a commit.
+  Candidate to move to a mechanism: set `CHECK_CMD` in the profile to the full check, and have the script check the stack is up first, since a stopped database failed every commit.
