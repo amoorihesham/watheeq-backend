@@ -92,7 +92,7 @@ contact_outbox_emails    id, tenant_id, recipient_email, locale, template, ends_
 tenant_exports           tenant_id, ends_on, status (building | ready), storage_key?, size_bytes?, built_at?, attempts, next_attempt_at
 ```
 
-- Suspension is stored as intervals, so phase 12 can count no seats on suspended days.
+- Suspension is stored as intervals, so phase 13 can count no seats on suspended days.
 - The end is a Riyadh calendar date, `ends_on`.
   The window is derived: read-only from 00:00 of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry.
 - State is derived in one pure function, in the order deleted, deleting, read_only, suspended, setting_up, ready.

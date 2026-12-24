@@ -70,13 +70,13 @@ export type TenantDeletion = {
 };
 
 /**
- * Deletes every row and stored file of a tenant whose day 29 has come (FR-O6.5, FR-8.12c), and
- * keeps the tombstone and the kept tables above.
+ * Deletes every row and stored file of a tenant whose deletion day (`tenant-lifecycle.ts`) has come
+ * (FR-O6.5, FR-8.12c), and keeps the tombstone and the kept tables above.
  *
  * Steps, in order:
  * 1. A short transaction locks the tenant row `FOR NO KEY UPDATE` and reads its facts. No such
  *    tenant is 404; one already deleted returns its stored dates and does nothing else (a second
- *    run changes nothing); one whose day 29 has not come on the database's Riyadh date is 409
+ *    run changes nothing); one whose deletion day has not come on the database's Riyadh date is 409
  *    `invalid_transition`, before anything is touched. Otherwise it adds one to
  *    `deletion_attempts`, the mark that the run has begun, and commits. `cancelTenantEnd` and
  *    `setTenantEndDate` take the same lock and refuse on the mark or on the same due rule, so a
@@ -91,8 +91,8 @@ export type TenantDeletion = {
  *    from, never files with no record of whose they were. The retry finds the files that are
  *    left and removes them.
  * 3. One transaction: lock the tenant row again and read the deletion (a run that waited behind
- *    another finds it done; day 29 cannot be undone, since set and cancel refuse once it has come
- *    or the mark is set, so the due check is not repeated), clear the
+ *    another finds it done; the deletion day cannot be undone, since set and cancel refuse once it
+ *    has come or the mark is set, so the due check is not repeated), clear the
  *    tombstone's Tenant-Admin pointer, delete the rate-limit rows of its people's addresses and
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
  *    then set `deleted_at` (the database's `now()`, as the due check; `deletedOn` is its Riyadh date and
@@ -107,14 +107,14 @@ export type TenantDeletion = {
  * against the rule that user rows come before requests (codebase.md section 7). It cannot circle
  * only while all of these hold:
  * - no tenant session can run, because the session hook refuses every session and sign-in from
- *   day 29;
+ *   the deletion day;
  * - no operator command touches the tenant's rows: operator commands on a deleting or deleted
  *   tenant are 409 (`requireTenantNotClosed`, under the tenant row lock, T21, in place);
  * - no other sweep step touches the tenant's rows, because the sweep runs its steps one after
  *   another under one advisory lock and skips quiet tenants.
- * A caller outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.
- * `test/lock-order.test.ts` cannot list it: it sees explicit row locks, and this takes none on
- * requests or users beyond the deletes themselves.
+ * A caller outside the sweep, or a path that lets a tenant's person write from the deletion day,
+ * breaks it. `test/lock-order.test.ts` cannot list it: it sees explicit row locks, and this takes
+ * none on requests or users beyond the deletes themselves.
  */
 export async function deleteTenantData(
   { db, now, storage }: Pick<Deps, 'db' | 'now' | 'storage'>,

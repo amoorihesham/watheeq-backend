@@ -39,8 +39,9 @@ function addYears(date: string, years: number): string {
  * Locks the caller's operator row, then the tenant row `FOR NO KEY UPDATE`, and judges the state
  * on the locked row; "today" and the state both come from the one instant read at the start.
  * Like cancel, it is 409 `invalid_transition` once the deletion run has begun or the database's
- * own date says day 29 has come (`requireDeletionNotStarted`). The database's own trigger backs
- * both checks (a date before its today is 422, a change after day 29 is 409) when the clocks differ.
+ * own date says the deletion day has come (`requireDeletionNotStarted`). The database's own trigger
+ * backs both checks (a date before its today is 422, a change from the deletion day is 409) when
+ * the clocks differ.
  */
 export async function setTenantEndDate(
   { db, now }: Pick<Deps, 'db' | 'now'>,

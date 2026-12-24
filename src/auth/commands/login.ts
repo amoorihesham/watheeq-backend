@@ -80,8 +80,9 @@ export async function login(
 
   if (account.status !== 'active') throw new Refusal('unauthenticated', 'invalid_credentials');
 
-  // From day 29 of an ended tenant nobody signs in (FR-O6.2); the answer is the one an unknown
-  // account gets, and it comes after the password check so it costs the same.
+  // From an ended tenant's deletion day (`tenant-lifecycle.ts`) nobody signs in (FR-O6.2). The
+  // answer is the one an unknown account gets, and it comes after the password check so it costs
+  // the same.
   if ((await findTenantAccess(db, account.tenantId, at)) === 'closed') {
     throw new Refusal('unauthenticated', 'invalid_credentials');
   }

@@ -92,11 +92,12 @@ export async function requireTenantCanAcceptInvite(
 
 /**
  * For an operator command that changes a tenant's end (set, cancel): 409 `invalid_transition`
- * when the deletion run has begun on the tenant (`deletion_attempts` above 0), or day 29 has come
- * on the database's own Riyadh date, which is the clock the run and `delete_tenant_audit_events`
- * judge on. The command's own check reads the app clock, which can be a second behind at
- * midnight; this one cannot disagree with the run. Call it with the tenant row locked, so the
- * run (which marks and re-checks under the same lock) and the command never both pass.
+ * when the deletion run has begun on the tenant (`deletion_attempts` above 0), or the deletion day
+ * (`tenant-lifecycle.ts`) has come on the database's own Riyadh date, which is the clock the run
+ * and `delete_tenant_audit_events` judge on. The command's own check reads the app clock, which can
+ * be a second behind at midnight; this one cannot disagree with the run. Call it with the tenant
+ * row locked, so the run (which marks and re-checks under the same lock) and the command never both
+ * pass.
  */
 export async function requireDeletionNotStarted(tx: Db, tenantId: string): Promise<void> {
   const facts = await findTenantDeletionFacts(tx, tenantId);
@@ -107,9 +108,9 @@ export async function requireDeletionNotStarted(tx: Db, tenantId: string): Promi
 
 /**
  * For every operator command that changes a tenant: 409 `invalid_transition` once the tenant is
- * deleting or deleted. Deleting is judged like the deletion run does: day 29 on the app clock or
- * on the database's own Riyadh date, or the run's mark (`requireDeletionNotStarted`), until
- * `deleted_at` is set. Returns the access for the caller's own state rules. Call it with the
+ * deleting or deleted. Deleting is judged like the deletion run does: the deletion day on the app
+ * clock or on the database's own Riyadh date, or the run's mark (`requireDeletionNotStarted`),
+ * until `deleted_at` is set. Returns the access for the caller's own state rules. Call it with the
  * tenant row locked (`FOR NO KEY UPDATE`, or `FOR SHARE` when the command only reads it), so the
  * run's mark and this check never both pass.
  */

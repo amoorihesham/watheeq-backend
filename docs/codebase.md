@@ -277,6 +277,9 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - A `date` column reads as `YYYY-MM-DD` text (`platform/db/db.ts`), never a `Date`, since a calendar date has no time zone.
 - Migrations are plain `migrations/NNNN_name.sql`, forward only, each in its own transaction, with a checksum that refuses an applied file that changed, under an advisory lock.
 - `pnpm db:migrate` connects with `MIGRATION_DATABASE_URL`, the owner of the tables (only `loadMigrationConfig` reads it); the app's `DATABASE_URL` is for a member of `watheeq_app`, whose grants migration 0037 sets and default privileges extend to later tables (ADR 0016).
+- A `SECURITY DEFINER` function (one that runs with its owner's rights, not the caller's) sets `search_path = pg_catalog, public, pg_temp`, schema-qualifies every table and function, and re-checks every precondition from rows it locks, never from caller-supplied values.
+  `delete_tenant_audit_events` in migration 0041 predates this rule, and phase 12's migration 0043 brings it in line.
+  Why: in phase 11 such a function was bypassed twice before merge, once by a temporary table that shadowed a name and once by a backdated date it trusted.
 - `pnpm db:migrate` runs as a deploy step before new code starts; a change that removes or renames is split into expand, then contract, across deploys.
 
 ## 8. Testing
@@ -294,6 +297,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - Tests run on their own Postgres server, compose service `db-test`, whose data lives in memory (tmpfs); the dev database `db` never holds a test database.
   Why: on a disk volume, another program flooding the disk stalled `CREATE DATABASE` for up to 57 s and `DROP DATABASE` for 20 s, so every file's hook passed its 10 s limit at once (bugfix, 2026-12-02); in memory, nothing waits on the disk.
   Mailpit keeps its mail in memory too (`tmpfs` on its `/tmp`), since tests waiting for an email timed out behind the same flood; S3 (SeaweedFS) still writes to disk, because dev uploads share its server (see phase-5.notes.md).
+- A test that compares two HTTP replies for sameness leaves out the headers that vary by time (`date`), and a comment there says why.
+  Why: Node's `date` header changes each second, so a comparison of the whole header sets fails at random (phase 11).
 - Commands write outbox rows instead of sending mail, so only the sweep's sender test touches Mailpit.
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
   The one exception is a test of a command that also reads the database's own date (`tenant_deletion_due(ends_on, now())`, which no test can pin): each case reads the database's Riyadh date with `liveDay(db)` (`test/support/deps.ts`; `useLiveDay` does it before every case), pins `now` to that day's 09:00Z instant, and sets end dates relative to its date.

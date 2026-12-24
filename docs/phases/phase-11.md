@@ -53,7 +53,7 @@ Each one shapes the system; the owner writes the resolution under each.
   (b) Every tenant command locks the tenant row `FOR SHARE` first and judges the state on it, and suspension takes it `FOR NO KEY UPDATE`.
   Cost: about 45 command files change, a new first step in the lock order (tenant, users, requests) that the lock-order test must learn, and every command in every tenant waits behind a suspension.
   Pick: (a); the PRD asks that a suspended tenant cannot change things, not that the change and the suspension are ordered to the millisecond, and one gate cannot be forgotten by a new command, while (b) can.
-  I'd switch to (b) if billing (phase 12) or a customer contract needs "nothing written after the suspension instant".
+  I'd switch to (b) if billing (phase 13) or a customer contract needs "nothing written after the suspension instant".
   Needs an ADR (0017, with Q3), since moving to (b) later touches every command.
   Resolution (2026-12-22): (a).
   One gate on the tenant host before the handler, a `preValidation` hook after the session hook so its 409 comes before the body is validated.
@@ -151,7 +151,7 @@ Each one shapes the system; the owner writes the resolution under each.
 - The operator record keeps the tenant's name and domain in `tenant.created` (F1 review; taken in away mode by the orchestrator on 2026-12-24).
   Why: the operator record is append-only and is Watheeq's own record of which customer it served and when; keeping it is the reversible choice, because a later redaction path can still remove it, while deleting it now cannot be undone.
 - Suspension is stored as intervals, `tenant_suspensions (tenant_id, id, started_at, ended_at?)`, at most one open per tenant (partial unique index).
-  Why: phase 12 counts no seats on suspended days (FR-O3.3) and needs past suspensions, not only the current one.
+  Why: phase 13 counts no seats on suspended days (FR-O3.3) and needs past suspensions, not only the current one.
 - The end is stored as `tenants.ends_on` (a Riyadh calendar date), and the window is derived: read-only from 00:00 Riyadh of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry.
   Why: D4b, and a date has no time zone to get wrong.
 - Tenant state is derived in one pure function, `organization/core/tenant-lifecycle.ts`, in the order deleted, deleting (day 29 onward, run not yet done), read_only, suspended, setting_up, ready.
@@ -182,8 +182,8 @@ Each one shapes the system; the owner writes the resolution under each.
 - The sweep skips escalations of suspended, read-only, and deleting tenants without recording them, so a threshold crossed during a suspension fires on the first pass after resume (with Q2 (a)).
   Why: the work is still late; FR-O5.2 silences it only while suspended.
 - The tenant outbox holds every template except the sign-in ones (`SENT_WHILE_QUIET` in `src/notifications/queries.ts`: `reset_password`, `verify_email`, and `account_exists`, whose sign-in help works while quiet, FR-O5.2) for such a tenant: held rows are neither sent nor failed, go out after a resume, and are deleted with the tenant.
-  Why: "everything works as before" after resume, and a failed email would need phase 13 to retry.
-- Customer contacts are a minimal table now, `customer_contacts (tenant_id, id, name, email, locale)`, set as a whole list by `setTenantContacts` (1 to 5 contacts, Owner and Billing), kept after deletion; phase 12 hangs the plan and prices beside it.
+  Why: "everything works as before" after resume, and a failed email would need phase 14 to retry.
+- Customer contacts are a minimal table now, `customer_contacts (tenant_id, id, name, email, locale)`, set as a whole list by `setTenantContacts` (1 to 5 contacts, Owner and Billing), kept after deletion; phase 13 hangs the plan and prices beside it.
   Why: the roadmap's "minimal contract record for the customer contacts", and FR-O6.6 keeps the contract record.
 - `setTenantEndDate` on a tenant with no contact is 409 `no_customer_contact`.
   Why: the export notice and the certificate would reach nobody.
@@ -201,7 +201,7 @@ Each one shapes the system; the owner writes the resolution under each.
 - A failed run is recorded on the tenant (`deletion_attempts`, `deletion_failed_at`), retried each hour, and alerts every active Owner by operator email `tenant_deletion_failed` on the first failure and again if day 30 ends undeleted.
   Why: FR-O6.5's 1-hour alert without an email every hour.
 - What survives deletion: the `tenants` row as a tombstone (ID, name, created, end date, deleted date, backup expiry), `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep's clean-up removes sent and failed rows after 30 days), `tenant_suspensions`, and the operator record (`operator_events`), including tenant names and domains in its event data; every domain is freed.
-  Why: FR-O2.4 shows "deleted", FR-O6.6 keeps the contract record, and phase 12 reads suspensions for past seat reports.
+  Why: FR-O2.4 shows "deleted", FR-O6.6 keeps the contract record, and phase 13 reads suspensions for past seat reports.
 - `BACKUP_RETENTION_DAYS` in config (refused above 25) sets the certificate's backup expiry, `deleted on + retention`.
   Why: D11; the backup schedule itself is infrastructure, added to the pre-deployment list.
 - Tenant events `tenant.suspended`, `tenant.resumed`, `tenant.end_set` `{ endsOn }`, `tenant.end_cancelled`, by Watheeq, and the same actions in the operator record plus `tenant.contacts_set`, `tenant.deleted`, and `tenant.deletion_failed`.
@@ -258,10 +258,14 @@ Each one shapes the system; the owner writes the resolution under each.
 - DEFAULT (taken in away mode, T17): the link lasts 1 hour (`EXPORT_LINK_SECONDS`, an optional last argument of `signDownloadLink`, default still 5 minutes) and saves the file as `watheeq-export-<endsOn>.zip`; `sizeBytes` is the stored `size_bytes`; the reply shape is the 0.20.0 one, unchanged.
   Why: the contract says 1 hour; the name tells the customer which end date the file is for.
 
-## Waiting for the owner
+## Decided by the owner (2026-12-24)
 
-- Whether to run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment (F1 review). Migration 0041 is safe without it; the revoke would stop every login creating temp tables. Also on the roadmap as a pre-deployment question.
-- Confirm that the operator record keeps the tenant's name and domain after deletion (see the default in "Defaults taken"), or ask for a redaction path that removes them from `operator_events.data`.
+Nothing is waiting for the owner.
+
+- `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` is not run in any environment (F1 review).
+  Migration 0041 is safe without it.
+- The operator record keeps a deleted tenant's name and domain (see the default in "Defaults taken").
+  No redaction path for `operator_events.data` is added.
 
 ## Mini design
 
@@ -780,7 +784,7 @@ All are open to the owner; each one is in "Defaults taken in this plan" above, w
 - Alerts: the first failure and the first failure from day 31, to active Owners only, by the operator email `tenant_deletion_failed` linking to `/tenants/<tenantId>` (the route is assumed and is for the frontend to confirm in #75).
 - Retention: `BACKUP_RETENTION_DAYS` is 1 to 25, default 25.
 - Test clock: tests that read the database's date pin the app clock to 09:00Z of that day with `liveDay(db)`.
-- What survives deletion: the tombstone, contacts, the contact outbox, suspensions, and the operator record with the tenant's name and domain (also under "Waiting for the owner").
+- What survives deletion: the tombstone, contacts, the contact outbox, suspensions, and the operator record with the tenant's name and domain (confirmed by the owner, see "Decided by the owner").
 - Export and contacts: the archive layout and file-name rule, the stored key with the end date, retries at 1, 5, 15, then 60 minutes, `S3_EXPORT_TIMEOUT_MS` 1000 to 600000, a 1 hour link, and contact emails with their own outbox.
 - Also taken, and not written as a default before: a 35 day expiry rule for `exports/` in the bucket lifecycle (longer than the 29 days from the earliest build to the day 30 retry; it matters mainly for archives left by a cancelled end), on the roadmap's pre-deployment list.
 - Also taken: the deletion reminder step re-inserts one row per contact on every pass of days 22 to 28 and the outbox key refuses the repeat; the trigger to change it is more than 1 second spent in that step in one pass (under "Deferred hardening").
@@ -813,10 +817,10 @@ Roadmap, already in docs/roadmap.md section 2 (pre-deployment list):
 - Note "T3" (an existing dev database needs `pnpm infra:reset`; the owner and app login steps): the role steps are on the list.
 - Note "T23": backups no older than `BACKUP_RETENTION_DAYS`, `S3_EXPORT_TIMEOUT_MS` against the real store, the 35 day `exports/` rule with the abort rule for multipart uploads.
 
-Owner, stays in "Waiting for the owner" or "Defaults taken":
+Owner, under "Decided by the owner" or "Defaults taken":
 
-- Note "F1 review, item 1": whether to run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment.
-- Note "F1 review, item 4": whether the operator record keeps the tenant's name and domain after deletion, or gets a redaction path.
+- Note "F1 review, item 1": decided on 2026-12-24, `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` is not run.
+- Note "F1 review, item 4": decided on 2026-12-24, the operator record keeps the tenant's name and domain after deletion.
 - Note "T10": contacts shipped in `operator.yaml` 0.7.0 and not in 0.6.0, a default the owner can overrule.
 
 Drop, with why (43 notes):
@@ -849,7 +853,7 @@ Drop, with why (43 notes):
 
 ### Proposed for the owner
 
-Nothing below is applied.
+The owner answered on 2026-12-24: 1 is declined, and 2 and 3 are applied as repo rules in [codebase.md](../codebase.md) (sections 8 and 7), not as global edits.
 
 1. In `~/agentic/scripts/check-commits.sh`: read the check command from the repo's Agent profile (the "Check command" line) instead of defaulting to `pnpm typecheck`, and stop with a clear message when the stack the check needs is not up.
 2. In `~/.claude/rules/` on testing: "When comparing two HTTP replies for sameness, exclude headers that vary by time (`date`), and say why."
@@ -857,10 +861,10 @@ Nothing below is applied.
 
 ### Roadmap
 
-Phase 12 (seat-days counted and priced, O3) needs no change of scope.
+Phase 13 (seat-days counted and priced, O3) needs no change of scope.
 Two things from this phase help it: `tenant_suspensions` already stores intervals, so the seat report can leave out suspended days (FR-O3.3), and `customer_contacts` is the table its plan and prices hang beside.
-One question for the owner before phase 12 is planned: whether read-only days (day 1 to day 28 after an end) count as seat-days; the plan did not decide it.
-Proposed only; docs/roadmap.md is not edited.
+Read-only days after an end count no seat-days (FR-O3.3), so the seat report leaves them out too.
+No change of scope was proposed; phase 12, task T4, renumbered this phase to 13 in docs/roadmap.md.
 
 ### Mistake most likely to repeat
 

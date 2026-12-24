@@ -1,6 +1,6 @@
 # 0001 - Saudi residency through portable infrastructure and short backups
 
-Status: accepted, 2026-11-04; amended 2026-12-15
+Status: accepted, 2026-11-04; amended 2026-12-15 and 2026-12-24
 
 ## Context
 All data, including backups and attachments, must stay in Saudi Arabia (NFR-1).
@@ -32,3 +32,9 @@ A database backup is one snapshot of all tenants, so one tenant cannot be remove
 A tenant now stays read-only for 28 days after its end and is deleted on day 29 (operator-prd.md D4b), so backups made during those days outlive day 30.
 The promise in FR-8.12c changed instead of the retention: live data is gone within 30 days, and backups holding it expire within 25 days after that (operator-prd.md D11).
 Backup retention stays at most 25 days; crypto-shredding is still the path if a customer refuses any backup retention past day 30.
+
+Amended again on 2026-12-24, at the owner's decision ([phase-12.md](../phases/phase-12.md)):
+A tenant stays read-only for 30 days, where its end date is day 1, and deletion is due from day 31.
+The promise is now that live data is deleted within 35 days of the end date, and that backups holding it are gone within 60 days of the end date (35 days plus at most 25 days of backup retention).
+These numbers replace the day 29, the 30 days, and the day 30 above.
+Backup retention stays at most 25 days, and crypto-shredding is still the path if a customer refuses the backup retention this promise needs.

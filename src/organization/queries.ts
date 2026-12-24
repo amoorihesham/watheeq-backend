@@ -458,9 +458,10 @@ export async function lockTenantRowShared(db: Db, tenantId: string): Promise<boo
 
 /**
  * Sets or clears the end date (day 1 of the end window); call it with the tenant row locked.
- * The database refuses a date before its own today and any change once day 29 has come (trigger
- * `tenants_ends_on_guard`, migration 0041): the answer says which. The commands check first on the
- * app clock, so a refusal here means the two clocks disagree around Riyadh midnight.
+ * The database refuses a date before its own today and any change once the deletion day
+ * (`tenant-lifecycle.ts`) has come (trigger `tenants_ends_on_guard`, migration 0041): the answer
+ * says which. The commands check first on the app clock, so a refusal here means the two clocks
+ * disagree around Riyadh midnight.
  */
 export async function setTenantEndsOn(
   db: Db,
@@ -753,9 +754,9 @@ export async function findTenantExport(db: Db, tenantId: string, endsOn: string)
 }
 
 /**
- * What the deletion run judges on: the end date, the deletion, and whether day 29 has come on the
- * database's own Riyadh date (`tenant_deletion_due`, migration 0041), the clock the audit function
- * checks, so the two never disagree. Null for no such tenant.
+ * What the deletion run judges on: the end date, the deletion, and whether the deletion day has
+ * come on the database's own Riyadh date (`tenant_deletion_due`), the clock the
+ * audit function checks, so the two never disagree. Null for no such tenant.
  */
 export async function findTenantDeletionFacts(db: Db, tenantId: string) {
   return (

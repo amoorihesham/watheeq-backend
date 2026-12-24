@@ -7,10 +7,11 @@ import { findTenantExport, findTenantRow } from '../queries.ts';
 
 /**
  * A one-hour link to the tenant's export file (FR-8.12b). Refusals come in this order: 403 without
- * `tenant.export`; 404 unless the tenant is in its read-only window, day 1 through day 28 of its
- * current end date (a suspension does not change that: the gate lets a read through, the window
- * decides); 409 `export_not_ready` while the file for that end date is not stored. The file is
- * looked up by the current `ends_on`, so the file of a cancelled end is never served.
+ * `tenant.export`; 404 unless the tenant is in its read-only window, day 1 through the last
+ * read-only day (`tenant-lifecycle.ts`) of its current end date (a suspension does not change that:
+ * the gate lets a read through, the window decides); 409 `export_not_ready` while the file for that
+ * end date is not stored. The file is looked up by the current `ends_on`, so the file of a
+ * cancelled end is never served.
  */
 export async function getTenantExport(
   { db, now, storage }: Pick<Deps, 'db' | 'now' | 'storage'>,
