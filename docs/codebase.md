@@ -35,7 +35,7 @@ Code is grouped by feature, and each feature has the same three roles around a s
 File names are fixed in section 3.
 
 1. Hooks registered by `app.ts`: the session hook (`auth/session-hook.ts`) turns the cookie into an `actor` (user, tenant, permissions), or `401`; a state-changing call with a foreign `Origin` is refused.
-   The same lookup reads the tenant's lifecycle facts and refuses every session of a tenant from day 29 after its end date; the tenant's access (`open`, `suspended`, `read_only`) rides on the request.
+   The same lookup reads the tenant's lifecycle facts and refuses every session of a tenant from day 31, counting its end date as day 1; the tenant's access (`open`, `suspended`, `read_only`) rides on the request.
    The read-only gate (`organization/read-only-gate.ts`, ADR 0017) is a `preValidation` hook after it: a call that is not a `GET`, not a public operation, and not marked `x-when-read-only: allowed` in the contract is 409 `tenant_suspended` or `tenant_ended` in a suspended or read-only tenant, before the body is validated.
    Public operations have no session, so sign-up, accepting an invite, verifying an email, and resending judge the tenant they find in their own command.
    `test/tenant-read-only.test.ts` walks every operation of the contract and fails for one it does not classify.
@@ -52,7 +52,7 @@ File names are fixed in section 3.
 
 The read-only gate (ADR 0017, FR-O5.1, FR-O6.2), one rule for every tenant operation:
 - `registerReadOnlyGate` (`organization/read-only-gate.ts`) adds one `preValidation` hook after the session hook.
-  In a suspended tenant it refuses with 409 `tenant_suspended`, and in a tenant whose end date has come (read-only through day 28) with 409 `tenant_ended`; a tenant that is both answers `tenant_ended`.
+  In a suspended tenant it refuses with 409 `tenant_suspended`, and in a tenant whose end date has come (read-only through day 30) with 409 `tenant_ended`; a tenant that is both answers `tenant_ended`.
   It runs after 401 and before the body is validated and before any command's 403, 404, or 422, and it writes nothing.
 - It lets through a `GET` or `HEAD`, a public operation (no session, so no tenant to read: sign-up, accepting an invite, and the others that judge the tenant they find from an email or a token in their own command), and an operation the contract marks `x-when-read-only: allowed`.
   Everything else is refused, so a new operation that changes something is refused until someone decides.
@@ -60,7 +60,7 @@ The read-only gate (ADR 0017, FR-O5.1, FR-O6.2), one rule for every tenant opera
   `registerOperation` passes it to the route as `allowedWhenReadOnly`.
   It is on `login`, `logout`, `requestPasswordReset`, `confirmPasswordReset`, `verifyEmail`, and `resendVerification`: the sign-in family FR-O5.1 names.
   `verifyEmail` and `resendVerification` are marked but their commands still judge the tenant: a token of a pending account is 409, and a resend sends nothing.
-- From day 29 the session hook itself refuses every session of the tenant and `login` answers 401 `invalid_credentials`; the gate is for the 28 days before.
+- From day 31 the session hook itself refuses every session of the tenant and `login` answers 401 `invalid_credentials`; the gate is for the 30 days before.
 - The operator host is outside the gate; operator commands judge the tenant through `requireTenantNotClosed` under the tenant row lock (section 7).
 - A command already past the gate when a suspension commits finishes (ADR 0017); the rule asks that a suspended tenant cannot change things, not that the two are ordered to the millisecond.
 - `test/tenant-read-only.test.ts` walks every operation of `openapi.yaml` for a suspended and for an ended tenant and fails for one it does not classify as a change, a read, or a marked operation.
@@ -241,8 +241,8 @@ Why this shape: the transaction boundary is the action, and it is written where 
   It cannot see the operator row (the table `operators` is not one of its kinds), so "operator row first" is a rule for the reviewer.
   Why: the invite fixes and a suspension queue on the tenant row, and a user row held first would let an accept or an erasure sit between them in a circle.
 - The deletion run (`deleteTenantData`, phase 11 T19) locks the tenant row `FOR NO KEY UPDATE` and then deletes requests before users, since the foreign keys have no cascade; this is against the rule that user rows come before requests.
-  It cannot circle only while three things hold: no tenant session or sign-in can run, because the session hook refuses every session from day 29; no operator command touches the tenant's rows, because every operator command that changes a tenant calls `requireTenantNotClosed` under the tenant row lock and answers 409 `invalid_transition` for a deleting or deleted tenant (day 29 by the app clock or the database's date, or the run's mark); and no other sweep step touches the tenant's rows, because the sweep runs its steps one after another under one advisory lock and skips quiet tenants.
-  A caller of `deleteTenantData` outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.
+  It cannot circle only while three things hold: no tenant session or sign-in can run, because the session hook refuses every session from day 31; no operator command touches the tenant's rows, because every operator command that changes a tenant calls `requireTenantNotClosed` under the tenant row lock and answers 409 `invalid_transition` for a deleting or deleted tenant (day 31 by the app clock or the database's date, or the run's mark); and no other sweep step touches the tenant's rows, because the sweep runs its steps one after another under one advisory lock and skips quiet tenants.
+  A caller of `deleteTenantData` outside the sweep, or a path that lets a tenant's person write after day 31, breaks it.
   It is not listed in `EXCEPTIONS` of `test/lock-order.test.ts`: the test reads explicit row locks, the run takes none on users or requests beyond its own deletes, so an entry would match nothing and fail the test (stale exception).
   Its first step is a short transaction that locks the tenant row, re-checks the due rule on the database clock, and adds one to `deletion_attempts`; `cancelTenantEnd` and `setTenantEndDate` take the same lock and refuse (`requireDeletionNotStarted`) on that mark or on the same rule, so an operator's cancel can never commit after the run has judged.
   The run deletes the stored files first, outside the transaction, with 5 second calls (`deleteObjectsWithPrefix`): a failed store leaves every row for the retry.
@@ -278,7 +278,6 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - Migrations are plain `migrations/NNNN_name.sql`, forward only, each in its own transaction, with a checksum that refuses an applied file that changed, under an advisory lock.
 - `pnpm db:migrate` connects with `MIGRATION_DATABASE_URL`, the owner of the tables (only `loadMigrationConfig` reads it); the app's `DATABASE_URL` is for a member of `watheeq_app`, whose grants migration 0037 sets and default privileges extend to later tables (ADR 0016).
 - A `SECURITY DEFINER` function (one that runs with its owner's rights, not the caller's) sets `search_path = pg_catalog, public, pg_temp`, schema-qualifies every table and function, and re-checks every precondition from rows it locks, never from caller-supplied values.
-  `delete_tenant_audit_events` in migration 0041 predates this rule, and phase 12's migration 0043 brings it in line.
   Why: in phase 11 such a function was bypassed twice before merge, once by a temporary table that shadowed a name and once by a backdated date it trusted.
 - `pnpm db:migrate` runs as a deploy step before new code starts; a change that removes or renames is split into expand, then contract, across deploys.
 

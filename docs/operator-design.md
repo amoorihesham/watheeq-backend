@@ -94,7 +94,7 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
 
 - Suspension is stored as intervals, so phase 13 can count no seats on suspended days.
 - The end is a Riyadh calendar date, `ends_on`.
-  The window is derived: read-only from 00:00 of day 1 (the end date) through day 28, deletion due from 00:00 of day 29, day 30 kept for a retry.
+  The window is derived: read-only from 00:00 of day 1 (the end date) through day 30, deletion due from 00:00 of day 31.
 - State is derived in one pure function, in the order deleted, deleting, read_only, suspended, setting_up, ready.
   Suspension and end are independent facts: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
 - Survives deletion: the `tenants` row as a tombstone, `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep removes sent and failed rows after 30 days), `tenant_suspensions`, and `operator_events`, including the tenant's name and domain in the data of its `tenant.created` event.
@@ -105,24 +105,24 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
 
 - **Gate:** the tenant session hook adds the derived state, and a `preValidation` hook, which runs after the session hook and before the body is validated, refuses an operation that is not a read (`GET` or `HEAD`), not public, and without `x-when-read-only: allowed` with 409 `tenant_suspended` or `tenant_ended`.
   Sign-up answers its usual 202 in such a tenant, creating and sending nothing; verifying the email of a pending account is 409, and its resend sends nothing.
-  From day 29 the hook refuses the tenant's sessions and sign-in answers 401 `invalid_credentials`.
+  From day 31 the hook refuses the tenant's sessions and sign-in answers 401 `invalid_credentials`.
   `allowedActions` is empty for every request of a read-only tenant, and `Me.tenant` gains `state` and `deletesOn`.
 - **Suspend, resume, end, cancel:** lock the operator caller, then the tenant row `FOR NO KEY UPDATE`, judge on it, write the rows and both records.
   Suspend, resume, and the contacts are for Owner and Billing; end and cancel are for Owner only (FR-O1.6).
   A suspend of a suspended tenant, or a resume of one not suspended, is 200 and writes nothing.
-  Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later and at most 2 years ahead (Riyadh time); a cancel works until day 29 starts.
+  Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later and at most 2 years ahead (Riyadh time); a cancel works until day 31 starts.
 - **Quiet tenants:** the sweep skips escalations of suspended, read-only, and deleting tenants without recording them, and the tenant outbox holds every template except the sign-in ones (`reset_password`, `verify_email`, and `account_exists`) for such a tenant until resume.
   SLA clocks keep running during a suspension.
 - **Export:** the sweep builds one ZIP per read-only tenant and end date, one tenant per pass, stores it at `exports/<tenantId>/<end date>/export.zip` (each stored file read within `S3_EXPORT_TIMEOUT_MS`), marks it ready, and a later step of the same pass queues the export notice to the contacts (also for a contact added later).
   A failed build is retried after 1, 5, 15, then every 60 minutes.
   The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
-- **Reminder:** queued on any pass from day 22 to day 28 of an end, once per end date and address (a unique key refuses the repeats).
+- **Reminder:** queued on any pass from day 24 to day 30 of an end, once per end date and address (a unique key refuses the repeats).
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
   It then writes `tenant.deleted` with no operator and, in the same transaction, queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, 1 to 25, default 25).
   The step runs right after the escalations and before the outboxes, one tenant per pass, oldest end date first, so the certificate and any alert go out in the same pass.
-  A failure is recorded (`deletion_failed_at`, `deletion_next_at` an hour on; if recording itself fails, the sweep sets `deletion_next_at` an hour on by the database's clock so the tenant cannot block the others), retried hourly with no cap, and, only on the two failures that alert, writes `tenant.deletion_failed` to the operator record (the other hourly failures write nothing there, since the record cannot be trimmed) and alerts every active Owner by the operator email `tenant_deletion_failed` (a link to the tenant's page, no customer data) on the first failure and again on the first failure after day 30 has ended; invited and deactivated operators get none.
+  A failure is recorded (`deletion_failed_at`, `deletion_next_at` an hour on; if recording itself fails, the sweep sets `deletion_next_at` an hour on by the database's clock so the tenant cannot block the others), retried hourly with no cap, and, only on the first failure, writes `tenant.deletion_failed` to the operator record (the other hourly failures write nothing there, since the record cannot be trimmed) and alerts every active Owner by the operator email `tenant_deletion_failed` (a link to the tenant's page, no customer data); invited and deactivated operators get none.
   The alert's link holds no token, unlike the invitation and relink links (the comment in migration 0033 about a single-use token is true of those two only): the page needs sign-in, and sign-in returns to it (`operator.yaml` 0.8.0).
   The outbox still clears the link once the email is sent or given up on.
-- **Locks:** deletion deletes requests before users, against the users-before-requests rule; it first locks the tenant row and adds one to `deletion_attempts`, and set and cancel refuse once that mark is set or the database says day 29 has come.
-  The exception holds while no tenant session, operator command, or other sweep step can touch the tenant's rows from day 29; it is written in the command's comment and in codebase.md section 7, not in `EXCEPTIONS` of `test/lock-order.test.ts`, which reads explicit row locks and would find the entry stale.
-- **Database roles:** the app runs as a member of `watheeq_app`, which cannot update, delete, or truncate `audit_events` or `operator_events`; only `delete_tenant_audit_events`, which checks the tenant's day 29 against the database clock, removes a tenant's audit rows (ADR 0016).
+- **Locks:** deletion deletes requests before users, against the users-before-requests rule; it first locks the tenant row and adds one to `deletion_attempts`, and set and cancel refuse once that mark is set or the database says day 31 has come.
+  The exception holds while no tenant session, operator command, or other sweep step can touch the tenant's rows from day 31; it is written in the command's comment and in codebase.md section 7, not in `EXCEPTIONS` of `test/lock-order.test.ts`, which reads explicit row locks and would find the entry stale.
+- **Database roles:** the app runs as a member of `watheeq_app`, which cannot update, delete, or truncate `audit_events` or `operator_events`; only `delete_tenant_audit_events`, which checks the tenant's day 31 against the database clock, removes a tenant's audit rows (ADR 0016).
