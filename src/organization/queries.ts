@@ -413,6 +413,10 @@ const TENANT_VIEW_COLUMNS = [
   'ends_on',
   'deleted_at',
   'backups_expire_on',
+  'deletion_attempts',
+  'deletion_failed_at',
+  'deletion_next_at',
+  'deletion_stopped_at',
 ] as const;
 
 /** A tenant's own row, with the lifecycle facts the view derives from, or null. */

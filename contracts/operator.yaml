@@ -1176,7 +1176,7 @@ components:
     Tenant:
       type: object
       description: 'No field holds request content or a tenant user''s name; the Tenant-Admin invite and the customer contacts show names and addresses because an operator typed them.'
-      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, contacts, userCounts, adminInvite]
+      required: [id, name, state, setupDays, createdAt, suspendedSince, endsOn, readOnlyUntil, deletesOn, deletedOn, backupsExpireOn, domains, contacts, userCounts, adminInvite, deletion]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }

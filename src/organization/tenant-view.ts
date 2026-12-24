@@ -1,4 +1,5 @@
 import type { Deps } from '../deps.ts';
+import { type DeletionFacts, summarizeDeletion } from './core/deletion-summary.ts';
 import { DAY_MS, deriveTenantLifecycle, riyadhDate } from './core/tenant-lifecycle.ts';
 import {
   countUsersByStatusOf,
@@ -10,12 +11,11 @@ import {
   findWatheeqAdminsOf,
 } from './queries.ts';
 
-type TenantRow = {
+type TenantRow = DeletionFacts & {
   id: string;
   name: string;
   created_at: Date;
   ends_on: string | null;
-  deleted_at: Date | null;
   backups_expire_on: string | null;
 };
 
@@ -89,6 +89,7 @@ export async function buildTenantViews({ db, now }: Pick<Deps, 'db' | 'now'>, ro
               state: admin.status === 'invited' ? ('pending' as const) : ('accepted' as const),
             }
           : null,
+      deletion: summarizeDeletion(tenant),
     };
   });
 }

@@ -164,6 +164,8 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   The one exception for `deletion_next_at` is the fallback above, which uses the database's clock.
   `deleted_at` comes from the database's clock.
   A successful run also clears `deletion_stopped_at` and `deletion_next_at`, so a deleted tenant never shows as stopped.
+- **What operators see:** `getTenant` and `listTenants` answer `deletion` (`result`, `attempts`, `lastRunAt`, `nextRunAt`, `stopped`), derived from these columns of the tenant row alone, so it needs no run record.
+  It is null until a counted run has ended and been recorded, and it has no `nextRunAt` for a stopped or deleted tenant.
 
 ### After a stop (engineer's steps)
 
