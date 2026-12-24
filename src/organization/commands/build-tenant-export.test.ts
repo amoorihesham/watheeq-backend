@@ -50,6 +50,7 @@ import { deleteTenantData } from './delete-tenant-data.ts';
 import { getTenantExport } from './get-tenant-export.ts';
 import { setTenantEndDate } from './set-tenant-end-date.ts';
 
+const quietLog = { error: () => {} };
 const t = useTestDeps();
 /**
  * The end date every tenant of this file shares: the database's own Riyadh date, read once the
@@ -687,7 +688,7 @@ describe('a cancelled end', () => {
     expect((await rows(tenant.tenantId))[0]?.status).toBe('ready');
     expect(await notices(tenant.tenantId)).toHaveLength(1);
 
-    await cancelTenantEnd(live(), actor, tenant.tenantId);
+    await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
     expect(await rows(tenant.tenantId)).toEqual([]);
     expect(await notices(tenant.tenantId)).toEqual([]);
 
@@ -710,7 +711,7 @@ describe('a cancelled end', () => {
     let built = '';
     const cancelling = storeThatThen(tenant.tenantId, async (key) => {
       built = key;
-      await cancelTenantEnd(live(), actor, tenant.tenantId);
+      await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
     });
 
     await buildTenantExport(
@@ -723,6 +724,35 @@ describe('a cancelled end', () => {
     expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
   });
 
+  // Guard: the orphan discard in buildTenantExport (build-tenant-export.ts).
+  it('leaves a discard for an upload that lands after the cancel deleted its key', async () => {
+    const { tenant, actor } = await endedTenant('Hazel');
+    const real = t.deps.storage.client;
+    let built = '';
+    // The cancel runs, its delete included, before the archive reaches the store.
+    const late = {
+      ...t.deps.storage,
+      client: {
+        send: async (command: Parameters<typeof real.send>[0]) => {
+          if (command instanceof PutObjectCommand && command.input.Key) {
+            built = command.input.Key;
+            await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+            expect(await discardedKeys(tenant.tenantId)).toEqual([]);
+          }
+          return real.send(command);
+        },
+      },
+    } as unknown as Deps['storage'];
+
+    await buildTenantExport(
+      { ...live(), storage: late },
+      { tenantId: tenant.tenantId, endsOn: day.date },
+    );
+
+    expect(await exportObjects(tenant.tenantId)).toEqual([built]);
+    expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
+  });
+
   // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
   it('does not let a build from before a cancel mark the row of the same date set again', async () => {
     const { tenant, actor } = await endedTenant('Linden');
@@ -730,7 +760,7 @@ describe('a cancelled end', () => {
     let stale = '';
     const setAgain = storeThatThen(tenant.tenantId, async (key) => {
       stale = key;
-      await cancelTenantEnd(live(), actor, tenant.tenantId);
+      await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
       await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn: day.date });
       // The new end's first build fails, leaving its row building at the same attempt number.
       await expect(buildTenantExport({ ...live(), storage: refusing() }, id)).rejects.toThrow();
@@ -811,7 +841,7 @@ describe('a cancelled end', () => {
     async (_name, label, movedBy) => {
       const { tenant, actor } = await endedTenant(label);
       const chosen = { tenantId: tenant.tenantId, endsOn: day.date };
-      await cancelTenantEnd(live(), actor, tenant.tenantId);
+      await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
       if (movedBy !== null) {
         const endsOn = addDays(day.date, movedBy);
         await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn });
@@ -864,7 +894,7 @@ describe('a cancelled end', () => {
         return result;
       },
     });
-    const cancel = cancelTenantEnd({ ...live(), db: paused }, actor, tenant.tenantId);
+    const cancel = cancelTenantEnd({ ...live(), db: paused }, actor, tenant.tenantId, quietLog);
     await holding;
 
     const build = buildTenantExport(live(), { tenantId: tenant.tenantId, endsOn: day.date });

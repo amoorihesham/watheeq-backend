@@ -22,6 +22,7 @@ import { endsOnOf, setEndsOn } from './support/tenant-lifecycle.ts';
  * (codebase.md section 8): a helper would move with the rule and pin nothing.
  */
 const day = useLiveDay(() => t.deps.db);
+const quietLog = { error: () => {} };
 const t = useTestDeps({ now: () => day.instant });
 
 const log = { info: () => {}, warn: () => {}, error: () => {} };
@@ -207,7 +208,7 @@ describe('a tenant ended under the old rule', () => {
       `/exports/${tenant.tenantId}/${tenant.endsOn}/`,
     );
 
-    await cancelTenantEnd(t.deps, await ownerActor(), tenant.tenantId);
+    await cancelTenantEnd(t.deps, await ownerActor(), tenant.tenantId, quietLog);
 
     expect(await endsOnOf(t.deps.db, tenant.tenantId)).toBeNull();
     await expectUntouchedByDeletion(tenant);
@@ -236,7 +237,9 @@ describe('a tenant ended under the old rule', () => {
     });
 
     const refused = { kind: 'conflict', code: 'invalid_transition' };
-    await expect(cancelTenantEnd(t.deps, actor, tenant.tenantId)).rejects.toMatchObject(refused);
+    await expect(cancelTenantEnd(t.deps, actor, tenant.tenantId, quietLog)).rejects.toMatchObject(
+      refused,
+    );
     await expect(
       setTenantEndDate(t.deps, actor, tenant.tenantId, { endsOn: addDays(day.date, 5) }),
     ).rejects.toMatchObject(refused);

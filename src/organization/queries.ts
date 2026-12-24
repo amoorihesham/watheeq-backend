@@ -677,6 +677,15 @@ export async function insertExportDiscard(db: Db, tenantId: string, storageKey: 
     .execute();
 }
 
+/** Forgets a discarded key; call it only once its object is gone. */
+export async function deleteExportDiscard(db: Db, tenantId: string, storageKey: string) {
+  await db
+    .deleteFrom('tenant_export_discards')
+    .where('tenant_id', '=', tenantId)
+    .where('storage_key', '=', storageKey)
+    .execute();
+}
+
 /**
  * Claims a build of one export: counts the attempt, writes this build's key on the row before
  * anything is stored, and records when the next try is due, so a crash mid-build is retried like

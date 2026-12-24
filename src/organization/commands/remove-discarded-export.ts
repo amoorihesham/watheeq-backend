@@ -1,0 +1,15 @@
+import type { Deps } from '../../deps.ts';
+import { deleteObject } from '../../platform/storage/upload.ts';
+import { deleteExportDiscard } from '../queries.ts';
+
+/**
+ * Removes one discarded export: the object under its exact stored key, then its discard row, so a
+ * failure leaves the row to try again. It calls the store, so never inside a transaction.
+ */
+export async function removeDiscardedExport(
+  { db, storage }: Pick<Deps, 'db' | 'storage'>,
+  { tenantId, storageKey }: { tenantId: string; storageKey: string },
+): Promise<void> {
+  await deleteObject(storage, storageKey);
+  await deleteExportDiscard(db, tenantId, storageKey);
+}

@@ -18,6 +18,7 @@ import { buildTenantExport } from './commands/build-tenant-export.ts';
 import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
 import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
 
+const quietLog = { error: () => {} };
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
@@ -599,6 +600,7 @@ describe('GET /tenant-export', () => {
       { ...t.deps, now: fixedNow(day.instant) },
       { operatorId: operator.operatorId, role: 'owner' },
       site.tenantId,
+      quietLog,
     );
 
     const res = await ask(site.gc.email, live);
