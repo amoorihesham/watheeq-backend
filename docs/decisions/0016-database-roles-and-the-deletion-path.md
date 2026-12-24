@@ -1,6 +1,6 @@
 # 0016 - Database roles: an owner that migrates, an app role that cannot rewrite the record, and a guarded deletion function
 
-Status: accepted, 2026-12-22
+Status: accepted, 2026-12-22; amended 2026-12-24
 
 ## Context
 Today the app connects as the superuser that also owns the tables.
@@ -40,3 +40,18 @@ Phase 11 questions Q5 and Q6 shape this, and both are hard to change once data a
 - A test that needs a past or due end date seeds it as the owner, who is exempt from the end-date trigger.
 - Helpers that need the owner (lifting the operator trigger in tests, creating databases, schema tests that expect the trigger) use an owner connection.
 - The roadmap's pre-deployment item about a database user that can only `SELECT` and `INSERT` on `audit_events` is answered by this decision.
+
+## Amendment, 2026-12-24
+The owner changed the end timeline ([phase-12.md](../phases/phase-12.md)).
+The two roles, the guarded function, and the trigger stay as decided; the day they guard and the handling of a failed run change.
+
+- A tenant stays read-only for 30 days, where its end date is day 1, and deletion is due from 00:00 Riyadh of day 31.
+- `delete_tenant_audit_events` refuses unless the tenant's end date plus 30 days is on or before the database's own date in Riyadh.
+  The trigger on `tenants.ends_on` refuses any change to an end date whose day 31 has come.
+- The rule is `tenant_deletion_due`, which a new migration of phase 12 replaces with the same signature, `search_path`, and grants; migration 0041 is not edited.
+  Until that migration runs, the database applies the 28-day rule above.
+- A failed run is retried once a day, at most 5 times.
+  When the fifth retry fails, `tenants.deletion_stopped_at` is set and the sweep no longer reads the tenant as due.
+  An engineer clears the stop once the cause is fixed.
+- Each attempt has a record in `tenant_deletion_runs`.
+  It is Watheeq's operator-side history with no tenant content, so the deletion keeps it.

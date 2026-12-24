@@ -1,6 +1,6 @@
 # 0017 - Tenant lifecycle: one read-only gate, a stored export built by the sweep, and deletion as a sweep step
 
-Status: accepted, 2026-12-22
+Status: accepted, 2026-12-22; amended 2026-12-24
 
 ## Context
 A suspended tenant, and an ended tenant during its 28 read-only days, must refuse every change and still read and download (FR-O5.1, FR-O6.2).
@@ -52,3 +52,35 @@ The export's file layout is what customers keep, and moving the gate later touch
   Removing it later means rewriting the one wrapper module as a `node:zlib` writer, with ZIP64 records, data descriptors, and UTF-8 file names to get right.
 - Deletion deletes requests before users, against the users-before-requests lock rule.
   It is safe only while the gate refuses every tenant session from day 29 and deletion runs inside the sweep; a caller outside the sweep breaks that.
+
+## Amendment, 2026-12-24
+The owner changed the end timeline and what happens to the export of a cancelled end ([phase-12.md](../phases/phase-12.md), Q1 and Q2).
+The gate, the archive's file layout, and deletion as a sweep step stay as decided.
+Phase 12 builds the changes below; until it does, the code follows the decision above.
+
+### Days
+- An ended tenant is read-only for 30 days, where its end date is day 1, and can read and download through day 30.
+- From 00:00 Riyadh of day 31 the gate refuses every tenant session and the system deletes the tenant.
+  The lock-order consequence above holds from day 31.
+- The promise is deletion within 35 days of the end date.
+
+### Failed deletion
+- A failed run is retried once a day, at 00:00 Riyadh, at most 5 times; this replaces the hourly retry.
+- The first failure alerts every active Owner, and the retries alert no one.
+- When the fifth retry fails, the retries stop (`tenants.deletion_stopped_at`), every active Owner gets an urgent email, and the operator record gets `tenant.deletion_stopped`.
+  An engineer clears the stop once the cause is fixed.
+- `TenantState` gets no new value; a stopped tenant stays `deleting`, and the operator API shows a deletion summary and the list of attempts.
+  A new `deletion_stopped` state was considered and replaced by the owner with that summary and list.
+- Every attempt has a record in `tenant_deletion_runs`: when it started and ended, and whether it succeeded or failed.
+  A run whose process died is recorded as failed by the next pass.
+  The deletion keeps these records with the tombstone, as Watheeq's operator-side history with no tenant content.
+
+### Stored export
+- Each build stores its file at `exports/<tenantId>/<end date>/<build id>/export.zip`.
+  This replaces the one key per tenant and end date, so a late retry of a delete can never remove a newer export of the same end date.
+- A cancelled end deletes its export at once.
+  The cancel's transaction deletes the export row and records the file's key in `tenant_export_discards`.
+  Right after the commit the cancel deletes the file, with a 5 second timeout, and then that record.
+  When the store call fails, the cancel still succeeds and the sweep retries on every pass until the file is gone.
+- A build that finishes after its end was cancelled records its own key in the same table.
+- Rejected: deleting inside the cancel's transaction, which holds the tenant row during a store call and lets a store failure fail the cancel; and deleting once after the commit, which leaves a failed delete to the bucket's 35-day lifecycle rule.
