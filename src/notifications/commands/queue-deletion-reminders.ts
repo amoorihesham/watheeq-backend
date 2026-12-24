@@ -4,9 +4,10 @@ import { findReminderRecipients } from '../queries.ts';
 import { queueContactEmail } from './queue-contact-email.ts';
 
 /**
- * Queues `tenant_deletion_reminder` for each contact of each tenant that is on day 22 to day 28 of
- * its end window, once per end date and address (the outbox key). The window runs to day 28, not
- * only day 22, so a sweep that was down on day 22 still sends it before deletion starts. A
+ * Queues `tenant_deletion_reminder` for each contact of each tenant whose reminder is due
+ * (`reminderDueEndDates` in `tenant-lifecycle.ts`), once per end date and address (the outbox key).
+ * It stays due through the last read-only day, not only on its first day, so a sweep that was down
+ * that day still sends it before deletion starts. A
  * cancelled end leaves no end date, so it matches nothing, and a new end date is a new key.
  * Returns how many emails it queued.
  */

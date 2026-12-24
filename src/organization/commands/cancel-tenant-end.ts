@@ -16,19 +16,19 @@ import {
 import { requireTenantNotClosed } from '../tenant-access.ts';
 
 /**
- * Cancels a tenant's end (FR-O6.1): it works until day 29 starts, nothing is lost, and the tenant
- * returns to what its other facts say (ready, setting up, or suspended). From day 29 (deleting or
- * deleted) it is 409 `invalid_transition`. A tenant with no end date changes and writes nothing.
- * Writes `tenant.end_cancelled` to the tenant's record as Watheeq and to the operator record.
- * Contact emails still queued for the old date are dropped by the sender (`end_changed`).
- * The old date's export row and export notices are deleted, so the same date set again builds a
- * new export and notifies the contacts again. The stored object is not touched here: no store call
- * belongs in this transaction (a rollback could not restore it), the rebuild writes the same key,
- * and deletion removes the whole `exports/<tenantId>/` prefix.
+ * Cancels a tenant's end (FR-O6.1): it works until the deletion day (`tenant-lifecycle.ts`) starts,
+ * nothing is lost, and the tenant returns to what its other facts say (ready, setting up, or
+ * suspended). From that day (deleting or deleted) it is 409 `invalid_transition`. A tenant with no
+ * end date changes and writes nothing. Writes `tenant.end_cancelled` to the tenant's record as
+ * Watheeq and to the operator record. Contact emails still queued for the old date are dropped by
+ * the sender (`end_changed`). The old date's export row and export notices are deleted, so the same
+ * date set again builds a new export and notifies the contacts again. The stored object is not
+ * touched here: no store call belongs in this transaction (a rollback could not restore it), the
+ * rebuild writes the same key, and deletion removes the whole `exports/<tenantId>/` prefix.
  * Refuses in the order 403, 404, 409. Locks the caller's operator row, then the tenant row
  * `FOR NO KEY UPDATE`, and judges the state on the locked row at one instant. It also refuses
- * with 409 when the deletion run has begun or the database's own date says day 29 has come
- * (`requireDeletionNotStarted`), since the app clock can lag it at midnight.
+ * with 409 when the deletion run has begun or the database's own date says the deletion day has
+ * come (`requireDeletionNotStarted`), since the app clock can lag it at midnight.
  */
 export async function cancelTenantEnd(
   { db, now }: Pick<Deps, 'db' | 'now'>,

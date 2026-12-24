@@ -18,9 +18,9 @@ export const CONTACT_TEMPLATES: readonly ContactTemplate[] = [
  */
 export type ContactEmailInput = {
   tenantName: string;
-  /** The last day the export can be downloaded, day 28 of the end window. */
+  /** The last day the export can be downloaded: the last read-only day (`tenant-lifecycle.ts`). */
   readOnlyUntil: string;
-  /** The date deletion starts, day 29 of the end window. */
+  /** The deletion day. */
   deletesOn: string;
   /** The certificate's facts: the day the data was deleted and the day the backups expire. */
   deletedOn?: string | undefined;

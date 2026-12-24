@@ -20,7 +20,8 @@ export async function resumeSession(
   if (!session) return null;
   if (session.userStatus !== 'active') return null;
   if (!isSessionAlive(session, at)) return null;
-  // From day 29 the tenant's sessions are refused (FR-O6.2), before the touch revives anything.
+  // From the deletion day (`tenant-lifecycle.ts`) the tenant's sessions are refused (FR-O6.2),
+  // before the touch revives anything.
   const access = accessOfRow(session.tenant, at);
   if (access === 'closed') return null;
 

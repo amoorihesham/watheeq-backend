@@ -14,7 +14,7 @@ export type Me = {
     name: string;
     /** `active`, `suspended`, or `read_only`; a closed tenant has no sessions, so none is shown. */
     state: 'active' | 'suspended' | 'read_only';
-    /** The date deletion starts (day 29 of the end window), or null when no end is set. */
+    /** The deletion day (`tenant-lifecycle.ts`), or null when no end is set. */
     deletesOn: string | null;
   };
   roles: Role[];
@@ -26,7 +26,8 @@ export type Me = {
 /**
  * The one read behind every `Me` reply (login, `GET /me`, `PATCH /me`).
  * Null when the tenant has no such user, the user was erased and so has no name or email, or the
- * tenant is closed (day 29 on); none of them can hold a session, so a caller treats null as "not logged in".
+ * tenant is closed (the deletion day on); none of them can hold a session, so a caller treats null
+ * as "not logged in".
  */
 export async function getMe(
   db: Db,

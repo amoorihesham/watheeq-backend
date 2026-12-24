@@ -22,12 +22,11 @@ export const DELETION_RETRY_MS = 3_600_000;
  * `tenants.deletion_attempts` and the last failure time in `deletion_failed_at`.
  *
  * Worth an email: the first failure of the tenant (no earlier `deletion_failed_at`), and the
- * first failure after day 30 has ended, when the 30 days of FR-8.12c are over. Every other hourly
- * retry updates the tenant row and sends nothing, so a store that is down for a day is two emails,
- * not 24.
- * Invited and deactivated Owners get none. It never adds an attempt: `deleteTenantData` did, when
- * the run began. A tenant deleted meanwhile has nothing to record. Returns how many Owners it
- * alerted.
+ * first failure once the deletion is overdue (`deletionOverdueFrom` in `tenant-lifecycle.ts`).
+ * Every other hourly retry updates the tenant row and sends nothing, so a store that is down for a
+ * day is two emails, not 24. Invited and deactivated Owners get none. It never adds an attempt:
+ * `deleteTenantData` did, when the run began. A tenant deleted meanwhile has nothing to record.
+ * Returns how many Owners it alerted.
  */
 export async function recordDeletionFailure(
   { db, now }: Pick<Deps, 'db' | 'now'>,
