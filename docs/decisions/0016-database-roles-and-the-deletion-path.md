@@ -50,6 +50,8 @@ The two roles, the guarded function, and the trigger stay as decided; the day th
   The trigger on `tenants.ends_on` refuses any change to an end date whose day 31 has come.
 - The rule is `tenant_deletion_due`, which a new migration of phase 12 replaces with the same signature, `search_path`, and grants; migration 0041 is not edited.
   Until that migration runs, the database applies the 28-day rule above.
+- The same migration replaces `delete_tenant_audit_events`, so that it reads the tenant row `FOR NO KEY UPDATE` and calls `pg_catalog.now()` and `pg_catalog.set_config()`, with the same signature, `search_path`, and grants.
+  Without the lock, a direct call as `watheeq_app` can race an uncommitted cancel begun before midnight and delete the record of a tenant that stays live.
 - A failed run is retried once a day, at most 5 times.
   When the fifth retry fails, `tenants.deletion_stopped_at` is set and the sweep no longer reads the tenant as due.
   An engineer clears the stop once the cause is fixed.

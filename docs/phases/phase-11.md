@@ -864,7 +864,7 @@ The owner answered on 2026-12-24: 1 is declined, and 2 and 3 are applied as repo
 Phase 13 (seat-days counted and priced, O3) needs no change of scope.
 Two things from this phase help it: `tenant_suspensions` already stores intervals, so the seat report can leave out suspended days (FR-O3.3), and `customer_contacts` is the table its plan and prices hang beside.
 Read-only days after an end count no seat-days (FR-O3.3), so the seat report leaves them out too.
-Proposed only; docs/roadmap.md is not edited.
+No change of scope was proposed; phase 12, task T4, renumbered this phase to 13 in docs/roadmap.md.
 
 ### Mistake most likely to repeat
 

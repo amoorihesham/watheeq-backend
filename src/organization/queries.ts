@@ -755,7 +755,7 @@ export async function findTenantExport(db: Db, tenantId: string, endsOn: string)
 
 /**
  * What the deletion run judges on: the end date, the deletion, and whether the deletion day has
- * come on the database's own Riyadh date (`tenant_deletion_due`, migration 0041), the clock the
+ * come on the database's own Riyadh date (`tenant_deletion_due`), the clock the
  * audit function checks, so the two never disagree. Null for no such tenant.
  */
 export async function findTenantDeletionFacts(db: Db, tenantId: string) {

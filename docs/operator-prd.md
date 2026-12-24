@@ -184,7 +184,9 @@ One operator holds exactly one role.
 ### 4.7 O6. End a customer
 
 **FR-O6.1.** The system must let an Owner set a tenant's end date, today or later, and cancel it before deletion starts.
-*Check:* a cancelled end returns the tenant to ready, with nothing lost.
+When an end is cancelled, the system must delete its stored export at once.
+If the file store fails, the cancel still succeeds, and the system retries until the file is gone.
+*Check:* a cancelled end returns the tenant to ready, with nothing lost; after a cancel, no export file of that end is left.
 
 **FR-O6.2.** The system must make the tenant read-only, as in FR-O5.1, for exactly 30 days, counting the end date as day 1 (decision D4b).
 *Check:* on day 30 users can still read; on day 31 nobody can sign in.
@@ -197,9 +199,10 @@ One operator holds exactly one role.
 
 **FR-O6.5.** The system must delete every piece of the tenant's live data, including stored files and records of changes, from day 31 without an operator step, retry a failed run once a day at most 5 times, on days 32 to 36, and alert every Owner within 1 hour of the first failed run.
 When the fifth retry fails, the system must stop retrying and send every Owner an urgent email.
-*Check:* after the run, no row and no file of the tenant exists; a forced failure alerts every Owner within 1 hour; a run that keeps failing is retried 5 times, then stops and sends the urgent email.
+*Check:* after the run, no row and no file of the tenant exists beyond what FR-O6.6 keeps; a forced failure alerts every Owner within 1 hour; a run that keeps failing is retried 5 times, then stops and sends the urgent email.
 
-**FR-O6.6.** The system must keep, after deletion, only the tenant's contract record and seat reports, and must issue the customer contacts a deletion certificate stating the deletion date and the date the last backup holding the tenant expires, at most 25 days later (decision D11).
+**FR-O6.6.** The system must keep, after deletion, only the tenant's contract record, its seat reports, the operator record of changes with the tenant's name and domain, and the record of each deletion attempt, with no tenant content in any of them.
+The system must issue the customer contacts a deletion certificate stating the deletion date and the date the last backup holding the tenant expires, at most 25 days later (decision D11).
 *Check:* the certificate's dates match the deletion run and the backup schedule.
 
 ## 5. Non-functional requirements
@@ -292,7 +295,8 @@ Operator data, contract records, and seat reports follow NFR-1 of prd.md.
 - D8c (2026-12-15): both monthly and annual plans are supported.
 - D10 (2026-12-15): an annual plan has a minimum commitment paid at the start; seats above it are charged per day at the annual day price; unused committed seats are not refunded.
 - Q9 (2026-12-15): (c), the system keeps every tenant's calendar two Hijri years ahead; this is tenant-side and goes into prd.md.
-- D11 (2026-12-15): the deletion promise changes: live data is deleted within 35 days of the end, and backups holding it expire within 25 days after that; the deletion certificate states both dates. FR-8.12c in prd.md follows.
+- D11 (2026-12-15): the deletion promise changes: live data is deleted within 35 days of the end, and backups holding it expire within 25 days after that; the deletion certificate states both dates.
+  FR-8.12c in prd.md follows.
   Amended 2026-12-24 at the owner's decision: the limit for live data moved from 30 to 35 days.
 - Defaults (2026-12-15), accepted as drafted: the three fixed roles and their table (FR-O1.6); the last Owner cannot be removed (FR-O1.5); an invited user is not a seat until active (FR-O3.2); the GC downloads the export (FR-O6.3); no alerts or emails in suspended or read-only tenants (FR-O5.2); no ready tenant without a contract record (FR-O3.1); an end can be cancelled before deletion (FR-O6.1); tenant-changing operator actions appear in the tenant's record as Watheeq (FR-O0.4).
 - Q1 and Q5: open, parked for the roadmap and system design.
