@@ -49,6 +49,20 @@ const EXPORT_SLOW_MS = 30_000;
 /** A deletion run slower than this is the trigger to give deletion its own loop (ADR 0017). */
 const DELETION_SLOW_MS = 30_000;
 
+/** Whether the pass still holds the sweep's lock (`withAdvisoryLock`). */
+type IsHeld = () => boolean;
+
+/**
+ * The items one by one, ending early once the lock is lost. The step still runs what follows its
+ * loop, and `pass` stops after the step.
+ */
+function* whileHeld<Item>(items: Item[], isHeld: IsHeld) {
+  for (const item of items) {
+    if (!isHeld()) return;
+    yield item;
+  }
+}
+
 /** The part of a Fastify or pino logger the sweep uses. */
 export type SweepLog = {
   info(fields: object, message: string): void;
@@ -69,6 +83,10 @@ export type Sweep = {
  * The every-minute loop (design.md section 5). Each pass holds a Postgres advisory lock, so with
  * several app instances only one works at a time, and handles each item inside its own
  * try/catch, so one defect never stops the rest. Features add their work to `pass` as they arrive.
+ * The lock goes with its database connection, so a pass asks before each item and after each step
+ * whether it still holds it. Once it is lost, another instance may be working: the item in progress
+ * is finished, and the rest waits for the next pass. The two queuing steps have no items to stop
+ * between and finish whole, which is safe because the outbox's unique key queues each email once.
  */
 export function createSweep(
   deps: Pick<Deps, 'db' | 'now' | 'mail' | 'config' | 'storage'>,
@@ -81,28 +99,37 @@ export function createSweep(
     elapsedClock?: () => number;
   },
 ): Sweep {
-  async function pass() {
-    await escalate();
-    // Before the outboxes, so an alert or a certificate queued now goes out in this same pass.
-    await deleteDueTenant();
-    // Three outboxes, each in its own try, so a failure in one never stops the other.
-    await sendTenantEmails();
-    await sendOperatorEmails();
-    await buildExport();
-    await queueNotices();
-    await queueReminders();
-    await sendContactEmails();
-    await cleanUp();
+  async function pass(isHeld: IsHeld) {
+    for (const step of [
+      escalate,
+      closeUnfinishedDeletionRuns,
+      // Before the outboxes, so an alert or a certificate queued now goes out in this same pass.
+      deleteDueTenant,
+      // Three outboxes, each in its own try, so a failure in one never stops the other.
+      sendTenantEmails,
+      sendOperatorEmails,
+      buildExport,
+      queueNotices,
+      queueReminders,
+      sendContactEmails,
+      cleanUp,
+    ]) {
+      await step(isHeld);
+      if (!isHeld()) {
+        log.warn({}, 'sweep: the pass lost its lock and stopped; the next pass does the rest');
+        return;
+      }
+    }
   }
 
-  async function sendTenantEmails() {
+  async function sendTenantEmails(isHeld: IsHeld) {
     let due: Awaited<ReturnType<typeof findDueEmails>> = [];
     try {
       due = await findDueEmails(deps);
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing due emails failed');
     }
-    for (const email of due) {
+    for (const email of whileHeld(due, isHeld)) {
       try {
         await sendOutboxEmail(deps, email);
       } catch (error) {
@@ -116,14 +143,14 @@ export function createSweep(
     }
   }
 
-  async function sendOperatorEmails() {
+  async function sendOperatorEmails(isHeld: IsHeld) {
     let due: Awaited<ReturnType<typeof findDueOperatorEmails>> = [];
     try {
       due = await findDueOperatorEmails(deps);
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing due operator emails failed');
     }
-    for (const email of due) {
+    for (const email of whileHeld(due, isHeld)) {
       try {
         await sendOperatorEmail(deps, email);
       } catch (error) {
@@ -175,12 +202,8 @@ export function createSweep(
    * logged apart, so one never hides the other. When even the record fails, the tenant still waits
    * for that midnight, so it cannot hold the others. The pass logs the run's time, and a run over 30 seconds
    * is the trigger for its own loop.
-   *
-   * First, every run record still open is recorded as failed, before the due list is read, so a
-   * run that died is retried like any failure and still alerts or stops.
    */
   async function deleteDueTenant() {
-    await closeUnfinishedDeletionRuns();
     let due: Awaited<ReturnType<typeof findTenantDeletionDue>> = null;
     try {
       due = await findTenantDeletionDue(deps);
@@ -209,14 +232,18 @@ export function createSweep(
     }
   }
 
-  async function closeUnfinishedDeletionRuns() {
+  /**
+   * Records every run record still open as failed, before the due list is read, so a run that died
+   * is retried like any failure and still alerts or stops.
+   */
+  async function closeUnfinishedDeletionRuns(isHeld: IsHeld) {
     let unfinished: string[] = [];
     try {
       unfinished = await findUnfinishedDeletionRuns(deps);
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing unfinished deletion runs failed');
     }
-    for (const tenantId of unfinished) {
+    for (const tenantId of whileHeld(unfinished, isHeld)) {
       log.warn({ tenantId }, 'sweep: a deletion run never finished, recording it as failed');
       await recordFailedDeletion(tenantId);
     }
@@ -262,14 +289,14 @@ export function createSweep(
     }
   }
 
-  async function sendContactEmails() {
+  async function sendContactEmails(isHeld: IsHeld) {
     let due: Awaited<ReturnType<typeof findDueContactEmails>> = [];
     try {
       due = await findDueContactEmails(deps);
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing due contact emails failed');
     }
-    for (const email of due) {
+    for (const email of whileHeld(due, isHeld)) {
       try {
         await sendContactEmail(deps, email);
       } catch (error) {
@@ -287,7 +314,7 @@ export function createSweep(
    * failed request rolls back whole and is tried again next pass. The pass logs its duration:
    * over 1 second is the trigger to store `next_check_at` instead of recomputing every clock (Q2).
    */
-  async function escalate() {
+  async function escalate(isHeld: IsHeld) {
     const started = elapsedClock();
     let candidates: EscalationCandidate[] = [];
     try {
@@ -295,8 +322,10 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing escalation candidates failed');
     }
+    let checked = 0;
     let fired = 0;
-    for (const candidate of candidates) {
+    for (const candidate of whileHeld(candidates, isHeld)) {
+      checked += 1;
       try {
         fired += (await fireEscalations(deps, candidate)).length;
       } catch (error) {
@@ -309,21 +338,26 @@ export function createSweep(
     const durationMs = Math.round(elapsedClock() - started);
     // Over the Q2 trigger the pass is a warning, so it is seen before it is a problem.
     const report = durationMs > ESCALATION_SLOW_MS ? log.warn : log.info;
-    report.call(log, { requests: candidates.length, fired, durationMs }, 'sweep: escalations');
+    report.call(
+      log,
+      { requests: candidates.length, checked, fired, durationMs },
+      'sweep: escalations',
+    );
   }
 
   /**
    * Housekeeping after the emails, so a slow clean-up never delays one. Each kind is separate, so
    * one failing never stops the others; whatever fails stays in its table and is tried next pass.
    */
-  async function cleanUp() {
-    for (const purge of [
+  async function cleanUp(isHeld: IsHeld) {
+    const purges = [
       purgeDeadSessions,
       purgeLoginFailures,
       purgeOperatorLoginFailures,
       purgeOperatorSessions,
       purgeContactEmails,
-    ]) {
+    ];
+    for (const purge of whileHeld(purges, isHeld)) {
       try {
         await purge(deps);
       } catch (error) {
@@ -336,7 +370,7 @@ export function createSweep(
     } catch (error) {
       log.error({ err: serializeError(error) }, 'sweep: listing stale uploads failed');
     }
-    for (const upload of stale) {
+    for (const upload of whileHeld(stale, isHeld)) {
       try {
         await removeStaleUpload(deps, upload);
       } catch (error) {

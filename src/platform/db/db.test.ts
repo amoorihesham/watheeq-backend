@@ -89,4 +89,28 @@ describe('createPool', () => {
       await pool.end();
     }
   });
+
+  it('survives a checked-out connection dying between two queries, logs it once, and connects again', async () => {
+    const logged: { fields: object; message: string }[] = [];
+    const pool = createPool(
+      { DATABASE_URL: t.url },
+      { error: (fields, message) => logged.push({ fields, message }) },
+    );
+    try {
+      const client = await pool.connect();
+      const ended = new Promise<void>((resolve) => client.once('end', () => resolve()));
+      const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await pool.query('SELECT pg_terminate_backend($1)', [rows[0]?.pid]);
+      await ended;
+
+      expect(logged).toEqual([
+        expect.objectContaining({ fields: { err: expect.objectContaining({ code: '57P01' }) } }),
+      ]);
+      await expect(client.query('SELECT 1')).rejects.toThrow();
+      client.release();
+      expect((await pool.query('SELECT 1 AS alive')).rows).toEqual([{ alive: 1 }]);
+    } finally {
+      await pool.end();
+    }
+  });
 });

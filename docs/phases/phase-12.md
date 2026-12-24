@@ -365,6 +365,7 @@ One operation is added (`listTenantDeletionRuns`, B4) and none is removed; the o
 - A failure reason on each run record, kept free of tenant content: trigger, an operator asks why a run failed.
 - A time bound on closing open records (only those older than the longest run): trigger, any caller of `deleteTenantData` outside the sweep, or a second app instance in a deployed environment (a dropped lock connection lets it mark a live run failed).
 - An alert when a failed run cannot be recorded (today only log lines, and a tenant whose record stays open is never retried, stopped, or alerted): trigger, `sweep: recording a failed deletion failed` in a deployed environment, or a tenant still `deleting` after day 36 that is not stopped.
+- A silent network drop of the sweep's lock connection (no close reaches the process): the pass keeps believing it holds the lock until the socket reports the drop, and the unlock at its end can wait on TCP: trigger, a pass that stays unfinished, or a shutdown that hangs on one, in a deployed environment, or the database moving to another host than the app (candidate fix: TCP keepalive and a query deadline on the pool).
 - Phase 11's deferred list stays as written there, except "delete the stored archive when an end is cancelled", which B5 does.
 
 ## Handoff drafts, slice B2
@@ -576,7 +577,22 @@ The event in `listOperatorEvents`:
   the retry time check, `alreadyRecorded` removed from `recordDeletionFailure` (caller: the sweep's deletion step), failed `counts a live run once when another instance closed it as failed and it then fails the same day` (1 of 31);
   the deleted check, `facts.deleted_at !== null` removed there, failed `writes nothing` under `a failure recorded for a deleted tenant` (1 of 31);
   the stopped check and the due check of a run with no record, run again beside the new condition, each still failed its own case (1 of 31).
-- Older bug outside slice B3, logged in its second review and not fixed: the sweep's advisory-lock connection can end the Node process.
-  `pg-pool` removes its idle error listener from a checked-out client and `createPool` (`src/platform/db/db.ts`) adds none, so when the database drops that connection while it sits idle, the unhandled `error` event exits the process (the reviewer reproduced it with `pg` 8.23.1 against a fake server).
-  Candidate fix: add an error listener on the pool's `connect` event, with a test that terminates a checked-out backend.
-  It also needs a decision on whether a pass that lost its lock stops.
+- Older bug outside slice B3, found in its second review and fixed on its own branch, `fix/db-connection-drop`: a dropped database connection ended the Node process.
+  Root cause: `pg-pool` listens for errors only while a connection is idle in the pool, and `createPool` added no listener for a checked-out one, such as the sweep's lock connection.
+  It was reproduced with the real server: ending the backend that held the sweep's lock exited the process with code 1.
+  The owner decided on 2026-12-24 that a pass that lost its lock finishes the item in progress and leaves the rest to the next pass; a deletion already running is not cut.
+  The final design: `createPool` keeps the open connections by backend pid, `withAdvisoryLock` reads the pid with the lock and answers `isHeld` from that record with no query, and a pass asks before each item and after each step.
+  A query for it (the first fix ran `SELECT 1`) had no deadline on a half-open connection and cost a round trip for each item.
+  The record is keyed by the pid and not by the `Db`, since a copy such as `db.withPlugin` shares the pool and no public API of Kysely links the two.
+  A failed unlock is not thrown when the connection is gone, or the server's error is one that ends the session, so it never replaces the result or the error of the pass.
+  Mutations (2026-12-24, each alone and restored after; `src/sweep/lost-lock.test.ts` run for the sweep ones, `src/platform/db` for the others):
+  `whileHeld` removed at each caller (tenant emails, operator emails, contact emails, unfinished deletion runs, escalation candidates, purges, stale uploads), each failed only its own case (1 of 7 each);
+  the after-step check removed from `pass`, failed all seven cases (7 of 7);
+  the escalation log's `checked` set to the number listed, failed the escalation case (1 of 7);
+  the listener of a checked-out connection removed from `createPool`, failed `survives a checked-out connection dying between two queries` and both `dropped after the process has heard` cases, with unhandled errors (3 of 15);
+  the once-per-connection log removed there, failed `survives a checked-out connection dying between two queries` (1 of 15);
+  the answer of `watchBackend` made always held, failed all seven lost-lock cases and the four drop cases of `advisory-lock.test.ts` (11 of 22, both runs together);
+  the throw for an untracked backend removed, failed `refuses a database whose pool createPool did not build` (1 of 15);
+  both conditions of the unlock removed from `withAdvisoryLock`, failed the four drop cases (4 of 15);
+  the lost condition alone, failed the two `after the process has heard` cases (2 of 15);
+  the session-ending condition alone, failed the two `before the process has heard` cases (2 of 15).
