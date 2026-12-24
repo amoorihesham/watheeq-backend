@@ -666,18 +666,34 @@ export async function findNextExportDue(
 }
 
 /**
- * Records the start of a build and when the next try is due if this one fails, so a crash
- * mid-build is retried like any failure. Returns this attempt's number, or null when the export is
- * already ready.
+ * Records a stored export file to remove: one that no export row will name any more. A key is
+ * recorded once, however often it is given.
+ */
+export async function insertExportDiscard(db: Db, tenantId: string, storageKey: string, at: Date) {
+  await db
+    .insertInto('tenant_export_discards')
+    .values({ tenant_id: tenantId, storage_key: storageKey, created_at: at })
+    .onConflict((oc) => oc.column('storage_key').doNothing())
+    .execute();
+}
+
+/**
+ * Claims a build of one export: counts the attempt, writes this build's key on the row before
+ * anything is stored, and records when the next try is due, so a crash mid-build is retried like
+ * any failure and leaves a key the row still names. The key of an earlier unfinished build is
+ * recorded as a discard. Returns false when the export is already ready. Takes a transaction: the
+ * earlier key must not leave the row without reaching the discards.
  */
 export async function startExportAttempt(
-  db: Db,
+  tx: Db,
   tenantId: string,
   endsOn: string,
+  storageKey: string,
   at: Date,
   retryAfter: (attempts: number) => Date,
-): Promise<number | null> {
-  const row = await db
+): Promise<boolean> {
+  // Holds the row's lock to the end; `storage_key` comes back as the earlier build left it.
+  const row = await tx
     .insertInto('tenant_exports')
     .values({
       tenant_id: tenantId,
@@ -692,71 +708,60 @@ export async function startExportAttempt(
         .doUpdateSet((eb) => ({ attempts: eb('tenant_exports.attempts', '+', 1) }))
         .where('tenant_exports.status', '=', 'building'),
     )
-    .returning('attempts')
+    .returning(['attempts', 'storage_key'])
     .executeTakeFirst();
-  if (!row) return null;
-  await db
+  if (!row) return false;
+  if (row.storage_key !== null) await insertExportDiscard(tx, tenantId, row.storage_key, at);
+  await tx
     .updateTable('tenant_exports')
-    .set({ next_attempt_at: retryAfter(row.attempts) })
+    .set({ storage_key: storageKey, next_attempt_at: retryAfter(row.attempts) })
     .where('tenant_id', '=', tenantId)
     .where('ends_on', '=', endsOn)
     .execute();
-  return row.attempts;
+  return true;
 }
 
 /**
- * Marks the export ready once its object is completely stored, but only the row of this very
- * attempt: a row deleted by a cancel, or rebuilt by a later attempt, is left alone. Returns whether
- * it marked the row.
+ * Marks the export ready once its object is completely stored, but only the row that still holds
+ * this build's key: a row deleted by a cancel, claimed by a later build, or made anew for the same
+ * date is left alone. Returns whether it marked the row.
  */
 export async function markExportReady(
   db: Db,
   tenantId: string,
   endsOn: string,
-  attempt: number,
   stored: { storageKey: string; sizeBytes: number; at: Date },
 ): Promise<boolean> {
   const row = await db
     .updateTable('tenant_exports')
-    .set({
-      status: 'ready',
-      storage_key: stored.storageKey,
-      size_bytes: stored.sizeBytes,
-      built_at: stored.at,
-    })
+    .set({ status: 'ready', size_bytes: stored.sizeBytes, built_at: stored.at })
     .where('tenant_id', '=', tenantId)
     .where('ends_on', '=', endsOn)
-    .where('status', '=', 'building')
-    .where('attempts', '=', attempt)
+    .where('storage_key', '=', stored.storageKey)
     .returning('tenant_id')
     .executeTakeFirst();
   return row !== undefined;
 }
 
 /**
- * Records a stored export file to remove: one that no export row will name any more. A key is
- * recorded once, however often it is given.
+ * Deletes the export row of one end date, so a new end date of the same value builds afresh.
+ * Returns the key the row held, in any state, or null when there was none: a building row names
+ * the file of its build, stored or not.
  */
-export async function insertExportDiscard(db: Db, tenantId: string, storageKey: string, at: Date) {
-  await db
-    .insertInto('tenant_export_discards')
-    .values({ tenant_id: tenantId, storage_key: storageKey, created_at: at })
-    .onConflict((oc) => oc.column('storage_key').doNothing())
-    .execute();
-}
-
-/** Deletes the export row of one end date, so a new end date of the same value builds afresh. */
 export async function deleteTenantExport(db: Db, tenantId: string, endsOn: string) {
-  await db
+  const row = await db
     .deleteFrom('tenant_exports')
     .where('tenant_id', '=', tenantId)
     .where('ends_on', '=', endsOn)
-    .execute();
+    .returning('storage_key')
+    .executeTakeFirst();
+  return row?.storage_key ?? null;
 }
 
 /**
- * The tenant's export for one end date, or null when none was started. A cancelled end leaves its
- * old row behind, so the caller always names the tenant's current `ends_on`.
+ * The tenant's export for one end date, or null when none was started. The caller names the
+ * tenant's current `ends_on`. A building row holds a key too, so only `ready` says there is a
+ * file to hand out.
  */
 export async function findTenantExport(db: Db, tenantId: string, endsOn: string) {
   return (

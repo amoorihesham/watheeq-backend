@@ -533,7 +533,7 @@ describe('GET /tenant-export', () => {
     await startedBuilding(building.tenantId, TODAY);
     const none = await newTenant();
     await setEndsOn(t.ownerDb, none.tenantId, TODAY);
-    // A row that is building but already names a file: the status alone says "not ready".
+    // A building row names its build's file, also after a failure: the status alone says "not ready".
     const named = await newTenant();
     await setEndsOn(t.ownerDb, named.tenantId, TODAY);
     await startedBuilding(named.tenantId, TODAY);

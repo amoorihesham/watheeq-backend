@@ -9,7 +9,6 @@ import { exportRetryMinutes } from '../core/export-retry.ts';
 import { readOnlyWindowEndDates, riyadhDate } from '../core/tenant-lifecycle.ts';
 import {
   findNextExportDue,
-  findTenantExport,
   insertExportDiscard,
   markExportReady,
   startExportAttempt,
@@ -66,14 +65,13 @@ export async function* tenantExportEntries(
 
 /**
  * Builds and stores the export of one tenant for its end date, then marks it ready. The attempt is
- * recorded first with the time of the next try, so a failure anywhere (the store, a file, a crash)
- * leaves a building row that the sweep retries, and a notice is queued only for a ready export.
- * A failure propagates to the sweep, which logs it. Returns false when it was already ready.
+ * claimed first, with the build's key and the time of the next try, so a failure anywhere (the
+ * store, a file, a crash) leaves a building row that the sweep retries, and a notice is queued
+ * only for a ready export. A failure propagates to the sweep, which logs it. Returns false when it
+ * was already ready.
  *
- * A build that does not end with its key on a ready row records the key in
- * `tenant_export_discards`, also after a failure, since the store or the database can have done
- * the work and lost the reply. Removing an object that was never stored succeeds. Only a process
- * that dies, or a database that cannot take the record, leaves a file with neither.
+ * The file of a failed or died build stays named by its row: the next claim discards it, or else
+ * the tenant's deletion removes it with the folder.
  */
 export async function buildTenantExport(
   deps: Pick<Deps, 'db' | 'now' | 'config' | 'storage'>,
@@ -81,41 +79,30 @@ export async function buildTenantExport(
 ): Promise<boolean> {
   const { db, now, storage } = deps;
   const started = now();
-  const attempt = await startExportAttempt(
-    db,
-    tenantId,
-    endsOn,
-    started,
-    (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
-  );
-  if (attempt === null) return false;
-
   const storageKey = newExportKey(tenantId, endsOn);
-  try {
-    const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
-    const ready = { storageKey, sizeBytes, at: now() };
-    // No row to mark: a cancel or the tenant's deletion removed it, or a later attempt owns it.
-    // Nothing is marked, no notice follows, and nothing else names this file.
-    if (!(await markExportReady(db, tenantId, endsOn, attempt, ready))) {
-      await insertExportDiscard(db, tenantId, storageKey, now());
-    }
-  } catch (error) {
-    // The build's own failure is the one worth reporting.
-    await discardUnlessReady(deps, { tenantId, endsOn, storageKey }).catch(() => {});
-    throw error;
-  }
-  return true;
-}
+  const claimed = await db
+    .transaction()
+    .execute((tx) =>
+      startExportAttempt(
+        tx,
+        tenantId,
+        endsOn,
+        storageKey,
+        started,
+        (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
+      ),
+    );
+  if (!claimed) return false;
 
-/** A mark whose reply was lost has committed: the file of a ready row is never discarded. */
-async function discardUnlessReady(
-  { db, now }: Pick<Deps, 'db' | 'now'>,
-  { tenantId, endsOn, storageKey }: { tenantId: string; endsOn: string; storageKey: string },
-) {
-  const row = await findTenantExport(db, tenantId, endsOn);
-  if (row?.storage_key !== storageKey) {
+  const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
+  const ready = { storageKey, sizeBytes, at: now() };
+  // The row no longer holds this key: a cancel or the tenant's deletion removed it, or a later
+  // build claimed it. A discard of the key may already be done with, from before the file was
+  // stored, so it is recorded again.
+  if (!(await markExportReady(db, tenantId, endsOn, ready))) {
     await insertExportDiscard(db, tenantId, storageKey, now());
   }
+  return true;
 }
 
 /** The tenant whose export is due now, if any: one per call, so one build per sweep pass. */

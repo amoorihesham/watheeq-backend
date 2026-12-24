@@ -145,8 +145,16 @@ Both are resolved; the resolution is written under each.
   Why: phase 10's Q5: a reply and its contract land together, so the contract never describes days the code does not use.
 - The discard step deletes up to 20 discarded exports per pass, oldest first, every pass, with each store call under `S3_TIMEOUT_MS`; a discard row is deleted only after its object is gone.
   Why: a store that is down must not stall the pass; trigger for a backoff per row: the step spends more than 5 seconds in one pass.
-- A build whose `markExportReady` matches no row (the end was cancelled while it built) records its own key in `tenant_export_discards` instead of leaving the object.
-  Why: today that object is left until deletion or the bucket rule, which the owner's rule B no longer allows.
+- The claim that starts a build writes that build's key on the export row before anything is uploaded, and a claim that takes over an unfinished earlier build records the earlier key in `tenant_export_discards` in the same transaction.
+  Why: a process that dies mid-build then leaves a key that the next build or a cancel can discard, where a key written only at the ready mark would be lost with the process.
+- A building row holds a key whether or not the object exists, so only `status = 'ready'` makes an export downloadable.
+  Why: removing an object that was never stored succeeds, but handing out a link to one does not.
+- The ready mark matches the row by the build's own key, not by its attempt number.
+  Why: the attempt number restarts at 1 when a cancelled date is set again, so a build from before the cancel could mark the new row with its old archive.
+- A build whose `markExportReady` matches no row (the end was cancelled, the tenant was deleted, or a later build claimed the row) records its own key in `tenant_export_discards`.
+  Why: a discard of that key may already be done with, from before the object was stored.
+- A failed build records no discard of its own: its row keeps the key, which the retry's claim discards, or a cancel discards (T20), or the tenant's deletion removes with the `exports/<tenantId>/` folder.
+  Why: the last failed attempt of a window has no retry, and from then on only the deletion is left, which removes the folder whatever the rows say.
 - `tenant_export_discards` is a tenant table in `TENANT_DATA_TABLES`, and its `storage_key` is classified in `ERASURE_COLUMNS` as not personal (it holds IDs and a date only); `tenant_deletion_runs.result` is classified there as not personal too.
   Why: the deletion schema test and the erasure walk fail on an unclassified table or column.
 - `.product-sync` says `phase: 12` from slice A (T4) and gets the new `contract_sha` when each handoff opens.
@@ -236,7 +244,8 @@ deleted   state deleted   { result: succeeded, attempts: 2, lastRunAt: 2027-03-3
 - Success: step 3's transaction, which sets `deleted_at`, also closes the record as `succeeded` with `finished_at` from the app clock, the one that wrote `started_at`; `deleted_at` stays on the database clock, and the success clears `deletion_stopped_at` and `deletion_next_at`.
 - Failure: under the tenant lock, `recordDeletionFailure` closes the open record as `failed`, or, when there is none and the tenant is not stopped, deleted, or no longer due, adds one to `deletion_attempts` and inserts a record already closed as `failed`; it sets `deletion_failed_at` (the same instant) and `deletion_next_at` (the first 00:00 Riyadh after the run started); on the first failure it writes `tenant.deletion_failed` and alerts; when `deletion_attempts >= 6` it also sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues `tenant_deletion_stopped` to every active Owner; otherwise nothing else.
 - Reads: `getTenant` and `listTenants` derive `deletion` from the tenant row they already read, with four more columns (`deletion_attempts`, `deletion_failed_at`, `deletion_next_at`, `deletion_stopped_at`); `listTenantDeletionRuns` reads `tenant_deletion_runs` for one tenant after the same existence check as `getTenant`.
-- Cancel (Q2 (c)): in the transaction as today, plus one `tenant_export_discards` row per stored key of the cancelled date; after the commit, delete the object by its build prefix under `S3_TIMEOUT_MS`, then the discard row; any failure is swallowed and the sweep's discard step, which runs every pass, finishes it.
+- Build: one transaction claims the export row (one more attempt, this build's key, the time of the next try) and records the key of an earlier unfinished build as a discard; the upload follows outside any transaction; the ready mark matches the row by the build's key, and a mark that matches no row records that key as a discard.
+- Cancel (Q2 (c)): in the transaction as today, plus one `tenant_export_discards` row for the key the deleted export row held, in any state (`deleteTenantExport` returns it); after the commit, delete the object by that key under `S3_TIMEOUT_MS`, then the discard row; any failure is swallowed and the sweep's discard step, which runs every pass, finishes it.
 
 ### Where the old days live (grep of 2026-12-24)
 
@@ -688,15 +697,20 @@ The attempt list of that deleted tenant:
 - Slice B4 review mutations (2026-12-24, each alone and restored after; `list-tenant-deletion-runs.test.ts` and `test/operator-deleted-tenant.test.ts` run, 37 cases):
   the stop, `markTenantDeletionStopped` removed from `recordDeletionFailure` (caller: the test's six failed runs), failed `answers the 6 failed runs of a stopped tenant, newest first` (1 of 37);
   the success result, `summarizeDeletion` made to answer `failed` for a deleted tenant (callers: `getTenant` and `listTenants`), failed `getTenant and listTenants show it with its dates` of the deleted tenant (1 of 37).
-- T19 (2026-12-24): a build records its key as a discard whenever it does not end with that key on a ready row, after a failure too, since the store or the database can do the work and lose the reply.
-  A process that dies mid-build, or a database that cannot take the record, still leaves a file with no row and no discard.
-  The tenant's deletion removes it (`exports/<tenantId>/`); when the end is cancelled instead, only the bucket's 35-day rule would, and that rule is a pre-deployment step (roadmap section 2), not set up yet.
+- T19 (2026-12-24): the first version wrote the key on the row only at the ready mark, so a process that died mid-build left an object that no row and no discard named, and after a cancel nothing built would remove it.
+  A follow-up the same day moved the key to the claim (see Defaults taken); no migration was needed, since the check of migration 0040 already allows a building row with a key.
+  The orchestrator took that decision, for the owner to overrule.
+  A discard the first version also recorded after any failed build went away with it.
   A discard can name a deleted tenant (its build finished after the deletion), so the discard step of T21 must not skip deleted or quiet tenants.
-  Older than this task: a cancel and the same date set again restart the attempt number at 1, so a build begun before the cancel, still running on another instance, can mark the new row ready with its old archive.
-- T19 mutations (2026-12-24, each alone, restored after; `build-tenant-export.test.ts`, 24 cases, or `test/database-roles.test.ts`, 10 cases):
-  the key of each build, the build ID fixed in `newExportKey`, failed `gives two builds of the same date different keys, and discards only the one that lost` (1 of 24);
-  the orphan discard, the mark's result ignored in `buildTenantExport` (caller: the sweep's export step), failed the cancelled-in-flight, two-builds, and deleted-tenant cases (3 of 24);
-  the unique key, `UNIQUE` removed from migration 0046, failed 5 of 24, `records a discarded key once` among them (the insert names the column in its conflict clause, so every record fails);
-  the failed-build discard, removed from the catch of `buildTenantExport`, failed the lost-upload-reply case (1 of 24);
-  the ready-row check, `discardUnlessReady` made to discard whenever a row exists, failed `keeps the file of a ready mark that committed and then answered with a failure` (1 of 24);
-  the grant, `REVOKE UPDATE` removed from migration 0046, failed 1 of 10 cases of `test/database-roles.test.ts`.
+  A building row written before this task holds no key, so what its build stored is removed only by the tenant's deletion or the bucket's 35-day rule, a pre-deployment step (roadmap section 2); only development databases can hold one.
+  A cancel or a later claim can remove a discard before the slower build has stored its object; that build records it again when its mark matches no row, so the object is left only if it dies or fails between the two.
+  Older than this task and not fixed: a cancel that commits between the sweep choosing a tenant and its claim leaves a row for the cancelled date, and if that build succeeds, the same date set again serves its archive.
+- T19 mutations (2026-12-24, each alone, restored after; `build-tenant-export.test.ts` and `organization/routes.test.ts`, 55 cases, or `test/database-roles.test.ts`, 10 cases):
+  the takeover discard, removed from `startExportAttempt` (caller: the sweep's export step), failed the died-build and failed-claim cases (2 of 55);
+  the key match, removed from `markExportReady`, failed the case of the build from before a cancel (1 of 55);
+  the reader's state condition, `status !== 'ready'` removed from `getTenantExport`, failed the building-row case of the route and the died-build case (2 of 55);
+  the claim's transaction, removed from `buildTenantExport`, failed the failed-claim case (1 of 55);
+  the discard of a mark that matched no row, removed from `buildTenantExport`, failed the cancelled-in-flight, before-a-cancel, and deleted-tenant cases (3 of 55);
+  the key of each build, the build ID fixed in `newExportKey`, failed 3 of 55, the two-builds case among them;
+  the unique key, `UNIQUE` removed from migration 0046, failed 7 of 55, `records a discarded key once` among them (the insert names the column in its conflict clause, so every record fails);
+  the grant, `REVOKE UPDATE` removed from migration 0046, failed 1 of 10 cases of `test/database-roles.test.ts` (run before the follow-up, which did not touch it).
