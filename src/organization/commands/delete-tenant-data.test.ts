@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
-import { sql } from 'kysely';
+import { type KyselyPlugin, type RootOperationNode, sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import { columnsHolding, rowCountsOf } from '../../../test/support/column-walk.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../../test/support/deps.ts';
-import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
+import {
+  blockedOrSettled,
+  heldOpen,
+  waitForLockWaiters,
+} from '../../../test/support/lock-waiters.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../../test/support/tenant.ts';
 import { TENANT_KEPT_TABLES } from '../../../test/support/tenant-kept-tables.ts';
@@ -330,6 +334,38 @@ function heldStorage() {
   return { storage, inStore, release: () => release() };
 }
 
+/** Pauses a run in its last transaction, after it wrote its operator event and before it commits. */
+function pausedBeforeCommit() {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reached = () => {};
+  const atPause = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const eventInserts = new Set<unknown>();
+  const plugin: KyselyPlugin = {
+    transformQuery({ node, queryId }): RootOperationNode {
+      if (
+        node.kind === 'InsertQueryNode' &&
+        node.into?.table.identifier.name === 'operator_events'
+      ) {
+        eventInserts.add(queryId);
+      }
+      return node;
+    },
+    async transformResult({ queryId, result }) {
+      if (eventInserts.has(queryId)) {
+        reached();
+        await released;
+      }
+      return result;
+    },
+  };
+  return { db: t.deps.db.withPlugin(plugin), atPause, release: () => release() };
+}
+
 const deletedEventsOf = (tenantId: string) =>
   t.deps.db
     .selectFrom('operator_events')
@@ -511,7 +547,7 @@ describe('deleteTenantData', () => {
   });
 
   // A run taken for dead while it still works, which only a lost sweep lock could cause.
-  it('records one deletion when a run finishes after another already did (the tenant row lock and the re-read under it)', async () => {
+  it('records one deletion when a run finishes after another already did (the re-read in step 3 of delete-tenant-data.ts)', async () => {
     const seeded = await seed('Late');
     const held = heldStorage();
     const late = deleteTenantData({ ...t.deps, storage: held.storage }, seeded.tenantId, options);
@@ -524,6 +560,43 @@ describe('deleteTenantData', () => {
     expect((await late).deleted).toBe(false);
     expect(await deletedEventsOf(seeded.tenantId)).toHaveLength(1);
     expect(await resultsOf(seeded.tenantId)).toEqual(['failed', 'succeeded']);
+  });
+
+  it('makes a run wait while another is deleting, then records nothing more (guard: the tenant row lock in step 3 of delete-tenant-data.ts)', async () => {
+    const seeded = await seed('Both');
+    const contacts = (await rowCountsOf(t.deps.db, seeded.tenantId)).customer_contacts ?? 0;
+    const queued = (await rowCountsOf(t.deps.db, seeded.tenantId)).contact_outbox_emails ?? 0;
+    // Both runs get past the store: the first one's record is closed, as for a run taken for dead.
+    const firstStore = heldStorage();
+    const secondStore = heldStorage();
+    const pause = pausedBeforeCommit();
+    const first = deleteTenantData(
+      { ...t.deps, db: pause.db, storage: firstStore.storage },
+      seeded.tenantId,
+      options,
+    );
+    await firstStore.inStore;
+    await recordDeletionFailure(t.deps, seeded.tenantId);
+    const second = deleteTenantData(
+      { ...t.deps, storage: secondStore.storage },
+      seeded.tenantId,
+      options,
+    );
+    await secondStore.inStore;
+
+    firstStore.release();
+    await pause.atPause;
+    secondStore.release();
+    expect(await blockedOrSettled(t.deps.db, 1, second)).toBe('blocked');
+    pause.release();
+
+    expect((await first).deleted).toBe(true);
+    expect((await second).deleted).toBe(false);
+    expect(await deletedEventsOf(seeded.tenantId)).toHaveLength(1);
+    expect(contacts).toBeGreaterThan(0);
+    expect((await rowCountsOf(t.deps.db, seeded.tenantId)).contact_outbox_emails).toBe(
+      queued + contacts,
+    );
   });
 
   it('leaves one succeeded record, ended when the tenant was deleted, after every tenant row is gone', async () => {
