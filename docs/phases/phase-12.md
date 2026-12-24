@@ -469,3 +469,4 @@ A screen that states "28 days", "day 22", or "day 29" is now wrong.
   `findNextTenantDeletionDue` (the sweep's caller) skipping tenants with earlier attempts failed case 4.
 - Flake sighting (2026-12-24, T9 full check): both `pnpm operator:create-owner` cases of `src/operators/commands/create-owner.test.ts` passed the 5 s limit (2 failed, 5040 passed).
   Load average was 46 on 12 cores, from other projects' browser tests and type checks running on the same machine; each of these cases starts two `node` processes.
+  Since then the two cases have the demos' 30 s limit (`DEMO_TEST_TIMEOUT`); `spawnSync` itself still has no time limit.

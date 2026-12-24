@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
+import { DEMO_TEST_TIMEOUT } from '../../../test/support/demo-server.ts';
 import { DEMO_INSTANT, localEnv, useTestDeps } from '../../../test/support/deps.ts';
 import { clearOperators } from '../../../test/support/operators.ts';
 import { hashToken } from '../../auth/verification-token.ts';
@@ -146,7 +147,8 @@ describe('createFirstOwner', () => {
   });
 });
 
-describe('pnpm operator:create-owner', () => {
+// Each case starts two `node` processes, which can pass vitest's 5 s on a loaded machine.
+describe('pnpm operator:create-owner', { timeout: DEMO_TEST_TIMEOUT }, () => {
   function run(...args: string[]) {
     return spawnSync(process.execPath, ['src/scripts/create-owner.ts', ...args], {
       encoding: 'utf8',
