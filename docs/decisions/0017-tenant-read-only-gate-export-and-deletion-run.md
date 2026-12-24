@@ -42,7 +42,7 @@ The export's file layout is what customers keep, and moving the gate later touch
 
 ## Consequences
 - No command changes for the gate, and a new command cannot forget it, because it is classified by the contract.
-  Trigger to move to a lock or a shared transaction: billing (phase 12) or a customer contract needs nothing written after the suspension instant.
+  Trigger to move to a lock or a shared transaction: billing (phase 13) or a customer contract needs nothing written after the suspension instant.
 - The tenant's oversight figures can show breaches its team could not prevent during a suspension.
   Trigger for a tenant-wide pause: a GC disputes breach figures from a suspension.
 - Storage holds a second copy of the tenant's files until deletion, and a build can take minutes, so the sweep logs the build time.

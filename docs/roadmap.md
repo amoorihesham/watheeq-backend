@@ -30,8 +30,9 @@ It is not a phase of its own: phase 1 builds it because every read goes through 
 | 9 | People come and go without losing work or leaking data | J8 steps 2-6 | deactivate, reactivate, change-requester, `/gc-appointment`, `/outgoing-gc/end`, `/erasure-requests`, `/requests/{id}` delete | M |
 | 10 | Operators sign in with a second factor, an Owner manages them, and an operator creates a tenant | O1, O2 (operator-prd.md) | operator sign-in, enrolment, operators, operator record, tenants create, read, rename, Tenant-Admin invite; tenant `AuditEvent.actorKind` | M |
 | 11 | A tenant is suspended, resumed, ended, exported, and deleted on time | O5, O6 | suspend, resume, end date, export, deletion run, deletion certificate; a minimal contract record for the customer contacts | M |
-| 12 | Seat-days are counted and priced to the halala | O3 | contract records, seat reports, renewal | M |
-| 13 | Support answers "I can't log in" without a script | O4 | find a person, health card, failed emails, Tenant-Admin recovery | S |
+| 12 | A tenant's end follows the 35-day timeline, and a stuck deletion is stopped and escalated | O6 (changes) | end date, export window, deletion run, and certificate on the new days; the deletion summary on `Tenant` and `listTenantDeletionRuns`; the urgent deletion email | M |
+| 13 | Seat-days are counted and priced to the halala | O3 | contract records, seat reports, renewal | M |
+| 14 | Support answers "I can't log in" without a script | O4 | find a person, health card, failed emails, Tenant-Admin recovery | S |
 
 Every phase runs locally; the first deployment to the Saudi provider comes with the first version, after phase 9.
 
@@ -262,15 +263,22 @@ The tenant export and deletion at subscription end (FR-8.12b, FR-8.12c) are not 
 - Demo: after an erasure, searching the database dump for the person's name and email returns nothing, and their requests still exist.
 - Rules: deactivating the active GC or last Tenant-Admin is refused; the outgoing GC is refused every command.
 
-### Operator API, phases 10 to 13
+### Operator API, phases 10 to 14
 
 **Goal.**
 The operator does tenant-level work through an API with its own sign-in instead of one-off scripts.
 
 **Split (2026-12-20).**
-The operator PRD is four phases' worth of work, so it is cut by journey: phase 10 operator access and tenant creation (O1, O2), phase 11 suspend, end, export, and delete (O5, O6), phase 12 billing (O3), phase 13 support (O4).
+The operator PRD is four phases' worth of work, so it is cut by journey: phase 10 operator access and tenant creation (O1, O2), phase 11 suspend, end, export, and delete (O5, O6), phase 13 billing (O3), phase 14 support (O4).
+Phase 12 was added on 2026-12-24 at the owner's decision, to move a tenant's end to the 35-day timeline and stop a stuck deletion ([phases/phase-12.md](phases/phase-12.md)).
 Phase 10 comes first because every other part needs an operator who can sign in; phase 11 comes next because a pilot contract may ask to see deletion working.
 Plan: [phases/phase-10.md](phases/phase-10.md).
+
+**Phase 13, billing: two kinds of tenant (owner, 2026-12-24).**
+- A paid tenant has a contract record.
+- A trial tenant is for a potential customer.
+- Phase 13 planning settles the trial length, the seat limit, and how a trial ends or converts.
+  This qualifies the PRD default "no ready tenant without a contract record" (operator-prd.md, FR-O3.1).
 
 **Moved here from phase 9 (decision Q5 and Q5b, 2026-12-15), built in phase 11.**
 - FR-8.12b: the tenant export at subscription end, with every request, thread, attachment, and the record of changes.
