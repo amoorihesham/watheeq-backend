@@ -57,6 +57,19 @@ Before the first deployment (collected during the build; each phase retro adds t
 - Put `OPERATOR_SECRET_KEY` in the secret store: 32 random bytes as base64 from `openssl rand -base64 32`, never the `.env.example` value; it seals every operator's authenticator secret, so losing it locks every operator out of sign-in until each one enrols again (phase 10, ADR 0015).
 - Set `OPERATOR_APP_BASE_URL` to the operator web app's real origin; it is the only origin the operator host accepts, the base of operator email links, and must differ from `APP_BASE_URL` (phase 10).
 - Run `pnpm operator:create-owner <email> <name>` once after the first deployment to invite the first Owner; the enrol link goes to that mailbox (phase 10).
+- Set up the backup schedule so that no backup holding a deleted tenant is kept longer than `BACKUP_RETENTION_DAYS` after the deletion, and that setting is at most 25 (phase 11, ADR 0001 and D11).
+  The deletion certificate promises the date `deleted on + BACKUP_RETENTION_DAYS`, and the code cannot make the infrastructure keep it: config refuses a value above 25, and the default is 25.
+  Check the real retention of the managed database's backups, and of any copy outside it, against the value set in production.
+- Check `S3_EXPORT_TIMEOUT_MS` (default 60000) against the real store: it limits the read of one stored file of up to 25 MiB into the tenant export, and the time also counts the upload of that file's parts to the archive, because the read waits for the writer (phase 11, T16).
+  Time one export of a real-size tenant; the build runs inside the sweep pass and logs its time, and a build over 30 seconds is the trigger to move exports to their own loop.
+- Put the export prefix in the bucket's lifecycle (phase 11, T19, T23): a rule that expires objects under `exports/` after 35 days, longer than the 29 days from the earliest build (day 1) to the day-30 retry, so an archive left by a cancelled end does not stay for good.
+  The rule matters mainly for archives left by a cancelled end, because T19 removes the prefix when a tenant is deleted.
+  The same bucket needs the abort-incomplete-multipart-uploads rule above, which also covers `exports/`, since the export is written as a multipart upload and the deletion run removes objects by prefix but not unfinished uploads.
+- Questions for the owner before the first deployment (phase 11):
+  - Run `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment, so no login can create temp tables at all?
+    Migration 0041 already holds without it (its functions name their schema and put `pg_temp` last in `search_path`); the revoke would remove the whole class.
+  - Should the operator record keep a deleted tenant's name and domain (in the data of `tenant.created`), or should a redaction path remove them from `operator_events.data`?
+    Today it keeps them: the record is append-only and is Watheeq's own record of which customer it served, and keeping is the choice that can still be undone.
 
 ## 3. Phase details
 
@@ -263,7 +276,7 @@ Plan: [phases/phase-10.md](phases/phase-10.md).
 - FR-8.12c: tenant deletion within 30 days of the end, including stored files, with backups expiring within 25 days after (operator-prd.md D11).
 - Exit criterion carried from phase 9: the export of a seeded tenant contains every request with its history.
 - Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` has its path: `delete_tenant_audit_events` (migration 0041, ADR 0016).
-- Pre-deployment question for the owner, not a step: whether to `REVOKE TEMPORARY ON DATABASE <name> FROM PUBLIC` in each environment, so no login can create temp tables at all. Migration 0041 already holds without it (its functions name their schema and put `pg_temp` last in `search_path`); the revoke would remove the whole class.
+- This phase's pre-deployment steps (backups, export timeout, bucket lifecycle) and its two questions for the owner are on the list in section 2.
 
 **First task of phase 10, from the phase 9 retro (2026-12-17).**
 - `test/lock-order.test.ts` reads the syntax tree and fails when a command, through any call it makes, locks a request before a user row.

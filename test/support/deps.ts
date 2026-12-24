@@ -43,12 +43,20 @@ export const DEMO_INSTANT = new Date('2026-11-08T07:00:00Z');
  * and the end-date trigger): derive the pinned app clock and every date from this, so the two name
  * the same day. The database's `now()` cannot be pinned, so this is the one place a test reads the
  * real clock; only a case that straddles Riyadh midnight (21:00 UTC) can disagree with itself.
+ * The instant is 09:00 UTC on that date. A case that hands a signed link to the object store needs
+ * `{ atDatabaseNow: true }`: the store checks the signing time against its real clock, so a
+ * pinned 09:00 UTC is refused from 10:00 UTC on (the link lives one hour).
  */
-export async function liveDay(db: Db): Promise<{ date: string; instant: Date }> {
-  const { rows } = await sql<{ today: string }>`
-    SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date, 'YYYY-MM-DD') AS today`.execute(db);
+export async function liveDay(
+  db: Db,
+  options: { atDatabaseNow?: boolean } = {},
+): Promise<{ date: string; instant: Date }> {
+  const { rows } = await sql<{ today: string; now: string }>`
+    SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date, 'YYYY-MM-DD') AS today,
+           to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now`.execute(db);
   const date = rows[0]?.today ?? '';
-  return { date, instant: new Date(`${date}T09:00:00Z`) };
+  const instant = options.atDatabaseNow ? (rows[0]?.now ?? '') : `${date}T09:00:00Z`;
+  return { date, instant: new Date(instant) };
 }
 
 /**

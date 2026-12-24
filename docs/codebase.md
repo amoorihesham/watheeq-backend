@@ -50,6 +50,21 @@ File names are fixed in section 3.
 - A command never sees `reply`, a status code, or a Fastify type.
   Why: the sweep loop and command-line scripts call the same commands.
 
+The read-only gate (ADR 0017, FR-O5.1, FR-O6.2), one rule for every tenant operation:
+- `registerReadOnlyGate` (`organization/read-only-gate.ts`) adds one `preValidation` hook after the session hook.
+  In a suspended tenant it refuses with 409 `tenant_suspended`, and in a tenant whose end date has come (read-only through day 28) with 409 `tenant_ended`; a tenant that is both answers `tenant_ended`.
+  It runs after 401 and before the body is validated and before any command's 403, 404, or 422, and it writes nothing.
+- It lets through a `GET` or `HEAD`, a public operation (no session, so no tenant to read: sign-up, accepting an invite, and the others that judge the tenant they find from an email or a token in their own command), and an operation the contract marks `x-when-read-only: allowed`.
+  Everything else is refused, so a new operation that changes something is refused until someone decides.
+- `x-when-read-only: allowed` is a mark on an operation in `contracts/openapi.yaml`; its only value is `allowed`, and the contract loader refuses any other value at startup.
+  `registerOperation` passes it to the route as `allowedWhenReadOnly`.
+  It is on `login`, `logout`, `requestPasswordReset`, `confirmPasswordReset`, `verifyEmail`, and `resendVerification`: the sign-in family FR-O5.1 names.
+  `verifyEmail` and `resendVerification` are marked but their commands still judge the tenant: a token of a pending account is 409, and a resend sends nothing.
+- From day 29 the session hook itself refuses every session of the tenant and `login` answers 401 `invalid_credentials`; the gate is for the 28 days before.
+- The operator host is outside the gate; operator commands judge the tenant through `requireTenantNotClosed` under the tenant row lock (section 7).
+- A command already past the gate when a suspension commits finishes (ADR 0017); the rule asks that a suspended tenant cannot change things, not that the two are ordered to the millisecond.
+- `test/tenant-read-only.test.ts` walks every operation of `openapi.yaml` for a suspended and for an ended tenant and fails for one it does not classify as a change, a read, or a marked operation.
+
 ## 3. Folder structure
 
 ```
@@ -231,6 +246,12 @@ Why this shape: the transaction boundary is the action, and it is written where 
   It is not listed in `EXCEPTIONS` of `test/lock-order.test.ts`: the test reads explicit row locks, the run takes none on users or requests beyond its own deletes, so an entry would match nothing and fail the test (stale exception).
   Its first step is a short transaction that locks the tenant row, re-checks the due rule on the database clock, and adds one to `deletion_attempts`; `cancelTenantEnd` and `setTenantEndDate` take the same lock and refuse (`requireDeletionNotStarted`) on that mark or on the same rule, so an operator's cancel can never commit after the run has judged.
   The run deletes the stored files first, outside the transaction, with 5 second calls (`deleteObjectsWithPrefix`): a failed store leaves every row for the retry.
+- Every table with a `tenant_id` is on exactly one of two lists, so a table added later cannot be forgotten by the deletion run.
+  `TENANT_DATA_TABLES` (`organization/commands/delete-tenant-data.ts`) is the tables the run empties of the tenant's rows, children before parents, because no foreign key cascades; `audit_events` goes through `delete_tenant_audit_events` (ADR 0016) and never a direct delete.
+  The kept list, `TENANT_KEPT_TABLES` (`test/support/tenant-kept-tables.ts`), is what survives deletion on purpose: `tenants` (the tombstone), `customer_contacts`, `contact_outbox_emails`, `tenant_suspensions`, and `operator_events`.
+  It lives with the tests because `test/operator-record-writer.test.ts` allows only three files of `src/` to name the operator record's table.
+  `test/tenant-deletion-schema.test.ts` reads the database's own columns and foreign keys to `tenants` and fails when a table is on neither list, or on a list without being tied to a tenant; so a new tenant table is not done until its migration's author puts it on one list.
+  `delete-tenant-data.test.ts` then walks every text column (`test/support/column-walk.ts`), leaving out the `company_record` columns of `ERASURE_COLUMNS` and `operator_events.data`, and proves nothing of the tenant's people, request text, file names, or domain is left; the phase 11 demo walks the `company_record` columns too.
 - Owner commands (`deactivateOperator`, `changeOperatorRole`) take one statement, `lockOwnerCommandRows`: the caller's row, the target row, and every Owner row `FOR NO KEY UPDATE`, in ID order, and judge "last active Owner" on the rows it returns.
   Locking the target first and the Owner rows after would put two Owners acting on each other in a circle (each holds its target and waits for the other's), so the target is not locked on its own when it may be an Owner.
 - Every operator command re-judges its caller on the row it locked (`requireActorStillOwner`), because the session hook read the caller before the command waited for its locks: a caller no longer `active` is 401, one still `active` but no longer an Owner is 403.
@@ -277,6 +298,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - Determinism: `now` is always pinned, each test file gets its own cloned database, every list query has `ORDER BY`, and no test sleeps.
   The one exception is a test of a command that also reads the database's own date (`tenant_deletion_due(ends_on, now())`, which no test can pin): each case reads the database's Riyadh date with `liveDay(db)` (`test/support/deps.ts`; `useLiveDay` does it before every case), pins `now` to that day's 09:00Z instant, and sets end dates relative to its date.
   The remaining window is one case, not one file: only a case that straddles Riyadh midnight (21:00 UTC) can disagree with itself.
+  Why: the database's `now()` cannot be pinned, so a clock pinned weeks back made every end date set in the test long past day 29 by the database's reckoning, and the database refused it or called the tenant due.
+  The rule for such a test: set the end date to `day.date` or later, never read the clock once at import, and move the app clock by offsets from `day.instant` to reach day 22 or day 28; a past or due end date is seeded as the owner (the end-date trigger exempts it), and the sweep then deletes that tenant, so a test that wants a tenant to live keeps it away from day 29 by the database's date.
 - A test judges only the state it created: it filters by its own tenant, user, or storage prefix, and never asserts on a whole shared resource.
   Test files run in parallel and share Mailpit and the test bucket, and Mailpit outlives every run, so a check over "everything" fails at random or forever once a killed run leaves something behind (phase 2 T3: one leftover upload failed 167 runs in a row).
 - Tests upload into their own bucket, `watheeq-test`, never the dev bucket `watheeq-attachments` (issue #29: tests filled the dev bucket with 8.8 GB in 2.5 weeks).
@@ -311,6 +334,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - [ ] A value added to a list a client reads (an event action, a field code, a refusal code, an enum value) is a minor bump and needs a `handoff` issue, even when it rides with an operation going live.
   Why: phase 10 counted these as patches twice, and operator contract 0.2.0 to 0.4.0 reached the frontend only at the retro (watheeq-front #69).
 - [ ] Migration, only if data changes: `migrations/NNNN_*.sql`, `pnpm db:migrate`, `pnpm db:types`.
+- [ ] A tenant operation that is not a `GET` and changes something needs no mark: the read-only gate refuses it in a suspended or read-only tenant.
+  Mark `x-when-read-only: allowed` only for one that must still answer there (section 2); `test/tenant-read-only.test.ts` fails until the operation is classified in its walk.
+- [ ] A migration that adds a table with a `tenant_id` puts it on `TENANT_DATA_TABLES` or the kept list (section 7).
 - [ ] Rule: the policy (`can<Action>`) and any stage rule in the feature's `core/`, with a row in the policy table test.
 - [ ] Queries: new SQL in the feature's `queries.ts`, `tenantId` required.
 - [ ] Command: `commands/<operation-id>.ts` with one integration test per outcome.
@@ -321,6 +347,7 @@ Three steps are enforced by tests instead of memory:
 - the NFR-3 sweep fails if any contract operation lacks a cross-tenant case;
 - a coverage test fails if a contract operation has no route and is not marked `x-status: planned`, or has a route and still is;
 - a test fails if `allowedActions` names an action without a live route, or a request command has no entry in the action map.
+- `test/tenant-read-only.test.ts` fails for a tenant operation the read-only gate walk does not classify, and `test/tenant-deletion-schema.test.ts` fails for a table with a `tenant_id` on neither deletion list.
 
 ## 10. Scaffold list
 
@@ -338,7 +365,7 @@ New starter files:
 - [x] `src/platform/db/db.ts`: builds Kysely from config; `schema.ts` generated by `kysely-codegen` (`pnpm db:types`).
 - [x] `src/core/refusal.ts`: `Refusal` with kind, code, and field errors; pure, so `core` may throw it.
 - [x] `src/core/permissions.ts`: the role-to-permission map of ADR 0008.
-- [x] `src/sweep/sweep.ts`: start and stop, one pass under an advisory lock; each pass fires due escalations, sends due emails, then deletes dead sessions, login counters past their window, and unlinked uploads older than 24 hours with their stored file.
+- [x] `src/sweep/sweep.ts`: start and stop, one pass under an advisory lock; each pass fires due escalations, deletes the one tenant whose deletion is due, sends due tenant and operator emails, builds one tenant export, queues the export notices and the deletion reminders, sends due customer-contact emails, then deletes dead sessions, login counters past their window, old contact emails, and unlinked uploads older than 24 hours with their stored file.
 - [x] `src/scripts/`: command-line entry points (migrate, seed), each building its own `deps`.
 - [x] `biome.json`: import rules for `core`, `platform`, and private feature files, plus `noProcessEnv` outside config; if Biome cannot express a rule, an import-scanning test does.
 - [x] `test/contract-coverage.test.ts` and `test/tenant-isolation.test.ts`, empty-safe until the first feature.

@@ -3,7 +3,7 @@ import { ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { columnsHolding } from '../../../test/support/column-walk.ts';
+import { columnsHolding, rowCountsOf } from '../../../test/support/column-walk.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
@@ -18,7 +18,6 @@ import { signup } from '../../auth/commands/signup.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
 import type { Deps } from '../../deps.ts';
 import { buildSectionAtSetup } from '../../legal-team/commands/build-section-at-setup.ts';
-import type { Db } from '../../platform/db/db.ts';
 import { decideErasureRequest } from '../../privacy/commands/decide-erasure-request.ts';
 import { acceptRequest } from '../../requests/commands/accept-request.ts';
 import { createRequest } from '../../requests/commands/create-request.ts';
@@ -257,20 +256,6 @@ async function seed(label: string) {
   return { ...tn, mark, endsOn, requestId, needles };
 }
 
-/** Every table with a `tenant_id` column and its row count for one tenant, from the catalogue. */
-async function rowCounts(db: Db, tenantId: string): Promise<Record<string, number>> {
-  const { rows } = await sql<{ table_name: string }>`
-    SELECT table_name FROM information_schema.columns
-     WHERE table_schema = 'public' AND column_name = 'tenant_id' ORDER BY 1`.execute(db);
-  const counts: Record<string, number> = {};
-  for (const { table_name } of rows) {
-    const result = await sql<{ n: string }>`
-      SELECT count(*) AS n FROM ${sql.id(table_name)} WHERE tenant_id = ${tenantId}`.execute(db);
-    counts[table_name] = Number(result.rows[0]?.n);
-  }
-  return counts;
-}
-
 /**
  * The text columns outside the company record that hold any of the tenant's texts or its ID.
  * `operator_events.data` is left out on purpose: the operator record is append-only and is
@@ -313,7 +298,7 @@ const neverCalled = () => Promise.reject(new Error('the store was called'));
 describe('deleteTenantData', () => {
   it('has a row in every table of the list to delete, so the proof below is not empty', async () => {
     const seeded = await seed('Seen');
-    const counts = await rowCounts(t.deps.db, seeded.tenantId);
+    const counts = await rowCountsOf(t.deps.db, seeded.tenantId);
     const empty = TENANT_DATA_TABLES.filter((table) => !counts[table]);
     expect(empty).toEqual([]);
     expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toHaveLength(3);
@@ -325,10 +310,10 @@ describe('deleteTenantData', () => {
   it('leaves no row, text, or stored object of the tenant, and nothing of a second tenant', async () => {
     const gone = await seed('Gone');
     const other = await seed('Other');
-    const otherCounts = await rowCounts(t.deps.db, other.tenantId);
+    const otherCounts = await rowCountsOf(t.deps.db, other.tenantId);
     const otherLeft = await leftovers(other);
     const otherKeys = await keysUnder(`attachments/${other.tenantId}/`);
-    const contactsBefore = (await rowCounts(t.deps.db, gone.tenantId)).customer_contacts;
+    const contactsBefore = (await rowCountsOf(t.deps.db, gone.tenantId)).customer_contacts;
 
     const result = await deleteTenantData(t.deps, gone.tenantId, options);
 
@@ -340,7 +325,7 @@ describe('deleteTenantData', () => {
       backupsExpireOn: addDays(today, 25),
     });
     // No table outside the kept list holds the tenant's ID.
-    const counts = await rowCounts(t.deps.db, gone.tenantId);
+    const counts = await rowCountsOf(t.deps.db, gone.tenantId);
     const kept = new Set<string>(TENANT_KEPT_TABLES);
     expect(Object.entries(counts).filter(([table, n]) => !kept.has(table) && n > 0)).toEqual([]);
     expect(Object.keys(counts).length).toBeGreaterThan(20);
@@ -352,7 +337,7 @@ describe('deleteTenantData', () => {
     expect(await keysUnder(`attachments/${gone.tenantId}/`)).toEqual([]);
     expect(await keysUnder(`exports/${gone.tenantId}/`)).toEqual([]);
     // The second tenant is untouched.
-    expect(await rowCounts(t.deps.db, other.tenantId)).toEqual(otherCounts);
+    expect(await rowCountsOf(t.deps.db, other.tenantId)).toEqual(otherCounts);
     expect(await leftovers(other)).toEqual(otherLeft);
     expect(await keysUnder(`attachments/${other.tenantId}/`)).toEqual(otherKeys);
     expect(await keysUnder(`exports/${other.tenantId}/`)).toHaveLength(1);
@@ -423,7 +408,7 @@ describe('deleteTenantData', () => {
     const seeded = await seed('Twice');
     const first = await deleteTenantData(t.deps, seeded.tenantId, options);
     const snapshot = {
-      counts: await rowCounts(t.deps.db, seeded.tenantId),
+      counts: await rowCountsOf(t.deps.db, seeded.tenantId),
       row: await tenantRow(seeded.tenantId),
     };
     // A later clock must not move the stored dates.
@@ -440,7 +425,7 @@ describe('deleteTenantData', () => {
     const second = await deleteTenantData(later, seeded.tenantId, { backupRetentionDays: 7 });
 
     expect(second).toEqual({ ...first, deleted: false });
-    expect(await rowCounts(t.deps.db, seeded.tenantId)).toEqual(snapshot.counts);
+    expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual(snapshot.counts);
     expect(await tenantRow(seeded.tenantId)).toEqual(snapshot.row);
   });
 
@@ -465,14 +450,14 @@ describe('deleteTenantData', () => {
   it('refuses a tenant whose day 29 has not come, and touches nothing (the due check in the command)', async () => {
     const seeded = await seed('Early');
     await setEndsOn(t.ownerDb, seeded.tenantId, addDays(await databaseToday(), -27));
-    const before = await rowCounts(t.deps.db, seeded.tenantId);
+    const before = await rowCountsOf(t.deps.db, seeded.tenantId);
 
     await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toMatchObject({
       kind: 'conflict',
       code: 'invalid_transition',
     });
 
-    expect(await rowCounts(t.deps.db, seeded.tenantId)).toEqual(before);
+    expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual(before);
     expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toHaveLength(3);
     expect(await keysUnder(`exports/${seeded.tenantId}/`)).toHaveLength(1);
     expect((await tenantRow(seeded.tenantId)).deleted_at).toBeNull();
@@ -560,7 +545,7 @@ describe('deleteTenantData', () => {
     it('lets a cancel that came first win on a tenant not yet due, and the run then refuses before the store', async () => {
       const { seeded, actor } = await setUpRace('CancelWins');
       await setEndsOn(t.ownerDb, seeded.tenantId, addDays(await databaseToday(), -27));
-      const before = await rowCounts(t.deps.db, seeded.tenantId);
+      const before = await rowCountsOf(t.deps.db, seeded.tenantId);
 
       await cancelTenantEnd(t.deps, actor, seeded.tenantId);
       const untouched = {
@@ -577,7 +562,7 @@ describe('deleteTenantData', () => {
       expect((await tenantRow(seeded.tenantId)).ends_on).toBeNull();
       expect(await attemptsOf(seeded.tenantId)).toBe(0);
       expect(await keysUnder(`attachments/${seeded.tenantId}/`)).toHaveLength(3);
-      const after = await rowCounts(t.deps.db, seeded.tenantId);
+      const after = await rowCountsOf(t.deps.db, seeded.tenantId);
       for (const table of ['users', 'requests', 'messages', 'attachments'] as const) {
         expect(after[table], table).toBe(before[table]);
       }
@@ -616,7 +601,7 @@ describe('deleteTenantData', () => {
 
   it('leaves every row in place when the store fails, then deletes on the retry (storage before rows)', async () => {
     const seeded = await seed('Store');
-    const before = await rowCounts(t.deps.db, seeded.tenantId);
+    const before = await rowCountsOf(t.deps.db, seeded.tenantId);
     // The attachments folder goes, the exports folder fails: a store failing halfway.
     const real = t.deps.storage.client;
     const failing = {
@@ -633,7 +618,7 @@ describe('deleteTenantData', () => {
       deleteTenantData({ ...t.deps, storage: failing }, seeded.tenantId, options),
     ).rejects.toThrow('the store is down');
 
-    expect(await rowCounts(t.deps.db, seeded.tenantId)).toEqual(before);
+    expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual(before);
     expect((await tenantRow(seeded.tenantId)).deleted_at).toBeNull();
     expect(await keysUnder(`exports/${seeded.tenantId}/`)).toHaveLength(1);
 
@@ -646,7 +631,7 @@ describe('deleteTenantData', () => {
 
   it('rolls every row back when one delete fails, audit events included (one transaction)', async () => {
     const seeded = await seed('Atomic');
-    const before = await rowCounts(t.deps.db, seeded.tenantId);
+    const before = await rowCountsOf(t.deps.db, seeded.tenantId);
     // A trigger only the owner can add makes the last table of the list fail.
     await sql`
       CREATE FUNCTION fail_tenant_exports_delete() RETURNS trigger LANGUAGE plpgsql AS
@@ -658,7 +643,7 @@ describe('deleteTenantData', () => {
       await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toThrow(
         'forced failure',
       );
-      expect(await rowCounts(t.deps.db, seeded.tenantId)).toEqual(before);
+      expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual(before);
       expect((await tenantRow(seeded.tenantId)).deleted_at).toBeNull();
     } finally {
       await sql`DROP TRIGGER fail_tenant_exports_delete ON tenant_exports`.execute(t.ownerDb);
