@@ -26,53 +26,62 @@ export const DELETION_MAX_ATTEMPTS = 6;
  * attempt count is in `tenants.deletion_attempts` and the last failure time in
  * `deletion_failed_at`.
  *
- * A failure of run `DELETION_MAX_ATTEMPTS` or later also sets `deletion_stopped_at`: no more
- * retries. Every retry before it updates the tenant row only and sends nothing. Invited and deactivated Owners get none.
+ * A failure of run `DELETION_MAX_ATTEMPTS` or later also stops the deletion, once: it sets
+ * `deletion_stopped_at` (no more retries), writes `tenant.deletion_stopped`, and queues the urgent
+ * `tenant_deletion_stopped` email to every active Owner. A first failure that is also a stop does
+ * both. Once an engineer clears `deletion_stopped_at`, the next failure stops it again.
+ *
+ * Invited and deactivated Owners get none of the emails.
  * It never adds an attempt: `deleteTenantData` did, when the run began. A run begun before the
  * records existed has none to close. A tenant deleted meanwhile
  * has nothing to record.
- * Returns how many Owners it alerted.
  */
 export async function recordDeletionFailure(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   tenantId: string,
-): Promise<number> {
-  return db.transaction().execute(async (tx) => {
-    if (!(await findTenantRowForUpdate(tx, tenantId))) return 0;
+): Promise<void> {
+  await db.transaction().execute(async (tx) => {
+    if (!(await findTenantRowForUpdate(tx, tenantId))) return;
     const facts = await findTenantDeletionFailureFacts(tx, tenantId);
-    if (!facts || facts.deleted_at !== null) return 0;
+    if (!facts || facts.deleted_at !== null) return;
 
     const at = now();
     await markTenantDeletionFailed(tx, tenantId, at, nextRiyadhMidnight(at));
     await closeTenantDeletionRun(tx, tenantId, 'failed', at);
 
-    // The stop: whatever must happen with it goes in this block, in this transaction.
-    if (facts.deletion_attempts >= DELETION_MAX_ATTEMPTS) {
-      await markTenantDeletionStopped(tx, tenantId, at);
-    }
-
-    if (facts.deletion_failed_at !== null) return 0;
-
-    await recordOperatorEvent(
-      { db: tx, now },
-      {
-        operatorId: null,
-        action: 'tenant.deletion_failed',
-        tenantId,
-        targetType: 'tenant',
-        targetId: tenantId,
-        data: { attempts: facts.deletion_attempts },
-      },
-    );
-
-    const owners = await findActiveOwnerIds(tx);
-    for (const operatorId of owners) {
-      await queueOperatorEmail(
+    const alertOwners = async (
+      action: 'tenant.deletion_failed' | 'tenant.deletion_stopped',
+      template: 'tenant_deletion_failed' | 'tenant_deletion_stopped',
+    ) => {
+      await recordOperatorEvent(
         { db: tx, now },
-        { operatorId, template: 'tenant_deletion_failed', linkPath: `/tenants/${tenantId}` },
+        {
+          operatorId: null,
+          action,
+          tenantId,
+          targetType: 'tenant',
+          targetId: tenantId,
+          data: { attempts: facts.deletion_attempts },
+        },
       );
+      for (const operatorId of await findActiveOwnerIds(tx)) {
+        await queueOperatorEmail(
+          { db: tx, now },
+          { operatorId, template, linkPath: `/tenants/${tenantId}` },
+        );
+      }
+    };
+
+    if (facts.deletion_failed_at === null) {
+      await alertOwners('tenant.deletion_failed', 'tenant_deletion_failed');
     }
-    return owners.length;
+
+    // The stop: whatever must happen with it goes in this block, in this transaction. A tenant
+    // already stopped is not stopped again, so the urgent email goes out once for each stop.
+    if (facts.deletion_attempts >= DELETION_MAX_ATTEMPTS && facts.deletion_stopped_at === null) {
+      await markTenantDeletionStopped(tx, tenantId, at);
+      await alertOwners('tenant.deletion_stopped', 'tenant_deletion_stopped');
+    }
   });
 }
 

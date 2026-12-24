@@ -801,7 +801,7 @@ export async function findTenantDeletionFailureFacts(db: Db, tenantId: string) {
   return (
     (await db
       .selectFrom('tenants')
-      .select(['deleted_at', 'deletion_attempts', 'deletion_failed_at'])
+      .select(['deleted_at', 'deletion_attempts', 'deletion_failed_at', 'deletion_stopped_at'])
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );

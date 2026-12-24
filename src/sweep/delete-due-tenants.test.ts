@@ -14,6 +14,7 @@ import {
 } from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
 import { deleteTenantData } from '../organization/commands/delete-tenant-data.ts';
+import { recordDeletionFailure } from '../organization/commands/record-deletion-failure.ts';
 import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
 import { fixedNow } from '../platform/time/now.ts';
@@ -169,11 +170,11 @@ async function crashedRun(tenantId: string, at: Date) {
 }
 
 /** The outbox is emptied before each case, and each case has one failing tenant. */
-function alerts() {
+function alerts(template = 'tenant_deletion_failed') {
   return t.deps.db
     .selectFrom('operator_outbox_emails')
     .select(['operator_id', 'template', 'status'])
-    .where('template', '=', 'tenant_deletion_failed')
+    .where('template', '=', template)
     .orderBy('id')
     .execute();
 }
@@ -188,12 +189,20 @@ async function deletedEventData(tenantId: string) {
   return row.data;
 }
 
-/** The operator record refuses `tenant.deletion_failed`, so recording a failure itself fails. */
-async function withRefusedFailureEvents(run: () => Promise<void>) {
+const urgentAlerts = () => alerts('tenant_deletion_stopped');
+
+const urgentMailTo = async (address: string) =>
+  (await mailTo(address)).filter((mail) => mail.subject.startsWith('URGENT'));
+
+/** The operator record refuses `action`, so recording a failure itself fails. */
+async function withRefusedFailureEvents(
+  run: () => Promise<void>,
+  action = 'tenant.deletion_failed',
+) {
   await sql`
     create function refuse_deletion_failed_event() returns trigger language plpgsql as
     $$ begin
-      if new.action = 'tenant.deletion_failed' then
+      if new.action = '${sql.raw(action)}' then
         raise exception 'event refused for the test';
       end if;
       return new;
@@ -211,12 +220,12 @@ async function withRefusedFailureEvents(run: () => Promise<void>) {
   }
 }
 
-function failureEvents(tenantId: string) {
+function failureEvents(tenantId: string, action = 'tenant.deletion_failed') {
   return t.deps.db
     .selectFrom('operator_events')
     .select(['operator_id', 'data'])
     .where('tenant_id', '=', tenantId)
-    .where('action', '=', 'tenant.deletion_failed')
+    .where('action', '=', action)
     .orderBy('id')
     .execute();
 }
@@ -566,6 +575,71 @@ describe('the stop after the last retry', () => {
     expect(await objectsOf(tenant.tenantId)).toBe(1);
   });
 
+  const stopEvents = (tenantId: string) => failureEvents(tenantId, 'tenant.deletion_stopped');
+
+  it('sends each active Owner one urgent email at the stop, and none after it (the not-yet-stopped check in record-deletion-failure.ts)', async () => {
+    const tenant = await failedUpToTheLastRetry();
+    expect(await urgentAlerts()).toEqual([]);
+    expect(await stopEvents(tenant.tenantId)).toEqual([]);
+
+    await sweepAt(midnight(5), refusingStorage()).tick();
+
+    const queued = await urgentAlerts();
+    expect(queued.map((a) => a.operator_id).sort()).toEqual(ACTIVE_OWNERS());
+    expect(queued.map((a) => a.status)).toEqual(['sent', 'sent']);
+    expect(await stopEvents(tenant.tenantId)).toEqual([
+      { operator_id: null, data: { attempts: 6 } },
+    ]);
+    for (const address of [ownerMail.a, ownerMail.b]) {
+      const mail = await urgentMailTo(address);
+      expect(mail).toHaveLength(1);
+      expect(mail[0]?.text).toContain(`/tenants/${tenant.tenantId}`);
+      expect(mail[0]?.text).not.toContain(tenant.name);
+      expect(mail[0]?.text).not.toContain('customer.example');
+    }
+
+    // A second pass runs nothing, and a failure recorded again for the stopped tenant adds nothing.
+    await sweepAt(midnight(6), refusingStorage()).tick();
+    await recordDeletionFailure({ ...t.deps, now: fixedNow(midnight(6)) }, tenant.tenantId);
+    expect(await urgentAlerts()).toHaveLength(2);
+    expect(await stopEvents(tenant.tenantId)).toHaveLength(1);
+    expect((await tenantRow(tenant.tenantId)).deletion_stopped_at).toEqual(midnight(5));
+    for (const address of [ownerMail.a, ownerMail.b]) {
+      expect(await urgentMailTo(address)).toHaveLength(1);
+    }
+  });
+
+  it('stops, records the stop, and queues the urgent email together or not at all', async () => {
+    const tenant = await failedUpToTheLastRetry();
+
+    await withRefusedFailureEvents(async () => {
+      await sweepAt(midnight(5), refusingStorage()).tick();
+    }, 'tenant.deletion_stopped');
+
+    expect((await tenantRow(tenant.tenantId)).deletion_stopped_at).toBeNull();
+    expect(await urgentAlerts()).toEqual([]);
+    expect(await stopEvents(tenant.tenantId)).toEqual([]);
+  });
+
+  it('that comes with the first failure sends both emails and writes both events', async () => {
+    // Five runs begun and none recorded as failed: the sixth is the first failure and the stop.
+    const tenant = await newTenant(deletionDay);
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({ deletion_attempts: 5 })
+      .where('id', '=', tenant.tenantId)
+      .execute();
+
+    await sweepAt(day.instant, refusingStorage()).tick();
+
+    for (const queued of [await alerts(), await urgentAlerts()]) {
+      expect(queued.map((a) => a.operator_id).sort()).toEqual(ACTIVE_OWNERS());
+    }
+    const event = [{ operator_id: null, data: { attempts: 6 } }];
+    expect(await failureEvents(tenant.tenantId)).toEqual(event);
+    expect(await stopEvents(tenant.tenantId)).toEqual(event);
+  });
+
   it('runs once more when the stop and the retry time are cleared, and a failure stops it again', async () => {
     const tenant = await failedUpToTheLastRetry();
     await sweepAt(midnight(5), refusingStorage()).tick();
@@ -581,6 +655,13 @@ describe('the stop after the last retry', () => {
     const again = await tenantRow(tenant.tenantId);
     expect(again.deletion_attempts).toBe(7);
     expect(again.deletion_stopped_at).toEqual(midnight(6));
+    // The second stop alerts again; the first-failure alert does not come back.
+    expect(await urgentAlerts()).toHaveLength(4);
+    expect(await alerts()).toHaveLength(2);
+    expect((await stopEvents(tenant.tenantId)).map((e) => e.data)).toEqual(
+      expect.arrayContaining([{ attempts: 6 }, { attempts: 7 }]),
+    );
+    expect(await stopEvents(tenant.tenantId)).toHaveLength(2);
 
     await clear();
     await sweepAt(midnight(6)).tick();

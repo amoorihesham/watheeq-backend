@@ -1,6 +1,10 @@
 import type { EmailContent } from './email-templates.ts';
 
-export type OperatorTemplate = 'operator_invited' | 'operator_relink' | 'tenant_deletion_failed';
+export type OperatorTemplate =
+  | 'operator_invited'
+  | 'operator_relink'
+  | 'tenant_deletion_failed'
+  | 'tenant_deletion_stopped';
 
 type Text = { subject: string; text: (link: string, lifetime: string) => string };
 
@@ -30,7 +34,8 @@ function lifetimeWords(ms: number): { en: string; ar: string } {
 /**
  * Operators have no language setting, so each email carries both languages, English first, as one
  * message. It names the event and holds the link, nothing else: no tenant, request, or person.
- * The deletion alert has no lifetime to state; its link is the tenant's page, an ID only.
+ * The deletion alerts have no lifetime to state; their link is the tenant's page, an ID only.
+ * The stop's email goes out again after a second stop, so it states no count of failed runs.
  */
 const TEXTS: Record<OperatorTemplate, { en: Text; ar: Text }> = {
   operator_invited: {
@@ -61,12 +66,24 @@ const TEXTS: Record<OperatorTemplate, { en: Text; ar: Text }> = {
     en: {
       subject: 'A tenant deletion failed - Watheeq operators',
       text: (link) =>
-        `The deletion of a tenant's data did not finish. Watheeq tries again every hour until it is done, and promises the customer deletion within 35 days of the end date. Open the tenant:\n${link}`,
+        `The deletion of a tenant's data did not finish. Watheeq retries once a day for 5 days, and promises the customer deletion within 35 days of the end date. Open the tenant:\n${link}`,
     },
     ar: {
       subject: 'فشل حذف بيانات عميل - مشغّلو وثيق',
       text: (link) =>
-        `لم يكتمل حذف بيانات أحد العملاء. تعيد وثيق المحاولة كل ساعة حتى يكتمل الحذف، وقد وعدنا العميل بالحذف خلال 35 يومًا من تاريخ الانتهاء. افتح صفحة العميل:\n${link}`,
+        `لم يكتمل حذف بيانات أحد العملاء. تعيد وثيق المحاولة مرة كل يوم لمدة 5 أيام، وقد وعدنا العميل بالحذف خلال 35 يومًا من تاريخ الانتهاء. افتح صفحة العميل:\n${link}`,
+    },
+  },
+  tenant_deletion_stopped: {
+    en: {
+      subject: 'URGENT: a tenant deletion has stopped - Watheeq operators',
+      text: (link) =>
+        `The deletion of a tenant's data keeps failing, and the automatic retries have stopped. The deadline promised to the customer, 35 days after the end date, has come. Someone must act now. Open the tenant:\n${link}`,
+    },
+    ar: {
+      subject: 'عاجل: توقف حذف بيانات عميل - مشغّلو وثيق',
+      text: (link) =>
+        `يتكرر فشل حذف بيانات أحد العملاء، وقد توقفت إعادة المحاولة التلقائية. حلّ الموعد الذي وعدنا به العميل، وهو 35 يومًا بعد تاريخ الانتهاء. يلزم التدخل الآن. افتح صفحة العميل:\n${link}`,
     },
   },
 };
