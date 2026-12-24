@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { insertAttachment } from '../src/attachments/queries.ts';
+import { deleteTenantData } from '../src/organization/commands/delete-tenant-data.ts';
+import { addDays } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import { createRequest } from '../src/requests/commands/create-request.ts';
@@ -9,7 +11,7 @@ import { editRequestInTriage } from '../src/requests/commands/edit-request-in-tr
 import { postMessage } from '../src/requests/commands/post-message.ts';
 import { rejectRequest } from '../src/requests/commands/reject-request.ts';
 import { testActor } from './support/actors.ts';
-import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
+import { DEMO_INSTANT, liveDay, useTestDeps } from './support/deps.ts';
 import {
   addActiveOperator,
   addOperatorWithLink,
@@ -17,6 +19,7 @@ import {
   secretOfUri,
 } from './support/operators.ts';
 import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
+import { setEndsOn } from './support/tenant-lifecycle.ts';
 
 /**
  * FR-O0.2, NFR-O2: no operator reply carries request content. A full tenant is seeded so that
@@ -37,6 +40,8 @@ import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
  * - attachments.filename of a file on the internal note.
  * Not seeded: send_back_*_stage_key (stage keys, not free text), escalations, clock_pauses,
  * requester_lookups and invitations (no free-text column).
+ *
+ * The list holds a tombstone made by the real deletion run from a tenant seeded the same way.
  *
  * Mutation (guard: the Tenant reply of `getTenant`): putting the request subject, whole, cut to its
  * first 20 characters, or upper-cased, in the reply `name` fails the "getTenant > no reply holds
@@ -166,6 +171,10 @@ beforeAll(async () => {
   app = buildApp(t.deps);
   await app.ready();
   const tenant = await seedTenant();
+  // A tenant with the same content, deleted by the real run, so the list holds a tombstone.
+  const gone = await seedTenant();
+  await setEndsOn(t.ownerDb, gone.tenantId, addDays((await liveDay(t.deps.db)).date, -28));
+  await deleteTenantData(t.deps, gone.tenantId, { backupRetentionDays: 25 });
 
   // Proves the token is in every seeded column, so a clean reply means "not sent", not "not there".
   const requestColumns = [

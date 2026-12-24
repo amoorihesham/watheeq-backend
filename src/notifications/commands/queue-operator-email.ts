@@ -5,7 +5,7 @@ import { insertOperatorOutboxEmail } from '../queries.ts';
 
 export type QueuedOperatorEmail = {
   operatorId: string;
-  template: 'operator_invited' | 'operator_relink';
+  template: 'operator_invited' | 'operator_relink' | 'tenant_deletion_failed';
   /** Path and query on the operator app, such as `/enrol?token=...`. */
   linkPath: string;
 };

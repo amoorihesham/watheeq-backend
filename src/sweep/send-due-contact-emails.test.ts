@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
+import { useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import type { Deps } from '../deps.ts';
@@ -11,10 +11,17 @@ import {
 } from '../notifications/commands/queue-contact-email.ts';
 import { queueEmail } from '../notifications/commands/queue-email.ts';
 import { CONTACT_TEMPLATES } from '../notifications/core/contact-email-templates.ts';
+import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { createMail, type Mail } from '../platform/mail/mail.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep } from './sweep.ts';
 
+/**
+ * The end date is the database's own Riyadh date (day 1 by both clocks), so the database never
+ * calls the tenant due and the sweep's deletion step leaves it alone (ADR 0016); the app clock is
+ * pinned to 09:00Z of that day, and every other date is an offset from it.
+ */
+const day = useLiveDay(() => t.deps.db);
 const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 const TENANT_NAME = `Contact Tenant ${randomUUID()}`;
@@ -26,7 +33,7 @@ const log = {
 };
 
 const minutesAfterStart = (minutes: number) =>
-  fixedNow(new Date(DEMO_INSTANT.getTime() + minutes * 60_000));
+  fixedNow(new Date(day.instant.getTime() + minutes * 60_000));
 
 beforeAll(async () => {
   tenant = await makeTenant(t.deps, {
@@ -42,7 +49,7 @@ beforeEach(async () => {
   await t.deps.db.deleteFrom('operator_outbox_emails').execute();
   await t.ownerDb
     .updateTable('tenants')
-    .set({ ends_on: '2026-11-08', deleted_at: null, backups_expire_on: null })
+    .set({ ends_on: day.date, deleted_at: null, backups_expire_on: null })
     .where('id', '=', tenant.tenantId)
     .execute();
   await clearMailTo(tenant.gc.email);
@@ -56,7 +63,7 @@ const unreachableMail = () =>
   });
 
 function sweepWith(overrides: Partial<Deps>) {
-  return createSweep({ ...t.deps, ...overrides }, { log });
+  return createSweep({ ...t.deps, now: fixedNow(day.instant), ...overrides }, { log });
 }
 
 async function newContact() {
@@ -68,12 +75,12 @@ async function newContact() {
 function queue(email: Partial<QueuedContactEmail> & { recipientEmail: string }) {
   return t.deps.db.transaction().execute((tx) =>
     queueContactEmail(
-      { db: tx, now: t.deps.now },
+      { db: tx, now: fixedNow(day.instant) },
       {
         tenantId: tenant.tenantId,
         locale: 'en',
         template: 'tenant_export_ready',
-        endsOn: '2026-11-08',
+        endsOn: day.date,
         ...email,
       },
     ),
@@ -93,9 +100,9 @@ describe('contact emails', () => {
     await t.deps.db
       .updateTable('tenants')
       .set({
-        ends_on: '2026-11-08',
-        deleted_at: new Date('2026-12-06T10:00:00Z'),
-        backups_expire_on: '2027-01-05',
+        ends_on: day.date,
+        deleted_at: new Date(`${addDays(day.date, 28)}T07:00:00Z`),
+        backups_expire_on: addDays(day.date, 58),
       })
       .where('id', '=', tenant.tenantId)
       .execute();
@@ -108,11 +115,12 @@ describe('contact emails', () => {
         const [mail, ...rest] = await mailTo(recipientEmail);
         expect(rest).toEqual([]);
         expect(`${mail?.subject}\n${mail?.text}`).toContain(TENANT_NAME);
-        // For an end date of 2026-11-08 (day 1), day 28 is 2026-12-05 and day 29 is 2026-12-06.
+        // For an end date of today (day 1), day 28 is 27 days on, day 29 is 28 days on, and the
+        // backups expire 30 days after day 29.
         const date = {
-          tenant_export_ready: '2026-12-05',
-          tenant_deletion_reminder: '2026-12-06',
-          tenant_deletion_certificate: '2027-01-05',
+          tenant_export_ready: addDays(day.date, 27),
+          tenant_deletion_reminder: addDays(day.date, 28),
+          tenant_deletion_certificate: addDays(day.date, 58),
         }[template];
         expect(mail?.text).toContain(date);
         expect(mail?.text).toMatch(locale === 'ar' ? /[؀-ۿ]/ : /^[^؀-ۿ]+$/);
@@ -169,7 +177,7 @@ describe('contact emails', () => {
         tenant_id: tenant.tenantId,
         name: 'Gone Soon',
         email: recipientEmail,
-        created_at: DEMO_INSTANT,
+        created_at: day.instant,
       })
       .execute();
     expect(await queue({ recipientEmail })).toBe(true);
@@ -187,7 +195,7 @@ describe('contact emails', () => {
   it('is sent while the tenant is read-only, since the notice is for that tenant', async () => {
     await t.ownerDb
       .updateTable('tenants')
-      .set({ ends_on: '2026-11-08' })
+      .set({ ends_on: day.date })
       .where('id', '=', tenant.tenantId)
       .execute();
     const recipientEmail = await newContact();
@@ -199,7 +207,7 @@ describe('contact emails', () => {
   it('marks a certificate of a tenant not yet deleted failed, and still sends the notice after it (guard: the not_deleted check in sendContactEmail)', async () => {
     await t.ownerDb
       .updateTable('tenants')
-      .set({ ends_on: '2026-11-08' })
+      .set({ ends_on: day.date })
       .where('id', '=', tenant.tenantId)
       .execute();
     const early = await newContact();
@@ -236,8 +244,8 @@ describe('contact emails', () => {
     await sweepWith({}).tick();
 
     await queue({ recipientEmail: moved, template: 'tenant_deletion_reminder' });
-    await setEnd('2026-11-20');
-    await queue({ recipientEmail: current, endsOn: '2026-11-20' });
+    await setEnd(addDays(day.date, 12));
+    await queue({ recipientEmail: current, endsOn: addDays(day.date, 12) });
     await sweepWith({}).tick();
 
     expect(await mailTo(cancelled)).toHaveLength(0);
@@ -262,7 +270,7 @@ describe('contact emails', () => {
       [old, 31],
       [recent, 29],
     ] as const) {
-      const at = new Date(DEMO_INSTANT.getTime() - days * 24 * 3_600_000);
+      const at = new Date(day.instant.getTime() - days * 24 * 3_600_000);
       await t.deps.db
         .insertInto('contact_outbox_emails')
         .values({
@@ -270,7 +278,7 @@ describe('contact emails', () => {
           recipient_email: recipient,
           locale: 'en',
           template: 'tenant_export_ready',
-          ends_on: '2026-11-08',
+          ends_on: day.date,
           status: 'sent',
           attempts: 1,
           next_attempt_at: at,
@@ -297,7 +305,7 @@ describe('contact emails', () => {
     const [mail] = await mailTo(recipientEmail);
     const shown = `${mail?.subject}\n${mail?.text}`
       .replaceAll(TENANT_NAME, '')
-      .replaceAll('2026-12-06', '');
+      .replaceAll(addDays(day.date, 28), '');
     expect(shown).not.toMatch(/\d/);
     expect(shown).not.toContain(tenant.gc.email);
     expect(shown).not.toContain('http');
@@ -310,7 +318,7 @@ describe('the contact outbox is apart from the others', () => {
     await queue({ recipientEmail: contact });
     await t.deps.db.transaction().execute((tx) =>
       queueEmail(
-        { db: tx, now: t.deps.now },
+        { db: tx, now: fixedNow(day.instant) },
         {
           tenantId: tenant.tenantId,
           userId: tenant.gc.id,
@@ -335,7 +343,7 @@ describe('the contact outbox is apart from the others', () => {
     await t.deps.db.deleteFrom('outbox_emails').execute();
     await t.deps.db.transaction().execute((tx) =>
       queueEmail(
-        { db: tx, now: t.deps.now },
+        { db: tx, now: fixedNow(day.instant) },
         {
           tenantId: tenant.tenantId,
           userId: tenant.gc.id,
@@ -360,7 +368,7 @@ describe('the contact outbox is apart from the others', () => {
     it('tenant emails are still sent', async () => {
       await t.deps.db.transaction().execute((tx) =>
         queueEmail(
-          { db: tx, now: t.deps.now },
+          { db: tx, now: fixedNow(day.instant) },
           {
             tenantId: tenant.tenantId,
             userId: tenant.gc.id,

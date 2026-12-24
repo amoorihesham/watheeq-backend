@@ -24,6 +24,12 @@ export type Config = {
    * file is read and a slow store slows the read (backpressure).
    */
   S3_EXPORT_TIMEOUT_MS: number;
+  /**
+   * How many days after a tenant's deletion the last backup holding it expires, from 1 to 25
+   * (default 25; FR-8.12c, decision D11). The deletion certificate states the deletion date plus
+   * this many days, so the infrastructure's backup schedule must keep nothing longer.
+   */
+  BACKUP_RETENTION_DAYS: number;
   SMTP_HOST: string;
   SMTP_PORT: number;
   /** The sender address on every email, such as `Watheeq <no-reply@watheeq.example>`. */
@@ -162,6 +168,19 @@ function reader(env: Env, problems: string[]) {
       return ms;
     },
 
+    /** A whole number of days from `min` to `max`, in every environment. */
+    boundedDays(name: string, fallback: number, min: number, max: number): number {
+      const value = read(name, String(fallback)) ?? '';
+      const days = Number(value);
+      if (!/^\d+$/.test(value) || days < min || days > max) {
+        problems.push(
+          `${name} must be a whole number of days from ${min} to ${max}, got "${value}"`,
+        );
+        return fallback;
+      }
+      return days;
+    },
+
     /** A host name as the `Host` header carries it, without the port: `localhost`, `ops.watheeq.sa`. */
     hostName(name: string, fallback: string): string {
       const value = (read(name, fallback) ?? '').toLowerCase();
@@ -239,6 +258,7 @@ export function loadConfig(env: Env = process.env): Config {
     S3_ACCESS_KEY_ID: check.text('S3_ACCESS_KEY_ID'),
     S3_SECRET_ACCESS_KEY: check.text('S3_SECRET_ACCESS_KEY'),
     S3_EXPORT_TIMEOUT_MS: check.boundedMs('S3_EXPORT_TIMEOUT_MS', 60_000, 1_000, 600_000),
+    BACKUP_RETENTION_DAYS: check.boundedDays('BACKUP_RETENTION_DAYS', 25, 1, 25),
     SMTP_HOST: check.text('SMTP_HOST'),
     SMTP_PORT: check.port('SMTP_PORT', 587),
     MAIL_FROM: check.text('MAIL_FROM'),

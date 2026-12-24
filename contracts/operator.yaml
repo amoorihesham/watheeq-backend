@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.7.2
+  version: 0.8.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -32,10 +32,11 @@ info:
       Every operation without the mark is live on the branch this document comes from; removing a mark bumps the patch version.
       Adding or changing an operation before it is built bumps the minor version.
 
-    Links in operator emails point at these pages of the operator web app (`OPERATOR_APP_BASE_URL`); each carries a single-use token and each email is in Arabic and English and names only the event:
+    Links in operator emails point at these pages of the operator web app (`OPERATOR_APP_BASE_URL`); each email is in Arabic and English and names only the event, and a page that says so carries a single-use token:
     - `/enrol?token=<token>`: the invitation email (`operator_invited`), valid 7 days. The page calls `POST /auth/enrol/start`, shows the returned `otpauthUri` as a QR code, asks for a password and the first code, and calls `POST /auth/enrol/finish`.
     - `/relink?token=<token>`: the email sent after an Owner resets a second factor (`operator_relink`), valid 24 hours. The page works as above, but asks for the existing password instead of a new one (`purpose` of the start reply says which).
     - `/login`: the sign-in page.
+    - `/tenants/<id>`: the deletion-failure alert (`tenant_deletion_failed`), no token, sign-in required, and sign-in returns to the page.
 
     Sessions: see the `operatorSession` security scheme.
     Sign-in needs a password and a 6-digit authenticator code (TOTP, RFC 6238); there is no sign-in with a password alone.

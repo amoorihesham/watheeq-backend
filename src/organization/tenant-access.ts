@@ -85,10 +85,9 @@ export async function requireTenantCanAcceptInvite(
   now: Date,
 ): Promise<void> {
   if (!(await lockTenantRowShared(tx, tenantId))) throw new Refusal('not_found', 'not_found');
-  const access = await findTenantAccess(tx, tenantId, now);
+  const access = await requireTenantNotClosed(tx, tenantId, now);
   if (access === 'suspended') throw new Refusal('conflict', 'tenant_suspended');
   if (access === 'read_only') throw new Refusal('conflict', 'tenant_ended');
-  if (access === 'closed') throw new Refusal('conflict', 'invalid_transition');
 }
 
 /**
@@ -104,4 +103,24 @@ export async function requireDeletionNotStarted(tx: Db, tenantId: string): Promi
   if (facts && (facts.deletion_attempts > 0 || facts.due)) {
     throw new Refusal('conflict', 'invalid_transition');
   }
+}
+
+/**
+ * For every operator command that changes a tenant: 409 `invalid_transition` once the tenant is
+ * deleting or deleted. Deleting is judged like the deletion run does: day 29 on the app clock or
+ * on the database's own Riyadh date, or the run's mark (`requireDeletionNotStarted`), until
+ * `deleted_at` is set. Returns the access for the caller's own state rules. Call it with the
+ * tenant row locked (`FOR NO KEY UPDATE`, or `FOR SHARE` when the command only reads it), so the
+ * run's mark and this check never both pass.
+ */
+export async function requireTenantNotClosed(
+  tx: Db,
+  tenantId: string,
+  at: Date,
+): Promise<TenantAccess> {
+  const access = await findTenantAccess(tx, tenantId, at);
+  if (access === null) throw new Refusal('not_found', 'not_found');
+  if (access === 'closed') throw new Refusal('conflict', 'invalid_transition');
+  await requireDeletionNotStarted(tx, tenantId);
+  return access;
 }

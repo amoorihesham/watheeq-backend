@@ -12,7 +12,7 @@ import {
   findTenantRowForUpdate,
   replaceCustomerContacts,
 } from '../queries.ts';
-import { findTenantAccess } from '../tenant-access.ts';
+import { requireTenantNotClosed } from '../tenant-access.ts';
 
 /** The `SetTenantContactsInput` body: the contract's schema has already checked its shape. */
 export type SetTenantContactsInput = { contacts: CustomerContactRow[] };
@@ -48,9 +48,7 @@ export async function setTenantContacts(
     await lockOperatorCaller(tx, actor, 'manage_tenant_account');
     if (!(await findTenantRowForUpdate(tx, tenantId))) throw new Refusal('not_found', 'not_found');
     const at = now();
-    if ((await findTenantAccess(tx, tenantId, at)) === 'closed') {
-      throw new Refusal('conflict', 'invalid_transition');
-    }
+    await requireTenantNotClosed(tx, tenantId, at);
 
     const current = await findCustomerContactsOf(tx, [tenantId]);
     const same =

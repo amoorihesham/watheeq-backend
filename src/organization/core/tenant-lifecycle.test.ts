@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addDays,
   deletesOnOf,
+  deletionOverdueFrom,
   deriveTenantLifecycle,
   readOnlyUntilOf,
   readOnlyWindowEndDates,
@@ -36,6 +37,13 @@ describe('deletesOnOf', () => {
   it('is day 29, 28 days after the end date, and agrees with the lifecycle', () => {
     expect(deletesOnOf('2026-12-01')).toBe('2026-12-29');
     expect(deletesOnOf('2026-12-20')).toBe('2027-01-17');
+  });
+});
+
+describe('deletionOverdueFrom', () => {
+  it('is 00:00 Riyadh of day 31, 30 days after the end date', () => {
+    expect(deletionOverdueFrom('2026-12-01').toISOString()).toBe('2026-12-30T21:00:00.000Z');
+    expect(deletionOverdueFrom('2026-12-20').toISOString()).toBe('2027-01-18T21:00:00.000Z');
   });
 });
 

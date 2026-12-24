@@ -9,7 +9,11 @@ import {
 } from '../queries.ts';
 import { deliverEmail, type SendOutcome } from './deliver-email.ts';
 
-const LINK_PURPOSE = { operator_invited: 'enrol', operator_relink: 'relink' } as const;
+/** The emails whose link is a single-use token with a lifetime; the alert's link has none. */
+const LINK_PURPOSE: Partial<Record<OperatorTemplate, 'enrol' | 'relink'>> = {
+  operator_invited: 'enrol',
+  operator_relink: 'relink',
+};
 
 export type OperatorEmailRef = { id: string };
 
@@ -31,10 +35,12 @@ export async function sendOperatorEmail(
   }
 
   const link = new URL(email.linkPath, config.OPERATOR_APP_BASE_URL).toString();
+  const template = email.template as OperatorTemplate;
+  const purpose = LINK_PURPOSE[template];
   const content = renderOperatorEmail(
-    email.template as OperatorTemplate,
+    template,
     link,
-    OPERATOR_LINK_LIFETIME_MS[LINK_PURPOSE[email.template as OperatorTemplate]],
+    purpose ? OPERATOR_LINK_LIFETIME_MS[purpose] : 0,
   );
   return deliverEmail(
     { now, mail },

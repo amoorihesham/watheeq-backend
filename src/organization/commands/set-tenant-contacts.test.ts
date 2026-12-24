@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
+import { DEMO_INSTANT, liveDay, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
   addActiveOperator,
@@ -13,6 +13,7 @@ import {
   setEndsOn,
 } from '../../../test/support/tenant-lifecycle.ts';
 import { Refusal } from '../../core/refusal.ts';
+import { fixedNow } from '../../platform/time/now.ts';
 import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
 import { findCustomerContactsOf } from '../queries.ts';
 import { setTenantContacts } from './set-tenant-contacts.ts';
@@ -290,18 +291,21 @@ describe('setTenantContacts', () => {
 
   it.each([
     ['suspended', (d: string) => openSuspensionRow(t.deps.db, d, DEMO_INSTANT)],
-    ['read-only (day 1)', (d: string) => setEndsOn(t.ownerDb, d, riyadhDate(DEMO_INSTANT))],
+    ['read-only (day 1)', (d: string, today: string) => setEndsOn(t.ownerDb, d, today)],
     [
       'read-only (day 28)',
-      (d: string) => setEndsOn(t.ownerDb, d, addDays(riyadhDate(DEMO_INSTANT), -27)),
+      (d: string, today: string) => setEndsOn(t.ownerDb, d, addDays(today, -27)),
     ],
   ])(
     'sets the list of a %s tenant, so a contact can be fixed before a notice',
     async (_name, put) => {
       const { actor, tenantId } = await setUp();
-      await put(tenantId);
+      const day = await liveDay(t.deps.db);
+      await put(tenantId, day.date);
 
-      await setTenantContacts(t.deps, actor, tenantId, { contacts: [alpha] });
+      await setTenantContacts({ ...t.deps, now: fixedNow(day.instant) }, actor, tenantId, {
+        contacts: [alpha],
+      });
 
       expect(await contactsOf(tenantId)).toEqual([alpha]);
     },

@@ -1,6 +1,6 @@
 import type { EmailContent } from './email-templates.ts';
 
-export type OperatorTemplate = 'operator_invited' | 'operator_relink';
+export type OperatorTemplate = 'operator_invited' | 'operator_relink' | 'tenant_deletion_failed';
 
 type Text = { subject: string; text: (link: string, lifetime: string) => string };
 
@@ -30,6 +30,7 @@ function lifetimeWords(ms: number): { en: string; ar: string } {
 /**
  * Operators have no language setting, so each email carries both languages, English first, as one
  * message. It names the event and holds the link, nothing else: no tenant, request, or person.
+ * The deletion alert has no lifetime to state; its link is the tenant's page, an ID only.
  */
 const TEXTS: Record<OperatorTemplate, { en: Text; ar: Text }> = {
   operator_invited: {
@@ -54,6 +55,18 @@ const TEXTS: Record<OperatorTemplate, { en: Text; ar: Text }> = {
       subject: 'اربط تطبيق المصادقة من جديد - مشغّلو وثيق',
       text: (link, lifetime) =>
         `أُعيد تعيين تطبيق المصادقة لحسابك في لوحة مشغّلي وثيق. اربط تطبيقًا جديدًا من هنا:\n${link}\n\nالرابط يعمل مرة واحدة وينتهي بعد ${lifetime}.`,
+    },
+  },
+  tenant_deletion_failed: {
+    en: {
+      subject: 'A tenant deletion failed - Watheeq operators',
+      text: (link) =>
+        `The deletion of a tenant's data did not finish. Watheeq tries again every hour until it is done, and promises the customer deletion within 30 days of the end date. Open the tenant:\n${link}`,
+    },
+    ar: {
+      subject: 'فشل حذف بيانات عميل - مشغّلو وثيق',
+      text: (link) =>
+        `لم يكتمل حذف بيانات أحد العملاء. تعيد وثيق المحاولة كل ساعة حتى يكتمل الحذف، وقد وعدنا العميل بالحذف خلال 30 يومًا من تاريخ الانتهاء. افتح صفحة العميل:\n${link}`,
     },
   },
 };

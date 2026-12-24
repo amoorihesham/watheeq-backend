@@ -1,5 +1,6 @@
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
+import { queueContactEmail } from '../../notifications/commands/queue-contact-email.ts';
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
 import { deleteObjectsWithPrefix } from '../../platform/storage/delete-prefix.ts';
 import { fixedNow } from '../../platform/time/now.ts';
@@ -9,11 +10,14 @@ import {
   deleteRateLimitRowsOf,
   deleteTenantAuditEvents,
   deleteTenantRowsOf,
+  findCustomerContactsOf,
   findEmailDomainNamesOf,
+  findNextTenantDeletionDue,
   findTenantDeletionFacts,
   findTenantRowForUpdate,
   markTenantDeleted,
   markTenantDeletionAttempt,
+  setBackupsExpireOn,
   type TenantRowsTable,
 } from '../queries.ts';
 
@@ -79,8 +83,8 @@ export type TenantDeletion = {
  *    cancel that read the app clock just before midnight can no longer commit after this check:
  *    it either ran first (the tenant has no end date, and this refuses) or waits and is refused.
  *    The same rule is in `delete_tenant_audit_events`, which refuses a not-due tenant too.
- *    The sweep (T20) builds its retry on the mark: this adds the attempt, the sweep records the
- *    failure and the next try.
+ *    The sweep builds its retry on the mark: this adds the attempt, `recordDeletionFailure`
+ *    records the failure and the next try.
  * 2. Delete the stored objects under `attachments/<tenantId>/` and `exports/<tenantId>/`, each
  *    store call under a 5 second limit. This is outside any transaction: a store call cannot be
  *    rolled back, so a failure here (thrown to the caller) leaves every row in place to retry
@@ -91,18 +95,21 @@ export type TenantDeletion = {
  *    or the mark is set, so the due check is not repeated), clear the
  *    tombstone's Tenant-Admin pointer, delete the rate-limit rows of its people's addresses and
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
- *    then set `deleted_at` and `backups_expire_on` and write `tenant.deleted` to the operator
+ *    then set `deleted_at` (the database's `now()`, as the due check; `deletedOn` is its Riyadh date and
+ *    `backups_expire_on` that date plus the retention) and write `tenant.deleted` to the operator
  *    record with no operator. Any failure rolls all of it back.
- * The caller (the sweep, T20) queues the certificate from the result.
+ *    The same transaction queues the deletion certificate (`tenant_deletion_certificate`) for each
+ *    of the tenant's contacts, which are kept, so a deleted tenant has its certificate queued and
+ *    a failed run has none (a rolled-back run writes no row). The sender reads the dates from the
+ *    tombstone when it sends, after this commits.
  *
  * Lock order exception: this deletes requests before users, since the foreign keys require it,
  * against the rule that user rows come before requests (codebase.md section 7). It cannot circle
  * only while all of these hold:
  * - no tenant session can run, because the session hook refuses every session and sign-in from
  *   day 29;
- * - no operator command touches the tenant's rows: T21 (operator commands on a deleting or
- *   deleted tenant are 409) must be in before the sweep (T20) runs this command, and T20 must not
- *   run it before then;
+ * - no operator command touches the tenant's rows: operator commands on a deleting or deleted
+ *   tenant are 409 (`requireTenantNotClosed`, under the tenant row lock, T21, in place);
  * - no other sweep step touches the tenant's rows, because the sweep runs its steps one after
  *   another under one advisory lock and skips quiet tenants.
  * A caller outside the sweep, or a path that lets a tenant's person write after day 29, breaks it.
@@ -135,17 +142,18 @@ export async function deleteTenantData(
     if (!locked) throw new Refusal('not_found', 'not_found');
     if (locked.deleted_at !== null) return alreadyDeleted(locked);
 
-    const at = now();
-    const deletedOn = riyadhDate(at);
-    const backupsExpireOn = addDays(deletedOn, backupRetentionDays);
-
     await clearWatheeqAdmin(tx, tenantId);
     await deleteRateLimitRowsOf(tx, tenantId, await findEmailDomainNamesOf(tx, tenantId));
     for (const table of TENANT_DATA_TABLES) {
       if (table === 'audit_events') await deleteTenantAuditEvents(tx, tenantId);
       else await deleteTenantRowsOf(tx, table, tenantId);
     }
-    await markTenantDeleted(tx, tenantId, at, backupsExpireOn);
+    // The database's now(), as in the due check: an app clock off by weeks must not date the
+    // certificate. The two dates follow from it.
+    const at = await markTenantDeleted(tx, tenantId);
+    const deletedOn = riyadhDate(at);
+    const backupsExpireOn = addDays(deletedOn, backupRetentionDays);
+    await setBackupsExpireOn(tx, tenantId, backupsExpireOn);
     await recordOperatorEvent(
       { db: tx, now: fixedNow(at) },
       {
@@ -157,8 +165,31 @@ export async function deleteTenantData(
         data: { deletedOn, backupsExpireOn },
       },
     );
+    // Due means an end date is set, so this holds; it narrows the type for the key of the row.
+    if (locked.ends_on === null) throw new Error('A tenant due for deletion has no end date');
+    const contacts = await findCustomerContactsOf(tx, [tenantId]);
+    for (const contact of contacts) {
+      await queueContactEmail(
+        { db: tx, now },
+        {
+          tenantId,
+          recipientEmail: contact.email,
+          locale: contact.locale,
+          template: 'tenant_deletion_certificate',
+          endsOn: locked.ends_on,
+        },
+      );
+    }
     return { deleted: true, deletedOn, backupsExpireOn };
   });
+}
+
+/**
+ * The tenant whose deletion is due now, if any: one per call, so one deletion per sweep pass. Due
+ * is the database's own rule and clock, never `now` (ADR 0016); `now` only gates the retry time.
+ */
+export function findTenantDeletionDue({ db, now }: Pick<Deps, 'db' | 'now'>) {
+  return findNextTenantDeletionDue(db, now());
 }
 
 function alreadyDeleted(row: { deleted_at: Date | null; backups_expire_on: string | null }) {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
@@ -239,6 +240,13 @@ describe('POST /auth/resend-verification', () => {
   });
 });
 
+// The `date` header is the server's wall clock to the second, so two replies a moment apart can
+// differ in it without revealing anything. Every other header and the body must still match.
+const withoutDate = (res: { headers: Record<string, unknown>; body: string }) => {
+  const { date: _date, ...headers } = res.headers;
+  return { headers, body: res.body };
+};
+
 describe('POST /auth/password-reset/request', () => {
   const resetFor = (email: string) => post('/auth/password-reset/request', { email });
 
@@ -247,11 +255,17 @@ describe('POST /auth/password-reset/request', () => {
     const unknown = await resetFor(`none-${randomUUID()}@${domain}`);
 
     expect(registered.statusCode).toBe(202);
-    expect({ headers: unknown.headers, body: unknown.body }).toEqual({
-      headers: registered.headers,
-      body: registered.body,
-    });
+    expect(withoutDate(unknown)).toEqual(withoutDate(registered));
     assertMatchesContract('requestPasswordReset', registered);
+  });
+
+  it('answers identically when the date header changes between the two replies', async () => {
+    const registered = await resetFor(tenant.gc.email);
+    await sleep(1100);
+    const unknown = await resetFor(`none-${randomUUID()}@${domain}`);
+
+    expect(registered.headers.date).not.toBe(unknown.headers.date);
+    expect(withoutDate(unknown)).toEqual(withoutDate(registered));
   });
 
   it('answers the fourth call within an hour with 429 too_many_attempts and Retry-After', async () => {

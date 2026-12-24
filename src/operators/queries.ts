@@ -60,6 +60,21 @@ export async function anyOwnerExists(db: Db) {
   return row !== undefined;
 }
 
+/**
+ * The IDs of the operators who are Owners and `active`: not invited (they cannot act yet) and not
+ * deactivated (they get nothing). Oldest first.
+ */
+export async function selectActiveOwnerIds(db: Db): Promise<string[]> {
+  const rows = await db
+    .selectFrom('operators')
+    .select('id')
+    .where('role', '=', 'owner')
+    .where('status', '=', 'active')
+    .orderBy('id')
+    .execute();
+  return rows.map((row) => row.id);
+}
+
 /** Inserts an `invited` operator; null when the email already belongs to an operator. */
 export async function insertInvitedOperator(
   db: Db,

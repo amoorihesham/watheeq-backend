@@ -765,11 +765,64 @@ export async function findTenantDeletionFacts(db: Db, tenantId: string) {
         'deleted_at',
         'backups_expire_on',
         'deletion_attempts',
+        'ends_on',
         sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`.as('due'),
       ])
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
+}
+
+/**
+ * The tenant whose deletion run is due now, if any: one per call. Due is the database's own rule
+ * and clock (`tenant_deletion_due(ends_on, now())`, ADR 0016), never the app's; only the retry
+ * time, which the app wrote itself, is compared with the app's `now`. Oldest end date first.
+ */
+export async function findNextTenantDeletionDue(db: Db, now: Date) {
+  return (
+    (await db
+      .selectFrom('tenants')
+      .select('id')
+      .where('deleted_at', 'is', null)
+      .where(sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`)
+      .where((eb) => eb.or([eb('deletion_next_at', 'is', null), eb('deletion_next_at', '<=', now)]))
+      .orderBy('ends_on')
+      .orderBy('id')
+      .limit(1)
+      .executeTakeFirst()) ?? null
+  );
+}
+
+/** What the failure record judges on, read under the tenant row lock. */
+export async function findTenantDeletionFailureFacts(db: Db, tenantId: string) {
+  return (
+    (await db
+      .selectFrom('tenants')
+      .select(['deleted_at', 'ends_on', 'deletion_attempts', 'deletion_failed_at'])
+      .where('id', '=', tenantId)
+      .executeTakeFirst()) ?? null
+  );
+}
+
+/** Records a failed run: when it failed and the earliest time the sweep may try again. */
+export async function markTenantDeletionFailed(db: Db, tenantId: string, at: Date, nextAt: Date) {
+  await db
+    .updateTable('tenants')
+    .set({ deletion_failed_at: at, deletion_next_at: nextAt })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+/**
+ * The fallback when a failure could not be recorded: waits an hour on the database's own clock
+ * and touches nothing else, so one tenant whose record fails cannot hold every other due tenant.
+ */
+export async function delayTenantDeletionRetry(db: Db, tenantId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ deletion_next_at: sql<Date>`now() + interval '1 hour'` })
+    .where('id', '=', tenantId)
+    .execute();
 }
 
 /**
@@ -863,16 +916,27 @@ export async function deleteTenantAuditEvents(db: Db, tenantId: string): Promise
   return Number(rows[0]?.removed ?? 0);
 }
 
-/** Marks the tombstone: deleted now, backups gone on the given date. */
-export async function markTenantDeleted(
-  db: Db,
-  tenantId: string,
-  at: Date,
-  backupsExpireOn: string,
-) {
+/**
+ * Marks the tombstone as deleted at the database's `now()`, the clock that decided the tenant was
+ * due, and returns that instant. The date of the backups' expiry follows in `setBackupsExpireOn`,
+ * since it is the Riyadh date of this instant plus the retention.
+ */
+export async function markTenantDeleted(db: Db, tenantId: string): Promise<Date> {
+  const row = await db
+    .updateTable('tenants')
+    .set({ deleted_at: sql<Date>`now()` })
+    .where('id', '=', tenantId)
+    .returning('deleted_at')
+    .executeTakeFirstOrThrow();
+  if (row.deleted_at === null) throw new Error('A tenant just marked deleted has no deleted_at');
+  return row.deleted_at;
+}
+
+/** The date the last backup holding the tenant expires; the tenant is already marked deleted. */
+export async function setBackupsExpireOn(db: Db, tenantId: string, backupsExpireOn: string) {
   await db
     .updateTable('tenants')
-    .set({ deleted_at: at, backups_expire_on: backupsExpireOn })
+    .set({ backups_expire_on: backupsExpireOn })
     .where('id', '=', tenantId)
     .execute();
 }

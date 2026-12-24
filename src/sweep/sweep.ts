@@ -20,6 +20,14 @@ import {
   buildTenantExport,
   findTenantExportDue,
 } from '../organization/commands/build-tenant-export.ts';
+import {
+  deleteTenantData,
+  findTenantDeletionDue,
+} from '../organization/commands/delete-tenant-data.ts';
+import {
+  delayDeletionRetry,
+  recordDeletionFailure,
+} from '../organization/commands/record-deletion-failure.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { serializeError } from '../platform/http/logging.ts';
 import {
@@ -36,6 +44,9 @@ const ESCALATION_SLOW_MS = 1000;
 
 /** An export build slower than this is the trigger to give exports their own loop (ADR 0017). */
 const EXPORT_SLOW_MS = 30_000;
+
+/** A deletion run slower than this is the trigger to give deletion its own loop (ADR 0017). */
+const DELETION_SLOW_MS = 30_000;
 
 /** The part of a Fastify or pino logger the sweep uses. */
 export type SweepLog = {
@@ -71,6 +82,8 @@ export function createSweep(
 ): Sweep {
   async function pass() {
     await escalate();
+    // Before the outboxes, so an alert or a certificate queued now goes out in this same pass.
+    await deleteDueTenant();
     // Three outboxes, each in its own try, so a failure in one never stops the other.
     await sendTenantEmails();
     await sendOperatorEmails();
@@ -146,6 +159,63 @@ export function createSweep(
         { tenantId: due.tenantId, err: serializeError(error) },
         'sweep: building a tenant export failed',
       );
+    }
+  }
+
+  /**
+   * Deletes the data of one tenant whose day 29 has come (ADR 0017), the next that is due: one per
+   * pass, because a run deletes every stored file and row of a tenant and must not stall the rest
+   * for many tenants at once. A tenant that failed is skipped until its recorded retry time, an
+   * hour on, so it never blocks the others. It runs right after the escalations and before every
+   * outbox; from day 29 no session, operator command, or other step touches the tenant (the lock
+   * order exception of `deleteTenantData`). A failure is recorded on the tenant and alerts the
+   * Owners (`recordDeletionFailure`), and each of the two is logged apart, so one never hides the other.
+   * When even the record fails, the tenant still waits an hour, so it cannot hold the others. The
+   * pass logs the run's time, and a run over 30 seconds is the trigger for its own loop.
+   */
+  async function deleteDueTenant() {
+    let due: Awaited<ReturnType<typeof findTenantDeletionDue>> = null;
+    try {
+      due = await findTenantDeletionDue(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing the deletion due failed');
+    }
+    if (!due) return;
+    const started = elapsedClock();
+    try {
+      const result = await deleteTenantData(deps, due.id, {
+        backupRetentionDays: deps.config.BACKUP_RETENTION_DAYS,
+      });
+      const durationMs = Math.round(elapsedClock() - started);
+      const report = durationMs > DELETION_SLOW_MS ? log.warn : log.info;
+      report.call(
+        log,
+        { tenantId: due.id, deleted: result.deleted, durationMs },
+        'sweep: tenant deletion',
+      );
+    } catch (error) {
+      log.error(
+        { tenantId: due.id, err: serializeError(error) },
+        'sweep: deleting a tenant failed',
+      );
+      try {
+        await recordDeletionFailure(deps, due.id);
+      } catch (recordError) {
+        log.error(
+          { tenantId: due.id, err: serializeError(recordError) },
+          'sweep: recording a failed deletion failed',
+        );
+        // Left alone, `deletion_next_at` stays null and the next pass picks this tenant again,
+        // ahead of every other due tenant, so it would block them all: wait an hour instead.
+        try {
+          await delayDeletionRetry(deps, due.id);
+        } catch (delayError) {
+          log.error(
+            { tenantId: due.id, err: serializeError(delayError) },
+            'sweep: delaying a failed deletion failed',
+          );
+        }
+      }
     }
   }
 
