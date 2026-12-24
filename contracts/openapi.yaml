@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.22.0
+  version: 0.22.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -2338,7 +2338,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TenantExport' }
               example:
-                url: https://files.example.test/exports/01933b6e-0000-7000-8000-000000000001/2027-03-31/export.zip?X-Amz-Signature=abc
+                url: https://files.example.test/exports/01933b6e-0000-7000-8000-000000000001/2027-03-31/01933b6e-0000-7000-8000-0000000000f1/export.zip?X-Amz-Signature=abc
                 expiresAt: 2027-04-02T09:00:00Z
                 sizeBytes: 6442450944
                 deletesOn: 2027-04-30

@@ -677,6 +677,21 @@ export async function insertExportDiscard(db: Db, tenantId: string, storageKey: 
     .execute();
 }
 
+/**
+ * The discarded export files still to remove, oldest first, at most `limit`. Across every tenant,
+ * deleted and quiet ones too: a file to remove is removed whatever its tenant's state.
+ */
+export async function findOldestExportDiscards(db: Db, limit: number) {
+  const rows = await db
+    .selectFrom('tenant_export_discards')
+    .select(['tenant_id', 'storage_key'])
+    .orderBy('created_at')
+    .orderBy('id')
+    .limit(limit)
+    .execute();
+  return rows.map((row) => ({ tenantId: row.tenant_id, storageKey: row.storage_key }));
+}
+
 /** Forgets a discarded key; call it only once its object is gone. */
 export async function deleteExportDiscard(db: Db, tenantId: string, storageKey: string) {
   await db

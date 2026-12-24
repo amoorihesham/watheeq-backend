@@ -1,6 +1,14 @@
 import type { Deps } from '../../deps.ts';
 import { deleteObject } from '../../platform/storage/upload.ts';
-import { deleteExportDiscard } from '../queries.ts';
+import { deleteExportDiscard, findOldestExportDiscards } from '../queries.ts';
+
+/** How many discarded exports one sweep pass removes at most. */
+export const EXPORT_DISCARDS_PER_PASS = 20;
+
+/** The discards the sweep removes in this pass. */
+export function findExportDiscardsDue({ db }: Pick<Deps, 'db'>) {
+  return findOldestExportDiscards(db, EXPORT_DISCARDS_PER_PASS);
+}
 
 /**
  * Removes one discarded export: the object under its exact stored key, then its discard row, so a

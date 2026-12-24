@@ -116,8 +116,10 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   Setting an end date needs a customer contact (409 `no_customer_contact`) and a date today or later and at most 2 years ahead (Riyadh time); a cancel works until day 31 starts.
 - **Quiet tenants:** the sweep skips escalations of suspended, read-only, and deleting tenants without recording them, and the tenant outbox holds every template except the sign-in ones (`reset_password`, `verify_email`, and `account_exists`) for such a tenant until resume.
   SLA clocks keep running during a suspension.
-- **Export:** the sweep builds one ZIP per read-only tenant and end date, one tenant per pass, stores it at `exports/<tenantId>/<end date>/export.zip` (each stored file read within `S3_EXPORT_TIMEOUT_MS`), marks it ready, and a later step of the same pass queues the export notice to the contacts (also for a contact added later).
+- **Export:** the sweep builds one ZIP per read-only tenant and end date, one tenant per pass, stores it at `exports/<tenantId>/<end date>/<build id>/export.zip` (each stored file read within `S3_EXPORT_TIMEOUT_MS`), marks it ready, and a later step of the same pass queues the export notice to the contacts (also for a contact added later).
   A failed build is retried after 1, 5, 15, then every 60 minutes.
+  A cancel deletes its export at once; a file it cannot delete then, or one that a later or late build leaves, is recorded in `tenant_export_discards`.
+  Each pass of the sweep, after the emails, deletes up to 20 of those files, oldest first, each before its record, for every tenant whatever its state.
   The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
 - **Reminder:** queued on any pass from day 24 to day 30 of an end, once per end date and address (a unique key refuses the repeats).
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.

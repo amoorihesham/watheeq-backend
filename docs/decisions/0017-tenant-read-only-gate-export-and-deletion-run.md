@@ -56,9 +56,8 @@ The export's file layout is what customers keep, and moving the gate later touch
 ## Amendment, 2026-12-24
 The owner changed the end timeline and what happens to the export of a cancelled end ([phase-12.md](../phases/phase-12.md), Q1 and Q2).
 The gate, the archive's file layout, and deletion as a sweep step stay as decided.
-Phase 12 builds the changes below.
-The new days are built (migration 0043).
-The new handling of a stored export is not built yet; until it is, the code follows the decision above for it.
+Phase 12 built all the changes below.
+The new days came with migration 0043.
 
 ### Days
 - An ended tenant is read-only for 30 days, where its end date is day 1, and can read and download through day 30.

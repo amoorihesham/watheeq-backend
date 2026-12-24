@@ -105,6 +105,15 @@ export async function deleteObject({ client, bucket }: S3Settings, key: string):
   });
 }
 
+/**
+ * Whether the store answered the failed call, if only to refuse it. False after a timeout or a
+ * failed connection, when the next call would most likely wait as long.
+ */
+export function storeAnswered(error: unknown): boolean {
+  const { $metadata } = error as { $metadata?: { httpStatusCode?: number } };
+  return $metadata?.httpStatusCode !== undefined;
+}
+
 /** A fresh storage key that says nothing about the file or its owner. */
 export function randomKey(prefix: string): string {
   return `${prefix}/${randomUUID()}`;

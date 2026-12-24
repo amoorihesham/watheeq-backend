@@ -118,8 +118,9 @@ export type TenantDeletion = {
  *   the deletion day;
  * - no operator command touches the tenant's rows: operator commands on a deleting or deleted
  *   tenant are 409 (`requireTenantNotClosed`, under the tenant row lock, T21, in place);
- * - no other sweep step touches the tenant's rows, because the sweep runs its steps one after
- *   another under one advisory lock and skips quiet tenants.
+ * - no other sweep step runs beside this one, because the sweep runs its steps one after another
+ *   under one advisory lock; they skip quiet tenants, except the removal of discarded exports,
+ *   which touches only `tenant_export_discards`.
  * A caller outside the sweep, or a path that lets a tenant's person write from the deletion day,
  * breaks it. `test/lock-order.test.ts` cannot list it: it sees explicit row locks, and this takes
  * none on requests or users beyond the deletes themselves.

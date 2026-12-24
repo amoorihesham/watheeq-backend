@@ -402,7 +402,7 @@ Estimates count source files, one test file per command or query, docs, and cont
 - A larger part size in the ZIP upload (E1): one archive tops out near 48 GiB at 5 MiB parts and the store's 10,000 parts; trigger, a tenant with more than 40 GiB of files.
 - An alert to an Owner after N failed export builds (E1, T16): trigger, the first real export that fails twice.
 - List the prefix again after the deletion commit and remove what an upload in flight at midnight of day 29 left (F1, T19): trigger, the first orphan object found under a deleted tenant's prefix.
-- Delete the stored archive when an end is cancelled (E1 review): trigger, the bucket lifecycle rule of the pre-deployment list is not in place and archives of cancelled ends pile up.
+- Done in phase 12 (B5): delete the stored archive when an end is cancelled (E1 review): the trigger was the bucket lifecycle rule of the pre-deployment list is not in place and archives of cancelled ends pile up.
 - Raise the limit of one tenant deleted per pass (T20): trigger, a backlog of due tenants that drains too slowly at one per 60 seconds.
 - Write each failed hourly deletion retry to the operator record, or trim it (F2 review): trigger, an Owner asks to see every attempt; today the count is in `tenants.deletion_attempts`.
 
