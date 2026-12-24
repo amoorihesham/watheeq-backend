@@ -704,7 +704,7 @@ The attempt list of that deleted tenant:
   A discard can name a deleted tenant (its build finished after the deletion), so the discard step of T21 must not skip deleted or quiet tenants.
   A building row written before this task holds no key, so what its build stored is removed only by the tenant's deletion or the bucket's 35-day rule, a pre-deployment step (roadmap section 2); only development databases can hold one.
   A cancel or a later claim can remove a discard before the slower build has stored its object; that build records it again when its mark matches no row, so the object is left only if it dies or fails between the two.
-  Older than this task and not fixed: a cancel that commits between the sweep choosing a tenant and its claim leaves a row for the cancelled date, and if that build succeeds, the same date set again serves its archive.
+  Older than this task: a cancel that committed between the sweep choosing a tenant and its claim left a row for the cancelled date, and the same date set again served its archive (fixed below).
 - T19 mutations (2026-12-24, each alone, restored after; `build-tenant-export.test.ts` and `organization/routes.test.ts`, 55 cases, or `test/database-roles.test.ts`, 10 cases):
   the takeover discard, removed from `startExportAttempt` (caller: the sweep's export step), failed the died-build and failed-claim cases (2 of 55);
   the key match, removed from `markExportReady`, failed the case of the build from before a cancel (1 of 55);
@@ -714,3 +714,9 @@ The attempt list of that deleted tenant:
   the key of each build, the build ID fixed in `newExportKey`, failed 3 of 55, the two-builds case among them;
   the unique key, `UNIQUE` removed from migration 0046, failed 7 of 55, `records a discarded key once` among them (the insert names the column in its conflict clause, so every record fails);
   the grant, `REVOKE UPDATE` removed from migration 0046, failed 1 of 10 cases of `test/database-roles.test.ts` (run before the follow-up, which did not touch it).
+- Fix before T20 (2026-12-24): the claim now locks the tenant row `FOR SHARE` and builds only if the tenant still ends on the chosen date and is not deleted.
+  `cancelTenantEnd`, `setTenantEndDate`, and `deleteTenantData` lock the same row `FOR NO KEY UPDATE`.
+  Mutations, each alone and restored after, `build-tenant-export.test.ts`, 29 cases, all in `buildTenantExport` (caller: the test's direct call):
+  the end date recheck removed failed 3 (the cancelled, moved, and in-flight cases);
+  the `deleted_at` recheck removed failed 1 (the deleted case);
+  the lock removed failed 1 (the in-flight case).

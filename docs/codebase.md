@@ -235,6 +235,7 @@ Why this shape: the transaction boundary is the action, and it is written where 
   A call that turns a link into a change on an operator locks the row before it takes the link, the order deactivation takes them in; the other order meets it in a circle.
 - Tenant row lock order: after the caller's operator row, before any user row.
   `suspendTenant`, `resumeTenant`, `renameTenant`, `setTenantContacts`, `setTenantEndDate`, and `cancelTenantEnd` lock the tenant row `FOR NO KEY UPDATE` (`findTenantRowForUpdate`); `resendTenantAdminInvite` and `changeTenantAdminInvite` lock it `FOR SHARE` (`requireTenantCanAcceptInvite`), so a suspension in flight finishes before they judge and a later one waits for them.
+  The export build's claim (`buildTenantExport`) also locks it `FOR SHARE`, before it writes the export row, and builds only if the tenant still ends on that date and is not deleted, so a cancel or a deletion never leaves a row for a date that is gone.
   User rows come after the tenant row (the invite fixes lock the Tenant-Admin's user row last), and nothing that holds a user row locks a tenant row.
   `acceptInvite` reads the tenant's state without a lock (`findTenantAccess`, before it locks the user row), so it never waits for a tenant row: it can accept just before a suspension commits, and the suspension then holds a tenant whose invite is already accepted.
   `test/lock-order.test.ts` enforces the second half: it places locks on `tenants` as its own kind and fails when a `commands/` function locks a user row before a tenant row.

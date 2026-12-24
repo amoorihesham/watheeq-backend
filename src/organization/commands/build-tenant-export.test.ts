@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import {
@@ -12,6 +12,7 @@ import {
   useLiveDay,
   useTestDeps,
 } from '../../../test/support/deps.ts';
+import { blockedOrSettled } from '../../../test/support/lock-waiters.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import {
@@ -41,6 +42,7 @@ import { postMessage } from '../../requests/commands/post-message.ts';
 import { rejectRequest } from '../../requests/commands/reject-request.ts';
 import { createSweep } from '../../sweep/sweep.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
+import { addDays } from '../core/tenant-lifecycle.ts';
 import { deleteTenantExport, insertExportDiscard, replaceCustomerContacts } from '../queries.ts';
 import { buildTenantExport, tenantExportEntries } from './build-tenant-export.ts';
 import { cancelTenantEnd } from './cancel-tenant-end.ts';
@@ -222,6 +224,17 @@ const discardedKeys = async (tenantId: string) =>
       .orderBy('id')
       .execute()
   ).map((row) => row.storage_key);
+
+/** The keys of everything stored under the tenant's exports folder. */
+const exportObjects = async (tenantId: string) =>
+  (
+    await t.deps.storage.client.send(
+      new ListObjectsV2Command({
+        Bucket: t.deps.storage.bucket,
+        Prefix: `exports/${tenantId}/`,
+      }),
+    )
+  ).Contents?.map((object) => object.Key) ?? [];
 
 /** A build's key: its own folder under the tenant's end date. */
 const buildKey = (tenantId: string, endsOn: string) =>
@@ -787,6 +800,82 @@ describe('a cancelled end', () => {
 
     expect(before?.storage_key).toMatch(buildKey(tenant.tenantId, day.date));
     expect(await rows(tenant.tenantId)).toEqual([before]);
+  });
+
+  // Guard: the recheck of the end date in the claim of buildTenantExport (build-tenant-export.ts).
+  it.each([
+    ['cancelled', 'Alder', null],
+    ['moved to another date', 'Aspen', 1],
+  ] as const)(
+    'builds nothing for a date that was %s after the sweep chose the tenant',
+    async (_name, label, movedBy) => {
+      const { tenant, actor } = await endedTenant(label);
+      const chosen = { tenantId: tenant.tenantId, endsOn: day.date };
+      await cancelTenantEnd(live(), actor, tenant.tenantId);
+      if (movedBy !== null) {
+        const endsOn = addDays(day.date, movedBy);
+        await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn });
+      }
+
+      expect(await buildTenantExport(live(), chosen)).toBe(false);
+
+      expect(await rows(tenant.tenantId)).toEqual([]);
+      expect(await exportObjects(tenant.tenantId)).toEqual([]);
+    },
+  );
+
+  // Guard: the `deleted_at` recheck in the claim of buildTenantExport (build-tenant-export.ts).
+  it('builds nothing for a tenant deleted after the sweep chose it', async () => {
+    const { tenant } = await endedTenant('Beech');
+    const due = endDateOnDay(day.date, deletionDay);
+    await setEndsOn(t.ownerDb, tenant.tenantId, due);
+    await deleteTenantData(t.deps, tenant.tenantId, { backupRetentionDays: 25 });
+
+    expect(await buildTenantExport(live(), { tenantId: tenant.tenantId, endsOn: due })).toBe(false);
+
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(await exportObjects(tenant.tenantId)).toEqual([]);
+  });
+
+  // Guard: the tenant row lock in the claim of buildTenantExport (build-tenant-export.ts).
+  it('waits for a cancel in flight before it claims, then builds nothing', async () => {
+    const { tenant, actor } = await endedTenant('Yew');
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reached = () => {};
+    const holding = new Promise<void>((resolve) => (reached = resolve));
+    const deletes = new WeakSet<object>();
+    // Stops the real cancel right after it deleted the export row, its transaction still open.
+    const paused = t.deps.db.withPlugin({
+      transformQuery({ node, queryId }) {
+        if (
+          node.kind === 'DeleteQueryNode' &&
+          JSON.stringify(node.from).includes('tenant_exports')
+        ) {
+          deletes.add(queryId);
+        }
+        return node;
+      },
+      transformResult: async ({ result, queryId }) => {
+        if (deletes.has(queryId)) {
+          reached();
+          await released;
+        }
+        return result;
+      },
+    });
+    const cancel = cancelTenantEnd({ ...live(), db: paused }, actor, tenant.tenantId);
+    await holding;
+
+    const build = buildTenantExport(live(), { tenantId: tenant.tenantId, endsOn: day.date });
+    const first = await blockedOrSettled(t.deps.db, 1, build);
+    release();
+    await cancel;
+
+    expect(await build).toBe(false);
+    expect(first).toBe('blocked');
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(await exportObjects(tenant.tenantId)).toEqual([]);
   });
 
   // What the cancel reads to discard a file (T20).

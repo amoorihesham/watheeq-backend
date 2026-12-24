@@ -9,7 +9,9 @@ import { exportRetryMinutes } from '../core/export-retry.ts';
 import { readOnlyWindowEndDates, riyadhDate } from '../core/tenant-lifecycle.ts';
 import {
   findNextExportDue,
+  findTenantRow,
   insertExportDiscard,
+  lockTenantRowShared,
   markExportReady,
   startExportAttempt,
 } from '../queries.ts';
@@ -67,8 +69,9 @@ export async function* tenantExportEntries(
  * Builds and stores the export of one tenant for its end date, then marks it ready. The attempt is
  * claimed first, with the build's key and the time of the next try, so a failure anywhere (the
  * store, a file, a crash) leaves a building row that the sweep retries, and a notice is queued
- * only for a ready export. A failure propagates to the sweep, which logs it. Returns false when it
- * was already ready.
+ * only for a ready export. A failure propagates to the sweep, which logs it. Returns false, having
+ * built nothing, when the export is already ready, or the tenant no longer ends on `endsOn` or is
+ * deleted. The claim judges that under the tenant row lock `FOR SHARE`.
  *
  * The file of a failed or died build stays named by its row: the next claim discards it, or else
  * the tenant's deletion removes it with the folder.
@@ -80,18 +83,21 @@ export async function buildTenantExport(
   const { db, now, storage } = deps;
   const started = now();
   const storageKey = newExportKey(tenantId, endsOn);
-  const claimed = await db
-    .transaction()
-    .execute((tx) =>
-      startExportAttempt(
-        tx,
-        tenantId,
-        endsOn,
-        storageKey,
-        started,
-        (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
-      ),
+  const claimed = await db.transaction().execute(async (tx) => {
+    // A cancel, a changed date, or the deletion may have committed since the tenant was chosen.
+    // The lock makes one still in flight finish first, and holds back a later one.
+    await lockTenantRowShared(tx, tenantId);
+    const tenant = await findTenantRow(tx, tenantId);
+    if (tenant?.ends_on !== endsOn || tenant.deleted_at !== null) return false;
+    return startExportAttempt(
+      tx,
+      tenantId,
+      endsOn,
+      storageKey,
+      started,
+      (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
     );
+  });
   if (!claimed) return false;
 
   const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
