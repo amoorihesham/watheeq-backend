@@ -3,6 +3,7 @@ import { ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { sql } from 'kysely';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { liveDay, useLiveDay, useTestDeps } from '../../test/support/deps.ts';
+import { blockedOrSettled, heldOpen } from '../../test/support/lock-waiters.ts';
 import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
@@ -601,6 +602,12 @@ describe('the stop after the last retry', () => {
     // A second pass runs nothing, and a failure recorded again for the stopped tenant adds nothing.
     await sweepAt(midnight(6), refusingStorage()).tick();
     await recordDeletionFailure({ ...t.deps, now: fixedNow(midnight(6)) }, tenant.tenantId);
+    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(6);
+    expect(await runsOf(tenant.tenantId)).toHaveLength(6);
+    // A run begun outside the sweep leaves an open record, whose failure must not stop it again.
+    await crashedRun(tenant.tenantId, midnight(6));
+    await recordDeletionFailure({ ...t.deps, now: fixedNow(midnight(6)) }, tenant.tenantId);
+    expect(await resultsOf(tenant.tenantId)).toEqual(Array<string>(7).fill('failed'));
     expect(await urgentAlerts()).toHaveLength(2);
     expect(await stopEvents(tenant.tenantId)).toHaveLength(1);
     expect((await tenantRow(tenant.tenantId)).deletion_stopped_at).toEqual(midnight(5));
@@ -702,6 +709,87 @@ describe('the stop after the last retry', () => {
     const row = await tenantRow(tenant.tenantId);
     expect(row.deletion_attempts).toBe(6);
     expect(row.deletion_stopped_at).toEqual(midnight(3));
+  });
+});
+
+/** The database refuses to open a run record, so the run's first transaction rolls back whole. */
+async function withRefusedRunStart(run: () => Promise<void>) {
+  await sql`
+    create function refuse_open_run() returns trigger language plpgsql as
+    $$ begin
+      if new.finished_at is null then
+        raise exception 'run refused for the test';
+      end if;
+      return new;
+    end $$
+  `.execute(t.ownerDb);
+  await sql`
+    create trigger refuse_open_run before insert on tenant_deletion_runs
+    for each row execute function refuse_open_run()
+  `.execute(t.ownerDb);
+  try {
+    await run();
+  } finally {
+    await sql`drop trigger refuse_open_run on tenant_deletion_runs`.execute(t.ownerDb);
+    await sql`drop function refuse_open_run()`.execute(t.ownerDb);
+  }
+}
+
+describe('a run that never began', () => {
+  it('is counted and recorded as failed, so it stops after 6 like any other (the count in record-deletion-failure.ts)', async () => {
+    const tenant = await newTenant(deletionDay);
+
+    await withRefusedRunStart(async () => {
+      await sweepAt(day.instant).tick();
+      for (let n = 1; n <= 6; n++) await sweepAt(midnight(n)).tick();
+    });
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_attempts).toBe(6);
+    expect(row.deletion_stopped_at).toEqual(midnight(5));
+    expect(await runsOf(tenant.tenantId)).toEqual(
+      [day.instant, midnight(1), midnight(2), midnight(3), midnight(4), midnight(5)].map((at) => ({
+        started_at: at,
+        finished_at: at,
+        result: 'failed',
+      })),
+    );
+    expect(await alerts()).toHaveLength(2);
+    expect(await urgentAlerts()).toHaveLength(2);
+    expect(await failureEvents(tenant.tenantId)).toHaveLength(1);
+    expect(await failureEvents(tenant.tenantId, 'tenant.deletion_stopped')).toHaveLength(1);
+    expect(await objectsOf(tenant.tenantId)).toBe(1);
+  });
+
+  // A stand-in for the cancel: a real one commits after the list only if it began before Riyadh
+  // midnight, and no test can move the database's clock there.
+  it('records nothing when the end is cancelled between the due list and the lock (the due check in record-deletion-failure.ts), and a later end still alerts', async () => {
+    const tenant = await newTenant(deletionDay);
+    const cancel = await heldOpen(t.ownerDb, (tx) =>
+      tx.updateTable('tenants').set({ ends_on: null }).where('id', '=', tenant.tenantId).execute(),
+    );
+    const pass = sweepAt(day.instant).tick();
+    expect(await blockedOrSettled(t.deps.db, 1, pass)).toBe('blocked');
+    cancel.release();
+    await cancel.done;
+    await pass;
+
+    // The run was really tried and refused.
+    expect(logged.map((l) => l.message)).toContain('sweep: deleting a tenant failed');
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_attempts).toBe(0);
+    expect(row.deletion_failed_at).toBeNull();
+    expect(row.deletion_next_at).toBeNull();
+    expect(await runsOf(tenant.tenantId)).toEqual([]);
+    expect(await failureEvents(tenant.tenantId)).toEqual([]);
+    expect(await alerts()).toEqual([]);
+
+    await setEnd(tenant.tenantId, deletionDay);
+    await sweepAt(day.instant, refusingStorage()).tick();
+    expect(await alerts()).toHaveLength(2);
+    expect(await failureEvents(tenant.tenantId)).toEqual([
+      { operator_id: null, data: { attempts: 1 } },
+    ]);
   });
 });
 

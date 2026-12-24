@@ -801,7 +801,13 @@ export async function findTenantDeletionFailureFacts(db: Db, tenantId: string) {
   return (
     (await db
       .selectFrom('tenants')
-      .select(['deleted_at', 'deletion_attempts', 'deletion_failed_at', 'deletion_stopped_at'])
+      .select([
+        'deleted_at',
+        'deletion_attempts',
+        'deletion_failed_at',
+        'deletion_stopped_at',
+        sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`.as('due'),
+      ])
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
@@ -840,7 +846,7 @@ export async function delayTenantDeletionRetry(db: Db, tenantId: string) {
 }
 
 /**
- * Marks that a deletion run has begun on the tenant: one more `deletion_attempts`. A tenant with
+ * Counts one deletion run on the tenant: one more `deletion_attempts`. A tenant with
  * attempts above 0 is past the point where an operator may cancel or move its end.
  */
 export async function markTenantDeletionAttempt(db: Db, tenantId: string) {
@@ -859,19 +865,28 @@ export async function insertTenantDeletionRun(db: Db, tenantId: string, startedA
     .execute();
 }
 
-/** Closes the tenant's open run record, if it has one. */
+/** The record of a run that failed before it could open one: closed from the start. */
+export async function insertFailedTenantDeletionRun(db: Db, tenantId: string, at: Date) {
+  await db
+    .insertInto('tenant_deletion_runs')
+    .values({ tenant_id: tenantId, started_at: at, finished_at: at, result: 'failed' })
+    .execute();
+}
+
+/** Closes the tenant's open run record. False when it has none. */
 export async function closeTenantDeletionRun(
   db: Db,
   tenantId: string,
   result: 'succeeded' | 'failed',
   finishedAt: Date,
 ) {
-  await db
+  const closed = await db
     .updateTable('tenant_deletion_runs')
     .set({ result, finished_at: finishedAt })
     .where('tenant_id', '=', tenantId)
     .where('finished_at', 'is', null)
-    .execute();
+    .executeTakeFirst();
+  return closed.numUpdatedRows > 0n;
 }
 
 /** The tenants whose run record is still open, oldest run first. */
