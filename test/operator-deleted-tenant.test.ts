@@ -205,8 +205,9 @@ describe('operator commands on a deleting or deleted tenant', () => {
 
     // The view derives its state from the app clock, so it runs on an app at the database's day.
     // The mark alone (an end date still 60 days away) cannot happen in production: the database
-    // refuses such a date once due, and the run marks only a due tenant. The view does not read the
-    // mark, so that state has no view case at all rather than a skipped one.
+    // refuses such a date once due, and the run marks only a due tenant. The view's state does not
+    // read the mark, and `deletion` is null for a first open run (tenant-view.test.ts), so that
+    // state has no view case at all rather than a skipped one.
     if (state !== 'deleting by the run mark') {
       it('getTenant and listTenants show it with its dates', async () => {
         const day = await liveDay(t.deps.db);
@@ -236,6 +237,18 @@ describe('operator commands on a deleting or deleted tenant', () => {
           expect(tenant.deletesOn).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
           expect(tenant.deletedOn === null).toBe(!deleted);
           expect(tenant.backupsExpireOn === null).toBe(!deleted);
+          // The deleted tenant had one real run; no run touched the one deleting by its date.
+          expect(tenant.deletion).toEqual(
+            deleted
+              ? {
+                  result: 'succeeded',
+                  attempts: 1,
+                  lastRunAt: expect.any(String),
+                  nextRunAt: null,
+                  stopped: false,
+                }
+              : null,
+          );
 
           const list = await live.inject({ method: 'GET', url: '/tenants?limit=100', headers });
           assertMatchesContract('listTenants', list, contract);
@@ -245,6 +258,7 @@ describe('operator commands on a deleting or deleted tenant', () => {
             deletesOn: tenant.deletesOn,
             deletedOn: tenant.deletedOn,
             backupsExpireOn: tenant.backupsExpireOn,
+            deletion: tenant.deletion,
           });
         } finally {
           await live.close();

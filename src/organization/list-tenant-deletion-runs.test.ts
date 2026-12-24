@@ -19,6 +19,7 @@ import { fixedNow } from '../platform/time/now.ts';
 import { deleteTenantData } from './commands/delete-tenant-data.ts';
 import { recordDeletionFailure } from './commands/record-deletion-failure.ts';
 import { insertTenantDeletionRun } from './queries.ts';
+import { getTenantView } from './tenant-view.ts';
 
 const day = useLiveDay(() => t.deps.db);
 const t = useTestDeps({ now: () => day.instant });
@@ -101,6 +102,13 @@ describe('GET /tenants/{id}/deletion-runs', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.items).toEqual([5, 4, 3, 2, 1, 0].map(failed));
+    expect((await getTenantView(t.deps, tenantId))?.deletion).toEqual({
+      result: 'failed',
+      attempts: 6,
+      lastRunAt: later(5).toISOString(),
+      nextRunAt: null,
+      stopped: true,
+    });
   });
 
   it('keeps the records of a deleted tenant, the successful run first', async () => {

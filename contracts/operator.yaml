@@ -461,7 +461,7 @@ paths:
         Roles: Owner, Support, Billing.
         Shows name, state, the days since creation while the tenant is setting up, its domains, user counts by status, and the first Tenant-Admin invite's address and state.
         Shows no request content and no person's name (FR-O0.2).
-        `deletion` sums up the deletion runs, once one has ended.
+        `deletion` sums up the deletion runs, once a counted one has ended and been recorded.
       responses:
         '200':
           description: The tenant.
@@ -1216,7 +1216,7 @@ components:
                 email: { type: string, format: email }
                 state: { type: string, enum: [pending, accepted], description: '`pending` until the Tenant-Admin accepts; resend and change work only while pending.' }
         deletion:
-          description: 'The summary of the deletion runs; null until the first run has ended and been recorded. Kept after deletion.'
+          description: 'The summary of the deletion runs; null until the first counted run has ended and been recorded. Kept after deletion.'
           oneOf:
             - type: 'null'
             - $ref: '#/components/schemas/TenantDeletion'
@@ -1229,7 +1229,7 @@ components:
         lastRunAt:
           type: string
           format: date-time
-          description: 'When the last ended run ended. For a deleted tenant this is the time the tenant was marked deleted, on the database clock, so it can differ slightly from the `finishedAt` of the newest record.'
+          description: 'When the last ended run ended; for a run that died, when a later pass recorded it as failed. For a deleted tenant this is the time the tenant was marked deleted, on the database clock, so it can differ slightly from the `finishedAt` of the newest record.'
         nextRunAt:
           type: [string, 'null']
           format: date-time
