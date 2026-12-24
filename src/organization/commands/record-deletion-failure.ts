@@ -20,8 +20,9 @@ export const DELETION_MAX_ATTEMPTS = 6;
 
 /**
  * Records a deletion run that failed and alerts the Owners, in one transaction under the tenant
- * row lock: `deletion_failed_at` and `deletion_next_at` (the next 00:00 Riyadh, so one retry a
- * day), the open run record closed as failed at that same instant, and, only on the tenant's
+ * row lock: `deletion_failed_at`, `deletion_next_at` (the first 00:00 Riyadh after the run
+ * started, so one run a day; already past when the failure is recorded a day late, and the retry is
+ * then due at once), the open run record closed as failed at `deletion_failed_at`, and, only on the tenant's
  * first failure (no earlier `deletion_failed_at`), `tenant.deletion_failed` with the attempt count
  * in the operator record (no operator) and one `tenant_deletion_failed` operator email to every
  * active Owner. The record cannot be deleted, so the retries are not written to it: the
@@ -51,13 +52,15 @@ export async function recordDeletionFailure(
 
     const at = now();
     let attempts = facts.deletion_attempts;
-    if (!(await closeTenantDeletionRun(tx, tenantId, 'failed', at))) {
+    let startedAt = await closeTenantDeletionRun(tx, tenantId, 'failed', at);
+    if (startedAt === null) {
       if (facts.deletion_stopped_at !== null || !facts.due) return;
       await markTenantDeletionAttempt(tx, tenantId);
       await insertFailedTenantDeletionRun(tx, tenantId, at);
       attempts += 1;
+      startedAt = at;
     }
-    await markTenantDeletionFailed(tx, tenantId, at, nextRiyadhMidnight(at));
+    await markTenantDeletionFailed(tx, tenantId, at, nextRiyadhMidnight(startedAt));
 
     const alertOwners = async (
       action: 'tenant.deletion_failed' | 'tenant.deletion_stopped',

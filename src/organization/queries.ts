@@ -873,7 +873,7 @@ export async function insertFailedTenantDeletionRun(db: Db, tenantId: string, at
     .execute();
 }
 
-/** Closes the tenant's open run record. False when it has none. */
+/** Closes the tenant's open run record and returns when that run started; null when it has none. */
 export async function closeTenantDeletionRun(
   db: Db,
   tenantId: string,
@@ -885,8 +885,9 @@ export async function closeTenantDeletionRun(
     .set({ result, finished_at: finishedAt })
     .where('tenant_id', '=', tenantId)
     .where('finished_at', 'is', null)
+    .returning('started_at')
     .executeTakeFirst();
-  return closed.numUpdatedRows > 0n;
+  return closed?.started_at ?? null;
 }
 
 /** The tenants whose run record is still open, oldest run first. */

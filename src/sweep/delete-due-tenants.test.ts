@@ -16,7 +16,7 @@ import {
 import type { Deps } from '../deps.ts';
 import { deleteTenantData } from '../organization/commands/delete-tenant-data.ts';
 import { recordDeletionFailure } from '../organization/commands/record-deletion-failure.ts';
-import { addDays } from '../organization/core/tenant-lifecycle.ts';
+import { addDays, riyadhDate } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep } from './sweep.ts';
@@ -39,7 +39,7 @@ const HOUR = 3_600_000;
 const atOffset = (ms: number) => new Date(day.instant.getTime() + ms);
 /** 00:00 Riyadh, `n` days after the deletion day of a tenant for which today is that day. */
 const midnight = (n: number) => startOfDay(endDateOnDay(day.date, deletionDay), deletionDay + n);
-const before = (at: Date) => new Date(at.getTime() - 1000);
+const justBefore = (at: Date) => new Date(at.getTime() - 1000);
 
 let owners: { a: string; b: string; deactivated: string; invited: string; billing: string };
 let ownerMail: { a: string; b: string };
@@ -408,7 +408,7 @@ describe('a failed deletion', () => {
     const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
 
-    await sweepAt(before(midnight(1)), refusingStorage()).tick();
+    await sweepAt(justBefore(midnight(1)), refusingStorage()).tick();
     expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(1);
 
     await sweepAt(midnight(1), refusingStorage()).tick();
@@ -836,11 +836,57 @@ describe('the record of each run', () => {
     expect(await failureEvents(tenant.tenantId)).toHaveLength(1);
     expect((await alerts()).map((a) => a.operator_id).sort()).toEqual(ACTIVE_OWNERS());
 
-    await sweepAt(before(midnight(1))).tick();
+    await sweepAt(justBefore(midnight(1))).tick();
     expect(await attemptsOf(tenant.tenantId)).toBe(1);
     await sweepAt(midnight(1)).tick();
     expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
     expect(await resultsOf(tenant.tenantId)).toEqual(['failed', 'succeeded']);
+  });
+
+  const startDaysOf = async (tenantId: string) =>
+    (await runsOf(tenantId)).map((run) => riyadhDate(run.started_at));
+
+  it('retries from the day it started, not the day its failure was recorded: a run that fails after midnight is retried at once', async () => {
+    const tenant = await newTenant(deletionDay);
+    let clock = justBefore(midnight(1));
+    const failingAfterMidnight = {
+      bucket: t.deps.storage.bucket,
+      client: {
+        send: () => {
+          clock = new Date(midnight(1).getTime() + 1000);
+          return Promise.reject(new Error('the store is down'));
+        },
+      },
+    } as unknown as Deps['storage'];
+
+    await createSweep(
+      { ...t.deps, now: () => clock, storage: failingAfterMidnight },
+      { log },
+    ).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_next_at).toEqual(midnight(1));
+
+    await sweepAt(new Date(midnight(1).getTime() + 2000), refusingStorage()).tick();
+    await sweepAt(justBefore(midnight(2)), refusingStorage()).tick();
+
+    expect(await attemptsOf(tenant.tenantId)).toBe(2);
+    expect((await tenantRow(tenant.tenantId)).deletion_next_at).toEqual(midnight(2));
+    expect(await startDaysOf(tenant.tenantId)).toEqual([day.date, addDays(day.date, 1)]);
+  });
+
+  it('of a run that died is retried in the pass that closes it when that pass is a day later, and once only that day', async () => {
+    const tenant = await newTenant(deletionDay);
+    await crashedRun(tenant.tenantId, day.instant);
+    const nextDay = new Date(midnight(1).getTime() + 9 * HOUR);
+
+    await sweepAt(nextDay, refusingStorage()).tick();
+    await sweepAt(justBefore(midnight(2)), refusingStorage()).tick();
+
+    expect(await runsOf(tenant.tenantId)).toEqual([
+      { started_at: day.instant, finished_at: nextDay, result: 'failed' },
+      { started_at: nextDay, finished_at: nextDay, result: 'failed' },
+    ]);
+    expect((await tenantRow(tenant.tenantId)).deletion_next_at).toEqual(midnight(2));
+    expect(await startDaysOf(tenant.tenantId)).toEqual([day.date, addDays(day.date, 1)]);
   });
 
   it('matches the attempts through failures, a died run, the stop, and one more run after the stop is cleared', async () => {
