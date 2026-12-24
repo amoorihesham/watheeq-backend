@@ -72,6 +72,8 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
 
   function expectedPrivileges(table: string): string[] {
     if (table === 'schema_migrations') return [];
+    // The app opens and closes a deletion run's record and never removes one (migration 0045).
+    if (table === 'tenant_deletion_runs') return ['SELECT', 'INSERT', 'UPDATE'];
     return APPEND_ONLY.includes(table) ? ['SELECT', 'INSERT'] : appUses;
   }
 
@@ -93,7 +95,7 @@ describe('the grants of watheeq_app, walked over the catalogue', () => {
     return granted;
   }
 
-  it('gives every table select, insert, update, and delete, the record of changes only select and insert, and the migration record nothing', async () => {
+  it('gives every table select, insert, update, and delete, the record of changes only select and insert, a deletion run record no delete, and the migration record nothing', async () => {
     const granted = await grantsOfEveryTable();
 
     expect(Object.keys(granted).length).toBeGreaterThan(20);

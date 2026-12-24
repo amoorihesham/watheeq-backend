@@ -851,6 +851,41 @@ export async function markTenantDeletionAttempt(db: Db, tenantId: string) {
     .execute();
 }
 
+/** Opens the record of a deletion run that begins; the database refuses a second open one. */
+export async function insertTenantDeletionRun(db: Db, tenantId: string, startedAt: Date) {
+  await db
+    .insertInto('tenant_deletion_runs')
+    .values({ tenant_id: tenantId, started_at: startedAt })
+    .execute();
+}
+
+/** Closes the tenant's open run record, if it has one. */
+export async function closeTenantDeletionRun(
+  db: Db,
+  tenantId: string,
+  result: 'succeeded' | 'failed',
+  finishedAt: Date,
+) {
+  await db
+    .updateTable('tenant_deletion_runs')
+    .set({ result, finished_at: finishedAt })
+    .where('tenant_id', '=', tenantId)
+    .where('finished_at', 'is', null)
+    .execute();
+}
+
+/** The tenants whose run record is still open, oldest run first. */
+export async function findTenantsWithOpenDeletionRun(db: Db): Promise<string[]> {
+  const rows = await db
+    .selectFrom('tenant_deletion_runs')
+    .select('tenant_id')
+    .where('finished_at', 'is', null)
+    .orderBy('started_at')
+    .orderBy('tenant_id')
+    .execute();
+  return rows.map((row) => row.tenant_id);
+}
+
 /** The domain names of the tenant (its `email_domains` rows). */
 export async function findEmailDomainNamesOf(db: Db, tenantId: string): Promise<string[]> {
   const rows = await db

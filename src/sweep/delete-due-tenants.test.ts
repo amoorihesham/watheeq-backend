@@ -13,6 +13,7 @@ import {
   startOfDay,
 } from '../../test/support/tenant-lifecycle.ts';
 import type { Deps } from '../deps.ts';
+import { deleteTenantData } from '../organization/commands/delete-tenant-data.ts';
 import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { replaceCustomerContacts } from '../organization/queries.ts';
 import { fixedNow } from '../platform/time/now.ts';
@@ -77,6 +78,8 @@ beforeEach(async () => {
   logged.length = 0;
   await t.deps.db.deleteFrom('operator_outbox_emails').execute();
   await t.deps.db.deleteFrom('contact_outbox_emails').execute();
+  // The app has no delete on the run records; an open one would be closed by this case's pass.
+  await t.ownerDb.deleteFrom('tenant_deletion_runs').where('finished_at', 'is', null).execute();
   // Other tenants of this file are not part of the case: no end date, nothing due.
   await t.ownerDb
     .updateTable('tenants')
@@ -142,6 +145,27 @@ function tenantRow(tenantId: string) {
     ])
     .where('id', '=', tenantId)
     .executeTakeFirstOrThrow();
+}
+
+function runsOf(tenantId: string) {
+  return t.deps.db
+    .selectFrom('tenant_deletion_runs')
+    .select(['started_at', 'finished_at', 'result'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('started_at')
+    .orderBy('id')
+    .execute();
+}
+
+const resultsOf = async (tenantId: string) => (await runsOf(tenantId)).map((run) => run.result);
+
+/** A run whose process died after it began: the real command, and nobody records its failure. */
+async function crashedRun(tenantId: string, at: Date) {
+  await expect(
+    deleteTenantData({ ...t.deps, now: fixedNow(at), ...refusingStorage() }, tenantId, {
+      backupRetentionDays: 25,
+    }),
+  ).rejects.toThrow();
 }
 
 /** The outbox is emptied before each case, and each case has one failing tenant. */
@@ -466,11 +490,21 @@ describe('a failed deletion', () => {
         'sweep: recording a failed deletion failed',
       ]),
     );
-    // Nothing was recorded, but the tenant waits for the next 00:00 Riyadh by the database's
-    // clock, and the pass after that retries it.
+    // Nothing was recorded and the run record stays open, but the tenant waits for the next 00:00
+    // Riyadh by the database's clock.
     const row = await tenantRow(tenant.tenantId);
     expect(row.deletion_failed_at).toBeNull();
     expect(row.deletion_next_at).toEqual(midnight(1));
+    expect(await resultsOf(tenant.tenantId)).toEqual([null]);
+
+    // The next pass closes it as a failure, and the retry is the day after.
+    const nextPass = atOffset(60_000);
+    await sweepAt(nextPass).tick();
+    expect(await runsOf(tenant.tenantId)).toEqual([
+      { started_at: day.instant, finished_at: nextPass, result: 'failed' },
+    ]);
+    expect((await tenantRow(tenant.tenantId)).deletion_next_at).toEqual(midnight(1));
+    expect(await alerts()).toHaveLength(2);
     await sweepAt(midnight(1)).tick();
     expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
   });
@@ -587,5 +621,111 @@ describe('the stop after the last retry', () => {
     const row = await tenantRow(tenant.tenantId);
     expect(row.deletion_attempts).toBe(6);
     expect(row.deletion_stopped_at).toEqual(midnight(3));
+  });
+});
+
+/** The run records (migration 0045): one for each attempt, never two for one failure. */
+describe('the record of each run', () => {
+  const attemptsOf = async (tenantId: string) => (await tenantRow(tenantId)).deletion_attempts;
+
+  it('is one failed record for each failed pass, ended when the failure is recorded, and as many as the attempts', async () => {
+    const tenant = await newTenant(deletionDay);
+
+    await sweepAt(day.instant, refusingStorage()).tick();
+    await sweepAt(midnight(1), refusingStorage()).tick();
+    await sweepAt(midnight(2), refusingStorage()).tick();
+
+    expect(await runsOf(tenant.tenantId)).toEqual(
+      [day.instant, midnight(1), midnight(2)].map((at) => ({
+        started_at: at,
+        finished_at: at,
+        result: 'failed',
+      })),
+    );
+    expect(await attemptsOf(tenant.tenantId)).toBe(3);
+  });
+
+  it('of a run that died is closed as failed by the next pass (the open-record close in sweep.ts), which alerts and waits for the next 00:00 Riyadh', async () => {
+    const tenant = await newTenant(deletionDay);
+    await crashedRun(tenant.tenantId, day.instant);
+    expect(await resultsOf(tenant.tenantId)).toEqual([null]);
+
+    // An older due tenant takes this pass's one deletion, so only the close can reach the record.
+    const older = await newTenant(deletionDay + 1);
+    const nextPass = atOffset(60_000);
+    await sweepAt(nextPass).tick();
+
+    expect((await tenantRow(older.tenantId)).deleted_at).not.toBeNull();
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deleted_at).toBeNull();
+    expect(row.deletion_attempts).toBe(1);
+    expect(row.deletion_failed_at).toEqual(nextPass);
+    expect(row.deletion_next_at).toEqual(midnight(1));
+    expect(await runsOf(tenant.tenantId)).toEqual([
+      { started_at: day.instant, finished_at: nextPass, result: 'failed' },
+    ]);
+    expect(await failureEvents(tenant.tenantId)).toHaveLength(1);
+    expect((await alerts()).map((a) => a.operator_id).sort()).toEqual(ACTIVE_OWNERS());
+
+    await sweepAt(before(midnight(1))).tick();
+    expect(await attemptsOf(tenant.tenantId)).toBe(1);
+    await sweepAt(midnight(1)).tick();
+    expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
+    expect(await resultsOf(tenant.tenantId)).toEqual(['failed', 'succeeded']);
+  });
+
+  it('matches the attempts through failures, a died run, the stop, and one more run after the stop is cleared', async () => {
+    const tenant = await newTenant(deletionDay);
+    const agrees = async (attempts: number) => {
+      expect(await attemptsOf(tenant.tenantId)).toBe(attempts);
+      expect(await runsOf(tenant.tenantId)).toHaveLength(attempts);
+    };
+    await sweepAt(day.instant, refusingStorage()).tick();
+    for (let n = 1; n <= 4; n++) await sweepAt(midnight(n), refusingStorage()).tick();
+    await agrees(5);
+
+    // The last allowed run dies, so the close of its record is what stops the tenant.
+    await crashedRun(tenant.tenantId, midnight(5));
+    await sweepAt(midnight(5)).tick();
+    expect((await tenantRow(tenant.tenantId)).deletion_stopped_at).toEqual(midnight(5));
+    await sweepAt(midnight(6)).tick();
+    await agrees(6);
+
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({ deletion_stopped_at: null, deletion_next_at: null })
+      .where('id', '=', tenant.tenantId)
+      .execute();
+    await sweepAt(midnight(6)).tick();
+
+    await agrees(7);
+    expect(await resultsOf(tenant.tenantId)).toEqual([
+      ...Array<string>(6).fill('failed'),
+      'succeeded',
+    ]);
+  });
+
+  it('that cannot be closed stops no other close and no other deletion (each close in its own try, with the fallback wait)', async () => {
+    const stuck = await newTenant(deletionDay);
+    const closable = await newTenant(deletionDay);
+    await crashedRun(stuck.tenantId, day.instant);
+    await crashedRun(closable.tenantId, atOffset(1000));
+    const due = await newTenant(deletionDay);
+    // The stuck one has failed never, so closing it writes the event the trigger refuses; the
+    // other has, so its close writes none.
+    await t.ownerDb
+      .updateTable('tenants')
+      .set({ deletion_failed_at: day.instant })
+      .where('id', '=', closable.tenantId)
+      .execute();
+
+    await withRefusedFailureEvents(async () => {
+      await sweepAt(atOffset(60_000)).tick();
+    });
+
+    expect(await resultsOf(stuck.tenantId)).toEqual([null]);
+    expect(await resultsOf(closable.tenantId)).toEqual(['failed']);
+    expect((await tenantRow(due.tenantId)).deleted_at).not.toBeNull();
+    expect((await tenantRow(stuck.tenantId)).deletion_next_at).toEqual(midnight(1));
   });
 });

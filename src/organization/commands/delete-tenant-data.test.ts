@@ -37,6 +37,7 @@ import { findTenantAccess } from '../tenant-access.ts';
 import { cancelTenantEnd } from './cancel-tenant-end.ts';
 import { createTenant } from './create-tenant.ts';
 import { deleteTenantData, TENANT_DATA_TABLES } from './delete-tenant-data.ts';
+import { recordDeletionFailure } from './record-deletion-failure.ts';
 
 /**
  * The deletion run (FR-O6.5, FR-8.12c) against a real database and store. End dates are set
@@ -293,6 +294,62 @@ async function attemptsOf(tenantId: string) {
   return (await findTenantDeletionFacts(t.deps.db, tenantId))?.deletion_attempts;
 }
 
+function runsOf(tenantId: string) {
+  return t.deps.db
+    .selectFrom('tenant_deletion_runs')
+    .select(['finished_at', 'result'])
+    .where('tenant_id', '=', tenantId)
+    .orderBy('started_at')
+    .orderBy('id')
+    .execute();
+}
+
+const resultsOf = async (tenantId: string) => (await runsOf(tenantId)).map((run) => run.result);
+
+/** The store's first call waits until released, so a run can be held between its two transactions. */
+function heldStorage() {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reached = () => {};
+  const inStore = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const real = t.deps.storage.client;
+  const storage = {
+    bucket: t.deps.storage.bucket,
+    client: {
+      send: async (...args: unknown[]) => {
+        reached();
+        await released;
+        return (real.send as (...a: unknown[]) => Promise<unknown>).apply(real, args);
+      },
+    },
+  } as unknown as Deps['storage'];
+  return { storage, inStore, release: () => release() };
+}
+
+const deletedEventsOf = (tenantId: string) =>
+  t.deps.db
+    .selectFrom('operator_events')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('action', '=', 'tenant.deleted')
+    .execute();
+
+/**
+ * Records the failed run, as the sweep does before it retries, and then removes the Owners'
+ * alert: its link holds the tenant's ID by design (FR-O0.2), and the leftover walk would see it.
+ */
+async function recordFailureAsTheSweepDoes(tenantId: string) {
+  await recordDeletionFailure(t.deps, tenantId);
+  await t.deps.db
+    .deleteFrom('operator_outbox_emails')
+    .where('link_path', '=', `/tenants/${tenantId}`)
+    .execute();
+}
+
 async function tenantRow(tenantId: string) {
   const row = await findTenantRow(t.deps.db, tenantId);
   if (!row) throw new Error('no tenant');
@@ -435,22 +492,52 @@ describe('deleteTenantData', () => {
     expect(await tenantRow(seeded.tenantId)).toEqual(snapshot.row);
   });
 
-  it('records one deletion when two runs start at once (the tenant row lock and the re-read under it)', async () => {
+  it('refuses a second run while one is in progress (index tenant_deletion_runs_one_open, migration 0045), and counts no attempt for it', async () => {
     const seeded = await seed('Race');
+    const held = heldStorage();
+    const first = deleteTenantData({ ...t.deps, storage: held.storage }, seeded.tenantId, options);
+    await held.inStore;
 
-    const results = await Promise.all([
-      deleteTenantData(t.deps, seeded.tenantId, options),
-      deleteTenantData(t.deps, seeded.tenantId, options),
+    await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toMatchObject({
+      constraint: 'tenant_deletion_runs_one_open',
+    });
+    // The attempt and its record are one transaction: the refused record took the attempt back.
+    expect(await attemptsOf(seeded.tenantId)).toBe(1);
+    expect(await resultsOf(seeded.tenantId)).toEqual([null]);
+
+    held.release();
+    expect((await first).deleted).toBe(true);
+    expect(await resultsOf(seeded.tenantId)).toEqual(['succeeded']);
+  });
+
+  // A run taken for dead while it still works, which only a lost sweep lock could cause.
+  it('records one deletion when a run finishes after another already did (the tenant row lock and the re-read under it)', async () => {
+    const seeded = await seed('Late');
+    const held = heldStorage();
+    const late = deleteTenantData({ ...t.deps, storage: held.storage }, seeded.tenantId, options);
+    await held.inStore;
+    await recordDeletionFailure(t.deps, seeded.tenantId);
+    expect((await deleteTenantData(t.deps, seeded.tenantId, options)).deleted).toBe(true);
+
+    held.release();
+
+    expect((await late).deleted).toBe(false);
+    expect(await deletedEventsOf(seeded.tenantId)).toHaveLength(1);
+    expect(await resultsOf(seeded.tenantId)).toEqual(['failed', 'succeeded']);
+  });
+
+  it('leaves one succeeded record, ended when the tenant was deleted, after every tenant row is gone', async () => {
+    const seeded = await seed('Recorded');
+
+    await deleteTenantData(t.deps, seeded.tenantId, options);
+
+    const row = await tenantRow(seeded.tenantId);
+    expect(row.deleted_at).not.toBeNull();
+    expect(await runsOf(seeded.tenantId)).toEqual([
+      { finished_at: row.deleted_at, result: 'succeeded' },
     ]);
-
-    expect(results.map((r) => r.deleted).sort()).toEqual([false, true]);
-    const events = await t.deps.db
-      .selectFrom('operator_events')
-      .select('id')
-      .where('tenant_id', '=', seeded.tenantId)
-      .where('action', '=', 'tenant.deleted')
-      .execute();
-    expect(events).toHaveLength(1);
+    const counts = await rowCountsOf(t.deps.db, seeded.tenantId);
+    expect(TENANT_DATA_TABLES.filter((table) => counts[table])).toEqual([]);
   });
 
   it('refuses a tenant whose deletion day has not come, and touches nothing (the due check in the command)', async () => {
@@ -595,6 +682,7 @@ describe('deleteTenantData', () => {
       deleteTenantData({ ...t.deps, storage: failing }, seeded.tenantId, options),
     ).rejects.toThrow('the store is down');
     expect(await attemptsOf(seeded.tenantId)).toBe(1);
+    await recordDeletionFailure(t.deps, seeded.tenantId);
 
     await deleteTenantData(t.deps, seeded.tenantId, options);
     expect(await attemptsOf(seeded.tenantId)).toBe(2);
@@ -633,9 +721,14 @@ describe('deleteTenantData', () => {
       deleteTenantData({ ...t.deps, storage: failing }, seeded.tenantId, options),
     ).rejects.toThrow('the store is down');
 
-    expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual(before);
+    // The run's own record is all a failed run adds.
+    expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual({
+      ...before,
+      tenant_deletion_runs: 1,
+    });
     expect((await tenantRow(seeded.tenantId)).deleted_at).toBeNull();
     expect(await keysUnder(`exports/${seeded.tenantId}/`)).toHaveLength(1);
+    await recordFailureAsTheSweepDoes(seeded.tenantId);
 
     const result = await deleteTenantData(t.deps, seeded.tenantId, options);
     expect(result.deleted).toBe(true);
@@ -658,13 +751,20 @@ describe('deleteTenantData', () => {
       await expect(deleteTenantData(t.deps, seeded.tenantId, options)).rejects.toThrow(
         'forced failure',
       );
-      expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual(before);
+      // The run's own record is all a failed run adds.
+      expect(await rowCountsOf(t.deps.db, seeded.tenantId)).toEqual({
+        ...before,
+        tenant_deletion_runs: 1,
+      });
       expect((await tenantRow(seeded.tenantId)).deleted_at).toBeNull();
+      // The success record is part of that transaction (delete-tenant-data.ts, step 3).
+      expect(await runsOf(seeded.tenantId)).toEqual([{ finished_at: null, result: null }]);
     } finally {
       await sql`DROP TRIGGER fail_tenant_exports_delete ON tenant_exports`.execute(t.ownerDb);
       await sql`DROP FUNCTION fail_tenant_exports_delete()`.execute(t.ownerDb);
     }
     // The retry finds the files gone and the rows whole, and finishes.
+    await recordFailureAsTheSweepDoes(seeded.tenantId);
     expect((await deleteTenantData(t.deps, seeded.tenantId, options)).deleted).toBe(true);
     expect(await leftovers(seeded)).toEqual([]);
   });
