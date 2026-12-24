@@ -658,9 +658,9 @@ describe('the day an ended tenant closes', () => {
     s = await seed();
     await endOn(s.tenantId, endsOn);
   });
-  const deletesOn = '2026-12-06';
-  const lastReadOnlyLate = new Date('2026-12-05T20:50:00Z'); // 23:50 Riyadh, last read-only day
-  const dueEarly = new Date('2026-12-05T21:10:00Z'); // 00:10 Riyadh, deletion day
+  const deletesOn = '2026-12-08';
+  const lastReadOnlyLate = new Date('2026-12-07T20:50:00Z'); // 23:50 Riyadh, last read-only day
+  const dueEarly = new Date('2026-12-07T21:10:00Z'); // 00:10 Riyadh, deletion day
 
   it('on the last read-only day reads and signs in; on the deletion day the same session and a new sign-in are refused', async () => {
     const readOnlyApp = appAt(lastReadOnlyLate);

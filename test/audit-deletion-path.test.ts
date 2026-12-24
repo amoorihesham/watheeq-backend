@@ -6,7 +6,7 @@ import { DEMO_INSTANT } from './support/deps.ts';
 import { deletionDay, endDateOnDay, lastReadOnlyDay } from './support/tenant-lifecycle.ts';
 
 /**
- * Migration 0041 (ADR 0016, Q6): the only way a member of `watheeq_app` removes audit events is
+ * Migrations 0041 and 0043 (ADR 0016, Q6): the only way a member of `watheeq_app` removes audit events is
  * `delete_tenant_audit_events`, and only for a tenant whose deletion day has come on the database's
  * clock. End dates are set relative to the database's own Riyadh date, never an app clock.
  */
@@ -153,6 +153,61 @@ describe('who may run the function', () => {
   });
 });
 
+describe('the function against an end date being cleared', () => {
+  /** Waits until `pid` is blocked by `blockerPid` or `call` has settled, and says which. */
+  async function blockedOrSettled(pid: number, blockerPid: number, call: Promise<unknown>) {
+    let settled = false;
+    call.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      if (settled) return 'settled';
+      const result = await member.query<{ blocked: boolean }>(
+        'SELECT $2::int = ANY(pg_blocking_pids($1::int)) AS blocked',
+        [pid, blockerPid],
+      );
+      if (result.rows[0]?.blocked) return 'blocked';
+    }
+    throw new Error('the call neither waited on the blocker nor settled');
+  }
+
+  const backendPid = async (client: pg.Client) =>
+    (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid ?? 0;
+
+  it('waits for the uncommitted clear, then refuses the tenant (guard: FOR NO KEY UPDATE in migration 0043)', async () => {
+    const today = await databaseToday();
+    const due = await tenantWithEvents(endDateOnDay(today, deletionDay));
+    // The owner is exempt from the end-date trigger, so it can clear a date that is already due.
+    const clearing = new pg.Client({ connectionString: database.ownerUrl });
+    const caller = new pg.Client({ connectionString: database.url });
+    let call: Promise<unknown> | undefined;
+    try {
+      await Promise.all([clearing.connect(), caller.connect()]);
+      const [clearingPid, callerPid] = [await backendPid(clearing), await backendPid(caller)];
+      await clearing.query('BEGIN');
+      await clearing.query('UPDATE tenants SET ends_on = NULL WHERE id = $1', [due]);
+
+      call = caller.query('SELECT delete_tenant_audit_events($1)', [due]);
+      expect(await blockedOrSettled(callerPid, clearingPid, call)).toBe('blocked');
+      await clearing.query('COMMIT');
+
+      await expect(call).rejects.toMatchObject(NOT_DUE);
+      expect(await eventCount(due)).toBe(2);
+    } finally {
+      // Ending the blocker rolls back what it left open, so a waiting call can finish.
+      await clearing.end();
+      await call?.catch(() => {});
+      await caller.end();
+    }
+  });
+});
+
 describe('a member shadowing what the function reads with temp objects', () => {
   // A fresh session each time: a session that already ran the function holds its cached plan,
   // which would hide a missing search_path.
@@ -296,6 +351,22 @@ describe('the end date of a tenant, written as a member', () => {
     expect(await eventCount(due)).toBe(2);
   });
 
+  it('still moves and clears an end date on its last read-only day', async () => {
+    const today = await databaseToday();
+    const id = await tenantWithEvents(endDateOnDay(today, lastReadOnlyDay));
+    await setEndsOn(id, shift(today, 10));
+    await owner.query('UPDATE tenants SET ends_on = $2 WHERE id = $1', [
+      id,
+      endDateOnDay(today, lastReadOnlyDay),
+    ]);
+    await setEndsOn(id, null);
+    const stored = await owner.query<{ ends_on: string | null }>(
+      'SELECT ends_on FROM tenants WHERE id = $1',
+      [id],
+    );
+    expect(stored.rows[0]?.ends_on).toBeNull();
+  });
+
   it('still sets a future or today end date, moves it, and cancels one that is not due', async () => {
     const today = await databaseToday();
     const id = await tenantWithEvents(null);
@@ -317,22 +388,23 @@ describe('the end date of a tenant, written as a member', () => {
 });
 
 describe('the SQL date rule and deletesOnOf agree with a table written by hand', () => {
-  // An end date of 2027-03-10 has its deletion day on 2027-04-07 (March has 31 days: 10 + 28).
-  // Riyadh is UTC+3, so its midnight of 2027-04-07 is 2027-04-06 21:00 UTC.
-  const endsOn = '2027-03-10';
+  // An end date of 2027-03-01 has its deletion day on 2027-03-31 (1 + 30).
+  // Riyadh is UTC+3, so its midnight of 2027-03-31 is 2027-03-30 21:00 UTC.
+  const endsOn = '2027-03-01';
   const cases = [
-    { instant: '2027-04-05T12:00:00.000Z', due: false },
-    { instant: '2027-04-06T20:59:59.999Z', due: false },
-    { instant: '2027-04-06T21:00:00.000Z', due: true },
-    { instant: '2027-04-06T21:00:00.001Z', due: true },
-    { instant: '2027-04-07T00:00:00.000Z', due: true },
-    { instant: '2027-04-07T20:59:59.999Z', due: true },
-    { instant: '2027-04-07T21:00:00.000Z', due: true },
-    { instant: '2027-04-08T12:00:00.000Z', due: true },
+    { instant: '2027-03-29T12:00:00.000Z', due: false },
+    { instant: '2027-03-30T20:59:59.000Z', due: false },
+    { instant: '2027-03-30T20:59:59.999Z', due: false },
+    { instant: '2027-03-30T21:00:00.000Z', due: true },
+    { instant: '2027-03-30T21:00:00.001Z', due: true },
+    { instant: '2027-03-31T00:00:00.000Z', due: true },
+    { instant: '2027-03-31T20:59:59.999Z', due: true },
+    { instant: '2027-03-31T21:00:00.000Z', due: true },
+    { instant: '2027-04-01T12:00:00.000Z', due: true },
   ];
 
-  it('puts the deletion day of 2027-03-10 on 2027-04-07', () => {
-    expect(deletesOnOf(endsOn)).toBe('2027-04-07');
+  it('puts the deletion day of 2027-03-01 on 2027-03-31', () => {
+    expect(deletesOnOf(endsOn)).toBe('2027-03-31');
   });
 
   it.each(cases)('at $instant the tenant is due: $due', async ({ instant, due }) => {

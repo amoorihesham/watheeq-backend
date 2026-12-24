@@ -3,7 +3,8 @@
  * is stored, so the gate, the sweep, and the views cannot disagree. Pure: the caller passes `now`.
  *
  * The end date `endsOn` is a Riyadh calendar date and is day 1. The tenant is read-only through
- * day 28, deletion is due from 00:00 Riyadh of day 29, and day 30 is kept for a retry.
+ * day 30, and deletion is due from 00:00 Riyadh of day 31. The SQL rule `tenant_deletion_due`
+ * (migration 0043) states the same day.
  */
 export type TenantLifecycleState =
   | 'setting_up'
@@ -27,17 +28,17 @@ export type TenantLifecycle = {
   state: TenantLifecycleState;
   /** Day of the end window, 1 on the end date; null before it starts or when no end is set. */
   day: number | null;
-  /** The last read-only date (day 28), or null when no end is set. */
+  /** The last read-only date (day 30), or null when no end is set. */
   readOnlyUntil: string | null;
-  /** The date deletion starts (day 29), or null when no end is set. */
+  /** The date deletion starts (day 31), or null when no end is set. */
   deletesOn: string | null;
 };
 
 export const DAY_MS = 24 * 3_600_000;
 const RIYADH_OFFSET_MS = 3 * 3_600_000;
-export const READ_ONLY_LAST_DAY = 28;
-export const DELETION_DAY = 29;
-export const REMINDER_DAY = 22;
+export const READ_ONLY_LAST_DAY = 30;
+export const DELETION_DAY = 31;
+export const REMINDER_DAY = 24;
 
 /** The Riyadh calendar date of an instant, `YYYY-MM-DD`. Riyadh is UTC+3 all year. */
 export function riyadhDate(at: Date): string {
@@ -48,27 +49,19 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** The last read-only date (day 28) for an end date, which is day 1. */
+/** The last read-only date (day 30) for an end date, which is day 1. */
 export function readOnlyUntilOf(endsOn: string): string {
   return addDays(endsOn, READ_ONLY_LAST_DAY - 1);
 }
 
-/** The date deletion starts (day 29) for an end date, which is day 1. */
+/** The date deletion starts (day 31) for an end date, which is day 1. */
 export function deletesOnOf(endsOn: string): string {
   return addDays(endsOn, DELETION_DAY - 1);
 }
 
 /**
- * The instant day 30 is over (00:00 Riyadh of day 31): a deletion that is still not done then is
- * overdue against the 30 days FR-8.12c promises, and Owners are alerted a second time.
- */
-export function deletionOverdueFrom(endsOn: string): Date {
-  return new Date(Date.parse(addDays(endsOn, 30)) - RIYADH_OFFSET_MS);
-}
-
-/**
- * The end dates whose deletion reminder is due on a Riyadh date: day 22 through day 28, so a pass
- * that missed day 22 still sends it before deletion starts. `from` and `to` are inclusive.
+ * The end dates whose deletion reminder is due on a Riyadh date: day 24 through day 30, so a pass
+ * that missed day 24 still sends it before deletion starts. `from` and `to` are inclusive.
  */
 export function reminderDueEndDates(today: string): { from: string; to: string } {
   return {
@@ -78,7 +71,7 @@ export function reminderDueEndDates(today: string): { from: string; to: string }
 }
 
 /**
- * The end dates whose read-only window is open on a Riyadh date: today is day 1 through day 28 of
+ * The end dates whose read-only window is open on a Riyadh date: today is day 1 through day 30 of
  * them. `from` and `to` are inclusive. The export is built, and its notice queued, for these.
  */
 export function readOnlyWindowEndDates(today: string): { from: string; to: string } {
@@ -106,7 +99,7 @@ export function deriveTenantLifecycle(facts: TenantFacts, now: Date): TenantLife
 /**
  * What a tenant's people may do right now, the one answer the gate, the session, sign-in, and the
  * views share: `open` (everything), `suspended` and `read_only` (reads only, ADR 0017), and
- * `closed` (from day 29: no session and no sign-in).
+ * `closed` (from day 31: no session and no sign-in).
  */
 export type TenantAccess = 'open' | 'suspended' | 'read_only' | 'closed';
 
