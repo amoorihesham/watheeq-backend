@@ -79,13 +79,16 @@ audit_events             + actor_kind (user | system | watheeq); 'user' exactly 
 
 Decided on 2026-12-22 and built in phase 11 ([phases/phase-11.md](phases/phase-11.md)), with ADR 0016 (database roles, the deletion path) and ADR 0017 (read-only gate, export, deletion run).
 Everything below is built: the read-only gate, suspend and resume, customer contacts, end and cancel, the deletion reminder, the export build and its download (`getTenantExport`, for the GC), and the deletion run with its alerts and certificate.
+Phase 12 ([phases/phase-12.md](phases/phase-12.md)) added the daily retry, the stop, and the record of each deletion run.
 
 ### Data
 
 ```
 tenant_suspensions       tenant_id, id, started_at, ended_at?   (one open per tenant, partial unique index)
 tenants                  + ends_on date?, deleted_at?, backups_expire_on date?,
-                           deletion_attempts, deletion_next_at?, deletion_failed_at?
+                           deletion_attempts, deletion_next_at?, deletion_failed_at?, deletion_stopped_at?
+tenant_deletion_runs     tenant_id, id, started_at, finished_at?, result? (succeeded | failed)
+                         (one open per tenant, partial unique index; kept after deletion; no tenant content)
 customer_contacts        tenant_id, id, name, email, locale, created_at   (1 to 5 per tenant, kept after deletion)
 contact_outbox_emails    id, tenant_id, recipient_email, locale, template, ends_on, status, attempts, next_attempt_at, ...
                          (unique per tenant, template, ends_on, address; no contact_id; deleted 30 days after sent or last attempt)
@@ -97,9 +100,9 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
   The window is derived: read-only from 00:00 of day 1 (the end date) through day 30, deletion due from 00:00 of day 31.
 - State is derived in one pure function, in the order deleted, deleting, read_only, suspended, setting_up, ready.
   Suspension and end are independent facts: an ended tenant cannot be suspended or resumed, a suspended one can be ended, and cancelling an end returns the tenant to what its other facts say.
-- Survives deletion: the `tenants` row as a tombstone, `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep removes sent and failed rows after 30 days), `tenant_suspensions`, and `operator_events`, including the tenant's name and domain in the data of its `tenant.created` event.
+- Survives deletion: the `tenants` row as a tombstone, `customer_contacts`, `contact_outbox_emails` (the deletion run leaves them; the sweep removes sent and failed rows after 30 days), `tenant_suspensions`, `tenant_deletion_runs`, and `operator_events`, including the tenant's name and domain in the data of its `tenant.created` event.
   The customer contacts' names and emails are not in either record of changes (ADR 0005).
-- Events: `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled` in both records, shown to the tenant as Watheeq; `tenant.contacts_set`, `tenant.deleted`, and `tenant.deletion_failed` in the operator record only.
+- Events: `tenant.suspended`, `tenant.resumed`, `tenant.end_set`, `tenant.end_cancelled` in both records, shown to the tenant as Watheeq; `tenant.contacts_set`, `tenant.deleted`, `tenant.deletion_failed`, and `tenant.deletion_stopped` in the operator record only.
 
 ### Flows
 
@@ -120,9 +123,86 @@ tenant_exports           tenant_id, ends_on, status (building | ready), storage_
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
   It then writes `tenant.deleted` with no operator and, in the same transaction, queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, 1 to 25, default 25).
   The step runs right after the escalations and before the outboxes, one tenant per pass, oldest end date first, so the certificate and any alert go out in the same pass.
-  A failure is recorded (`deletion_failed_at`, `deletion_next_at` an hour on; if recording itself fails, the sweep sets `deletion_next_at` an hour on by the database's clock so the tenant cannot block the others), retried hourly with no cap, and, only on the first failure, writes `tenant.deletion_failed` to the operator record (the other hourly failures write nothing there, since the record cannot be trimmed) and alerts every active Owner by the operator email `tenant_deletion_failed` (a link to the tenant's page, no customer data); invited and deactivated operators get none.
-  The alert's link holds no token, unlike the invitation and relink links (the comment in migration 0033 about a single-use token is true of those two only): the page needs sign-in, and sign-in returns to it (`operator.yaml` 0.8.0).
-  The outbox still clears the link once the email is sent or given up on.
+  A run that fails is handled as under "A deletion run that fails" below.
 - **Locks:** deletion deletes requests before users, against the users-before-requests rule; it first locks the tenant row and adds one to `deletion_attempts`, and set and cancel refuse once that mark is set or the database says day 31 has come.
   The exception holds while no tenant session, operator command, or other sweep step can touch the tenant's rows from day 31; it is written in the command's comment and in codebase.md section 7, not in `EXCEPTIONS` of `test/lock-order.test.ts`, which reads explicit row locks and would find the entry stale.
 - **Database roles:** the app runs as a member of `watheeq_app`, which cannot update, delete, or truncate `audit_events` or `operator_events`; only `delete_tenant_audit_events`, which checks the tenant's day 31 against the database clock, removes a tenant's audit rows (ADR 0016).
+
+### A deletion run that fails
+
+- **Count:** `deletion_attempts` counts every run, also one that failed before it could begin.
+  A run adds one and opens its record in `tenant_deletion_runs` in one transaction, before it touches any file.
+  A partial unique index refuses a second open record for a tenant, so two runs of one tenant never overlap.
+  A successful run closes its record in the transaction that marks the tenant deleted.
+  No record holds a failure reason, since an error text can carry object keys or row values; the reason is in the server log.
+- **Failure:** one transaction sets `deletion_failed_at`, sets `deletion_next_at` to the first 00:00 Riyadh after the run started, and closes the open record as `failed`.
+  The retry runs on the first pass from that time, so a deletion gets at most one run per Riyadh day, except the run after a cleared stop.
+  When the failure is recorded after that time (a run that crossed midnight, or a crash closed the next day), the retry is due at once.
+- **A failure before the run began** (there is no open record): the same transaction adds one to `deletion_attempts` and inserts a record already closed as `failed`, then goes on as any failure.
+  It writes nothing for a tenant that is stopped, deleted, or no longer due by the database's rule, such as one whose end was cancelled after the sweep listed it.
+  It also writes nothing while `deletion_next_at` is still ahead, since the failure of that run is then already recorded.
+- **First failure:** the same transaction writes `tenant.deletion_failed` to the operator record and queues the operator email `tenant_deletion_failed` to every active Owner.
+  The retries between the first failure and the stop write nothing to the operator record, which cannot be trimmed, and alert no one.
+- **Stop:** when a run fails and `deletion_attempts` is 6 or more (the first run and 5 retries), the same transaction sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues the urgent operator email `tenant_deletion_stopped` to every active Owner.
+  The sweep never lists a stopped tenant as due.
+  The tenant stays `deleting`, and no operator command starts another run.
+- **The emails:** both hold a link to the tenant's page and no customer data, in English and Arabic; invited and deactivated operators get none.
+  The link holds no token, unlike the invitation and relink links (the comment in migration 0033 about a single-use token is true of those two only): the page needs sign-in, and sign-in returns to it (`operator.yaml`).
+  The outbox clears the link once the email is sent or given up on.
+- **A run that never finished** (the process died, or its failure could not be recorded): every pass starts by recording each open record as a failure, before it lists what is due.
+  It counts, is retried, alerts, and stops like any other failure, and its `finished_at` is when the pass closed it.
+  This is safe only because every run happens inside the sweep, under its advisory lock, so a pass that holds the lock knows no run is still working.
+  One case breaks that: the lock is held on one database connection and the work uses others, so if that connection drops, another instance can mark a live run failed.
+  If the live run then succeeds, the tenant is deleted, though that run's record says `failed`.
+  If it then fails, it can be counted a second time only when it crossed midnight (Riyadh time), or when a stop was cleared before it failed.
+- **When recording the failure fails too:** the sweep sets `deletion_next_at` to the next 00:00 Riyadh by the database's clock and leaves the record open, so the tenant cannot hold back other deletions.
+  The later passes try again to close the record, and until one does the tenant is never retried, stopped, or alerted; the only sign is the log line of each failed try.
+  A run that never began has no open record, so it is tried again daily, with nothing counted while recording keeps failing.
+- **Clocks:** the database's clock decides whether a tenant is due.
+  `started_at`, `finished_at`, `deletion_failed_at`, `deletion_stopped_at`, and `deletion_next_at` come from the app's clock, which is also what `deletion_next_at` is compared with.
+  The one exception for `deletion_next_at` is the fallback above, which uses the database's clock.
+  `deleted_at` comes from the database's clock.
+  A successful run also clears `deletion_stopped_at` and `deletion_next_at`, so a deleted tenant never shows as stopped.
+
+### After a stop (engineer's steps)
+
+The urgent email links to the tenant's page, and the ID at the end of that link is `<tenantId>` below.
+Connect to the database as the app's login, the user in `DATABASE_URL`, which is a member of `watheeq_app`.
+Do not use the owner's login, which is for migrations only (ADR 0016).
+
+1. Find the cause.
+   Search the server log for the tenant ID: `sweep: deleting a tenant failed` carries the error's name, code, and stack.
+   `sweep: a deletion run never finished, recording it as failed` means a run ended with nothing recorded, so look for why the process stopped or which `sweep: recording a failed deletion failed` came before it.
+   A run deletes the stored files first and the rows after, so check both the file store and the database.
+2. Read what is recorded:
+
+```sql
+SELECT ends_on, deletion_attempts, deletion_failed_at, deletion_next_at, deletion_stopped_at, deleted_at
+  FROM tenants
+ WHERE id = '<tenantId>';
+
+SELECT started_at, finished_at, result
+  FROM tenant_deletion_runs
+ WHERE tenant_id = '<tenantId>'
+ ORDER BY started_at DESC;
+```
+
+3. Fix the cause.
+4. Clear the stop for that one tenant.
+   The statement must report `UPDATE 1`; `UPDATE 0` means the ID is wrong, or the tenant is not stopped or is already deleted.
+
+```sql
+UPDATE tenants
+   SET deletion_stopped_at = NULL, deletion_next_at = NULL
+ WHERE id = '<tenantId>'
+   AND deleted_at IS NULL
+   AND deletion_stopped_at IS NOT NULL;
+```
+
+5. Check the result after the next passes, with the two queries of step 2.
+   The sweep runs one more deletion, with its own record; it deletes one tenant per pass, so other due tenants with an older end date go first.
+   On success the tenant is deleted and the certificate is queued.
+   On failure the deletion stops again at once: `tenant.deletion_stopped` is written again and every active Owner gets the urgent email again.
+
+Do not change `deletion_attempts`, `deletion_failed_at`, or any row of `tenant_deletion_runs`.
+A lower count would let the sweep retry daily again instead of stopping at the next failure, an empty `deletion_failed_at` would send the first-failure alert again, and the records are the history of what ran.

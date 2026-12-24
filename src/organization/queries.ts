@@ -777,7 +777,8 @@ export async function findTenantDeletionFacts(db: Db, tenantId: string) {
 /**
  * The tenant whose deletion run is due now, if any: one per call. Due is the database's own rule
  * and clock (`tenant_deletion_due(ends_on, now())`, ADR 0016), never the app's; only the retry
- * time, which the app wrote itself, is compared with the app's `now`. Oldest end date first.
+ * time, which the app wrote itself, is compared with the app's `now`. A tenant whose deletion
+ * stopped is never listed. Oldest end date first.
  */
 export async function findNextTenantDeletionDue(db: Db, now: Date) {
   return (
@@ -785,6 +786,7 @@ export async function findNextTenantDeletionDue(db: Db, now: Date) {
       .selectFrom('tenants')
       .select('id')
       .where('deleted_at', 'is', null)
+      .where('deletion_stopped_at', 'is', null)
       .where(sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`)
       .where((eb) => eb.or([eb('deletion_next_at', 'is', null), eb('deletion_next_at', '<=', now)]))
       .orderBy('ends_on')
@@ -799,7 +801,14 @@ export async function findTenantDeletionFailureFacts(db: Db, tenantId: string) {
   return (
     (await db
       .selectFrom('tenants')
-      .select(['deleted_at', 'deletion_attempts', 'deletion_failed_at'])
+      .select([
+        'deleted_at',
+        'deletion_attempts',
+        'deletion_failed_at',
+        'deletion_next_at',
+        'deletion_stopped_at',
+        sql<boolean>`coalesce(tenant_deletion_due(ends_on, now()), false)`.as('due'),
+      ])
       .where('id', '=', tenantId)
       .executeTakeFirst()) ?? null
   );
@@ -814,20 +823,31 @@ export async function markTenantDeletionFailed(db: Db, tenantId: string, at: Dat
     .execute();
 }
 
-/**
- * The fallback when a failure could not be recorded: waits an hour on the database's own clock
- * and touches nothing else, so one tenant whose record fails cannot hold every other due tenant.
- */
-export async function delayTenantDeletionRetry(db: Db, tenantId: string) {
+/** Stops the retries: the sweep skips the tenant until `deletion_stopped_at` is cleared. */
+export async function markTenantDeletionStopped(db: Db, tenantId: string, at: Date) {
   await db
     .updateTable('tenants')
-    .set({ deletion_next_at: sql<Date>`now() + interval '1 hour'` })
+    .set({ deletion_stopped_at: at })
     .where('id', '=', tenantId)
     .execute();
 }
 
 /**
- * Marks that a deletion run has begun on the tenant: one more `deletion_attempts`. A tenant with
+ * The fallback when a failure could not be recorded: waits until the next 00:00 Riyadh on the
+ * database's own clock and touches nothing else, so one tenant whose record fails cannot hold every other due tenant.
+ */
+export async function delayTenantDeletionRetry(db: Db, tenantId: string) {
+  await db
+    .updateTable('tenants')
+    .set({
+      deletion_next_at: sql<Date>`((now() at time zone 'Asia/Riyadh')::date + 1)::timestamp at time zone 'Asia/Riyadh'`,
+    })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+/**
+ * Counts one deletion run on the tenant: one more `deletion_attempts`. A tenant with
  * attempts above 0 is past the point where an operator may cancel or move its end.
  */
 export async function markTenantDeletionAttempt(db: Db, tenantId: string) {
@@ -836,6 +856,51 @@ export async function markTenantDeletionAttempt(db: Db, tenantId: string) {
     .set({ deletion_attempts: sql`deletion_attempts + 1` })
     .where('id', '=', tenantId)
     .execute();
+}
+
+/** Opens the record of a deletion run that begins; the database refuses a second open one. */
+export async function insertTenantDeletionRun(db: Db, tenantId: string, startedAt: Date) {
+  await db
+    .insertInto('tenant_deletion_runs')
+    .values({ tenant_id: tenantId, started_at: startedAt })
+    .execute();
+}
+
+/** The record of a run that failed before it could open one: closed from the start. */
+export async function insertFailedTenantDeletionRun(db: Db, tenantId: string, at: Date) {
+  await db
+    .insertInto('tenant_deletion_runs')
+    .values({ tenant_id: tenantId, started_at: at, finished_at: at, result: 'failed' })
+    .execute();
+}
+
+/** Closes the tenant's open run record and returns when that run started; null when it has none. */
+export async function closeTenantDeletionRun(
+  db: Db,
+  tenantId: string,
+  result: 'succeeded' | 'failed',
+  finishedAt: Date,
+) {
+  const closed = await db
+    .updateTable('tenant_deletion_runs')
+    .set({ result, finished_at: finishedAt })
+    .where('tenant_id', '=', tenantId)
+    .where('finished_at', 'is', null)
+    .returning('started_at')
+    .executeTakeFirst();
+  return closed?.started_at ?? null;
+}
+
+/** The tenants whose run record is still open, oldest run first. */
+export async function findTenantsWithOpenDeletionRun(db: Db): Promise<string[]> {
+  const rows = await db
+    .selectFrom('tenant_deletion_runs')
+    .select('tenant_id')
+    .where('finished_at', 'is', null)
+    .orderBy('started_at')
+    .orderBy('tenant_id')
+    .execute();
+  return rows.map((row) => row.tenant_id);
 }
 
 /** The domain names of the tenant (its `email_domains` rows). */
@@ -919,13 +984,14 @@ export async function deleteTenantAuditEvents(db: Db, tenantId: string): Promise
 
 /**
  * Marks the tombstone as deleted at the database's `now()`, the clock that decided the tenant was
- * due, and returns that instant. The date of the backups' expiry follows in `setBackupsExpireOn`,
- * since it is the Riyadh date of this instant plus the retention.
+ * due, and returns that instant. A deleted tenant is neither stopped nor waiting for a retry. The
+ * date of the backups' expiry follows in `setBackupsExpireOn`, since it is the Riyadh date of this
+ * instant plus the retention.
  */
 export async function markTenantDeleted(db: Db, tenantId: string): Promise<Date> {
   const row = await db
     .updateTable('tenants')
-    .set({ deleted_at: sql<Date>`now()` })
+    .set({ deleted_at: sql<Date>`now()`, deletion_stopped_at: null, deletion_next_at: null })
     .where('id', '=', tenantId)
     .returning('deleted_at')
     .executeTakeFirstOrThrow();

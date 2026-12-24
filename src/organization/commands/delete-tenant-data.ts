@@ -7,6 +7,7 @@ import { fixedNow } from '../../platform/time/now.ts';
 import { addDays, riyadhDate } from '../core/tenant-lifecycle.ts';
 import {
   clearWatheeqAdmin,
+  closeTenantDeletionRun,
   deleteRateLimitRowsOf,
   deleteTenantAuditEvents,
   deleteTenantRowsOf,
@@ -15,6 +16,7 @@ import {
   findNextTenantDeletionDue,
   findTenantDeletionFacts,
   findTenantRowForUpdate,
+  insertTenantDeletionRun,
   markTenantDeleted,
   markTenantDeletionAttempt,
   setBackupsExpireOn,
@@ -27,7 +29,8 @@ import {
  * `audit_events` goes through `delete_tenant_audit_events` (migration 0041, replaced in 0043) and never a direct
  * delete. `test/tenant-deletion-schema.test.ts` reads the database's own `tenant_id` columns and
  * foreign keys to `tenants` and fails when a table is in neither this list nor the kept list of `test/support/tenant-kept-tables.ts`
- * (the tombstone, the customer's contacts and their outbox, the suspensions, and the operator record).
+ * (the tombstone, the customer's contacts and their outbox, the suspensions, the operator record,
+ * and the deletion run records).
  */
 export const TENANT_DATA_TABLES = [
   'clock_pauses',
@@ -78,13 +81,16 @@ export type TenantDeletion = {
  *    tenant is 404; one already deleted returns its stored dates and does nothing else (a second
  *    run changes nothing); one whose deletion day has not come on the database's Riyadh date is 409
  *    `invalid_transition`, before anything is touched. Otherwise it adds one to
- *    `deletion_attempts`, the mark that the run has begun, and commits. `cancelTenantEnd` and
+ *    `deletion_attempts`, the mark that the run has begun, opens the run's record in
+ *    `tenant_deletion_runs`, and commits. A tenant with a record still open is refused by the
+ *    database, so two runs of one tenant never overlap. `cancelTenantEnd` and
  *    `setTenantEndDate` take the same lock and refuse on the mark or on the same due rule, so a
  *    cancel that read the app clock just before midnight can no longer commit after this check:
  *    it either ran first (the tenant has no end date, and this refuses) or waits and is refused.
  *    The same rule is in `delete_tenant_audit_events`, which refuses a not-due tenant too.
  *    The sweep builds its retry on the mark: this adds the attempt, `recordDeletionFailure`
- *    records the failure and the next try.
+ *    records the failure, closes the record, and sets the next try. A run whose process died
+ *    leaves its record open for the sweep's next pass to close that way.
  * 2. Delete the stored objects under `attachments/<tenantId>/` and `exports/<tenantId>/`, each
  *    store call under a 5 second limit. This is outside any transaction: a store call cannot be
  *    rolled back, so a failure here (thrown to the caller) leaves every row in place to retry
@@ -97,7 +103,8 @@ export type TenantDeletion = {
  *    domains, delete `TENANT_DATA_TABLES` in order (audit events through the database function),
  *    then set `deleted_at` (the database's `now()`, as the due check; `deletedOn` is its Riyadh date and
  *    `backups_expire_on` that date plus the retention) and write `tenant.deleted` to the operator
- *    record with no operator. Any failure rolls all of it back.
+ *    record with no operator, and closes the run's record as succeeded on the app's clock, the
+ *    one that dated its start. Any failure rolls all of it back.
  *    The same transaction queues the deletion certificate (`tenant_deletion_certificate`) for each
  *    of the tenant's contacts, which are kept, so a deleted tenant has its certificate queued and
  *    a failed run has none (a rolled-back run writes no row). The sender reads the dates from the
@@ -128,6 +135,7 @@ export async function deleteTenantData(
     if (facts.deleted_at !== null) return alreadyDeleted(facts);
     if (!facts.due) throw new Refusal('conflict', 'invalid_transition');
     await markTenantDeletionAttempt(tx, tenantId);
+    await insertTenantDeletionRun(tx, tenantId, now());
     return null;
   });
   if (finished) return finished;
@@ -154,6 +162,8 @@ export async function deleteTenantData(
     const deletedOn = riyadhDate(at);
     const backupsExpireOn = addDays(deletedOn, backupRetentionDays);
     await setBackupsExpireOn(tx, tenantId, backupsExpireOn);
+    // The record is on the app's clock at both ends, unlike the tombstone.
+    await closeTenantDeletionRun(tx, tenantId, 'succeeded', now());
     await recordOperatorEvent(
       { db: tx, now: fixedNow(at) },
       {

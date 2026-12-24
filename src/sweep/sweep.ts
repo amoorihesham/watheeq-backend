@@ -26,6 +26,7 @@ import {
 } from '../organization/commands/delete-tenant-data.ts';
 import {
   delayDeletionRetry,
+  findUnfinishedDeletionRuns,
   recordDeletionFailure,
 } from '../organization/commands/record-deletion-failure.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
@@ -166,15 +167,20 @@ export function createSweep(
    * Deletes the data of one tenant whose deletion day has come (ADR 0017), the next that is due:
    * one per pass, because a run deletes every stored file and row of a tenant and must not stall
    * the rest for many tenants at once. A tenant that failed is skipped until its recorded retry
-   * time, an hour on, so it never blocks the others. It runs right after the escalations and before
+   * time, the first 00:00 Riyadh after the run started, so it never blocks the others, and for good once its deletion
+   * stopped (`DELETION_MAX_ATTEMPTS`). It runs right after the escalations and before
    * every outbox; from the deletion day (`tenant-lifecycle.ts`) no session, operator command, or
    * other step touches the tenant (the lock order exception of `deleteTenantData`). A failure is
    * recorded on the tenant and alerts the Owners (`recordDeletionFailure`), and each of the two is
    * logged apart, so one never hides the other. When even the record fails, the tenant still waits
-   * an hour, so it cannot hold the others. The pass logs the run's time, and a run over 30 seconds
+   * for that midnight, so it cannot hold the others. The pass logs the run's time, and a run over 30 seconds
    * is the trigger for its own loop.
+   *
+   * First, every run record still open is recorded as failed, before the due list is read, so a
+   * run that died is retried like any failure and still alerts or stops.
    */
   async function deleteDueTenant() {
+    await closeUnfinishedDeletionRuns();
     let due: Awaited<ReturnType<typeof findTenantDeletionDue>> = null;
     try {
       due = await findTenantDeletionDue(deps);
@@ -199,23 +205,41 @@ export function createSweep(
         { tenantId: due.id, err: serializeError(error) },
         'sweep: deleting a tenant failed',
       );
+      await recordFailedDeletion(due.id);
+    }
+  }
+
+  async function closeUnfinishedDeletionRuns() {
+    let unfinished: string[] = [];
+    try {
+      unfinished = await findUnfinishedDeletionRuns(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing unfinished deletion runs failed');
+    }
+    for (const tenantId of unfinished) {
+      log.warn({ tenantId }, 'sweep: a deletion run never finished, recording it as failed');
+      await recordFailedDeletion(tenantId);
+    }
+  }
+
+  /** Never throws, so one tenant whose failure cannot be recorded stops nothing else. */
+  async function recordFailedDeletion(tenantId: string) {
+    try {
+      await recordDeletionFailure(deps, tenantId);
+    } catch (recordError) {
+      log.error(
+        { tenantId, err: serializeError(recordError) },
+        'sweep: recording a failed deletion failed',
+      );
+      // Left alone, `deletion_next_at` stays null and the next pass picks this tenant again,
+      // ahead of every other due tenant, so it would block them all: wait for the next day instead.
       try {
-        await recordDeletionFailure(deps, due.id);
-      } catch (recordError) {
+        await delayDeletionRetry(deps, tenantId);
+      } catch (delayError) {
         log.error(
-          { tenantId: due.id, err: serializeError(recordError) },
-          'sweep: recording a failed deletion failed',
+          { tenantId, err: serializeError(delayError) },
+          'sweep: delaying a failed deletion failed',
         );
-        // Left alone, `deletion_next_at` stays null and the next pass picks this tenant again,
-        // ahead of every other due tenant, so it would block them all: wait an hour instead.
-        try {
-          await delayDeletionRetry(deps, due.id);
-        } catch (delayError) {
-          log.error(
-            { tenantId: due.id, err: serializeError(delayError) },
-            'sweep: delaying a failed deletion failed',
-          );
-        }
       }
     }
   }

@@ -1,11 +1,12 @@
 import type { Transaction } from 'kysely';
 import type { Deps } from '../../deps.ts';
 import type { DB } from '../../platform/db/schema.ts';
+import type { OperatorTemplate } from '../core/operator-email-templates.ts';
 import { insertOperatorOutboxEmail } from '../queries.ts';
 
 export type QueuedOperatorEmail = {
   operatorId: string;
-  template: 'operator_invited' | 'operator_relink' | 'tenant_deletion_failed';
+  template: OperatorTemplate;
   /** Path and query on the operator app, such as `/enrol?token=...`. */
   linkPath: string;
 };

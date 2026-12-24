@@ -371,6 +371,14 @@ export interface SlaPolicies {
   updated_at: Timestamp;
 }
 
+export interface TenantDeletionRuns {
+  finished_at: Timestamp | null;
+  id: Generated<string>;
+  result: string | null;
+  started_at: Timestamp;
+  tenant_id: string;
+}
+
 export interface TenantExports {
   attempts: Generated<number>;
   built_at: Timestamp | null;
@@ -390,6 +398,7 @@ export interface Tenants {
   deletion_attempts: Generated<number>;
   deletion_failed_at: Timestamp | null;
   deletion_next_at: Timestamp | null;
+  deletion_stopped_at: Timestamp | null;
   ends_on: string | null;
   id: Generated<string>;
   name: string;
@@ -463,6 +472,7 @@ export interface DB {
   sections: Sections;
   sessions: Sessions;
   sla_policies: SlaPolicies;
+  tenant_deletion_runs: TenantDeletionRuns;
   tenant_exports: TenantExports;
   tenant_suspensions: TenantSuspensions;
   tenants: Tenants;
