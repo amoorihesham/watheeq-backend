@@ -814,6 +814,18 @@ export async function markTenantDeletionFailed(db: Db, tenantId: string, at: Dat
 }
 
 /**
+ * The fallback when a failure could not be recorded: waits an hour on the database's own clock
+ * and touches nothing else, so one tenant whose record fails cannot hold every other due tenant.
+ */
+export async function delayTenantDeletionRetry(db: Db, tenantId: string) {
+  await db
+    .updateTable('tenants')
+    .set({ deletion_next_at: sql<Date>`now() + interval '1 hour'` })
+    .where('id', '=', tenantId)
+    .execute();
+}
+
+/**
  * Marks that a deletion run has begun on the tenant: one more `deletion_attempts`. A tenant with
  * attempts above 0 is past the point where an operator may cancel or move its end.
  */

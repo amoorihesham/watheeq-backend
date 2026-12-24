@@ -154,6 +154,29 @@ async function deletedEventData(tenantId: string) {
   return row.data;
 }
 
+/** The operator record refuses `tenant.deletion_failed`, so recording a failure itself fails. */
+async function withRefusedFailureEvents(run: () => Promise<void>) {
+  await sql`
+    create function refuse_deletion_failed_event() returns trigger language plpgsql as
+    $$ begin
+      if new.action = 'tenant.deletion_failed' then
+        raise exception 'event refused for the test';
+      end if;
+      return new;
+    end $$
+  `.execute(t.ownerDb);
+  await sql`
+    create trigger refuse_deletion_failed_event before insert on operator_events
+    for each row execute function refuse_deletion_failed_event()
+  `.execute(t.ownerDb);
+  try {
+    await run();
+  } finally {
+    await sql`drop trigger refuse_deletion_failed_event on operator_events`.execute(t.ownerDb);
+    await sql`drop function refuse_deletion_failed_event()`.execute(t.ownerDb);
+  }
+}
+
 function failureEvents(tenantId: string) {
   return t.deps.db
     .selectFrom('operator_events')
@@ -259,6 +282,48 @@ describe('a due tenant', () => {
       [first, second].map(async (x) => (await tenantRow(x.tenantId)).deleted_at !== null),
     );
     expect(after).toEqual([true, true]);
+  });
+});
+
+describe('the deletion step timing', () => {
+  it('logs the run at warn when it takes over 30 seconds, at info otherwise', async () => {
+    const lines: { level: string; fields: object; message: string }[] = [];
+    const timedLog = {
+      info: (fields: object, message: string) => lines.push({ level: 'info', fields, message }),
+      warn: (fields: object, message: string) => lines.push({ level: 'warn', fields, message }),
+      error: () => {},
+    };
+    // Every step reads the clock twice, start then end, so the reads alternate: the test owns the
+    // clock, and a loaded machine cannot make a run slow.
+    const timed = (durationMs: number) => {
+      let reads = 0;
+      return createSweep(
+        { ...t.deps, now: fixedNow(day.instant) },
+        { log: timedLog, elapsedClock: () => (reads++ % 2 === 0 ? 0 : durationMs) },
+      );
+    };
+    const deletions = () => lines.filter((l) => l.message === 'sweep: tenant deletion');
+
+    await newTenant(28);
+    await timed(30_000).tick();
+    expect(deletions()).toEqual([
+      {
+        level: 'info',
+        fields: expect.objectContaining({ durationMs: 30_000 }),
+        message: 'sweep: tenant deletion',
+      },
+    ]);
+
+    lines.length = 0;
+    await newTenant(28);
+    await timed(30_001).tick();
+    expect(deletions()).toEqual([
+      {
+        level: 'warn',
+        fields: expect.objectContaining({ durationMs: 30_001 }),
+        message: 'sweep: tenant deletion',
+      },
+    ]);
   });
 });
 
@@ -395,25 +460,9 @@ describe('a failed deletion', () => {
 
   it('stays contained when recording the failure fails too, and the pass still sends its emails', async () => {
     const tenant = await newTenant(28);
-    await sql`
-      create function refuse_deletion_failed_event() returns trigger language plpgsql as
-      $$ begin
-        if new.action = 'tenant.deletion_failed' then
-          raise exception 'event refused for the test';
-        end if;
-        return new;
-      end $$
-    `.execute(t.ownerDb);
-    await sql`
-      create trigger refuse_deletion_failed_event before insert on operator_events
-      for each row execute function refuse_deletion_failed_event()
-    `.execute(t.ownerDb);
-    try {
+    await withRefusedFailureEvents(async () => {
       await expect(sweepAt(day.instant, refusingStorage()).tick()).resolves.toEqual({ ran: true });
-    } finally {
-      await sql`drop trigger refuse_deletion_failed_event on operator_events`.execute(t.ownerDb);
-      await sql`drop function refuse_deletion_failed_event()`.execute(t.ownerDb);
-    }
+    });
 
     expect(logged.map((l) => l.message)).toEqual(
       expect.arrayContaining([
@@ -421,9 +470,28 @@ describe('a failed deletion', () => {
         'sweep: recording a failed deletion failed',
       ]),
     );
-    // Nothing was recorded, so the tenant is tried again on the next pass.
-    expect((await tenantRow(tenant.tenantId)).deletion_failed_at).toBeNull();
-    await sweepAt(day.instant).tick();
+    // Nothing was recorded, but the tenant waits an hour, and the next pass after that retries it.
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_failed_at).toBeNull();
+    expect(row.deletion_next_at).not.toBeNull();
+    await sweepAt(atOffset(24 * HOUR)).tick();
     expect((await tenantRow(tenant.tenantId)).deleted_at).not.toBeNull();
+  });
+
+  it('does not let a tenant whose failure cannot be recorded hold the next due tenant', async () => {
+    const stuck = await newTenant(28);
+    const other = await newTenant(28);
+
+    await withRefusedFailureEvents(async () => {
+      await sweepAt(day.instant, refusingStorage()).tick();
+    });
+    expect((await tenantRow(stuck.tenantId)).deleted_at).toBeNull();
+
+    // An app clock a day back: the stuck tenant's wait (an hour on the database's clock) has not
+    // passed, so this pass skips it and deletes the other. The database says both are due.
+    await sweepAt(atOffset(-24 * HOUR)).tick();
+
+    expect((await tenantRow(stuck.tenantId)).deleted_at).toBeNull();
+    expect((await tenantRow(other.tenantId)).deleted_at).not.toBeNull();
   });
 });

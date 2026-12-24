@@ -4,6 +4,7 @@ import { findActiveOwnerIds } from '../../operators/active-owners.ts';
 import { recordOperatorEvent } from '../../operators/commands/record-operator-event.ts';
 import { deletionOverdueFrom } from '../core/tenant-lifecycle.ts';
 import {
+  delayTenantDeletionRetry,
   findTenantDeletionFailureFacts,
   findTenantRowForUpdate,
   markTenantDeletionFailed,
@@ -67,4 +68,13 @@ export async function recordDeletionFailure(
     }
     return owners.length;
   });
+}
+
+/**
+ * The fallback when `recordDeletionFailure` itself fails: the tenant waits an hour on the
+ * database's clock, so it is not the oldest due tenant again on the next pass and cannot hold the
+ * others. One statement, nothing else touched.
+ */
+export async function delayDeletionRetry({ db }: Pick<Deps, 'db'>, tenantId: string) {
+  await delayTenantDeletionRetry(db, tenantId);
 }
