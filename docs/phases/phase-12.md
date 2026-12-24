@@ -42,7 +42,10 @@ The PRDs promise deletion within 35 days of the end.
 - Phase 11 "Waiting for the owner" and "Proposed for the owner": the owner answered all of them on 2026-12-24; T3 records the answers.
 - Phase 11 retro, the seat-days question: answered (read-only days count no seat-days, FR-O3.3); T3 records it, and it now belongs to phase 13 (billing).
 - Phase 11 lesson: count the test files per guard and the readers a task changes before estimating a slice; the test seeding moves in its own slice (B1) for that reason, and each slice below is estimated that way.
-- Phase 11 mistake most likely to repeat: a commit that passes the weak check but fails the full one; run `CHECK_CMD="pnpm check" check-commits.sh` with the stack up before every push.
+- Phase 11 mistake most likely to repeat: a commit that passes the weak check but fails the full one.
+  Before a push, run `check-commits.sh` with its default typecheck on each commit, and `pnpm check` once on the last commit.
+  The owner dropped the full check on every commit on 2026-12-24, because it delays each push by minutes; this replaces the instruction at the end of phase-11.md's retro.
+  Accepted cost: a middle commit can fail a test that the last commit passes.
 - Phase 11 and phase 10 carry-overs kept with their triggers, unchanged: the e2e profile operator, the unnamed T8 failure of phase 10, failure IDs made in one millisecond by two connections, and the unproven `ORDER BY id` in the operator row locks.
 
 ## Open questions
