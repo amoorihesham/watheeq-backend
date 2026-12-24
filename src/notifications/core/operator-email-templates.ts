@@ -61,12 +61,12 @@ const TEXTS: Record<OperatorTemplate, { en: Text; ar: Text }> = {
     en: {
       subject: 'A tenant deletion failed - Watheeq operators',
       text: (link) =>
-        `The deletion of a tenant's data did not finish. Watheeq tries again every hour until it is done, and promises the customer deletion within 30 days of the end date. Open the tenant:\n${link}`,
+        `The deletion of a tenant's data did not finish. Watheeq tries again every hour until it is done, and promises the customer deletion within 35 days of the end date. Open the tenant:\n${link}`,
     },
     ar: {
       subject: 'فشل حذف بيانات عميل - مشغّلو وثيق',
       text: (link) =>
-        `لم يكتمل حذف بيانات أحد العملاء. تعيد وثيق المحاولة كل ساعة حتى يكتمل الحذف، وقد وعدنا العميل بالحذف خلال 30 يومًا من تاريخ الانتهاء. افتح صفحة العميل:\n${link}`,
+        `لم يكتمل حذف بيانات أحد العملاء. تعيد وثيق المحاولة كل ساعة حتى يكتمل الحذف، وقد وعدنا العميل بالحذف خلال 35 يومًا من تاريخ الانتهاء. افتح صفحة العميل:\n${link}`,
     },
   },
 };

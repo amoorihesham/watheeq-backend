@@ -24,7 +24,7 @@ import {
 /**
  * Every table that holds rows of a tenant and is emptied of them by the deletion run, children
  * before parents: no foreign key here cascades, so a table goes before any table it points at.
- * `audit_events` goes through `delete_tenant_audit_events` (migration 0041) and never a direct
+ * `audit_events` goes through `delete_tenant_audit_events` (migration 0041, replaced in 0043) and never a direct
  * delete. `test/tenant-deletion-schema.test.ts` reads the database's own `tenant_id` columns and
  * foreign keys to `tenants` and fails when a table is in neither this list nor the kept list of `test/support/tenant-kept-tables.ts`
  * (the tombstone, the customer's contacts and their outbox, the suspensions, and the operator record).

@@ -63,7 +63,7 @@ Before the first deployment (collected during the build; each phase retro adds t
   Check the real retention of the managed database's backups, and of any copy outside it, against the value set in production.
 - Check `S3_EXPORT_TIMEOUT_MS` (default 60000) against the real store: it limits the read of one stored file of up to 25 MiB into the tenant export, and the time also counts the upload of that file's parts to the archive, because the read waits for the writer (phase 11, T16).
   Time one export of a real-size tenant; the build runs inside the sweep pass and logs its time, and a build over 30 seconds is the trigger to move exports to their own loop.
-- Put the export prefix in the bucket's lifecycle (phase 11, T19, T23): a rule that expires objects under `exports/` after 35 days, longer than the 29 days from the earliest build (day 1) to the day-30 retry, so an archive left by a cancelled end does not stay for good.
+- Put the export prefix in the bucket's lifecycle (phase 11, T19, T23): a rule that expires objects under `exports/` after 35 days, longer than the 30 days from the earliest build on day 1 to the last download on day 30, so an archive left by a cancelled end does not stay for good.
   The rule matters mainly for archives left by a cancelled end, because T19 removes the prefix when a tenant is deleted.
   The same bucket needs the abort-incomplete-multipart-uploads rule above, which also covers `exports/`, since the export is written as a multipart upload and the deletion run removes objects by prefix but not unfinished uploads.
 
@@ -282,9 +282,9 @@ Plan: [phases/phase-10.md](phases/phase-10.md).
 
 **Moved here from phase 9 (decision Q5 and Q5b, 2026-12-15), built in phase 11.**
 - FR-8.12b: the tenant export at subscription end, with every request, thread, attachment, and the record of changes.
-- FR-8.12c: tenant deletion within 30 days of the end, including stored files, with backups expiring within 25 days after (operator-prd.md D11).
+- FR-8.12c: tenant deletion within 35 days of the end date, including stored files, with backups expiring within 25 days after (operator-prd.md D11).
 - Exit criterion carried from phase 9: the export of a seeded tenant contains every request with its history.
-- Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` has its path: `delete_tenant_audit_events` (migration 0041, ADR 0016).
+- Tenant deletion needs the database owner user split from the pre-deployment list, and the append-only trigger on `audit_events` has its path: `delete_tenant_audit_events` (migration 0041, replaced in 0043, ADR 0016).
 - This phase's pre-deployment steps (backups, export timeout, bucket lifecycle) are on the list in section 2, and its two questions for the owner are decided (section 2).
 
 **First task of phase 10, from the phase 9 retro (2026-12-17).**

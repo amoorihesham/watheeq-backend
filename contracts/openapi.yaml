@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.21.1
+  version: 0.22.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -27,7 +27,7 @@ info:
     - Every operation may answer 400 `bad_request` (a body the server cannot read, such as malformed JSON) and 500 `internal_error` (a fault on the server; retrying may help).
     - An operation marked `x-status: planned` is specified but not built yet; the backend answers it with 404 `not_found` until the change that builds it removes the mark.
       Every operation without the mark is live on the branch this document comes from, so a client learns what went live by comparing two commits of this document; removing a mark bumps the patch version.
-    - A tenant that Watheeq suspended, or whose subscription ended (read-only for 28 days from the end date), refuses every operation that changes something: 409 `tenant_suspended` or `tenant_ended`, answered after 401 and before 403, 404, and 422, and nothing is written; for `acceptInvite` it comes after 400 `token_invalid` and 422.
+    - A tenant that Watheeq suspended, or whose subscription ended (read-only for 30 days from the end date), refuses every operation that changes something: 409 `tenant_suspended` or `tenant_ended`, answered after 401 and before 403, 404, and 422, and nothing is written; for `acceptInvite` it comes after 400 `token_invalid` and 422.
       Every `GET` still answers, downloads included, and so does every operation marked `x-when-read-only: allowed`: sign-in, sign-out, password reset (request and confirm), email verification (a token that belongs to no pending account is answered as usual), and its resend.
       Accepting an invitation and uploads change something, so they are refused.
       `signup` is unauthenticated and always 202, so it reveals nothing: in a suspended or ended tenant it answers the same 202, creates nothing, and sends nothing.
@@ -2321,8 +2321,8 @@ paths:
       summary: A short-lived download link to the tenant's complete export (FR-8.12b)
       description: |
         Needs `tenant.export` (the GC); a caller without it gets 403 `forbidden`.
-        Answers only while the tenant is read-only after its end date, from day 1 (the end date) through day 28, even when it is also suspended; at any other time, 404 `not_found`.
-        From day 29 there are no sessions, so no call reaches this operation.
+        Answers only while the tenant is read-only after its end date, from day 1 (the end date) through day 30, even when it is also suspended; at any other time, 404 `not_found`.
+        From day 31 there are no sessions, so no call reaches this operation.
         The export is one ZIP file that the system builds once, when the read-only window starts, and keeps in storage; until it is ready the answer is 409 `export_not_ready`, so ask again after a minute.
         The browser downloads the file straight from storage through the link, which is resumable and valid for 1 hour (`expiresAt`); ask for a link when the user clicks, and never store one.
         The ZIP holds `export.json` (`{ "formatVersion": 1 }`, the version of this layout), `people.json` (every person's name and email, erased people as erased), `record-of-changes.json` (the tenant's record of changes, newest first), and a folder per request, `requests/<reference>/`: `request.json` (the request, its history, thread, internal notes, questions and answers, with the path of each file) and `files/<attachmentId>/<file name>` for each file.
@@ -2341,7 +2341,7 @@ paths:
                 url: https://files.example.test/exports/01933b6e-0000-7000-8000-000000000001/2027-03-31/export.zip?X-Amz-Signature=abc
                 expiresAt: 2027-04-02T09:00:00Z
                 sizeBytes: 6442450944
-                deletesOn: 2027-04-28
+                deletesOn: 2027-04-30
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -2780,14 +2780,14 @@ components:
               enum: [active, suspended, read_only]
               description: |
                 `suspended`: Watheeq suspended the tenant (usually over payment); every operation that changes something is 409 `tenant_suspended` until it is resumed.
-                `read_only`: the subscription ended and the tenant is in its 28 read-only days; changes are 409 `tenant_ended`, and so is every change of a tenant that is both suspended and ended.
+                `read_only`: the subscription ended and the tenant is in its 30 read-only days; changes are 409 `tenant_ended`, and so is every change of a tenant that is both suspended and ended.
                 `active`: everything works.
                 A client shows its banner from this field, and hides actions from `allowedActions`, never from `permissions`.
-                From day 29 after the end date the tenant has no sessions and no sign-in, so `Me` is never answered for it.
+                From day 31, counting the end date as day 1, the tenant has no sessions and no sign-in, so `Me` is never answered for it.
             deletesOn:
               type: [string, 'null']
               format: date
-              description: 'The date the tenant''s data is deleted (day 29 after the end date starts, Riyadh date), or null when no end date is set; present in every state, so a client can warn before the read-only days start.'
+              description: 'The date the tenant''s data is deleted (day 31, counting the end date as day 1; Riyadh date), or null when no end date is set; present in every state, so a client can warn before the read-only days start.'
         roles:
           type: array
           description: |
@@ -3561,14 +3561,14 @@ components:
     MeRequester:
       value:
         user: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, email: sara@acme.sa, locale: ar }
-        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
+        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading, state: active, deletesOn: null }
         roles: [requester]
         permissions: [request.submit, request.withdraw_own]
         sectionId: null
     MeGc:
       value:
         user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
-        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading }
+        tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading, state: active, deletesOn: null }
         roles: [gc, tenant_admin, handler]
         permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read, tenant.export]
         sectionId: null

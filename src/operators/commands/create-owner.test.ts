@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
+import { DEMO_TEST_TIMEOUT } from '../../../test/support/demo-server.ts';
 import { DEMO_INSTANT, localEnv, useTestDeps } from '../../../test/support/deps.ts';
 import { clearOperators } from '../../../test/support/operators.ts';
 import { hashToken } from '../../auth/verification-token.ts';
@@ -146,12 +147,19 @@ describe('createFirstOwner', () => {
   });
 });
 
-describe('pnpm operator:create-owner', () => {
+// Each case starts two `node` processes, which can pass vitest's 5 s on a loaded machine.
+describe('pnpm operator:create-owner', { timeout: DEMO_TEST_TIMEOUT }, () => {
+  // `spawnSync` blocks the event loop, so vitest's limit cannot stop a hung child; the child has its
+  // own, short enough for two runs within a case's limit.
   function run(...args: string[]) {
-    return spawnSync(process.execPath, ['src/scripts/create-owner.ts', ...args], {
+    const result = spawnSync(process.execPath, ['src/scripts/create-owner.ts', ...args], {
       encoding: 'utf8',
       env: { ...localEnv, NODE_ENV: 'test', DATABASE_URL: t.url },
+      timeout: 14_000,
+      killSignal: 'SIGKILL',
     });
+    if (result.error) throw result.error;
+    return result;
   }
 
   it('prints the invited email and no token, and refuses a second run', async () => {

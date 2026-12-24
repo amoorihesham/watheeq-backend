@@ -403,49 +403,39 @@ describe('a failed deletion', () => {
     for (const contact of tenant.contacts) expect(await mailTo(contact.email)).toHaveLength(1);
   });
 
-  it('alerts the Owners a second time on the first failure once the deletion is overdue', async () => {
+  it('alerts the Owners on the first failure only, not again on a later day', async () => {
     const tenant = await newTenant(deletionDay);
     await sweepAt(day.instant, refusingStorage()).tick();
     expect(await alerts()).toHaveLength(2);
 
-    // The database's date is now the last day before the deletion is overdue; the app clock, a day
-    // on at 09:00Z, reads 12:00 Riyadh of the next day, twelve hours into being overdue.
     await setEnd(tenant.tenantId, deletionDay + 1);
     await sweepAt(atOffset(24 * HOUR), refusingStorage()).tick();
-    expect(await alerts()).toHaveLength(4);
 
-    await sweepAt(atOffset(25 * HOUR), refusingStorage()).tick();
-    expect(await alerts()).toHaveLength(4);
-  });
-
-  it('alerts the second time at the exact instant the deletion is overdue and not one second before', async () => {
-    const tenant = await newTenant(deletionDay);
-    await sweepAt(day.instant, refusingStorage()).tick();
-    expect(await alerts()).toHaveLength(2);
-
-    // The last day before the deletion is overdue is today by the database; it ends at 00:00
-    // Riyadh, which is 21:00Z of the same date.
-    await setEnd(tenant.tenantId, deletionDay + 1);
-    const overdue = new Date(`${day.date}T21:00:00Z`);
-
-    await sweepAt(new Date(overdue.getTime() - 1000), refusingStorage()).tick();
     expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(2);
     expect(await alerts()).toHaveLength(2);
     expect(await failureEvents(tenant.tenantId)).toHaveLength(1);
+  });
 
-    // The hourly wait is not what this case is about: let the next pass at the exact instant run.
+  it('alerts no one when a tenant that failed before its deletion day fails again from it', async () => {
+    const tenant = await newTenant(deletionDay);
+    // The marks of a run begun under an earlier day rule: it failed before this end date's
+    // deletion day started.
     await t.ownerDb
       .updateTable('tenants')
-      .set({ deletion_next_at: null })
+      .set({
+        deletion_attempts: 1,
+        deletion_failed_at: new Date(Date.parse(`${day.date}T00:00:00+03:00`) - 1000),
+      })
       .where('id', '=', tenant.tenantId)
       .execute();
-    await sweepAt(overdue, refusingStorage()).tick();
-    expect((await tenantRow(tenant.tenantId)).deletion_attempts).toBe(3);
-    expect(await alerts()).toHaveLength(4);
-    expect((await failureEvents(tenant.tenantId)).map((e) => e.data)).toEqual([
-      { attempts: 1 },
-      { attempts: 3 },
-    ]);
+
+    await sweepAt(day.instant, refusingStorage()).tick();
+
+    const row = await tenantRow(tenant.tenantId);
+    expect(row.deletion_attempts).toBe(2);
+    expect(row.deletion_failed_at).toEqual(day.instant);
+    expect(await alerts()).toEqual([]);
+    expect(await failureEvents(tenant.tenantId)).toEqual([]);
   });
 
   it('does not stop the others: a tenant waiting for its retry is skipped and the next one is deleted', async () => {

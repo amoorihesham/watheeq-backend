@@ -48,8 +48,7 @@ The two roles, the guarded function, and the trigger stay as decided; the day th
 - A tenant stays read-only for 30 days, where its end date is day 1, and deletion is due from 00:00 Riyadh of day 31.
 - `delete_tenant_audit_events` refuses unless the tenant's end date plus 30 days is on or before the database's own date in Riyadh.
   The trigger on `tenants.ends_on` refuses any change to an end date whose day 31 has come.
-- The rule is `tenant_deletion_due`, which a new migration of phase 12 replaces with the same signature, `search_path`, and grants; migration 0041 is not edited.
-  Until that migration runs, the database applies the 28-day rule above.
+- The rule is `tenant_deletion_due`, which migration 0043 of phase 12 replaces with the same signature, `search_path`, and grants; migration 0041 is not edited.
 - The same migration replaces `delete_tenant_audit_events`, so that it reads the tenant row `FOR NO KEY UPDATE` and calls `pg_catalog.now()` and `pg_catalog.set_config()`, with the same signature, `search_path`, and grants.
   Without the lock, a direct call as `watheeq_app` can race an uncommitted cancel begun before midnight and delete the record of a tenant that stays live.
 - A failed run is retried once a day, at most 5 times.
@@ -57,3 +56,5 @@ The two roles, the guarded function, and the trigger stay as decided; the day th
   An engineer clears the stop once the cause is fixed.
 - Each attempt has a record in `tenant_deletion_runs`.
   It is Watheeq's operator-side history with no tenant content, so the deletion keeps it.
+- The new days and the replaced function are built (migration 0043).
+  The daily retries, the stop, and the attempt records are not built yet; until they are, a failed run is retried hourly with no limit.
