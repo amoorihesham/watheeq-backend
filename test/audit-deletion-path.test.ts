@@ -1,8 +1,10 @@
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deletesOnOf, riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
+import { createDb } from '../src/platform/db/db.ts';
 import { useTestDatabase } from './support/database.ts';
 import { DEMO_INSTANT } from './support/deps.ts';
+import { blockedOrSettled } from './support/lock-waiters.ts';
 import { deletionDay, endDateOnDay, lastReadOnlyDay } from './support/tenant-lifecycle.ts';
 
 /**
@@ -154,47 +156,22 @@ describe('who may run the function', () => {
 });
 
 describe('the function against an end date being cleared', () => {
-  /** Waits until `pid` is blocked by `blockerPid` or `call` has settled, and says which. */
-  async function blockedOrSettled(pid: number, blockerPid: number, call: Promise<unknown>) {
-    let settled = false;
-    call.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
-      if (settled) return 'settled';
-      const result = await member.query<{ blocked: boolean }>(
-        'SELECT $2::int = ANY(pg_blocking_pids($1::int)) AS blocked',
-        [pid, blockerPid],
-      );
-      if (result.rows[0]?.blocked) return 'blocked';
-    }
-    throw new Error('the call neither waited on the blocker nor settled');
-  }
-
-  const backendPid = async (client: pg.Client) =>
-    (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid ?? 0;
-
   it('waits for the uncommitted clear, then refuses the tenant (guard: FOR NO KEY UPDATE in migration 0043)', async () => {
     const today = await databaseToday();
     const due = await tenantWithEvents(endDateOnDay(today, deletionDay));
     // The owner is exempt from the end-date trigger, so it can clear a date that is already due.
     const clearing = new pg.Client({ connectionString: database.ownerUrl });
     const caller = new pg.Client({ connectionString: database.url });
+    // A member, like the caller, so it may see what the caller's session waits on.
+    const watcher = createDb({ DATABASE_URL: database.url });
     let call: Promise<unknown> | undefined;
     try {
       await Promise.all([clearing.connect(), caller.connect()]);
-      const [clearingPid, callerPid] = [await backendPid(clearing), await backendPid(caller)];
       await clearing.query('BEGIN');
       await clearing.query('UPDATE tenants SET ends_on = NULL WHERE id = $1', [due]);
 
       call = caller.query('SELECT delete_tenant_audit_events($1)', [due]);
-      expect(await blockedOrSettled(callerPid, clearingPid, call)).toBe('blocked');
+      expect(await blockedOrSettled(watcher, 1, call)).toBe('blocked');
       await clearing.query('COMMIT');
 
       await expect(call).rejects.toMatchObject(NOT_DUE);
@@ -204,8 +181,10 @@ describe('the function against an end date being cleared', () => {
       await clearing.end();
       await call?.catch(() => {});
       await caller.end();
+      await watcher.destroy();
     }
-  });
+    // Above the helper's own 5 s deadline, so its error is the one shown.
+  }, 15_000);
 });
 
 describe('a member shadowing what the function reads with temp objects', () => {
