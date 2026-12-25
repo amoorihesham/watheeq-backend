@@ -22,7 +22,7 @@ afterAll(() => app.close());
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -33,7 +33,7 @@ async function cookieFor(email: string) {
 const list = async (query: string, email: string | null) =>
   app.inject({
     method: 'GET',
-    url: `/users${query}`,
+    url: `/api/users${query}`,
     headers: email ? { cookie: await cookieFor(email) } : {},
   });
 
@@ -99,7 +99,7 @@ describe('GET /users/{id}', () => {
   const one = async (id: string, email: string | null) =>
     app.inject({
       method: 'GET',
-      url: `/users/${id}`,
+      url: `/api/users/${id}`,
       headers: email ? { cookie: await cookieFor(email) } : {},
     });
 
@@ -141,7 +141,7 @@ describe('POST /users/invitations', () => {
   const invite = async (payload: object, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: '/users/invitations',
+      url: '/api/users/invitations',
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -234,7 +234,7 @@ describe('POST /users/{id}/roles', () => {
   const grant = async (id: string, payload: object, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: `/users/${id}/roles`,
+      url: `/api/users/${id}/roles`,
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -244,7 +244,7 @@ describe('POST /users/{id}/roles', () => {
   const grantAs = async (email: string, id: string, role: string) =>
     app.inject({
       method: 'POST',
-      url: `/users/${id}/roles`,
+      url: `/api/users/${id}/roles`,
       payload: { role },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(email) },
     });
@@ -295,7 +295,7 @@ describe('POST /users/{id}/roles', () => {
 
     const me = await app.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { cookie: await cookieFor(own.gc.email) },
     });
     expect(me.json().roles).toEqual(expect.arrayContaining(['gc', 'tenant_admin', 'handler']));
@@ -353,7 +353,7 @@ describe('DELETE /users/{id}/roles/{role}', () => {
   const remove = async (id: string, role: string, email: string | null) =>
     app.inject({
       method: 'DELETE',
-      url: `/users/${id}/roles/${role}`,
+      url: `/api/users/${id}/roles/${role}`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -425,7 +425,7 @@ describe('POST /gc-appointment', () => {
   const appoint = async (payload: object, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: '/gc-appointment',
+      url: '/api/gc-appointment',
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -454,7 +454,7 @@ describe('POST /gc-appointment', () => {
     assertMatchesContract('appointGc', res);
     const me = await app.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { cookie: await cookieFor(sara.email) },
     });
     expect(JSON.stringify(me.json())).toContain('request.triage');
@@ -517,7 +517,7 @@ describe('POST /outgoing-gc/end', () => {
   const end = async (email: string | null) =>
     app.inject({
       method: 'POST',
-      url: '/outgoing-gc/end',
+      url: '/api/outgoing-gc/end',
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -589,7 +589,7 @@ describe('POST /users/{id}/deactivate', () => {
   const deactivate = async (id: string, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: `/users/${id}/deactivate`,
+      url: `/api/users/${id}/deactivate`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -599,7 +599,7 @@ describe('POST /users/{id}/deactivate', () => {
   it('answers 200 with the deactivated user, and the user is 401 on the next call', async () => {
     const person = await addUser(t.deps, tenant, `D${randomUUID().slice(0, 8)}`, 'handler');
     const cookie = await cookieFor(person.email);
-    const before = await app.inject({ method: 'GET', url: '/me', headers: { cookie } });
+    const before = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
     expect(before.statusCode).toBe(200);
 
     const res = await deactivate(person.id, tenant.itAdmin.email);
@@ -608,7 +608,7 @@ describe('POST /users/{id}/deactivate', () => {
     expect(res.json()).toMatchObject({ id: person.id, status: 'deactivated' });
     expect(res.json().deactivatedAt).not.toBeNull();
     assertMatchesContract('deactivateUser', res);
-    const after = await app.inject({ method: 'GET', url: '/me', headers: { cookie } });
+    const after = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
     expect(after.statusCode).toBe(401);
   });
 
@@ -653,7 +653,7 @@ describe('POST /users/{id}/reactivate', () => {
   const reactivate = async (id: string, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: `/users/${id}/reactivate`,
+      url: `/api/users/${id}/reactivate`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -664,7 +664,7 @@ describe('POST /users/{id}/reactivate', () => {
     const person = await addUser(t.deps, tenant, `R${randomUUID().slice(0, 8)}`, 'handler');
     await app.inject({
       method: 'POST',
-      url: `/users/${person.id}/deactivate`,
+      url: `/api/users/${person.id}/deactivate`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         cookie: await cookieFor(tenant.itAdmin.email),
@@ -678,7 +678,7 @@ describe('POST /users/{id}/reactivate', () => {
     assertMatchesContract('reactivateUser', res);
     const me = await app.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { cookie: await cookieFor(person.email) },
     });
     expect(me.statusCode).toBe(200);

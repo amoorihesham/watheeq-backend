@@ -25,7 +25,7 @@ async function get(url: string, email: string | null) {
   if (email) {
     const login = await app.inject({
       method: 'POST',
-      url: '/auth/login',
+      url: '/api/auth/login',
       payload: { email, password: TEST_PASSWORD },
       headers: { origin: t.deps.config.APP_BASE_URL },
     });
@@ -33,7 +33,7 @@ async function get(url: string, email: string | null) {
   }
   return app.inject({
     method: 'GET',
-    url,
+    url: `/api${url}`,
     headers: { origin: t.deps.config.APP_BASE_URL, ...(cookie ? { cookie } : {}) },
   });
 }
@@ -44,7 +44,7 @@ describe('GET /audit-events', () => {
     for (const domain of domains) {
       const added = await app.inject({
         method: 'POST',
-        url: '/email-domains',
+        url: '/api/email-domains',
         payload: { domain },
         headers: {
           origin: t.deps.config.APP_BASE_URL,
@@ -158,7 +158,7 @@ describe('GET /audit-events', () => {
 async function cookieOf(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });

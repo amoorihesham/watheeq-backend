@@ -20,7 +20,7 @@ afterAll(() => app.close());
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -31,7 +31,7 @@ async function cookieFor(email: string) {
 const get = async (email: string | null, query = '') =>
   app.inject({
     method: 'GET',
-    url: `/oversight${query}`,
+    url: `/api/oversight${query}`,
     headers: email ? { cookie: await cookieFor(email) } : {},
   });
 

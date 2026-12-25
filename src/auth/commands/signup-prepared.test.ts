@@ -27,7 +27,12 @@ beforeAll(async () => {
 afterAll(() => app.close());
 
 const post = (url: string, payload: object) =>
-  app.inject({ method: 'POST', url, payload, headers: { origin: t.deps.config.APP_BASE_URL } });
+  app.inject({
+    method: 'POST',
+    url: `/api${url}`,
+    payload,
+    headers: { origin: t.deps.config.APP_BASE_URL },
+  });
 
 const tokenOf = (linkPath: string | null) =>
   new URL(linkPath ?? '', 'http://x').searchParams.get('token') ?? '';

@@ -46,7 +46,7 @@ describe('host routing', () => {
     const a = appWithOperatorRoutes();
 
     for (const host of ['localhost:3000', 'localhost', 'LOCALHOST:3000']) {
-      const res = await a.inject({ method: 'GET', url: '/me', headers: { host } });
+      const res = await a.inject({ method: 'GET', url: '/api/me', headers: { host } });
       expect(res.statusCode, host).toBe(401);
     }
   });
@@ -56,7 +56,7 @@ describe('host routing', () => {
 
     // `/me` is a path of both APIs, so a path only the tenant API has stands in.
     for (const host of ['ops.localhost', 'ops.localhost:3000']) {
-      const res = await a.inject({ method: 'GET', url: '/requests', headers: { host } });
+      const res = await a.inject({ method: 'GET', url: '/api/requests', headers: { host } });
       expect(res.statusCode, host).toBe(404);
       expect(res.headers['content-type']).toMatch(/application\/problem\+json/);
       expect(res.json()).toMatchObject({ status: 404, code: 'not_found' });
@@ -67,7 +67,7 @@ describe('host routing', () => {
     const a = appWithOperatorRoutes();
 
     for (const host of ['127.0.0.1:3000', 'evil.example']) {
-      const res = await a.inject({ method: 'GET', url: '/me', headers: { host } });
+      const res = await a.inject({ method: 'GET', url: '/api/me', headers: { host } });
       expect(res.statusCode, host).toBe(404);
     }
   });
@@ -135,13 +135,13 @@ describe('host routing', () => {
 
     const tenant = await a.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { host: 'localhost', origin: tenantOrigin() },
     });
     expect(tenant.headers['access-control-allow-origin']).toBe(tenantOrigin());
     const tenantWrong = await a.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { host: 'localhost', origin: operatorOrigin() },
     });
     expect(tenantWrong.headers['access-control-allow-origin']).toBe(tenantOrigin());
@@ -171,7 +171,7 @@ describe('host routing', () => {
     for (const host of ['evil.example', '127.0.0.1:3000', 'localhost.', '[::1]:3000']) {
       const res = await a.inject({
         method: 'OPTIONS',
-        url: '/me',
+        url: '/api/me',
         headers: {
           host,
           origin: tenantOrigin(),
@@ -187,7 +187,7 @@ describe('host routing', () => {
     const a = appWithOperatorRoutes();
 
     for (const host of ['localhost.', 'localhost.:3000', '[::1]:3000', '[::1]']) {
-      const res = await a.inject({ method: 'GET', url: '/me', headers: { host } });
+      const res = await a.inject({ method: 'GET', url: '/api/me', headers: { host } });
       expect(res.statusCode, host).toBe(404);
     }
   });
@@ -207,7 +207,7 @@ describe('host routing', () => {
 
     const tenant = await a.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { host: 'localhost', origin: tenantOrigin() },
     });
     expect(tenant.headers['access-control-allow-origin']).toBe(tenantOrigin());

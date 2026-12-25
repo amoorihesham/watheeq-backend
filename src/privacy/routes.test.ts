@@ -14,7 +14,7 @@ afterAll(() => app.close());
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -24,7 +24,7 @@ async function cookieFor(email: string) {
 const decide = async (email: string | null, payload: object) =>
   app.inject({
     method: 'POST',
-    url: '/erasure-requests',
+    url: '/api/erasure-requests',
     payload,
     headers: {
       origin: t.deps.config.APP_BASE_URL,
@@ -35,7 +35,7 @@ const decide = async (email: string | null, payload: object) =>
 const list = async (email: string | null) =>
   app.inject({
     method: 'GET',
-    url: '/erasure-requests',
+    url: '/api/erasure-requests',
     headers: email ? { cookie: await cookieFor(email) } : {},
   });
 

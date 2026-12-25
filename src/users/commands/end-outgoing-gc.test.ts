@@ -68,7 +68,7 @@ const endedEvents = (tn: Tenant) =>
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -83,7 +83,7 @@ describe('endOutgoingGc', () => {
     const read = () =>
       app.inject({
         method: 'GET',
-        url: `/requests/${id}`,
+        url: `/api/requests/${id}`,
         headers: { origin: t.deps.config.APP_BASE_URL, cookie },
       });
     expect((await read()).statusCode).toBe(200);

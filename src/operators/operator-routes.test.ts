@@ -32,7 +32,7 @@ afterAll(() => app.close());
 const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
   app.inject({
     method: 'POST',
-    url,
+    url: `/op${url}`,
     payload,
     headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
   });
@@ -260,7 +260,7 @@ describe('POST /auth/login', () => {
     const tenantAtOperator = await login(tenant.gc.email, TEST_PASSWORD, '123456');
     const operatorAtTenant = await app.inject({
       method: 'POST',
-      url: '/auth/login',
+      url: '/api/auth/login',
       payload: { email: operator.email, password: TEST_PASSWORD },
       headers: { host: 'localhost', origin: t.deps.config.APP_BASE_URL },
     });
@@ -285,7 +285,7 @@ describe('GET /me and POST /auth/logout', () => {
     return { ...operator, cookies: { watheeq_ops_session: cookie } };
   }
   const get = (cookies: Record<string, string> = {}) =>
-    app.inject({ method: 'GET', url: '/me', headers: { host: 'ops.localhost' }, cookies });
+    app.inject({ method: 'GET', url: '/op/me', headers: { host: 'ops.localhost' }, cookies });
 
   it('answers /me with the signed-in operator', async () => {
     const { operatorId, email, cookies } = await signedIn();
@@ -323,7 +323,7 @@ describe('GET /me and POST /auth/logout', () => {
     const { cookies } = await signedIn();
     const res = await app.inject({
       method: 'GET',
-      url: '/me',
+      url: '/api/me',
       headers: { host: 'localhost' },
       cookies,
     });
@@ -336,7 +336,7 @@ describe('GET /me and POST /auth/logout', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: '/auth/logout',
+      url: '/op/auth/logout',
       headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
       cookies,
     });
@@ -357,7 +357,7 @@ describe('GET /me and POST /auth/logout', () => {
     // A second logout with the same cookie is refused by the session hook and records nothing.
     const again = await app.inject({
       method: 'POST',
-      url: '/auth/logout',
+      url: '/op/auth/logout',
       headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
       cookies,
     });
@@ -390,7 +390,7 @@ describe('GET /operator-events', () => {
   const list = (query: string, cookies: Record<string, string> = {}) =>
     app.inject({
       method: 'GET',
-      url: `/operator-events${query}`,
+      url: `/op/operator-events${query}`,
       headers: { host: 'ops.localhost' },
       cookies,
     });
@@ -440,7 +440,7 @@ describe('GET /operator-events', () => {
     const again = await signedIn('owner');
     const loggedOut = await app.inject({
       method: 'POST',
-      url: '/auth/logout',
+      url: '/op/auth/logout',
       headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
       cookies: again.cookies,
     });
@@ -564,7 +564,7 @@ describe('operator management', () => {
     return { ...operator, headers: { cookie: `watheeq_ops_session=${cookie}` } };
   }
   const get = (url: string, headers: Record<string, string> = {}) =>
-    app.inject({ method: 'GET', url, headers: { host: 'ops.localhost', ...headers } });
+    app.inject({ method: 'GET', url: `/op${url}`, headers: { host: 'ops.localhost', ...headers } });
   const idOf = (res: { body: string }) => reply(res).id as string;
   const unchanged = async (run: () => Promise<unknown>) => {
     const before = await operatorSnapshot(t.deps.db);

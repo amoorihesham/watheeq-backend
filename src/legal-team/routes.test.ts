@@ -27,7 +27,7 @@ afterAll(() => app.close());
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -49,7 +49,7 @@ describe('POST /sections', () => {
   const create = async (payload: object, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: '/sections',
+      url: '/api/sections',
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -179,7 +179,7 @@ describe('GET /sections', () => {
   const list = async (email: string | null) =>
     app.inject({
       method: 'GET',
-      url: '/sections',
+      url: '/api/sections',
       headers: email ? { cookie: await cookieFor(email) } : {},
     });
 
@@ -220,7 +220,7 @@ describe('PUT /sections/{id}', () => {
   const put = async (id: string, payload: object, email: string | null) =>
     app.inject({
       method: 'PUT',
-      url: `/sections/${id}`,
+      url: `/api/sections/${id}`,
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -336,7 +336,7 @@ describe('DELETE /sections/{id}', () => {
   const del = async (id: string, email: string | null) =>
     app.inject({
       method: 'DELETE',
-      url: `/sections/${id}`,
+      url: `/api/sections/${id}`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
