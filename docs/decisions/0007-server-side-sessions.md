@@ -1,6 +1,6 @@
 # 0007 - Server-side sessions in an HttpOnly cookie
 
-Status: accepted, 2026-11-04
+Status: accepted, 2026-11-04; amended 2026-12-25
 
 ## Context
 A deactivated user's session must be refused on its next action (FR-8.4), a password reset must end all other sessions (FR-8.3), and idle sessions must expire (NFR-12).
@@ -26,3 +26,8 @@ A.
 - The frontend must be on the same site as the API (for example `app.` and `api.` under one domain) and send credentials with every call; it never handles a token.
 - No Redis: sessions and login counters are Postgres rows, cleaned by the sweep loop.
 - B was rejected because it cannot meet FR-8.4 without a per-request database check; C was rejected because a script-readable token is exposed to cross-site scripting.
+
+## Amendment, 2026-12-25
+[ADR 0018](0018-one-origin-split-by-path.md) replaces the consequence that the frontend may be on another host of the same site.
+The pages and the API share one origin, and the backend sends no CORS headers.
+The tenant session cookie has `Path=/api`.

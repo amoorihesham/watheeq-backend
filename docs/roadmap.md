@@ -45,7 +45,9 @@ Before the first deployment (collected during the build; each phase retro adds t
 - Leave `SWEEP_ENABLED` unset or true in production; false stops escalations, emails, and every clean-up, and exists only for the demo tests (phase 4, T12).
 - Check the fixed 5-second S3 timeouts (`S3_TIMEOUT_MS`) against the real store's latency, since a slow in-region store would fail sweep clean-ups that a local one passes (phase 4, T10).
 - Review the `Dockerfile` for production: it was built for the e2e test profile (issue #21), so check how secrets arrive, add a health endpoint, and publish the image to a registry, which also lets the frontend pull the profile instead of building it (ADR 0012).
-- When the web app gets a Content-Security-Policy, list the SHA-256 hash of the inline theme script in `index.html` under `script-src`, or the page flashes light for dark-mode users and logs a CSP violation on every load (frontend phase 2a, T4).
+- Before the first deployment, set a Content-Security-Policy in the server that serves the pages (ADR 0018).
+  Tenant pages and operator pages share one origin, so a script injected into any page can use the session of an operator signed in on that browser, and the `Origin` check cannot stop it.
+  List the SHA-256 hash of the inline theme script in `index.html` under `script-src`, or the page flashes light for dark-mode users and logs a CSP violation on every load (frontend phase 2a, T4).
 - Set up the two database users (phase 11, ADR 0016):
   - The owner of the tables runs migrations only: `pnpm db:migrate` reads `MIGRATION_DATABASE_URL`, and that URL is never in the running app's environment.
   - Create the login the app uses as a member of the group role: `CREATE ROLE <app_login> LOGIN PASSWORD '<secret>' IN ROLE watheeq_app`, with its own long random password from the secret store, never the local `watheeq` one from `compose/init-roles.sql`.
@@ -54,10 +56,13 @@ Before the first deployment (collected during the build; each phase retro adds t
   - Check once after the first deployment that the app login cannot update or delete `audit_events`.
   - If the managed Postgres refuses `CREATE ROLE` to the owner, have the provider or an infrastructure script create `watheeq_app` and the login, and change migration 0037 to grant to that role without creating it (ADR 0016, consequences).
   - If the migration owner does not own schema `public`, the owner of the schema must run `GRANT USAGE ON SCHEMA public TO watheeq_app` itself, because the migration's own grant is then refused.
-- Give the operator API its own DNS name and TLS certificate, and set `OPERATOR_API_HOST` to that name (host name only, no port); it must differ from `API_HOST`, and any other Host header gets 404 (phase 10, ADR 0014).
+- Make the proxy forward `/api/` and `/op/` to the API unchanged, on the same web address as the pages (ADR 0018).
+  Match `/op/` with the slash, so the page `/operator` is not sent to the API.
+- Set `APP_BASE_URL` to the web app's real origin: it is the only `Origin` accepted on state-changing calls, and the base of every email link.
 - Put `OPERATOR_SECRET_KEY` in the secret store: 32 random bytes as base64 from `openssl rand -base64 32`, never the `.env.example` value; it seals every operator's authenticator secret, so losing it locks every operator out of sign-in until each one enrols again (phase 10, ADR 0015).
-- Set `OPERATOR_APP_BASE_URL` to the operator web app's real origin; it is the only origin the operator host accepts, the base of operator email links, and must differ from `APP_BASE_URL` (phase 10).
 - Run `pnpm operator:create-owner <email> <name>` once after the first deployment to invite the first Owner; the enrol link goes to that mailbox (phase 10).
+- Before the first real customer, ask for a fresh authenticator code to suspend or end a tenant, invite an operator, and change an operator's role (ADR 0018).
+  It changes the operator contract, so it gets its own plan.
 - Set up the backup schedule so that no backup holding a deleted tenant is kept longer than `BACKUP_RETENTION_DAYS` after the deletion, and that setting is at most 25 (phase 11, ADR 0001 and D11).
   The deletion certificate promises the date `deleted on + BACKUP_RETENTION_DAYS`, and the code cannot make the infrastructure keep it: config refuses a value above 25, and the default is 25.
   Check the real retention of the managed database's backups, and of any copy outside it, against the value set in production.

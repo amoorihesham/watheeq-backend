@@ -31,10 +31,12 @@ Code is grouped by feature, and each feature has the same three roles around a s
 
 ## 2. Request flow
 
-`POST /requests/{id}/accept`, from the HTTP edge to the database and back.
+`POST /api/requests/{id}/accept` (`/requests/{id}/accept` in the contract), from the HTTP edge to the database and back.
 File names are fixed in section 3.
 
-1. Hooks registered by `app.ts`: the session hook (`auth/session-hook.ts`) turns the cookie into an `actor` (user, tenant, permissions), or `401`; a state-changing call with a foreign `Origin` is refused.
+1. Hooks registered by `app.ts`, in this order.
+   The `Origin` check (`platform/http/origin-check.ts`) covers the whole app: a state-changing call with a missing or foreign `Origin` is 403 `origin_not_allowed`, sign-in included.
+   Then the session hook of the `/api` scope (`auth/session-hook.ts`) turns the cookie into an `actor` (user, tenant, permissions), or `401`.
    The same lookup reads the tenant's lifecycle facts and refuses every session of a tenant from day 31, counting its end date as day 1; the tenant's access (`open`, `suspended`, `read_only`) rides on the request.
    The read-only gate (`organization/read-only-gate.ts`, ADR 0017) is a `preValidation` hook after it: a call that is not a `GET`, not a public operation, and not marked `x-when-read-only: allowed` in the contract is 409 `tenant_suspended` or `tenant_ended` in a suspended or read-only tenant, before the body is validated.
    Public operations have no session, so sign-up, accepting an invite, verifying an email, and resending judge the tenant they find in their own command.
@@ -61,7 +63,7 @@ The read-only gate (ADR 0017, FR-O5.1, FR-O6.2), one rule for every tenant opera
   It is on `login`, `logout`, `requestPasswordReset`, `confirmPasswordReset`, `verifyEmail`, and `resendVerification`: the sign-in family FR-O5.1 names.
   `verifyEmail` and `resendVerification` are marked but their commands still judge the tenant: a token of a pending account is 409, and a resend sends nothing.
 - From day 31 the session hook itself refuses every session of the tenant and `login` answers 401 `invalid_credentials`; the gate is for the 30 days before.
-- The operator host is outside the gate; operator commands judge the tenant through `requireTenantNotClosed` under the tenant row lock (section 7).
+- The gate is registered only in the `/api` scope, so operator routes are outside it; operator commands judge the tenant through `requireTenantNotClosed` under the tenant row lock (section 7).
 - A command already past the gate when a suspension commits finishes (ADR 0017); the rule asks that a suspended tenant cannot change things, not that the two are ordered to the millisecond.
 - `test/tenant-read-only.test.ts` walks every operation of `openapi.yaml` for a suspended and for an ended tenant and fails for one it does not classify as a change, a read, or a marked operation.
 
@@ -79,7 +81,7 @@ src/
   scripts/                command-line entry points (migrate, seed, create-owner), each building its own deps
   auth/ requests/ attachments/ notifications/ oversight/
   organization/ legal-team/ users/ privacy/ audit/
-  operators/              operator accounts, sign-in, and sessions (the operator side, ADR 0014 and 0015)
+  operators/              operator accounts, sign-in, and sessions (the operator side, ADR 0015 and 0018)
 test/                     tests that belong to no single file (tenant isolation, contract replies, demos)
 migrations/               plain SQL, applied in order
 contracts/openapi.yaml    the tenant contract
@@ -102,17 +104,28 @@ requests/
 
 Why: `platform` holds plumbing and `core` holds rules shared by two or more features, so a lint rule can check that `core` imports nothing and `platform` imports no feature.
 
-The operator side (ADR 0014, [operator-design.md](operator-design.md)) uses the same shape, with two differences:
+The operator side (ADR 0018, [operator-design.md](operator-design.md)) uses the same shape, with two differences:
 - `operators/` owns the operator tables, sign-in, enrolment, and sessions.
   Its `operator-routes.ts` registers the operator routes, and `organization/operator-routes.ts` registers the tenant routes an operator calls (create, list, read, rename a tenant, change or resend the Tenant-Admin invite).
-  Both are named `operator-routes.ts` instead of `routes.ts` because `routes.ts` in `organization` is the tenant host's file.
+  Both are named `operator-routes.ts` instead of `routes.ts` because `routes.ts` in `organization` is the tenant side's file.
 - Routes are checked against `contracts/operator.yaml`, not `openapi.yaml`.
 
-Host routing: `app.ts` first answers 404 for any `Host` header that is neither `API_HOST` nor `OPERATOR_API_HOST`, a CORS preflight included.
-Every route registered directly on the app is constrained to `API_HOST`; the two operator route files are registered inside `registerOperatorScope` (`platform/http/hosts.ts`), which constrains them to `OPERATOR_API_HOST` and accepts state-changing calls only from `OPERATOR_APP_BASE_URL`'s origin.
-CORS allows the web origin of the host the call arrived on.
-A route with no host constraint answers on no host, so a new route cannot appear on the wrong host by accident.
-The operator session is the host-only cookie `watheeq_ops_session` (`operators/session-cookie.ts`), read by `operators/session-hook.ts`; the tenant cookie is `watheeq_session`.
+Path routing ([ADR 0018](decisions/0018-one-origin-split-by-path.md)): one web address serves both sides, and the path picks the side.
+`app.ts` registers two Fastify scopes:
+- `/api` holds every tenant route, with the tenant session hook and the read-only gate.
+- `/op` holds the two operator route files, with the operator session hook.
+
+A route's path in a contract has no prefix; the scope adds it, and a path without a prefix is 404.
+The backend owns the prefix, so a proxy forwards it unchanged.
+A route registered outside both scopes would have no session check, and `test/route-prefixes.test.ts` fails for it.
+Each session hook is registered in its own scope only, so neither side reads the other's session.
+The one `Origin` check covers the whole app and accepts only the origin of `APP_BASE_URL`.
+The app does not look at the `Host` header, and it sends no cross-origin (`Access-Control-*`) headers, since no other origin needs to read a reply.
+
+Accounts, sessions, and cookies are separate for the two sides.
+The tenant cookie is `watheeq_session` with `Path=/api` (`auth/session-cookie.ts`).
+The operator cookie is `watheeq_ops_session` with `Path=/op` and no `Domain` (`operators/session-cookie.ts`), read by `operators/session-hook.ts`.
+The cookie paths keep each cookie off the other side's calls, but they do not stop a script injected into a page (ADR 0018, accepted risk).
 
 ## 4. Naming and module conventions
 
@@ -185,7 +198,8 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - The sweep runs every 60 seconds; `SWEEP_INTERVAL_MS` shortens it in development and test only, for the e2e test profile.
 - Migrations never run at boot; they are a deploy step (section 7).
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
-- Host and origin variables: `API_HOST` and `OPERATOR_API_HOST` (host names without a port, which must differ), `APP_BASE_URL` and `OPERATOR_APP_BASE_URL` (the two web origins, which must differ).
+- One origin variable, `APP_BASE_URL`: the web app's address.
+  Its origin is the only accepted `Origin`, and every email link is built on it, operator links under `/operator`.
   `OPERATOR_SECRET_KEY` is 32 random bytes as base64; config refuses a key of any other length.
   `S3_EXPORT_TIMEOUT_MS` (default 60000, from 1000 to 600000) limits the read of one stored file into the tenant export, and the time also counts the upload of that file's parts to the archive, because the read waits for the writer (backpressure); the 5 second `S3_TIMEOUT_MS` only watches for an idle connection.
   `BACKUP_RETENTION_DAYS` (default 25, from 1 to 25) is the days after a deletion that the last backup holding the tenant expires; the deletion certificate states the deletion date plus it.
@@ -324,7 +338,7 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   Run full runs and loops from a terminal not started by VS Code; from inside VS Code, start them with `systemd-run --user` so they inherit systemd's limits instead.
   If a worker dies with SIGKILL, check `grep 'realtime timeout' /proc/self/limits` before suspecting the code.
 - Shared setup lives in `test/support/`: the database clone, the contract response validator, and builders such as `makeTenant()`.
-  `demo-server.ts` runs a listening server for the phase demos: `browser()` for the tenant host, `operatorBrowser()` for the operator host (it sets the `Host` header through `requestOnHost`, since `fetch` refuses to, and checks each reply against `operator.yaml`), and `runScript()` for the `src/scripts/` scripts.
+  `demo-server.ts` runs a listening server for the phase demos: `browser()` for a tenant user (it adds `/api` to the contract's path), `operatorBrowser()` for an operator (it adds `/op` and checks each reply against `operator.yaml`), and `runScript()` for the `src/scripts/` scripts.
 - Tests run as the app: `useTestDatabase().url` and `useTestDeps().deps.db` connect as `watheeq_member`, a member of `watheeq_app`, so a missing grant fails in the suite.
   `ownerUrl` (and `ownerDb` on `useTestDeps`) is the table owner, for what a member cannot do: creating the database's own schema, renaming a table, adding a trigger, and `clearOperators`, which lifts the append-only trigger of `operator_events`.
   A test that needs the owner says why at the call; no test gets `UPDATE` or `DELETE` on `audit_events` or `operator_events` for the app.
@@ -356,6 +370,8 @@ Why this shape: each layer is proven where it lives, so a failing test points at
 - [ ] Queries: new SQL in the feature's `queries.ts`, `tenantId` required.
 - [ ] Command: `commands/<operation-id>.ts` with one integration test per outcome.
 - [ ] Route: one entry in `routes.ts` registered by `operationId`, with its route test.
+      The path in the contract has no prefix.
+      A new route file is registered in `app.ts` inside the `/api` or the `/op` scope, never outside them (section 3).
 - [ ] `pnpm check` passes.
 
 Three steps are enforced by tests instead of memory:
