@@ -48,7 +48,7 @@ export function constrainRoutesToHost(app: FastifyInstance, host: string) {
 /**
  * The operator host's scope: routes registered by `routes` answer only on `operatorHost`, replies
  * carry the operator web origin's CORS headers, and a state-changing call must come from that
- * origin. The scope's own routes add the session check.
+ * origin. `routes` also adds the session check.
  */
 export function registerOperatorScope(
   app: FastifyInstance,

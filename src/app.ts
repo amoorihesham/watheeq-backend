@@ -10,6 +10,7 @@ import type { Deps } from './deps.ts';
 import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
 import { registerOperatorRoutes } from './operators/operator-routes.ts';
+import { registerOperatorSessionHook } from './operators/session-hook.ts';
 import { registerOrganizationOperatorRoutes } from './organization/operator-routes.ts';
 import { registerReadOnlyGate } from './organization/read-only-gate.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
@@ -53,20 +54,40 @@ export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): Fasti
   app.register(cookie);
   registerSessionHook(app, deps);
   registerReadOnlyGate(app, deps);
-  registerAuthRoutes(app, deps);
-  registerAttachmentsRoutes(app, deps);
-  registerRequestsRoutes(app, deps);
-  registerOversightRoutes(app, deps);
-  registerUsersRoutes(app, deps);
-  registerNotificationsRoutes(app, deps);
-  registerOrganizationRoutes(app, deps);
-  registerAuditRoutes(app, deps);
-  registerLegalTeamRoutes(app, deps);
-  registerPrivacyRoutes(app, deps);
-  registerOperatorScope(app, { operatorHost: OPERATOR_API_HOST, operatorOrigin }, (scope) => {
-    registerOperatorRoutes(scope, deps);
-    registerOrganizationOperatorRoutes(scope, deps);
-  });
+  // Each side answers at its bare paths and under its prefix until the callers have moved
+  // (ADR 0018); the '' entries go away then.
+  for (const prefix of ['', '/api']) {
+    app.register(async (scope) => registerTenantRoutes(scope, deps), { prefix });
+  }
+  for (const prefix of ['', '/op']) {
+    app.register(
+      async (prefixed) => {
+        registerOperatorScope(
+          prefixed,
+          { operatorHost: OPERATOR_API_HOST, operatorOrigin },
+          (scope) => {
+            registerOperatorSessionHook(scope, deps);
+            registerOperatorRoutes(scope, deps);
+            registerOrganizationOperatorRoutes(scope, deps);
+          },
+        );
+      },
+      { prefix },
+    );
+  }
 
   return app;
+}
+
+function registerTenantRoutes(scope: FastifyInstance, deps: Deps) {
+  registerAuthRoutes(scope, deps);
+  registerAttachmentsRoutes(scope, deps);
+  registerRequestsRoutes(scope, deps);
+  registerOversightRoutes(scope, deps);
+  registerUsersRoutes(scope, deps);
+  registerNotificationsRoutes(scope, deps);
+  registerOrganizationRoutes(scope, deps);
+  registerAuditRoutes(scope, deps);
+  registerLegalTeamRoutes(scope, deps);
+  registerPrivacyRoutes(scope, deps);
 }

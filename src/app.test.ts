@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { testDeps } from '../test/support/deps.ts';
 import { buildApp } from './app.ts';
+import { loadContract } from './platform/contract/contract.ts';
 import { registerOperatorScope } from './platform/http/hosts.ts';
 import { fixedNow } from './platform/time/now.ts';
 
@@ -221,4 +222,90 @@ describe('host routing', () => {
     });
     expect(ops.headers['access-control-allow-origin']).toBe(operatorOrigin());
   });
+});
+
+describe('path prefixes', () => {
+  const { config } = testDeps();
+  const tenant = {
+    prefix: '/api',
+    host: config.API_HOST,
+    otherHost: config.OPERATOR_API_HOST,
+    origin: config.APP_BASE_URL,
+    contract: loadContract(),
+  };
+  const operator = {
+    prefix: '/op',
+    host: config.OPERATOR_API_HOST,
+    otherHost: config.API_HOST,
+    origin: config.OPERATOR_APP_BASE_URL,
+    contract: loadContract('operator'),
+  };
+
+  async function readyApp() {
+    const a = buildApp(testDeps());
+    apps.push(a);
+    await a.ready();
+    return a;
+  }
+
+  it.each([tenant, operator])(
+    'answers 401 without a session on $prefix/me and /me, and 404 for $prefix/me on the other host',
+    async ({ prefix, host, otherHost }) => {
+      const a = await readyApp();
+
+      for (const url of [`${prefix}/me`, '/me']) {
+        const res = await a.inject({ method: 'GET', url, headers: { host } });
+        expect(res.statusCode, url).toBe(401);
+        expect(res.json()).toMatchObject({ code: 'unauthenticated' });
+      }
+      const wrongHost = await a.inject({
+        method: 'GET',
+        url: `${prefix}/me`,
+        headers: { host: otherHost },
+      });
+      expect(wrongHost.statusCode).toBe(404);
+    },
+  );
+
+  // A route registered outside its side's session hook would answer something else here.
+  it.each([tenant, operator])(
+    'has every built operation bare and under $prefix, with a session check unless public',
+    async ({ prefix, host, origin, contract }) => {
+      const a = await readyApp();
+
+      for (const id of contract.operationIds) {
+        const { method, url, public: isPublic, planned } = contract.operation(id);
+        if (planned) continue;
+        for (const path of [url, `${prefix}${url}`]) {
+          const route = { method, url: path, constraints: { apiHost: host } };
+          expect(a.hasRoute(route), `${method} ${path}`).toBe(true);
+          if (isPublic) continue;
+          const res = await a.inject({
+            method,
+            url: path.replaceAll(/:\w+/g, '00000000-0000-4000-8000-000000000000'),
+            headers: { host, origin },
+          });
+          expect(res.statusCode, `${method} ${path}`).toBe(401);
+        }
+      }
+    },
+  );
+
+  // Sign-in is public, so only the Origin check can refuse it.
+  it.each([tenant, operator])(
+    'refuses a sign-in under $prefix from a foreign Origin',
+    async ({ prefix, host }) => {
+      const a = await readyApp();
+
+      const res = await a.inject({
+        method: 'POST',
+        url: `${prefix}/auth/login`,
+        headers: { host, origin: 'https://evil.example' },
+        payload: {},
+      });
+
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'origin_not_allowed' });
+    },
+  );
 });
