@@ -7,6 +7,7 @@ import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/sup
 import {
   dateOfDay,
   deletionDay,
+  endDateOnDay,
   lastReadOnlyDay,
   openSuspensionRow,
   setEndsOn,
@@ -576,7 +577,7 @@ describe('GET /tenant-export', () => {
 
   it('serves the export of the current end date only, never the one of a cancelled end', async () => {
     const site = await newTenant();
-    await endedAndBuilt(site.tenantId, addDays(TODAY, -3));
+    await endedAndBuilt(site.tenantId, endDateOnDay(TODAY, 4));
     await setEndsOn(t.ownerDb, site.tenantId, null);
     await setEndsOn(t.ownerDb, site.tenantId, TODAY);
     await startedBuilding(site.tenantId, TODAY);

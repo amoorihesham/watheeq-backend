@@ -9,6 +9,7 @@ import { exportRetryMinutes } from '../core/export-retry.ts';
 import { readOnlyWindowEndDates, riyadhDate } from '../core/tenant-lifecycle.ts';
 import {
   findNextExportDue,
+  findTenantExport,
   findTenantRow,
   insertExportDiscard,
   lockTenantRowShared,
@@ -74,7 +75,8 @@ export async function* tenantExportEntries(
  * deleted. The claim judges that under the tenant row lock `FOR SHARE`.
  *
  * The file of a failed or died build stays named by its row: the next claim discards it, or else
- * the tenant's deletion removes it with the folder.
+ * the tenant's deletion removes it with the folder. A build that fails after its row let go of the
+ * key records the discard itself.
  */
 export async function buildTenantExport(
   deps: Pick<Deps, 'db' | 'now' | 'config' | 'storage'>,
@@ -100,7 +102,18 @@ export async function buildTenantExport(
   });
   if (!claimed) return false;
 
-  const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
+  let sizeBytes: number;
+  try {
+    sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
+  } catch (error) {
+    // The store may have stored the file all the same. A row that still holds the key names it;
+    // after a cancel, a takeover, or the deletion, only a new discard does.
+    const row = await findTenantExport(db, tenantId, endsOn);
+    if (row?.storage_key !== storageKey) {
+      await insertExportDiscard(db, tenantId, storageKey, now());
+    }
+    throw error;
+  }
   const ready = { storageKey, sizeBytes, at: now() };
   // The row no longer holds this key: a cancel or the tenant's deletion removed it, or a later
   // build claimed it. A discard of the key may already be done with, from before the file was

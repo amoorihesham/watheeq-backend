@@ -13,6 +13,7 @@ import { addActiveOperator, authenticatorCode } from './support/operators.ts';
 import { TEST_PASSWORD } from './support/tenant.ts';
 import {
   addCustomerContact,
+  dateOfDay,
   deletionDay,
   endDateOnDay,
   setEndsOn,
@@ -154,16 +155,17 @@ describe('operator commands on a deleting or deleted tenant', () => {
     expect([...classified].filter((id) => !takingATenant.includes(id))).toEqual([]);
   });
 
-  it('refuses on the app clock too: past the deletion day by the app, day 5 of the end by the database (the closed check of requireTenantNotClosed)', async () => {
+  it('refuses on the app clock too: past the deletion day by the app, early in the end by the database (the closed check of requireTenantNotClosed)', async () => {
     const tenantId = await seed('deleting by the run mark');
     const today = (await liveDay(t.deps.db)).date;
-    await setEndsOn(t.ownerDb, tenantId, addDays(today, -4));
+    const endsOn = endDateOnDay(today, 5);
+    await setEndsOn(t.ownerDb, tenantId, endsOn);
     await t.ownerDb
       .updateTable('tenants')
       .set({ deletion_attempts: 0 })
       .where('id', '=', tenantId)
       .execute();
-    const ahead = new Date(`${addDays(today, 40)}T09:00:00Z`);
+    const ahead = new Date(`${dateOfDay(endsOn, deletionDay + 1)}T09:00:00Z`);
     const { operatorId } = await addActiveOperator(t.deps, { at: ahead, role: 'owner' });
 
     await expect(

@@ -704,7 +704,7 @@ describe('a cancelled end', () => {
     ]);
   });
 
-  // Guard: the `attempts` and `status = building` conditions in markExportReady (organization/queries.ts).
+  // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
   // Guard: the orphan discard in buildTenantExport (build-tenant-export.ts).
   it('does not mark ready a build whose export row a cancel deleted while it ran, and discards its file', async () => {
     const { tenant, actor } = await endedTenant('Nettle');
@@ -752,6 +752,46 @@ describe('a cancelled end', () => {
     expect(await exportObjects(tenant.tenantId)).toEqual([built]);
     expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
   });
+
+  // Guard: the discard of a failed upload in buildTenantExport (build-tenant-export.ts).
+  it.each([
+    ['cancelled', 'Teak'],
+    ['taken over', 'Banyan'],
+  ] as const)(
+    'records the file of an upload that fails though stored, after its build was %s',
+    async (how, label) => {
+      const { tenant, actor } = await endedTenant(label);
+      const id = { tenantId: tenant.tenantId, endsOn: day.date };
+      const real = t.deps.storage.client;
+      let built = '';
+      // The row lets go of the key, then the store keeps the file and the answer is lost.
+      const lost = {
+        ...t.deps.storage,
+        client: {
+          send: async (command: Parameters<typeof real.send>[0]) => {
+            if (!(command instanceof PutObjectCommand)) return real.send(command);
+            built = command.input.Key as string;
+            if (how === 'cancelled') {
+              await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+            } else {
+              await buildTenantExport(live(), id);
+            }
+            await real.send(command);
+            throw new Error('the answer never came');
+          },
+        },
+      } as unknown as Deps['storage'];
+
+      await expect(buildTenantExport({ ...live(), storage: lost }, id)).rejects.toThrow(
+        'the answer never came',
+      );
+
+      expect(await exportObjects(tenant.tenantId)).toContain(built);
+      // A takeover records the key too.
+      const times = how === 'cancelled' ? 1 : 2;
+      expect(await discardedKeys(tenant.tenantId)).toEqual(Array(times).fill(built));
+    },
+  );
 
   // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
   it('does not let a build from before a cancel mark the row of the same date set again', async () => {

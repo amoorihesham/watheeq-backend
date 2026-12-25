@@ -1,7 +1,8 @@
 # Phase 12 - A tenant's end follows the 35-day timeline, and a stuck deletion is stopped and escalated (backend)
 
 Inputs: the owner's decisions of 2026-12-24 (A: the new end timeline, B: the export of a cancelled end, C: docs; and that this work is phase 12, with billing moved to phase 13 and support to phase 14), [roadmap.md](../roadmap.md), [phase-11.md](phase-11.md) (Defaults taken, Waiting for the owner, Deferred hardening, Retro), [operator-prd.md](../operator-prd.md) O6, FR-O6.1 to FR-O6.6, NFR-O4, D4b, D11, [prd.md](../prd.md) FR-8.12b and FR-8.12c, [operator-design.md](../operator-design.md) section 6, [design.md](../design.md), [codebase.md](../codebase.md) sections 2, 7, 8, 9, ADR [0001](../decisions/0001-residency-and-portable-infrastructure.md), [0016](../decisions/0016-database-roles-and-the-deletion-path.md), [0017](../decisions/0017-tenant-read-only-gate-export-and-deletion-run.md), contracts [openapi.yaml](../../contracts/openapi.yaml) v0.21.1 and [operator.yaml](../../contracts/operator.yaml) v0.8.0.
-Status: approved at gate 1 on 2026-12-24 with Q2 (c) and the defaults; later on 2026-12-24 the owner replaced Q1's resolution with their own design (no new state, one record per deletion attempt, a deletion summary on the tenant page, a read-only attempt list), and this plan follows it. T1 to T22 are built; the retro has not run.
+Status: approved at gate 1 on 2026-12-24 with Q2 (c) and the defaults; later on 2026-12-24 the owner replaced Q1's resolution with their own design (no new state, one record per deletion attempt, a deletion summary on the tenant page, a read-only attempt list), and this plan follows it.
+T1 to T22 are built; the retro has not run.
 
 ## Goal
 
@@ -35,10 +36,15 @@ The PRDs promise deletion within 35 days of the end.
   Met: `a cancel removes the stored export` in `src/organization/commands/cancel-tenant-end.test.ts`, and `src/sweep/discard-exports.test.ts`.
 - [x] Rule: a tenant ended before this change follows the new days with no data rewrite, including one whose `deletion_attempts`, `deletion_failed_at`, and `deletion_next_at` were set under the old hourly retry.
   Met: `test/end-timeline-existing-data.test.ts`.
-- Rule: no file in `src/` or `migrations/` written by this phase states a day number of the end window except `tenant-lifecycle.ts` and the new migration; tests seed end dates through the named helpers of `test/support/tenant-lifecycle.ts`, except the two hand-written tables, the hand-written closing-day block of `test/tenant-read-only.test.ts` (`the day an ended tenant closes`), and the phase 12 demo's assertions on the day numbers.
-- Docs: both PRDs, ADRs 0001, 0016, and 0017, the design docs, the roadmap, and both contracts state 30 read-only days, deletion from day 31, retries on days 32 to 36, and deletion within 35 days of the end.
-- Docs: the roadmap lists this phase as phase 12, billing (O3) as phase 13, and support (O4) as phase 14, and every other mention of phase 12 or 13 that meant billing or support says 13 or 14, except migration 0038's header, which is never edited.
-- Docs: the owner's decisions on `REVOKE TEMPORARY`, the operator record, the two repo rules, the phase 11 retro, and the two tenant kinds of phase 13 (billing) are recorded.
+- [x] Rule: no file in `src/` or `migrations/` written by this phase states a day number of the end window except `tenant-lifecycle.ts` and the new migration; tests seed a tenant's end window through the named helpers of `test/support/tenant-lifecycle.ts`, except the two hand-written tables, the hand-written closing-day block of `test/tenant-read-only.test.ts` (`the day an ended tenant closes`), the phase 12 demo's assertions on the day numbers, and the old data of `test/end-timeline-existing-data.test.ts`.
+  Met: the day numbers are in `src/organization/core/tenant-lifecycle.ts:6` and `migrations/0043_end_timeline.sql:2`; the helpers are `test/support/tenant-lifecycle.ts:22-33`; the exceptions are those of `docs/codebase.md:309`.
+  Read as positions in the window: the promised lengths in the urgent emails (`src/notifications/core/operator-email-templates.ts:69` and `:81`) and end dates that open no window (a date still ahead, or a long-deleted tenant's) are not counted.
+- [x] Docs: both PRDs, ADRs 0001, 0016, and 0017, `operator-design.md`, the roadmap, and both contracts state the new days for what each covers: 30 read-only days, deletion from day 31, at most 5 daily retries, and deletion within 35 days of the end.
+  Met: `docs/prd.md:76` and `:413`; `docs/operator-prd.md:59-60`, `:200`, and `:229` (days 32 to 36); `docs/decisions/0001-residency-and-portable-infrastructure.md:37-38`; `docs/decisions/0016-database-roles-and-the-deletion-path.md:48` and `:54`; `docs/decisions/0017-tenant-read-only-gate-export-and-deletion-run.md:63-69`; `docs/operator-design.md:101` and `:150`; `docs/roadmap.md:33` and `:291`; `contracts/openapi.yaml:30` and `:2786`; `contracts/operator.yaml:79` and `:760`.
+- [x] Docs: the roadmap lists this phase as phase 12, billing (O3) as phase 13, and support (O4) as phase 14, and every other mention of phase 12 or 13 that meant billing or support says 13 or 14, except migration 0038's header, which is never edited.
+  Met: `docs/roadmap.md:33-35`, `:277-279`, and `:283`; `docs/operator-design.md:99`; `docs/phases/phase-11.md:864` and `:867`.
+- [x] Docs: the owner's decisions on `REVOKE TEMPORARY`, the operator record, the two repo rules, the phase 11 retro, and the two tenant kinds of phase 13 (billing) are recorded.
+  Met: `docs/roadmap.md:76-80` and `:283-286`; `docs/codebase.md:286` and `:305`; `docs/phases/phase-11.md:822-823` and `:856`.
 
 ## Issues from the other side
 
@@ -165,8 +171,10 @@ Both are resolved; the resolution is written under each.
   Why: the attempt number restarts at 1 when a cancelled date is set again, so a build from before the cancel could mark the new row with its old archive.
 - A build whose `markExportReady` matches no row (the end was cancelled, the tenant was deleted, or a later build claimed the row) records its own key in `tenant_export_discards`.
   Why: a discard of that key may already be done with, from before the object was stored.
-- A failed build records no discard of its own: its row keeps the key, which the retry's claim discards, or a cancel discards (T20), or the tenant's deletion removes with the `exports/<tenantId>/` folder.
+- A failed build whose row still holds its key records no discard: the row keeps the key, which the retry's claim discards, or a cancel discards (T20), or the tenant's deletion removes with the `exports/<tenantId>/` folder.
   Why: the last failed attempt of a window has no retry, and from then on only the deletion is left, which removes the folder whatever the rows say.
+- A build whose upload fails after its row let go of the key (cancelled, taken over, or deleted) records that key as a discard.
+  Why: the store may have completed the upload all the same.
 - `tenant_export_discards` is a tenant table in `TENANT_DATA_TABLES`, and its `storage_key` is classified in `ERASURE_COLUMNS` as not personal (it holds IDs and a date only); `tenant_deletion_runs.result` is classified there as not personal too.
   Why: the deletion schema test and the erasure walk fail on an unclassified table or column.
 - `.product-sync` says `phase: 12` from slice A (T4) and gets the new `contract_sha` when each handoff opens.
@@ -257,7 +265,7 @@ deleted   state deleted   { result: succeeded, attempts: 2, lastRunAt: 2027-03-3
 - Success: step 3's transaction, which sets `deleted_at`, also closes the record as `succeeded` with `finished_at` from the app clock, the one that wrote `started_at`; `deleted_at` stays on the database clock, and the success clears `deletion_stopped_at` and `deletion_next_at`.
 - Failure: under the tenant lock, `recordDeletionFailure` closes the open record as `failed`, or, when there is none and the tenant is not stopped, deleted, or no longer due, adds one to `deletion_attempts` and inserts a record already closed as `failed`; it sets `deletion_failed_at` (the same instant) and `deletion_next_at` (the first 00:00 Riyadh after the run started); on the first failure it writes `tenant.deletion_failed` and alerts; when `deletion_attempts >= 6` it also sets `deletion_stopped_at`, writes `tenant.deletion_stopped`, and queues `tenant_deletion_stopped` to every active Owner; otherwise nothing else.
 - Reads: `getTenant` and `listTenants` derive `deletion` from the tenant row they already read, with four more columns (`deletion_attempts`, `deletion_failed_at`, `deletion_next_at`, `deletion_stopped_at`); `listTenantDeletionRuns` reads `tenant_deletion_runs` for one tenant after the same existence check as `getTenant`.
-- Build: one transaction claims the export row (one more attempt, this build's key, the time of the next try) and records the key of an earlier unfinished build as a discard; the upload follows outside any transaction; the ready mark matches the row by the build's key, and a mark that matches no row records that key as a discard.
+- Build: one transaction claims the export row (one more attempt, this build's key, the time of the next try) and records the key of an earlier unfinished build as a discard; the upload follows outside any transaction; the ready mark matches the row by the build's key, and a mark that matches no row, or a failed upload whose row no longer holds the key, records that key as a discard.
 - Cancel (Q2 (c)): in the transaction as today, plus one `tenant_export_discards` row for the key the deleted export row held, in any state (`deleteTenantExport` returns it); after the commit, delete the object by that key under `S3_TIMEOUT_MS`, then the discard row; any failure is swallowed and the sweep's discard step, which runs every pass, finishes it.
 
 ### Where the old days live (grep of 2026-12-24)
@@ -773,3 +781,10 @@ The attempt list of that deleted tenant:
   The unique key named as a guard in T19 is gone.
 - Slice B5 review mutation (2026-12-25; `discard-exports.test.ts`, `lost-lock.test.ts`, `build-tenant-export.test.ts`, and `cancel-tenant-end.test.ts`, 68 cases, restored after):
   the delete by id, `deleteExportDiscard` made to delete every row of the key again (callers: `cancelTenantEnd` in the test's cancel, and the sweep's `tick`), failed the cancel-against-build and sweep-against-record cases of `discard-exports.test.ts` (2 of 68).
+- Slice B5 review fix (2026-12-25): an upload that fails after its row let go of the key now records a discard, since the store may have completed it.
+  Mutations, each alone and restored after, `build-tenant-export.test.ts`, 32 cases, in `buildTenantExport` (caller: the test's direct call):
+  the discard of a failed upload removed failed the cancelled and taken-over cases (2 of 32);
+  its condition made always true, so a row that still holds the key is discarded too, failed the before-a-cancel and died-build cases (2 of 32).
+- Exit criteria wording (2026-12-25), for the owner to see, since two were narrowed or read before being ticked:
+  the docs criterion asked every listed document for "retries on days 32 to 36, and deletion within 35 days of the end", but the contracts give 30 days, day 31, and at most 5 daily retries, and only the operator PRD names days 32 to 36; it now asks each document for what it covers, and `design.md`, which states no day of the timeline, is no longer listed;
+  the day-number criterion now says "a tenant's end window", as `docs/codebase.md` section 8 does, names the existing-data test among the exceptions, and counts neither a promised length ("within 35 days") nor an end date that opens no window.
