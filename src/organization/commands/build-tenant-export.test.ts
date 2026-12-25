@@ -941,7 +941,8 @@ describe('a cancelled end', () => {
     expect(won).toMatch(buildKey(tenant.tenantId, day.date));
     expect(lost).toMatch(buildKey(tenant.tenantId, day.date));
     expect(won).not.toBe(lost);
-    expect(await discardedKeys(tenant.tenantId)).toEqual([lost]);
+    // Recorded by the takeover, and again by the lost build's mark that matched no row.
+    expect(await discardedKeys(tenant.tenantId)).toEqual([lost, lost]);
     expect((await readZip(await objectAt(won))).has('export.json')).toBe(true);
   });
 
@@ -963,21 +964,14 @@ describe('a cancelled end', () => {
     expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
   });
 
-  // Guard: UNIQUE on tenant_export_discards.storage_key (migration 0046).
-  it('records a discarded key once', async () => {
+  it('keeps each record of one key as its own discard', async () => {
     const { tenant } = await endedTenant('Tamarisk');
     const key = `exports/${tenant.tenantId}/${day.date}/export.zip`;
 
     await insertExportDiscard(t.deps.db, tenant.tenantId, key, DEMO_INSTANT);
     await insertExportDiscard(t.deps.db, tenant.tenantId, key, DEMO_INSTANT);
 
-    expect(await discardedKeys(tenant.tenantId)).toEqual([key]);
-    await expect(
-      t.deps.db
-        .insertInto('tenant_export_discards')
-        .values({ tenant_id: tenant.tenantId, storage_key: key, created_at: DEMO_INSTANT })
-        .execute(),
-    ).rejects.toMatchObject({ code: '23505' });
+    expect(await discardedKeys(tenant.tenantId)).toEqual([key, key]);
   });
 });
 

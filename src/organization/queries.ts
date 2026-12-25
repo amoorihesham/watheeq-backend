@@ -666,15 +666,16 @@ export async function findNextExportDue(
 }
 
 /**
- * Records a stored export file to remove: one that no export row will name any more. A key is
- * recorded once, however often it is given.
+ * Records a stored export file to remove: one that no export row will name any more. Each record is
+ * its own row, so removing an earlier record of a key never takes a later one. Returns its id.
  */
 export async function insertExportDiscard(db: Db, tenantId: string, storageKey: string, at: Date) {
-  await db
+  const { id } = await db
     .insertInto('tenant_export_discards')
     .values({ tenant_id: tenantId, storage_key: storageKey, created_at: at })
-    .onConflict((oc) => oc.column('storage_key').doNothing())
-    .execute();
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return id;
 }
 
 /**
@@ -684,20 +685,20 @@ export async function insertExportDiscard(db: Db, tenantId: string, storageKey: 
 export async function findOldestExportDiscards(db: Db, limit: number) {
   const rows = await db
     .selectFrom('tenant_export_discards')
-    .select(['tenant_id', 'storage_key'])
+    .select(['tenant_id', 'id', 'storage_key'])
     .orderBy('created_at')
     .orderBy('id')
     .limit(limit)
     .execute();
-  return rows.map((row) => ({ tenantId: row.tenant_id, storageKey: row.storage_key }));
+  return rows.map((row) => ({ tenantId: row.tenant_id, id: row.id, storageKey: row.storage_key }));
 }
 
-/** Forgets a discarded key; call it only once its object is gone. */
-export async function deleteExportDiscard(db: Db, tenantId: string, storageKey: string) {
+/** Forgets one discard; call it only once its object is gone. */
+export async function deleteExportDiscard(db: Db, tenantId: string, id: string) {
   await db
     .deleteFrom('tenant_export_discards')
     .where('tenant_id', '=', tenantId)
-    .where('storage_key', '=', storageKey)
+    .where('id', '=', id)
     .execute();
 }
 

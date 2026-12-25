@@ -209,6 +209,7 @@ day 36  5 Apr   fifth retry fails: retries stop, urgent email, tenant.deletion_s
                      unique (tenant_id) where finished_at is null; index (tenant_id, started_at desc)
                      grants as the other kept tables; in TENANT_KEPT_TABLES, never deleted by the run
 0046 export discards tenant_export_discards (id, tenant_id, storage_key, created_at)   (Q2 (c))
+0047 one per record  tenant_export_discards: UNIQUE (storage_key) dropped
 ```
 
 The deletion summary on `Tenant` (read from the tenant row, Q1):
@@ -765,3 +766,10 @@ The attempt list of that deleted tenant:
 - T22 mutations (2026-12-24, each alone and restored after; `test/demo/phase-12.test.ts`, 8 cases):
   the stop, the cap condition of `recordDeletionFailure` made never true (caller: the demo's sweep pass), failed the day 36 case (1 of 8);
   the cancel's delete, the `removeDiscardedExport` call removed from `cancelTenantEnd` (caller: the server's cancel route), failed tenant C's case (1 of 8).
+- Slice B5 review fix (2026-12-25): a cancel that had deleted the object but not yet its row could lose a file.
+  A build that finished in between recorded the same key, the unique key wrote nothing, and the cancel then removed the only row; a takeover after a lost sweep lock had the same race.
+  Each record is now its own row (migration 0047), removed by its id, so one key can be listed more than once and each removal of it is harmless.
+  The cancel and the sweep each delete only the row they acted on; the takeover only records.
+  The unique key named as a guard in T19 is gone.
+- Slice B5 review mutation (2026-12-25; `discard-exports.test.ts`, `lost-lock.test.ts`, `build-tenant-export.test.ts`, and `cancel-tenant-end.test.ts`, 68 cases, restored after):
+  the delete by id, `deleteExportDiscard` made to delete every row of the key again (callers: `cancelTenantEnd` in the test's cancel, and the sweep's `tick`), failed the cancel-against-build and sweep-against-record cases of `discard-exports.test.ts` (2 of 68).

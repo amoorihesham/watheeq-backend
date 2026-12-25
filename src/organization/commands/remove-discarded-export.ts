@@ -16,8 +16,8 @@ export function findExportDiscardsDue({ db }: Pick<Deps, 'db'>) {
  */
 export async function removeDiscardedExport(
   { db, storage }: Pick<Deps, 'db' | 'storage'>,
-  { tenantId, storageKey }: { tenantId: string; storageKey: string },
+  { tenantId, id, storageKey }: { tenantId: string; id: string; storageKey: string },
 ): Promise<void> {
   await deleteObject(storage, storageKey);
-  await deleteExportDiscard(db, tenantId, storageKey);
+  await deleteExportDiscard(db, tenantId, id);
 }
