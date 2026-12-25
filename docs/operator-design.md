@@ -8,31 +8,33 @@ Status: in progress, started 2026-12-15.
 ## 1. Overview
 
 ```
- Tenant web app                      Operator web app
- (app.watheeq.sa)                    (ops.watheeq.sa)
+ Tenant pages                        Operator pages (/operator)
         │ cookie: tenant session            │ cookie: operator session
-        ▼                                   ▼
-   api.watheeq.sa                     ops-api.watheeq.sa
+        │ calls /api/*                      │ calls /op/*
         └──────────────┬────────────────────┘
-                       ▼   routed by Host header (ADR 0014)
+                       ▼   one web address (ADR 0018)
  ┌──────────────────── one process (ADR 0002) ─────────────────────┐
- │  tenant routes        operator routes                           │
+ │  /api: tenant routes    /op: operator routes                    │
  │  sweep loop (also runs the operator's scheduled work)           │
  └─────────────────────────────────────────────────────────────────┘
 ```
 
 ## 2. Components and what each owns
 
-- **Host routing** (ADR 0014): tenant routes answer only on the tenant API host, operator routes only on the operator API host; any other pairing is `404`.
-  Each host has its own host-only session cookie and its own allowed web origin.
+- **Path routing** (ADR 0018): the path picks the side, tenant routes under `/api` and operator routes under `/op`, and a path without a prefix is `404`.
+  Operator pages are under `/operator`, and operator email links point there.
+  Accounts, sessions, and cookies are separate: each side's cookie has the path of its side, and neither side accepts the other's session.
+  One `Origin` check against `APP_BASE_URL` covers both sides.
+  The app does not check the `Host` header, and it sends no cross-origin headers.
 
 ## 3. Decisions
 
-- **Q1. Shape** (2026-12-15): (b), same process and image, operator routes on their own host name with their own cookie and origin (ADR 0014).
-  Why: the browser never sends the operator cookie to the tenant host, and the operator host can be restricted at the proxy later with no code change.
+- **Q1. Shape** (2026-12-15, replaced by [ADR 0018](decisions/0018-one-origin-split-by-path.md) on 2026-12-25): one process and image, with the operator routes on their own host name, cookie, and origin (ADR 0014).
+  Now: one process and image, one origin split by path, with a separate cookie for each side.
 - **PRD Q1, second half** (when the operator side ships relative to the first deployment): parked for the roadmap.
 - **Phase 10 sign-in** (2026-12-20): TOTP written with `node:crypto`, the secret sealed with AES-256-GCM under `OPERATOR_SECRET_KEY`, a reset relinks through an emailed link that needs the password, sessions of 15 minutes idle and 8 hours, and a contract of its own (ADR 0015).
-- **Phase 10 screens** (2026-12-20): watheeq-front builds a second app for the operator host against `contracts/operator.yaml`.
+- **Phase 10 screens** (2026-12-20, replaced by [ADR 0018](decisions/0018-one-origin-split-by-path.md) on 2026-12-25): watheeq-front was to build a second app for the operator side against `contracts/operator.yaml`.
+  Now: the operator pages are part of the one frontend repo and web address, under `/operator`, built against the same contract.
 
 ## 4. Data model
 
@@ -122,7 +124,7 @@ tenant_export_discards   tenant_id, id, storage_key, created_at   (one per recor
   A failed build is retried after 1, 5, 15, then every 60 minutes.
   A cancel deletes its export at once; a file it cannot delete then, or one that a later, late, or failed build leaves, is recorded in `tenant_export_discards`.
   Each pass of the sweep, after the emails, deletes up to 20 of those files, oldest first, each before its record, for every tenant whatever its state.
-  The General Counsel calls `getTenantExport` on the tenant host and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
+  The General Counsel calls `getTenantExport` under `/api` and gets a short-lived link (409 `export_not_ready` while it builds, 404 outside the window); operators never see the link.
 - **Reminder:** queued on any pass from day 24 to day 30 of an end, once per end date and address (a unique key refuses the repeats).
 - **Deletion run:** the sweep lists tenants due with the database's own Riyadh date, deletes stored objects by prefix, then in one transaction deletes the tenant's tables in children-before-parents order and the rate-limit rows holding its people's emails, calls `delete_tenant_audit_events`, and marks the tombstone.
   It then writes `tenant.deleted` with no operator and, in the same transaction, queues the certificate with the deletion date and the backup expiry date (`BACKUP_RETENTION_DAYS`, 1 to 25, default 25).

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.22.1
+  version: 0.23.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -50,8 +50,11 @@ info:
     - `/requests`: the "GC replaced" email (`gc_replaced`), sent to the former GC in Arabic and English, where they now read the whole tenant; it names only the event.
     - `/requests` also carries the "work moved to you" email (`work_reassigned_to_gc`), sent to the GC when a handler's open requests move to them; the list shows what moved, and the email names only the event.
 servers:
-  - url: /
-    description: Paths are relative to the API's own origin; locally that is http://localhost:3000, and each client reads the base URL from its own config.
+  - url: /api
+    description: |
+      Relative to the web app's own origin, the full path is `/api` + the path (`/auth/login` is `/api/auth/login`).
+      The proxy passes the prefix through unchanged, and paths without the prefix are 404 (ADR 0018).
+      Locally the backend itself listens on http://localhost:3000.
 
 security:
   - session: []
@@ -278,7 +281,7 @@ paths:
           headers:
             Set-Cookie:
               description: The session cookie (see the `session` security scheme).
-              schema: { type: string, example: watheeq_session=s_9f2c...; Path=/; HttpOnly; Secure; SameSite=Lax }
+              schema: { type: string, example: watheeq_session=s_9f2c...; Path=/api; HttpOnly; Secure; SameSite=Lax }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
@@ -2368,9 +2371,10 @@ components:
       name: watheeq_session
       description: |
         Server-side session (ADR 0007).
-        `HttpOnly`, `Secure`, `SameSite=Lax` cookie set by `POST /auth/login` and cleared by `POST /auth/logout`.
+        `HttpOnly`, `Secure`, `SameSite=Lax` cookie with `Path=/api`, set by `POST /auth/login` and cleared by `POST /auth/logout`.
         The session ends after 30 minutes idle or 12 hours in total, on deactivation, and on password reset.
-        State-changing calls (POST, PUT, PATCH, DELETE) must carry an `Origin` header equal to the frontend origin, or they are refused with 403 `origin_not_allowed`.
+        State-changing calls (POST, PUT, PATCH, DELETE) must carry an `Origin` header equal to the origin of the web app (`APP_BASE_URL`), or they are refused with 403 `origin_not_allowed`, sign-in included.
+        The tenant and operator sides share that one web origin and that one check (ADR 0018).
         The frontend sends credentials with every call and never reads the cookie.
 
   parameters:

@@ -202,7 +202,7 @@ let noteRequestId: string;
 async function call(a: typeof app, method: string, path: string, cookie: string, json?: object) {
   const res = await a.inject({
     method: method as 'GET',
-    url: path,
+    url: `/api${path}`,
     headers: {
       origin: t.deps.config.APP_BASE_URL,
       cookie,
@@ -216,7 +216,7 @@ async function call(a: typeof app, method: string, path: string, cookie: string,
 async function login(a: typeof app, email: string): Promise<string> {
   const res = await a.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });

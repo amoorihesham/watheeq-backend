@@ -29,14 +29,14 @@ async function signIn() {
   const { email, secret } = await addActiveOperator(t.deps, { at: DEMO_INSTANT });
   const res = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/op/auth/login',
     payload: { email, password: TEST_PASSWORD, code: authenticatorCode(secret, DEMO_INSTANT) },
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+    headers: { origin: t.deps.config.APP_BASE_URL },
   });
   return { watheeq_ops_session: res.cookies[0]?.value ?? '' };
 }
 const me = (cookies: Record<string, string>) =>
-  app.inject({ method: 'GET', url: '/me', headers: { host: 'ops.localhost' }, cookies });
+  app.inject({ method: 'GET', url: '/op/me', cookies });
 const at = (ms: number) => {
   current = new Date(DEMO_INSTANT.getTime() + ms);
 };

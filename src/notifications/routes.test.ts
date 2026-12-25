@@ -14,7 +14,7 @@ let request: Awaited<ReturnType<typeof submitRequest>>;
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -25,14 +25,14 @@ async function cookieFor(email: string) {
 const list = async (query: string, email: string | null) =>
   app.inject({
     method: 'GET',
-    url: `/notifications${query}`,
+    url: `/api/notifications${query}`,
     headers: email ? { cookie: await cookieFor(email) } : {},
   });
 
 const markRead = async (id: string, email: string | null) =>
   app.inject({
     method: 'POST',
-    url: `/notifications/${id}/read`,
+    url: `/api/notifications/${id}/read`,
     headers: {
       origin: t.deps.config.APP_BASE_URL,
       ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -46,7 +46,7 @@ beforeAll(async () => {
   // The GC accepts Sara's request for Handler One through the API, as the triage screen does.
   const accept = await app.inject({
     method: 'POST',
-    url: `/requests/${request.id}/accept`,
+    url: `/api/requests/${request.id}/accept`,
     payload: { handlerId: tenant.handlerOne.id },
     headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(tenant.gc.email) },
   });

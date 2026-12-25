@@ -38,8 +38,6 @@ x-api: &api
     # The origin the suite opens: the only Origin accepted on state-changing requests, and the base
     # of every email link. Override it for another port, such as a Vite preview build on 4173.
     APP_BASE_URL: ${E2E_APP_BASE_URL:-http://localhost:5173}
-    # The operator app is not part of the profile yet; these only satisfy the config check.
-    OPERATOR_APP_BASE_URL: http://ops.localhost:5174
     # A random value for this profile only (32 bytes, base64); never a real secret.
     OPERATOR_SECRET_KEY: 5s/+lPoM5UGVL83gOBMSjWht0XFKBuSLi0V0qyGLXx8=
 
@@ -123,14 +121,13 @@ services:
         condition: service_healthy
       s3:
         condition: service_healthy
-    # The slim image has no curl; Node asks /me, which answers 401 once the server is up. The call
-    # names the host `localhost` (API_HOST's default): any other Host header gets 404.
+    # The slim image has no curl; Node asks /api/me, which answers 401 once the server is up.
     healthcheck:
       test:
         - CMD
         - node
         - -e
-        - "require('http').get({ host: '127.0.0.1', port: 3000, path: '/me', headers: { host: 'localhost:3000' } }, (r) => process.exit(r.statusCode === 401 ? 0 : 1)).on('error', () => process.exit(1))"
+        - "require('http').get({ host: '127.0.0.1', port: 3000, path: '/api/me' }, (r) => process.exit(r.statusCode === 401 ? 0 : 1)).on('error', () => process.exit(1))"
       interval: 1s
       timeout: 3s
       retries: 30

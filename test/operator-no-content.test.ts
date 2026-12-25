@@ -82,13 +82,13 @@ function send(
   options: { path: string; payload?: object; cookie?: string; query?: string },
 ) {
   const op = contract.operation(operationId);
-  const headers: Record<string, string> = { host: 'ops.localhost' };
-  if (op.method !== 'GET') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
+  const headers: Record<string, string> = {};
+  if (op.method !== 'GET') headers.origin = t.deps.config.APP_BASE_URL;
   if (options.cookie) headers.cookie = options.cookie;
   return app
     .inject({
       method: op.method as 'GET' | 'POST' | 'PUT',
-      url: options.path + (options.query ?? ''),
+      url: `/op${options.path}${options.query ?? ''}`,
       headers,
       ...(options.payload ? { payload: options.payload } : {}),
     })

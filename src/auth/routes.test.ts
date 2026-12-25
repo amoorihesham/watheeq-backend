@@ -49,7 +49,12 @@ afterAll(() => app.close());
 
 // Every state-changing call carries the frontend's Origin, as a browser on that page would.
 const post = (url: string, payload: object) =>
-  app.inject({ method: 'POST', url, payload, headers: { origin: t.deps.config.APP_BASE_URL } });
+  app.inject({
+    method: 'POST',
+    url: `/api${url}`,
+    payload,
+    headers: { origin: t.deps.config.APP_BASE_URL },
+  });
 const signupBody = (email: string) => ({ email, name: 'Sara', locale: 'ar' });
 
 describe('POST /auth/signup', () => {
@@ -374,7 +379,7 @@ function sessionCookieOf(res: { cookies: { name: string; value: string }[] }) {
 const logIn = async (email: string, password = PASSWORD) =>
   post('/auth/login', { email, password });
 const getMe = (cookie?: string) =>
-  app.inject({ method: 'GET', url: '/me', headers: cookie ? { cookie } : {} });
+  app.inject({ method: 'GET', url: '/api/me', headers: cookie ? { cookie } : {} });
 
 describe('POST /auth/login', () => {
   it("answers 200 with the GC's Me and sets the session cookie", async () => {
@@ -390,7 +395,7 @@ describe('POST /auth/login', () => {
     expect(res.cookies).toEqual([
       expect.objectContaining({
         name: 'watheeq_session',
-        path: '/',
+        path: '/api',
         httpOnly: true,
         secure: true,
         sameSite: 'Lax',
@@ -527,7 +532,7 @@ describe('PATCH /me', () => {
   const patch = (cookie: string, payload: object) =>
     app.inject({
       method: 'PATCH',
-      url: '/me',
+      url: '/api/me',
       payload,
       headers: { origin: t.deps.config.APP_BASE_URL, cookie },
     });
@@ -596,7 +601,7 @@ describe('PATCH /me', () => {
   it('answers 401 with no session', async () => {
     const res = await app.inject({
       method: 'PATCH',
-      url: '/me',
+      url: '/api/me',
       payload: { name: 'X', locale: 'en' },
       headers: { origin: t.deps.config.APP_BASE_URL },
     });
@@ -612,14 +617,23 @@ describe('POST /auth/logout', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: '/auth/logout',
+      url: '/api/auth/logout',
       headers: { origin: t.deps.config.APP_BASE_URL, cookie },
     });
 
     expect(res.statusCode).toBe(204);
     assertMatchesContract('logout', res);
     expect(res.cookies).toEqual([
-      expect.objectContaining({ name: 'watheeq_session', value: '', maxAge: 0, path: '/' }),
+      // A clear carries the path of the set, or the browser keeps the cookie.
+      expect.objectContaining({
+        name: 'watheeq_session',
+        value: '',
+        path: '/api',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax',
+        maxAge: 0,
+      }),
     ]);
     // Sent by hand, as someone holding a copy would: the server ended it, not the browser.
     expect((await getMe(cookie)).statusCode).toBe(401);
@@ -630,31 +644,5 @@ describe('POST /auth/logout', () => {
 
     expect(res.statusCode).toBe(401);
     assertMatchesContract('logout', res);
-  });
-});
-
-describe('CORS', () => {
-  const preflight = (origin: string) =>
-    app.inject({
-      method: 'OPTIONS',
-      url: '/auth/login',
-      headers: {
-        origin,
-        'access-control-request-method': 'POST',
-        'access-control-request-headers': 'content-type',
-      },
-    });
-
-  it('lets the frontend call with credentials', async () => {
-    const res = await preflight(t.deps.config.APP_BASE_URL);
-
-    expect(res.headers['access-control-allow-origin']).toBe(t.deps.config.APP_BASE_URL);
-    expect(res.headers['access-control-allow-credentials']).toBe('true');
-  });
-
-  it('names only the frontend, so a browser on another site gets no permission', async () => {
-    const res = await preflight('https://evil.example');
-
-    expect(res.headers['access-control-allow-origin']).not.toBe('https://evil.example');
   });
 });

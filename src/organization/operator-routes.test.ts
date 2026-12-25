@@ -39,12 +39,12 @@ afterAll(() => app.close());
 const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
   app.inject({
     method: 'POST',
-    url,
+    url: `/op${url}`,
     payload,
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
+    headers: { origin: t.deps.config.APP_BASE_URL, ...headers },
   });
 const get = (url: string, headers: Record<string, string> = {}) =>
-  app.inject({ method: 'GET', url, headers: { host: 'ops.localhost', ...headers } });
+  app.inject({ method: 'GET', url: `/op${url}`, headers: { ...headers } });
 const reply = (res: { body: string }) => JSON.parse(res.body) as Record<string, unknown>;
 
 async function signedIn(role: 'owner' | 'support' | 'billing') {
@@ -289,7 +289,7 @@ describe('the Tenant-Admin invite fixes', () => {
   const accept = (token: string) =>
     app.inject({
       method: 'POST',
-      url: '/auth/accept-invite',
+      url: '/api/auth/accept-invite',
       payload: { token, name: 'Layla', password: ACCEPT_PASSWORD, locale: 'en' },
       headers: { origin: t.deps.config.APP_BASE_URL },
     });
@@ -525,9 +525,9 @@ describe('PUT /tenants/{id}/contacts', () => {
   const put = (url: string, payload: object, headers: Record<string, string> = {}) =>
     app.inject({
       method: 'PUT',
-      url,
+      url: `/op${url}`,
       payload,
-      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
+      headers: { origin: t.deps.config.APP_BASE_URL, ...headers },
     });
   const contacts = () => t.deps.db.selectFrom('customer_contacts').select('id').execute();
   const alpha = { name: 'Alpha Example', email: 'alpha@customer.example', locale: 'ar' };
@@ -720,11 +720,10 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
 
     const cancel = await broken.inject({
       method: 'POST',
-      url: `/tenants/${made.tenantId}/end/cancel`,
+      url: `/op/tenants/${made.tenantId}/end/cancel`,
       payload: {},
       headers: {
-        host: 'ops.localhost',
-        origin: t.deps.config.OPERATOR_APP_BASE_URL,
+        origin: t.deps.config.APP_BASE_URL,
         ...owner.headers,
       },
     });

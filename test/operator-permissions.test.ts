@@ -16,7 +16,7 @@ import { makeInvitedTenant } from './support/tenant-admin-invite.ts';
 import { addCustomerContact } from './support/tenant-lifecycle.ts';
 
 /**
- * FR-O1.6 as a table, one real HTTP call per cell, on the operator host. The rows are keyed by the
+ * FR-O1.6 as a table, one real HTTP call per cell, under `/op`. The rows are keyed by the
  * operator contract's operation IDs and must cover every operation that is not `x-status: planned`
  * and nothing else: an operation that goes live without a row fails "has a row for every live
  * operation", so a new endpoint cannot ship without its role cells.
@@ -49,9 +49,9 @@ async function startedLink(purpose: 'enrol' | 'relink') {
   const link = await addOperatorWithLink(t.deps.db, { purpose, at: DEMO_INSTANT });
   const res = await app.inject({
     method: 'POST',
-    url: '/auth/enrol/start',
+    url: '/op/auth/enrol/start',
     payload: { token: link.token },
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+    headers: { origin: t.deps.config.APP_BASE_URL },
   });
   const secret = secretOfUri(String((JSON.parse(res.body) as { otpauthUri: string }).otpauthUri));
   return { token: link.token, secret };
@@ -253,12 +253,12 @@ async function signIn(role: Role) {
 }
 
 function send(call: Call, cookie?: string) {
-  const headers: Record<string, string> = { host: 'ops.localhost' };
-  if (call.method !== 'GET') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
+  const headers: Record<string, string> = {};
+  if (call.method !== 'GET') headers.origin = t.deps.config.APP_BASE_URL;
   if (cookie) headers.cookie = cookie;
   return app.inject({
     method: call.method,
-    url: call.url,
+    url: `/op${call.url}`,
     headers,
     ...(call.payload ? { payload: call.payload } : {}),
   });

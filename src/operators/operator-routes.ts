@@ -17,15 +17,15 @@ import { type ListOperatorEventsQuery, listOperatorEvents } from './list-operato
 import { type ListOperatorsQuery, listOperators } from './list-operators.ts';
 import { findOperatorMe } from './queries.ts';
 import { OPERATOR_SESSION_COOKIE, operatorSessionCookieOptions } from './session-cookie.ts';
-import { operatorOf, registerOperatorSessionHook } from './session-hook.ts';
+import { operatorOf } from './session-hook.ts';
 
 /**
- * The operator operations of this feature, registered in the operator host's scope (see
- * `registerOperatorScope`). Fastify has already checked each body against `contracts/operator.yaml`.
+ * The operator operations of this feature, registered in the `/op` scope, where
+ * `app.ts` also registers the operator session hook.
+ * Fastify has already checked each body against `contracts/operator.yaml`.
  */
 export function registerOperatorRoutes(scope: FastifyInstance, deps: Deps) {
   const contract = scope.operatorContract;
-  registerOperatorSessionHook(scope, deps);
 
   registerOperation(
     scope,

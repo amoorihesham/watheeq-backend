@@ -22,7 +22,7 @@ beforeAll(async () => {
   app = buildApp({ ...t.deps, now: fixedNow(seed.now) });
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email: seed.tenant.gc.email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -32,7 +32,11 @@ afterAll(() => app.close());
 
 const period = `from=${OVERSIGHT_PERIOD.from}&to=${OVERSIGHT_PERIOD.to}`;
 const oversight = async (query: string) => {
-  const res = await app.inject({ method: 'GET', url: `/oversight?${query}`, headers: { cookie } });
+  const res = await app.inject({
+    method: 'GET',
+    url: `/api/oversight?${query}`,
+    headers: { cookie },
+  });
   expect(res.statusCode).toBe(200);
   return res.json();
 };
@@ -44,7 +48,7 @@ async function queue(name: string) {
   do {
     const res = await app.inject({
       method: 'GET',
-      url: `/requests?queue=${name}&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      url: `/api/requests?queue=${name}&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       headers: { cookie },
     });
     expect(res.statusCode).toBe(200);

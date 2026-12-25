@@ -44,7 +44,7 @@ async function agentOf(user: { id: string; email: string }): Promise<Agent> {
   const origin = t.deps.config.APP_BASE_URL;
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email: user.email, password: TEST_PASSWORD },
     headers: { origin },
   });
@@ -60,7 +60,7 @@ async function buildCase(
 ): Promise<Case> {
   const created = await app.inject({
     method: 'POST',
-    url: '/requests',
+    url: '/api/requests',
     payload: {
       serviceType: 'legal_opinion',
       priority: 'normal',
@@ -79,7 +79,7 @@ async function buildCase(
     // Triage confirms the type, as it does for a requester who picked the wrong one.
     const edited = await app.inject({
       method: 'POST',
-      url: `/requests/${requestId}/edit`,
+      url: `/api/requests/${requestId}/edit`,
       payload: {
         serviceType,
         priority: 'normal',
@@ -93,7 +93,7 @@ async function buildCase(
   }
   const accepted = await app.inject({
     method: 'POST',
-    url: `/requests/${requestId}/accept`,
+    url: `/api/requests/${requestId}/accept`,
     payload: { handlerId: handler.id },
     headers: (await agentOf(tenant.gc)).headers,
   });
@@ -101,7 +101,7 @@ async function buildCase(
 
   const thread = await app.inject({
     method: 'POST',
-    url: `/requests/${requestId}/messages`,
+    url: `/api/requests/${requestId}/messages`,
     payload: {
       kind: 'thread',
       body: `Thread reply ${label}`,
@@ -125,7 +125,7 @@ async function buildCase(
   const noteBody = `INTERNAL-NOTE-${label}-${randomUUID()}`;
   const note = await app.inject({
     method: 'POST',
-    url: `/requests/${requestId}/messages`,
+    url: `/api/requests/${requestId}/messages`,
     payload: {
       kind: 'internal_note',
       body: noteBody,
@@ -160,7 +160,7 @@ async function buildCase(
 async function buildSentBack(requester: Agent): Promise<SentBack> {
   const created = await app.inject({
     method: 'POST',
-    url: '/requests',
+    url: '/api/requests',
     payload: {
       serviceType: 'draft_contract',
       priority: 'normal',
@@ -178,7 +178,7 @@ async function buildSentBack(requester: Agent): Promise<SentBack> {
   const gc = await agentOf(tenant.gc);
   const accepted = await app.inject({
     method: 'POST',
-    url: `/requests/${requestId}/accept`,
+    url: `/api/requests/${requestId}/accept`,
     payload: { handlerId: handler.id },
     headers: gc.headers,
   });
@@ -193,7 +193,7 @@ async function buildSentBack(requester: Agent): Promise<SentBack> {
   const reason = `SEND-BACK-REASON-${randomUUID()}`;
   const sent = await app.inject({
     method: 'POST',
-    url: `/requests/${requestId}/send-back`,
+    url: `/api/requests/${requestId}/send-back`,
     payload: { reason },
     headers: gc.headers,
   });
@@ -217,14 +217,14 @@ async function approveAfterSendBack(sb: SentBack): Promise<SentBack & { reply: s
   const gc = await agentOf(tenant.gc);
   const moved = await app.inject({
     method: 'POST',
-    url: `/requests/${sb.requestId}/move`,
+    url: `/api/requests/${sb.requestId}/move`,
     payload: { toStageKey: 'approval' },
     headers: handler.headers,
   });
   expect(moved.statusCode, `move back to approval: ${moved.body}`).toBe(200);
   const reply = await app.inject({
     method: 'POST',
-    url: `/requests/${sb.requestId}/approve`,
+    url: `/api/requests/${sb.requestId}/approve`,
     headers: gc.headers,
   });
   expect(reply.statusCode, `approve: ${reply.body}`).toBe(200);
@@ -281,7 +281,7 @@ describe('internal note guard', () => {
         const { c } = personOf(label);
         const res = await app.inject({
           method: 'GET',
-          url: `/requests/${c.requestId}/messages`,
+          url: `/api/requests/${c.requestId}/messages`,
           headers: handler.headers,
         });
         assertMatchesContract('listMessages', res);
@@ -295,7 +295,7 @@ describe('internal note guard', () => {
         const { c } = personOf(label);
         const res = await app.inject({
           method: 'GET',
-          url: `/attachments/${c.noteFileId}/download-link`,
+          url: `/api/attachments/${c.noteFileId}/download-link`,
           headers: handler.headers,
         });
         assertMatchesContract('downloadAttachment', res);
@@ -314,7 +314,7 @@ describe('internal note guard', () => {
       const { agent, c } = personOf(label);
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${c.requestId}/messages`,
+        url: `/api/requests/${c.requestId}/messages`,
         headers: agent.headers,
       });
       assertMatchesContract('listMessages', res);
@@ -328,7 +328,7 @@ describe('internal note guard', () => {
       const { agent, c } = personOf(label);
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${c.requestId}`,
+        url: `/api/requests/${c.requestId}`,
         headers: agent.headers,
       });
       assertMatchesContract('getRequest', res);
@@ -338,7 +338,7 @@ describe('internal note guard', () => {
 
     it('listRequests: the request is listed with no trace of the note', async () => {
       const { agent, c } = personOf(label);
-      const res = await app.inject({ method: 'GET', url: '/requests', headers: agent.headers });
+      const res = await app.inject({ method: 'GET', url: '/api/requests', headers: agent.headers });
       assertMatchesContract('listRequests', res);
       expect(res.statusCode).toBe(200);
       expect(res.json().items.map((r: { id: string }) => r.id)).toContain(c.requestId);
@@ -349,7 +349,7 @@ describe('internal note guard', () => {
       const { agent, c } = personOf(label);
       const res = await app.inject({
         method: 'GET',
-        url: `/attachments/${c.noteFileId}/download-link`,
+        url: `/api/attachments/${c.noteFileId}/download-link`,
         headers: agent.headers,
       });
       assertMatchesContract('downloadAttachment', res);
@@ -363,7 +363,7 @@ describe('internal note guard', () => {
       const { agent, c } = personOf(label);
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${c.requestId}/messages`,
+        url: `/api/requests/${c.requestId}/messages`,
         payload: {
           kind: 'internal_note',
           body: 'The requester tries to write a note.',
@@ -381,7 +381,7 @@ describe('internal note guard', () => {
       const { agent, c } = personOf(label);
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${c.requestId}/messages`,
+        url: `/api/requests/${c.requestId}/messages`,
         payload: {
           kind: 'thread',
           body: `The requester answers on ${label}.`,
@@ -399,7 +399,7 @@ describe('internal note guard', () => {
       const { agent, c } = personOf(label);
       const res = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: agent.headers,
       });
       assertMatchesContract('listNotifications', res);
@@ -414,7 +414,7 @@ describe('internal note guard', () => {
       const own = await buildCase(agent, `${label}-withdrawn`);
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${own.requestId}/withdraw`,
+        url: `/api/requests/${own.requestId}/withdraw`,
         payload: {},
         headers: agent.headers,
       });
@@ -441,7 +441,7 @@ describe('internal note guard', () => {
     it('listMessages: 404 and no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${plain.requestId}/messages`,
+        url: `/api/requests/${plain.requestId}/messages`,
         headers: lawyerRequester.headers,
       });
       assertMatchesContract('listMessages', res);
@@ -452,7 +452,7 @@ describe('internal note guard', () => {
     it('getRequest: 404 and no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${plain.requestId}`,
+        url: `/api/requests/${plain.requestId}`,
         headers: lawyerRequester.headers,
       });
       assertMatchesContract('getRequest', res);
@@ -463,7 +463,7 @@ describe('internal note guard', () => {
     it('listRequests: their own request is listed, the plain one is not, and no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: '/requests',
+        url: '/api/requests',
         headers: lawyerRequester.headers,
       });
       assertMatchesContract('listRequests', res);
@@ -478,7 +478,7 @@ describe('internal note guard', () => {
     it("downloadAttachment: the note's file is 404 and the error holds no trace", async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/attachments/${plain.noteFileId}/download-link`,
+        url: `/api/attachments/${plain.noteFileId}/download-link`,
         headers: lawyerRequester.headers,
       });
       assertMatchesContract('downloadAttachment', res);
@@ -497,7 +497,7 @@ describe('internal note guard', () => {
           .execute();
         const res = await app.inject({
           method: 'POST',
-          url: `/requests/${plain.requestId}/messages`,
+          url: `/api/requests/${plain.requestId}/messages`,
           payload: noMessage(kind),
           headers: lawyerRequester.headers,
         });
@@ -517,7 +517,7 @@ describe('internal note guard', () => {
     it('listNotifications: the alerts hold no trace of the plain note', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: lawyerRequester.headers,
       });
       assertMatchesContract('listNotifications', res);
@@ -537,7 +537,7 @@ describe('internal note guard', () => {
     it('positive control: the handler lists the note with sendBack set, and gets one alert', async () => {
       const messages = await app.inject({
         method: 'GET',
-        url: `/requests/${sentBack.requestId}/messages`,
+        url: `/api/requests/${sentBack.requestId}/messages`,
         headers: handler.headers,
       });
       assertMatchesContract('listMessages', messages);
@@ -553,7 +553,7 @@ describe('internal note guard', () => {
 
       const alerts = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: handler.headers,
       });
       assertMatchesContract('listNotifications', alerts);
@@ -572,7 +572,7 @@ describe('internal note guard', () => {
     it('listMessages: no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${sentBack.requestId}/messages`,
+        url: `/api/requests/${sentBack.requestId}/messages`,
         headers: plainRequester.headers,
       });
       assertMatchesContract('listMessages', res);
@@ -583,7 +583,7 @@ describe('internal note guard', () => {
     it('getRequest: the request is back at Requester review, with no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${sentBack.requestId}`,
+        url: `/api/requests/${sentBack.requestId}`,
         headers: plainRequester.headers,
       });
       assertMatchesContract('getRequest', res);
@@ -596,7 +596,7 @@ describe('internal note guard', () => {
     it('listRequests: the request is listed, with no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: '/requests',
+        url: '/api/requests',
         headers: plainRequester.headers,
       });
       assertMatchesContract('listRequests', res);
@@ -608,7 +608,7 @@ describe('internal note guard', () => {
     it('listNotifications: no request_sent_back alert and no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: plainRequester.headers,
       });
       assertMatchesContract('listNotifications', res);
@@ -629,7 +629,7 @@ describe('internal note guard', () => {
     it('positive control: the handler finds the note as an event of IDs only', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${plain.requestId}/history`,
+        url: `/api/requests/${plain.requestId}/history`,
         headers: handler.headers,
       });
       assertMatchesContract('getRequestHistory', res);
@@ -652,7 +652,7 @@ describe('internal note guard', () => {
         const { agent, c } = personOf(label);
         const res = await app.inject({
           method: 'GET',
-          url: `/requests/${c.requestId}/history`,
+          url: `/api/requests/${c.requestId}/history`,
           headers: agent.headers,
         });
         assertMatchesContract('getRequestHistory', res);
@@ -664,7 +664,7 @@ describe('internal note guard', () => {
     it('requester who is a lawyer, on the plain requester request: 404 and no trace', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests/${plain.requestId}/history`,
+        url: `/api/requests/${plain.requestId}/history`,
         headers: lawyerRequester.headers,
       });
       assertMatchesContract('getRequestHistory', res);
@@ -676,7 +676,7 @@ describe('internal note guard', () => {
       it('the plain requester is 403 and the error holds no trace', async () => {
         const res = await app.inject({
           method: 'GET',
-          url: `/requests/${sentBack.requestId}/history`,
+          url: `/api/requests/${sentBack.requestId}/history`,
           headers: plainRequester.headers,
         });
         assertMatchesContract('getRequestHistory', res);
@@ -687,7 +687,7 @@ describe('internal note guard', () => {
       it('the handler finds the send-back as IDs only: the note ID, never the reason', async () => {
         const res = await app.inject({
           method: 'GET',
-          url: `/requests/${sentBack.requestId}/history`,
+          url: `/api/requests/${sentBack.requestId}/history`,
           headers: handler.headers,
         });
         assertMatchesContract('getRequestHistory', res);
@@ -713,7 +713,7 @@ describe('internal note guard', () => {
     it('the plain requester is 409 on the sent-back request and the error holds no trace', async () => {
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${sentBack.requestId}/approve`,
+        url: `/api/requests/${sentBack.requestId}/approve`,
         headers: plainRequester.headers,
       });
       assertMatchesContract('approveRequest', res);
@@ -731,7 +731,7 @@ describe('internal note guard', () => {
         .execute();
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${inApproval.requestId}/approve`,
+        url: `/api/requests/${inApproval.requestId}/approve`,
         headers: plainRequester.headers,
       });
       assertMatchesContract('approveRequest', res);
@@ -753,7 +753,7 @@ describe('internal note guard', () => {
     const send = (requestId: string, agent: Agent) =>
       app.inject({
         method: 'POST',
-        url: `/requests/${requestId}/${path}`,
+        url: `/api/requests/${requestId}/${path}`,
         ...(payload ? { payload } : {}),
         headers: agent.headers,
       });
@@ -775,7 +775,7 @@ describe('internal note guard', () => {
       if (path === 'court-resume') {
         const started = await app.inject({
           method: 'POST',
-          url: `/requests/${own.requestId}/court-wait`,
+          url: `/api/requests/${own.requestId}/court-wait`,
           payload: { nextHearingDate: '2099-12-14' },
           headers: handler.headers,
         });
@@ -810,7 +810,7 @@ describe('internal note guard', () => {
     async function log(by: Agent, serviceType: string, subject: string, acceptNow: boolean) {
       const res = await app.inject({
         method: 'POST',
-        url: '/requests',
+        url: '/api/requests',
         payload: {
           serviceType,
           priority: 'normal',
@@ -847,7 +847,7 @@ describe('internal note guard', () => {
       loggedByHandler = await log(logger, 'legal_opinion', 'Visibility logged by handler', false);
       const accepted = await app.inject({
         method: 'POST',
-        url: `/requests/${loggedByHandler.id}/accept`,
+        url: `/api/requests/${loggedByHandler.id}/accept`,
         payload: { handlerId: assignee.id },
         headers: gc.headers,
       });
@@ -879,7 +879,7 @@ describe('internal note guard', () => {
     }
 
     async function idsListed(agent: Agent, url: string) {
-      const res = await app.inject({ method: 'GET', url, headers: agent.headers });
+      const res = await app.inject({ method: 'GET', url: `/api${url}`, headers: agent.headers });
       assertMatchesContract('listRequests', res);
       expect(res.statusCode, `${url}: ${res.body}`).toBe(200);
       return { ids: res.json().items.map((r: { id: string }) => r.id) as string[], body: res.body };
@@ -911,7 +911,7 @@ describe('internal note guard', () => {
           for (const path of ['', '/history', '/messages']) {
             const res = await app.inject({
               method: 'GET',
-              url: `/requests/${logged.id}${path}`,
+              url: `/api/requests/${logged.id}${path}`,
               headers: who().headers,
             });
             expect(res.statusCode, `${path}: ${res.body}`).toBe(404);
@@ -922,7 +922,11 @@ describe('internal note guard', () => {
 
       it('has no alert and no unread count for any of them', async () => {
         for (const url of ['/notifications', '/notifications?unreadOnly=true']) {
-          const res = await app.inject({ method: 'GET', url, headers: who().headers });
+          const res = await app.inject({
+            method: 'GET',
+            url: `/api${url}`,
+            headers: who().headers,
+          });
           assertMatchesContract('listNotifications', res);
           expect(res.statusCode).toBe(200);
           expectNoTraceOf(res.body, secretsOfLogged([...hidden()]));
@@ -936,7 +940,7 @@ describe('internal note guard', () => {
       }
       const res = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: manager.headers,
       });
       expect(res.json()).toMatchObject({ items: [], unreadCount: 0 });
@@ -946,7 +950,7 @@ describe('internal note guard', () => {
       expect((await idsListed(logger, '/requests')).ids).toEqual([]);
       const res = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: logger.headers,
       });
       expect(res.json()).toMatchObject({ items: [], unreadCount: 0 });
@@ -961,7 +965,7 @@ describe('internal note guard', () => {
       expect(ids).not.toContain(waitingInvestigation.id);
       const res = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: assignee.headers,
       });
       expect(res.body).toContain(investigation.id);
@@ -979,7 +983,7 @@ describe('internal note guard', () => {
     it('positive control: the GC reads figures over the requests holding notes', async () => {
       const res = await app.inject({
         method: 'GET',
-        url: '/oversight',
+        url: '/api/oversight',
         headers: (await agentOf(tenant.gc)).headers,
       });
       assertMatchesContract('getOversight', res);
@@ -995,7 +999,11 @@ describe('internal note guard', () => {
       ['a plain requester', () => plainRequester],
       ['a requester who is a lawyer', () => lawyerRequester],
     ])('is 403 for %s, and the error holds no trace', async (_name, who) => {
-      const res = await app.inject({ method: 'GET', url: '/oversight', headers: who().headers });
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/oversight',
+        headers: who().headers,
+      });
       assertMatchesContract('getOversight', res);
       expect(res.statusCode).toBe(403);
       expectNoTraceOf(res.body, everyCase.flatMap(secretsOf));
@@ -1010,7 +1018,7 @@ describe('internal note guard', () => {
       const next = await addUser(t.deps, tenant, `Hadi${randomUUID().slice(0, 8)}`, 'handler');
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${own.requestId}/reassign`,
+        url: `/api/requests/${own.requestId}/reassign`,
         payload: { handlerId: next.id },
         headers: (await agentOf(tenant.gc)).headers,
       });
@@ -1020,7 +1028,7 @@ describe('internal note guard', () => {
 
       const alerts = await app.inject({
         method: 'GET',
-        url: '/notifications',
+        url: '/api/notifications',
         headers: handler.headers,
       });
       assertMatchesContract('listNotifications', alerts);
@@ -1054,7 +1062,7 @@ describe('internal note guard', () => {
       );
       const res = await app.inject({
         method: 'POST',
-        url: `/requests/${own.requestId}/change-requester`,
+        url: `/api/requests/${own.requestId}/change-requester`,
         payload: { email: next.email, name: null },
         headers: (await agentOf(tenant.gc)).headers,
       });

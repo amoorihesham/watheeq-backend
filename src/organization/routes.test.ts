@@ -33,7 +33,7 @@ afterAll(() => app.close());
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -49,7 +49,7 @@ async function call(
 ) {
   return app.inject({
     method,
-    url,
+    url: `/api${url}`,
     ...(payload ? { payload } : {}),
     headers: {
       origin: t.deps.config.APP_BASE_URL,
@@ -440,14 +440,14 @@ afterAll(async () => {
 async function ask(email: string, at = app) {
   const login = await at.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
   const session = login.cookies[0];
   return at.inject({
     method: 'GET',
-    url: '/tenant-export',
+    url: '/api/tenant-export',
     headers: session ? { cookie: `${session.name}=${session.value}` } : {},
   });
 }
@@ -656,7 +656,7 @@ describe('GET /tenant-export', () => {
   });
 
   it('answers 401 without a session', async () => {
-    const res = await app.inject({ method: 'GET', url: '/tenant-export' });
+    const res = await app.inject({ method: 'GET', url: '/api/tenant-export' });
     expect(res.statusCode).toBe(401);
   });
 });

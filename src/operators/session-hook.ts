@@ -23,8 +23,8 @@ async function resumeOperatorSession(
 
 /**
  * Turns the `watheeq_ops_session` cookie into `request.operator` for every non-public route of the
- * scope it is registered in, or answers 401. The tenant hook reads a different cookie and returns
- * early on this host, so neither side ever sees the other's session.
+ * scope it is registered in, or answers 401. The tenant hook reads a different cookie and is
+ * registered only in the `/api` scope, so neither side ever sees the other's session.
  */
 export function registerOperatorSessionHook(scope: FastifyInstance, deps: Deps) {
   scope.decorateRequest('operator', null);

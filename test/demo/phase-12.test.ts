@@ -25,7 +25,7 @@ import { readZip } from '../support/zip-reader.ts';
 
 /**
  * The phase 12 exit demo (phase-12.md T22): the whole timeline of a tenant's end, against a
- * listening server at full password cost, over HTTP on the two hosts. Tenant A's deletion keeps
+ * listening server at full password cost, over HTTP on both sides. Tenant A's deletion keeps
  * failing until it stops, tenant B is deleted on the first try, and tenant C's end is cancelled.
  * Made-up names and reserved domains only (`example.test`, `customer.example`). The day numbers are
  * written here on purpose: this is the owner's timeline made visible.

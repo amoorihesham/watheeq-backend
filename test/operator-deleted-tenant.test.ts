@@ -70,13 +70,13 @@ beforeAll(async () => {
   const owner = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
   const res = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/op/auth/login',
     payload: {
       email: owner.email,
       password: TEST_PASSWORD,
       code: authenticatorCode(owner.secret, DEMO_INSTANT),
     },
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+    headers: { origin: t.deps.config.APP_BASE_URL },
   });
   cookie = `watheeq_ops_session=${res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value}`;
 });
@@ -135,11 +135,10 @@ function send(operationId: string, tenantId: string, body: object | undefined) {
   const op = contract.operation(operationId);
   return app.inject({
     method: op.method as 'GET' | 'POST' | 'PUT',
-    url: op.path.replace('{id}', tenantId),
+    url: `/op${op.path.replace('{id}', tenantId)}`,
     headers: {
-      host: 'ops.localhost',
       cookie,
-      ...(op.method === 'GET' ? {} : { origin: t.deps.config.OPERATOR_APP_BASE_URL }),
+      ...(op.method === 'GET' ? {} : { origin: t.deps.config.APP_BASE_URL }),
     },
     ...(body ? { payload: body } : {}),
   });
@@ -219,18 +218,22 @@ describe('operator commands on a deleting or deleted tenant', () => {
           const owner = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
           const login = await live.inject({
             method: 'POST',
-            url: '/auth/login',
+            url: '/op/auth/login',
             payload: {
               email: owner.email,
               password: TEST_PASSWORD,
               code: authenticatorCode(owner.secret, day.instant),
             },
-            headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+            headers: { origin: t.deps.config.APP_BASE_URL },
           });
           const liveCookie = `watheeq_ops_session=${login.cookies.find((c) => c.name === 'watheeq_ops_session')?.value}`;
-          const headers = { host: 'ops.localhost', cookie: liveCookie };
+          const headers = { cookie: liveCookie };
 
-          const view = await live.inject({ method: 'GET', url: `/tenants/${tenantId}`, headers });
+          const view = await live.inject({
+            method: 'GET',
+            url: `/op/tenants/${tenantId}`,
+            headers,
+          });
           expect(view.statusCode).toBe(200);
           assertMatchesContract('getTenant', view, contract);
           const tenant = JSON.parse(view.body);
@@ -252,7 +255,7 @@ describe('operator commands on a deleting or deleted tenant', () => {
               : null,
           );
 
-          const list = await live.inject({ method: 'GET', url: '/tenants?limit=100', headers });
+          const list = await live.inject({ method: 'GET', url: '/op/tenants?limit=100', headers });
           assertMatchesContract('listTenants', list, contract);
           const listed = JSON.parse(list.body).items.find((x: { id: string }) => x.id === tenantId);
           expect(listed).toMatchObject({

@@ -9,13 +9,13 @@ Phase 11 questions Q1 to Q4 shape this.
 The export's file layout is what customers keep, and moving the gate later touches every command, so both are hard to change.
 
 ## Options
-- Gate: one check on the tenant host before the handler, or every tenant command locks the tenant row first and judges the state on it, or a shared tenant transaction in every command.
+- Gate: one check on the tenant routes before the handler, or every tenant command locks the tenant row first and judges the state on it, or a shared tenant transaction in every command.
 - Clocks: keep running during a suspension, or pause as a tenant-wide pause kind.
 - Export: a ZIP built once and stored, or built on each download and streamed, or a JSON document with a link per file.
 - ZIP writing: add `yazl` and `yauzl`, or write a ZIP64 writer with `node:zlib`.
 
 ## Decision
-- One gate on the tenant host, a Fastify `preValidation` hook that runs after the session hook and before the body is validated, so its 409 comes before 403, 404, and 422.
+- One gate on the tenant routes, a Fastify `preValidation` hook that runs after the session hook and before the body is validated, so its 409 comes before 403, 404, and 422.
   An operation that is not a read (not `GET`) and not marked `x-when-read-only: allowed` in the contract is refused with 409 `tenant_suspended` or `tenant_ended` while the tenant is suspended or read-only.
   The marked operations are sign-in, sign-out, password reset, and email verification.
   Sign-up is unauthenticated and always 202, so in such a tenant it answers the same 202, creates nothing, and sends nothing.

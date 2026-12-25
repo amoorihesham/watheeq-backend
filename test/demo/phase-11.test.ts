@@ -32,7 +32,7 @@ import { readZip } from '../support/zip-reader.ts';
 
 /**
  * The phase 11 exit demo (phase-11.md T22): a tenant is suspended, resumed, ended, exported, and
- * deleted, against a listening server at full password cost, over HTTP on the two hosts. Made-up
+ * deleted, against a listening server at full password cost, over HTTP on both sides. Made-up
  * names and reserved domains only (`example.test`, `customer.example`).
  *
  * Time. The database decides when a tenant is due (`tenant_deletion_due(ends_on, now())`, ADR

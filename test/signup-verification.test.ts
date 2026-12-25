@@ -23,7 +23,12 @@ afterAll(() => app.close());
 
 // Every state-changing call carries the frontend's Origin, as a browser on that page would.
 const post = (url: string, payload: object) =>
-  app.inject({ method: 'POST', url, payload, headers: { origin: t.deps.config.APP_BASE_URL } });
+  app.inject({
+    method: 'POST',
+    url: `/api${url}`,
+    payload,
+    headers: { origin: t.deps.config.APP_BASE_URL },
+  });
 
 const logIn = (email: string, password: string) => post('/auth/login', { email, password });
 const tokenIn = (text = '') =>

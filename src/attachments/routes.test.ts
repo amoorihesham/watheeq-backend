@@ -31,7 +31,7 @@ beforeAll(async () => {
   tenant = await makeTenant(t.deps, { domain: `attachments-${randomUUID()}.sa` });
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email: tenant.handlerOne.email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -62,7 +62,7 @@ function upload(filename: string, head: Buffer, totalBytes: number) {
   }
   return app.inject({
     method: 'POST',
-    url: '/attachments',
+    url: '/api/attachments',
     payload: Readable.from(body()),
     headers: {
       cookie,
@@ -179,7 +179,7 @@ describe('POST /attachments', () => {
   it('answers 401 with no session', async () => {
     const res = await app.inject({
       method: 'POST',
-      url: '/attachments',
+      url: '/api/attachments',
       headers: { origin: t.deps.config.APP_BASE_URL },
     });
     expect(res.statusCode).toBe(401);
@@ -237,7 +237,7 @@ async function storedFile(uploadedBy: string, filename: string) {
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -248,7 +248,7 @@ async function cookieFor(email: string) {
 async function link(email: string, id: string) {
   return app.inject({
     method: 'GET',
-    url: `/attachments/${id}/download-link`,
+    url: `/api/attachments/${id}/download-link`,
     headers: { cookie: await cookieFor(email) },
   });
 }
@@ -419,7 +419,7 @@ describe('GET /attachments/{id}/download-link', () => {
   it('answers 401 with no session', async () => {
     const res = await app.inject({
       method: 'GET',
-      url: `/attachments/${file.onRequest}/download-link`,
+      url: `/api/attachments/${file.onRequest}/download-link`,
     });
     expect(res.statusCode).toBe(401);
   });

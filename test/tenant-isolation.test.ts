@@ -49,7 +49,7 @@ async function call(
   const headers: Record<string, string> = { origin: t.deps.config.APP_BASE_URL };
   if (cookie) headers.cookie = cookie;
   if (json) headers['content-type'] = 'application/json';
-  const res = await fetch(`${base}${path}`, {
+  const res = await fetch(`${base}/api${path}`, {
     method,
     headers,
     body: json ? JSON.stringify(json) : (form ?? null),

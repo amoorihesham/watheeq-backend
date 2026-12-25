@@ -28,6 +28,7 @@ Local development runs the same four pieces on one machine.
 ## 2. Components and what each owns
 
 - **API**: authentication, input validation, and the HTTP contract in `contracts/openapi.yaml`.
+  One web address serves both sides: tenant routes are under `/api`, operator routes under `/op`, and a path without a prefix is 404 ([ADR 0018](decisions/0018-one-origin-split-by-path.md)).
 - **Visibility builder**: the only way to read tenant data; applies the tenant filter, then the need-to-know rules of FR-R9 to FR-R11 and FR-7.2 (ADR 0003).
   The oversight figures read through it too, the period ones included, so a narrower scope (a section, phase 8) narrows every figure.
   The sweep is the one exception: it lists live requests of every tenant with no actor, then scopes each read and write to the row's tenant.
@@ -104,16 +105,19 @@ The contract is [contracts/openapi.yaml](../contracts/openapi.yaml), owned and e
 - Each request response carries `allowedActions`, computed by the server, so stage and permission rules live only here.
 - `clock` is derived on every read and is `null` for requesters.
 - Tenant lifecycle (phase 11, built): suspension, the read-only window, the export (FR-8.12b), and deletion (FR-8.12c) are designed in [operator-design.md](operator-design.md) section 6 and ADR 0016 and 0017.
-  The operator host starts and ends them.
+  Operators start and end them through `/op`.
   The tenant contract gains only the refusals (409 `tenant_suspended`, `tenant_ended`, `export_not_ready`) and `getTenantExport`, which the GC calls and operators never see.
 
 ## 5. Cross-cutting
 
-The operator side (operator accounts, their second-factor sign-in, and tenant creation) has its own host, cookie, and contract; it is described in [operator-design.md](operator-design.md).
+The operator side (operator accounts, their second-factor sign-in, and tenant creation) has its own accounts, sessions, cookie, path prefix (`/op`), and contract; it is described in [operator-design.md](operator-design.md).
+Its pages are under `/operator` on the same web address as the tenant pages.
 The items below are the tenant side's.
 
 - **Sessions** (ADR 0007): a Postgres session row, its random ID in an `HttpOnly`, `SameSite=Lax` cookie; 30 minutes idle, 12 hours total; deleted on deactivation and password reset.
-  Cross-site forgery is blocked by `SameSite` plus an `Origin` check on state-changing calls.
+  The cookie has `Path=/api`.
+  Cross-site forgery is blocked by `SameSite` plus one `Origin` check against `APP_BASE_URL` on every state-changing call of both sides.
+  The app does not check the `Host` header, and it sends no cross-origin headers.
 - **Login protection** (ADR 0007): passwords 12 to 128 characters, no composition rules, common-password list; 5 failures per account in 15 minutes lock login for 15 minutes, plus a per-IP limit.
 - **Errors** (ADR 0006): RFC 9457 problem details with a stable `code`; `404` for anything the caller may not see.
 - **Logging** (ADR 0001): standard output, IDs only, never names, emails, or request content.

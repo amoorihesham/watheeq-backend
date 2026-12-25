@@ -111,7 +111,7 @@ const BODIES: Record<string, object> = {
 async function call(method: string, path: string, cookie?: string, json?: object) {
   const res = await app.inject({
     method: method as 'GET',
-    url: path,
+    url: `/api${path}`,
     headers: {
       origin: t.deps.config.APP_BASE_URL,
       ...(cookie ? { cookie } : {}),

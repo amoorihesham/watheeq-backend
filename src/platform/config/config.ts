@@ -34,14 +34,11 @@ export type Config = {
   SMTP_PORT: number;
   /** The sender address on every email, such as `Watheeq <no-reply@watheeq.example>`. */
   MAIL_FROM: string;
-  /** The frontend's origin; every link in an email is built on it. */
+  /**
+   * The web app's address. Only its origin is used: it is the only accepted `Origin`, and every
+   * email link is built on it, so a path in this value is ignored.
+   */
   APP_BASE_URL: string;
-  /** The host name (no port) the tenant API answers on; any other host gets 404 (ADR 0014). */
-  API_HOST: string;
-  /** The host name (no port) the operator API answers on; differs from `API_HOST`. */
-  OPERATOR_API_HOST: string;
-  /** The operator web app's origin: its CORS origin, its only accepted Origin, and the base of operator email links. */
-  OPERATOR_APP_BASE_URL: string;
   /** The key that seals operator authenticator secrets (AES-256-GCM): 32 bytes, from base64. */
   OPERATOR_SECRET_KEY: Buffer;
   /** The dev-only clock pin, or null for the real clock; refused in production. */
@@ -181,15 +178,6 @@ function reader(env: Env, problems: string[]) {
       return days;
     },
 
-    /** A host name as the `Host` header carries it, without the port: `localhost`, `ops.watheeq.sa`. */
-    hostName(name: string, fallback: string): string {
-      const value = (read(name, fallback) ?? '').toLowerCase();
-      if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(value)) {
-        problems.push(`${name} must be a host name without a port or scheme, got "${value}"`);
-      }
-      return value;
-    },
-
     /** A base64 key of exactly `bytes` bytes. The value is never echoed. */
     key(name: string, bytes: number): Buffer {
       const value = read(name);
@@ -263,9 +251,6 @@ export function loadConfig(env: Env = process.env): Config {
     SMTP_PORT: check.port('SMTP_PORT', 587),
     MAIL_FROM: check.text('MAIL_FROM'),
     APP_BASE_URL: check.url('APP_BASE_URL', ['http:', 'https:']),
-    API_HOST: check.hostName('API_HOST', 'localhost'),
-    OPERATOR_API_HOST: check.hostName('OPERATOR_API_HOST', 'ops.localhost'),
-    OPERATOR_APP_BASE_URL: check.url('OPERATOR_APP_BASE_URL', ['http:', 'https:']),
     OPERATOR_SECRET_KEY: check.key('OPERATOR_SECRET_KEY', 32),
     WATHEEQ_NOW: check.pin('WATHEEQ_NOW', devShortcutsAllowed),
     SWEEP_ENABLED: check.flag('SWEEP_ENABLED', true),
@@ -278,18 +263,6 @@ export function loadConfig(env: Env = process.env): Config {
     ),
     devShortcutsAllowed,
   };
-
-  if (config.API_HOST === config.OPERATOR_API_HOST) {
-    problems.push('API_HOST and OPERATOR_API_HOST must differ, or one host answers both APIs');
-  }
-
-  if (
-    URL.canParse(config.APP_BASE_URL) &&
-    URL.canParse(config.OPERATOR_APP_BASE_URL) &&
-    new URL(config.APP_BASE_URL).origin === new URL(config.OPERATOR_APP_BASE_URL).origin
-  ) {
-    problems.push('OPERATOR_APP_BASE_URL and APP_BASE_URL must be different origins');
-  }
 
   if (problems.length > 0) {
     throw new Error(`Invalid configuration, see .env.example:\n- ${problems.join('\n- ')}`);

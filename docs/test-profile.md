@@ -33,16 +33,19 @@ Five wrong passwords lock an account, and with a frozen clock that lock would ne
 
 | What | Address | Override |
 |---|---|---|
-| API | `http://localhost:3000` | `E2E_API_PORT` |
+| API | `http://localhost:3000`, every tenant path under `/api/` | `E2E_API_PORT` |
 | Mailpit web UI and API | `http://127.0.0.1:58125` | `E2E_MAIL_PORT` |
 | Frontend origin the API accepts | `http://localhost:5173` | `E2E_APP_BASE_URL` |
 
 - Everything is published on the loopback addresses only: 127.0.0.1, and for the API also `[::1]`, so the name `localhost` works whichever address a client tries first.
-- The API answers only to the host name `localhost` (`API_HOST`, ADR 0014): a call to `127.0.0.1:3000`, or under any other host name, gets 404 `not_found` on every path.
-  A proxy that forwards the browser's `Host` header (Vite's `changeOrigin: false`) is fine when the browser used `localhost`; one that rewrites it to `127.0.0.1` is not.
-- The operator API (`OPERATOR_API_HOST`, default `ops.localhost`) is not part of the profile yet: the profile only sets `OPERATOR_APP_BASE_URL` and `OPERATOR_SECRET_KEY` so the config check passes.
+- Paths on this page are the contract's paths, and each is called under `/api`: `GET /me` is `http://localhost:3000/api/me`.
+  A path without a prefix is 404 `not_found` ([ADR 0018](decisions/0018-one-origin-split-by-path.md)).
+- Any `Host` header works, so `127.0.0.1:3000` answers like `localhost:3000`, and a proxy may set `changeOrigin` either way.
+- The session cookie has `Path=/api`, so the browser must call the API under `/api` on the frontend's origin too.
+- The operator side answers under `/op`, but the profile does not support it yet: it seeds no operator account, so nobody can sign in there, and this page promises nothing about `/op` or operator emails.
 - Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
-- The frontend's proxy forwards `/api/*` to the API with the prefix stripped (frontend ADR 0001).
+- The frontend's proxy forwards `/api/` to the API unchanged; it no longer strips the prefix.
+  When operator pages arrive it forwards `/op/` the same way, matched with the slash, so the page `/operator` is not sent to the API.
 - `E2E_APP_BASE_URL` is the only `Origin` accepted on state-changing requests (any other gets 403) and the base of every link in an email.
   Set it to the origin the suite opens, for example `E2E_APP_BASE_URL=http://localhost:4173` for a Vite preview build.
 - The port overrides exist for machines where another project holds a default; CI uses the defaults.
@@ -208,3 +211,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-14: the manager's `sla_breached` promise removed (nothing goes overdue in a run), the roster of seven holds at the start of a run, and every `approval_requested` recipient is named (phase 8, D2 review).
 - 2026-12-17: the accounts `leaver@acme.sa` (one open request, `2026-0001`) and `former@acme.sa` (deactivated), a roster of nine and a handler picker of six, the first new request of a run is now `2026-0002`, the `gc_replaced`, `approval_inherited`, and `requester_changed` email links, and the rule for lifecycle actions on the shared tenant (phase 9, T19).
 - 2026-12-17: correction to the entry above: an appointment runs last in a run (it makes `gc@acme.sa` the outgoing GC), the leaver's request must be closed or rejected before it can be deleted, and the seed's traces (the leaver's unread `assigned` notification, the `request_accepted` email to `commercial@acme.sa`) are listed (phase 9, F review).
+- 2026-12-25: one origin split by path (ADR 0018): the API is called at `/api/...` and a path without it is 404, the proxy no longer strips `/api`, any `Host` header is accepted, and the session cookie has `Path=/api`.

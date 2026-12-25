@@ -31,18 +31,18 @@ afterAll(() => app.close());
 
 const hasRoute = (operationId: string) => {
   const { method, url } = contract.operation(operationId);
-  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } });
+  return app.hasRoute({ method, url: `/api${url}` });
 };
 
 const operator = loadContract('operator');
 const hasOperatorRoute = (operationId: string) => {
   const { method, url } = operator.operation(operationId);
-  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } });
+  return app.hasRoute({ method, url: `/op${url}` });
 };
 
 describe('operator routes', () => {
   it.each(operator.operationIds.filter((id) => !operator.operation(id).planned))(
-    '%s has a route on the operator host at its contract method and path',
+    '%s has a route at /op and its contract path',
     (operationId) => {
       expect(hasOperatorRoute(operationId)).toBe(true);
     },
@@ -58,44 +58,13 @@ describe('operator routes', () => {
 });
 
 describe('routes', () => {
-  it('hasRoute tells the hosts apart: a tenant operation is not on the operator host', () => {
-    const { method, url } = contract.operation(built[0] as string);
-    expect(app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } })).toBe(
-      true,
-    );
-    expect(
-      app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } }),
-    ).toBe(false);
-  });
-
-  it.each(built)('%s has a route at its contract method and path', (operationId) => {
+  it.each(built)('%s has a route at /api and its contract path', (operationId) => {
     expect(hasRoute(operationId)).toBe(true);
   });
 
   // Fails the moment a route lands for a planned operation, so the mark comes off as we build.
   it.each([...NOT_BUILT])('%s, marked x-status: planned, has no route yet', (operationId) => {
     expect(hasRoute(operationId)).toBe(false);
-  });
-});
-
-/**
- * A browser asks permission (a CORS preflight) before any cross-origin call that is not a plain
- * GET or POST, and blocks the call when the method is missing from the answer. `hasRoute` cannot
- * see that, so every method the contract uses, planned operations included, is checked here.
- */
-const contractMethods = [
-  ...new Set(contract.operationIds.map((id) => contract.operation(id).method)),
-];
-
-describe('CORS', () => {
-  it.each(contractMethods)('lets the frontend send %s', async (method) => {
-    const res = await app.inject({
-      method: 'OPTIONS',
-      url: '/requests',
-      headers: { origin: deps.config.APP_BASE_URL, 'access-control-request-method': method },
-    });
-
-    expect(String(res.headers['access-control-allow-methods']).split(/,\s*/)).toContain(method);
   });
 });
 

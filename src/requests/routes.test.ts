@@ -21,7 +21,7 @@ afterAll(() => app.close());
 async function cookieFor(email: string) {
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });
@@ -32,7 +32,7 @@ async function cookieFor(email: string) {
 async function listFor(email: string) {
   return app.inject({
     method: 'GET',
-    url: '/service-types',
+    url: '/api/service-types',
     headers: { cookie: await cookieFor(email) },
   });
 }
@@ -56,7 +56,7 @@ describe('GET /service-types', () => {
   });
 
   it('answers 401 with no session', async () => {
-    const res = await app.inject({ method: 'GET', url: '/service-types' });
+    const res = await app.inject({ method: 'GET', url: '/api/service-types' });
     expect(res.statusCode).toBe(401);
   });
 });
@@ -73,7 +73,7 @@ describe('POST /requests', () => {
   const submit = (payload: Record<string, unknown>, cookieHeader: string | null = cookie) =>
     app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -116,7 +116,7 @@ describe('POST /requests', () => {
 
     const detail = await app.inject({
       method: 'GET',
-      url: `/requests/${res.json().id}`,
+      url: `/api/requests/${res.json().id}`,
       headers: { cookie },
     });
     expect(detail.statusCode).toBe(200);
@@ -185,7 +185,7 @@ describe('POST /requests on behalf', () => {
   const log = async (email: string | null, onBehalfOf: Record<string, unknown> | null) =>
     app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -217,13 +217,13 @@ describe('POST /requests on behalf', () => {
     expect(res.json()).toEqual({ id: expect.any(String), reference: expect.any(String) });
     const asHandler = await app.inject({
       method: 'GET',
-      url: `/requests/${res.json().id}`,
+      url: `/api/requests/${res.json().id}`,
       headers: { cookie: await cookieFor(handler) },
     });
     expect(asHandler.statusCode).toBe(404);
     const asGc = await app.inject({
       method: 'GET',
-      url: `/requests/${res.json().id}`,
+      url: `/api/requests/${res.json().id}`,
       headers: { cookie: await cookieFor(tenant.gc.email) },
     });
     expect(asGc.statusCode).toBe(200);
@@ -236,7 +236,7 @@ describe('POST /requests on behalf', () => {
 
     const history = await app.inject({
       method: 'GET',
-      url: `/requests/${res.json().id}/history`,
+      url: `/api/requests/${res.json().id}/history`,
       headers: { cookie: await cookieFor(tenant.gc.email) },
     });
     expect(history.statusCode).toBe(200);
@@ -323,7 +323,7 @@ describe('POST /requests on behalf', () => {
     const logAndAccept = (payload: Record<string, unknown>, cookie: string) =>
       app.inject({
         method: 'POST',
-        url: '/requests',
+        url: '/api/requests',
         payload: {
           serviceType: 'contract_review',
           priority: 'normal',
@@ -349,7 +349,7 @@ describe('POST /requests on behalf', () => {
     expect(res.json()).toEqual({ id: expect.any(String), reference: expect.any(String) });
     const detail = await app.inject({
       method: 'GET',
-      url: `/requests/${res.json().id}`,
+      url: `/api/requests/${res.json().id}`,
       headers: { cookie: gcCookie },
     });
     expect(detail.json()).toMatchObject({
@@ -361,7 +361,7 @@ describe('POST /requests on behalf', () => {
     assertMatchesContract('getRequest', detail);
     const history = await app.inject({
       method: 'GET',
-      url: `/requests/${res.json().id}/history`,
+      url: `/api/requests/${res.json().id}/history`,
       headers: { cookie: gcCookie },
     });
     assertMatchesContract('getRequestHistory', history);
@@ -397,7 +397,7 @@ describe('GET /requesters/lookup', () => {
   const lookup = async (query: string, email: string | null) =>
     app.inject({
       method: 'GET',
-      url: `/requesters/lookup${query}`,
+      url: `/api/requesters/lookup${query}`,
       headers: email ? { cookie: await cookieFor(email) } : {},
     });
 
@@ -508,7 +508,7 @@ describe('GET /requests/{id}', () => {
     // The phase 1 demo: an urgent contract_review at 10:00 Riyadh on Sunday 2026-11-08.
     const submitted = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'contract_review',
         priority: 'urgent',
@@ -527,7 +527,7 @@ describe('GET /requests/{id}', () => {
   const read = async (email: string | null, id = requestId) =>
     app.inject({
       method: 'GET',
-      url: `/requests/${id}`,
+      url: `/api/requests/${id}`,
       headers: email ? { cookie: await cookieFor(email) } : {},
     });
 
@@ -598,7 +598,7 @@ describe('GET /requests/{id}', () => {
     const withdrawer = await addRequester(t.deps, acme, 'Faisal');
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -654,7 +654,7 @@ describe('GET /requests', () => {
     requesterEmail = noura.email;
     await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'urgent',
@@ -672,7 +672,7 @@ describe('GET /requests', () => {
   const list = async (email: string | null, query = '') =>
     app.inject({
       method: 'GET',
-      url: `/requests${query}`,
+      url: `/api/requests${query}`,
       headers: email ? { cookie: await cookieFor(email) } : {},
     });
 
@@ -730,7 +730,7 @@ describe('POST /requests/{id}/edit', () => {
   async function submitted() {
     const res = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'urgent',
@@ -749,7 +749,7 @@ describe('POST /requests/{id}/edit', () => {
   const edit = async (id: string, email: string | null, payload: Record<string, unknown> = {}) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/edit`,
+      url: `/api/requests/${id}/edit`,
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -842,7 +842,7 @@ describe('POST /requests/{id}/edit', () => {
     const id = await submitted();
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/reject`,
+      url: `/api/requests/${id}/reject`,
       payload: { reason: 'This is an HR question.' },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -876,7 +876,7 @@ describe('POST /requests/{id}/accept', () => {
   async function submitted() {
     const res = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'urgent',
@@ -895,7 +895,7 @@ describe('POST /requests/{id}/accept', () => {
   const accept = async (id: string, email: string | null, payload: Record<string, unknown>) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -929,7 +929,7 @@ describe('POST /requests/{id}/accept', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: `/requests/${id}`,
+      url: `/api/requests/${id}`,
       headers: { cookie: await cookieFor(noura.email) },
     });
 
@@ -1014,7 +1014,7 @@ describe('POST /requests/{id}/reject', () => {
   async function submitted() {
     const res = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -1033,7 +1033,7 @@ describe('POST /requests/{id}/reject', () => {
   const reject = async (id: string, email: string | null, payload: Record<string, unknown>) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/reject`,
+      url: `/api/requests/${id}/reject`,
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -1067,7 +1067,7 @@ describe('POST /requests/{id}/reject', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: `/requests/${id}`,
+      url: `/api/requests/${id}`,
       headers: { cookie: await cookieFor(noura.email) },
     });
 
@@ -1082,7 +1082,7 @@ describe('POST /requests/{id}/reject', () => {
     const idsOf = async (queue: string) => {
       const res = await app.inject({
         method: 'GET',
-        url: `/requests?queue=${queue}&limit=100`,
+        url: `/api/requests?queue=${queue}&limit=100`,
         headers: { cookie },
       });
       expect(res.statusCode).toBe(200);
@@ -1139,7 +1139,7 @@ describe('POST /requests/{id}/reject', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId: acme.handlerOne.id },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -1183,7 +1183,7 @@ describe('POST /requests/{id}/move', () => {
   async function assigned() {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -1199,7 +1199,7 @@ describe('POST /requests/{id}/move', () => {
     const id = created.json().id as string;
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId: acme.handlerOne.id },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -1209,7 +1209,7 @@ describe('POST /requests/{id}/move', () => {
   const move = async (id: string, email: string | null, payload: Record<string, unknown>) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/move`,
+      url: `/api/requests/${id}/move`,
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -1295,7 +1295,7 @@ describe('POST /requests/{id}/reassign', () => {
   ) =>
     app.inject({
       method,
-      url,
+      url: `/api${url}`,
       ...(payload ? { payload } : {}),
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -1490,7 +1490,7 @@ describe('POST /requests/{id}/change-requester', () => {
   ) =>
     app.inject({
       method,
-      url,
+      url: `/api${url}`,
       ...(payload ? { payload } : {}),
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -1630,7 +1630,7 @@ describe('DELETE /requests/{id}', () => {
   const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, email: string | null) =>
     app.inject({
       method,
-      url,
+      url: `/api${url}`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -1641,7 +1641,7 @@ describe('DELETE /requests/{id}', () => {
   async function submitted(withdrawn: boolean) {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -1727,7 +1727,7 @@ describe('POST /requests/{id}/close', () => {
   async function assigned() {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -1743,7 +1743,7 @@ describe('POST /requests/{id}/close', () => {
     const id = created.json().id as string;
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId: acme.handlerOne.id },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -1753,7 +1753,7 @@ describe('POST /requests/{id}/close', () => {
   const close = async (id: string, email: string | null, payload: Record<string, unknown>) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/close`,
+      url: `/api/requests/${id}/close`,
       payload,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -1853,7 +1853,7 @@ describe('POST /requests/{id}/withdraw', () => {
   async function submitted(handlerId: string | null) {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -1870,7 +1870,7 @@ describe('POST /requests/{id}/withdraw', () => {
     if (handlerId)
       await app.inject({
         method: 'POST',
-        url: `/requests/${id}/accept`,
+        url: `/api/requests/${id}/accept`,
         payload: { handlerId },
         headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
       });
@@ -1880,7 +1880,7 @@ describe('POST /requests/{id}/withdraw', () => {
   const withdraw = async (id: string, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/withdraw`,
+      url: `/api/requests/${id}/withdraw`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -1937,7 +1937,7 @@ describe('POST /requests/{id}/withdraw', () => {
     const id = await submitted(null);
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/reject`,
+      url: `/api/requests/${id}/reject`,
       payload: { reason: 'Out of scope for the legal team' },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -1998,7 +1998,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
   async function assigned(serviceType: 'litigation_case' | 'legal_opinion' = 'litigation_case') {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -2015,7 +2015,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
     if (serviceType !== 'legal_opinion')
       await app.inject({
         method: 'POST',
-        url: `/requests/${id}/edit`,
+        url: `/api/requests/${id}/edit`,
         payload: {
           serviceType,
           priority: 'normal',
@@ -2027,7 +2027,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
       });
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId: acme.handlerOne.id },
       headers: await headers(acme.gc.email),
     });
@@ -2037,7 +2037,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
   const wait = async (id: string, email: string | null, payload: Record<string, unknown>) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/court-wait`,
+      url: `/api/requests/${id}/court-wait`,
       payload,
       headers: await headers(email),
     });
@@ -2045,7 +2045,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
   const resume = async (id: string, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/court-resume`,
+      url: `/api/requests/${id}/court-resume`,
       headers: await headers(email),
     });
 
@@ -2087,7 +2087,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
       (
         await app.inject({
           method: 'GET',
-          url: `/requests/${id}`,
+          url: `/api/requests/${id}`,
           headers: await headers(acme.handlerOne.email),
         })
       ).json();
@@ -2111,7 +2111,7 @@ describe('POST /requests/{id}/court-wait and /court-resume', () => {
     const id = await assigned();
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/messages`,
+      url: `/api/requests/${id}/messages`,
       payload: {
         kind: 'question',
         body: 'Which court?',
@@ -2231,7 +2231,7 @@ describe('messages routes', () => {
   const postAs = async (id: string, email: string | null, payload: object) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/messages`,
+      url: `/api/requests/${id}/messages`,
       payload,
       headers: await headers(email),
     });
@@ -2239,7 +2239,7 @@ describe('messages routes', () => {
   const listAs = async (id: string, email: string | null, query = '') =>
     app.inject({
       method: 'GET',
-      url: `/requests/${id}/messages${query}`,
+      url: `/api/requests/${id}/messages${query}`,
       headers: await headers(email),
     });
 
@@ -2254,7 +2254,7 @@ describe('messages routes', () => {
   async function submitAssigned() {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -2270,7 +2270,7 @@ describe('messages routes', () => {
     const id = created.json().id as string;
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId: acme.handlerOne.id },
       headers: await headers(acme.gc.email),
     });
@@ -2309,7 +2309,7 @@ describe('messages routes', () => {
     });
     const detail = await app.inject({
       method: 'GET',
-      url: `/requests/${requestId}`,
+      url: `/api/requests/${requestId}`,
       headers: await headers(noura.email),
     });
     expect(detail.json().attachments).toEqual([]);
@@ -2338,7 +2338,7 @@ describe('messages routes', () => {
 
     const seen = await app.inject({
       method: 'GET',
-      url: `/requests/${requestId}`,
+      url: `/api/requests/${requestId}`,
       headers: await headers(noura.email),
     });
     expect(seen.json().openQuestion).toMatchObject({ messageId: first.json().id });
@@ -2367,7 +2367,7 @@ describe('messages routes', () => {
     });
     const seen = await app.inject({
       method: 'GET',
-      url: `/requests/${requestId}`,
+      url: `/api/requests/${requestId}`,
       headers: await headers(noura.email),
     });
     expect(seen.json().openQuestion).toBeNull();
@@ -2437,7 +2437,7 @@ describe('messages routes', () => {
     const id = await submitAssigned();
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/withdraw`,
+      url: `/api/requests/${id}/withdraw`,
       headers: await headers(noura.email),
     });
 
@@ -2547,7 +2547,7 @@ describe('POST /requests/{id}/approve', () => {
   async function reviewAt(stageKey: string, handlerId = acme.handlerOne.id) {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -2563,7 +2563,7 @@ describe('POST /requests/{id}/approve', () => {
     const id = created.json().id as string;
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -2579,7 +2579,7 @@ describe('POST /requests/{id}/approve', () => {
   const approve = async (id: string, email: string | null) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/approve`,
+      url: `/api/requests/${id}/approve`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),
@@ -2610,7 +2610,7 @@ describe('POST /requests/{id}/approve', () => {
       (
         await app.inject({
           method: 'GET',
-          url: `/requests/${id}`,
+          url: `/api/requests/${id}`,
           headers: { cookie: await cookieFor(email) },
         })
       ).json().allowedActions as string[];
@@ -2717,7 +2717,7 @@ describe('POST /requests/{id}/send-back', () => {
   async function reviewAt(stageKey: string, handlerId = acme.handlerOne.id) {
     const created = await app.inject({
       method: 'POST',
-      url: '/requests',
+      url: '/api/requests',
       payload: {
         serviceType: 'legal_opinion',
         priority: 'normal',
@@ -2733,7 +2733,7 @@ describe('POST /requests/{id}/send-back', () => {
     const id = created.json().id as string;
     await app.inject({
       method: 'POST',
-      url: `/requests/${id}/accept`,
+      url: `/api/requests/${id}/accept`,
       payload: { handlerId },
       headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(acme.gc.email) },
     });
@@ -2754,7 +2754,7 @@ describe('POST /requests/{id}/send-back', () => {
   ) =>
     app.inject({
       method: 'POST',
-      url: `/requests/${id}/send-back`,
+      url: `/api/requests/${id}/send-back`,
       payload: payload as Record<string, unknown>,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -2784,7 +2784,7 @@ describe('POST /requests/{id}/send-back', () => {
       (
         await app.inject({
           method: 'GET',
-          url: `/requests/${id}`,
+          url: `/api/requests/${id}`,
           headers: { cookie: await cookieFor(email) },
         })
       ).json().allowedActions as string[];
@@ -2808,7 +2808,7 @@ describe('POST /requests/{id}/send-back', () => {
     const messages = async (email: string) =>
       app.inject({
         method: 'GET',
-        url: `/requests/${id}/messages`,
+        url: `/api/requests/${id}/messages`,
         headers: { cookie: await cookieFor(email) },
       });
 
@@ -2946,7 +2946,7 @@ describe('GET /requests/{id}/history', () => {
   ) {
     const login = await timedApp.inject({
       method: 'POST',
-      url: '/auth/login',
+      url: '/api/auth/login',
       payload: { email, password: TEST_PASSWORD },
       headers: { origin: t.deps.config.APP_BASE_URL },
     });
@@ -2954,7 +2954,7 @@ describe('GET /requests/{id}/history', () => {
     clock = new Date(clock.getTime() + 60_000);
     const res = await timedApp.inject({
       method,
-      url,
+      url: `/api${url}`,
       ...(payload ? { payload } : {}),
       headers: {
         origin: t.deps.config.APP_BASE_URL,
@@ -2996,7 +2996,7 @@ describe('GET /requests/{id}/history', () => {
   const historyAs = async (id: string, email: string | null, query = '') =>
     app.inject({
       method: 'GET',
-      url: `/requests/${id}/history${query}`,
+      url: `/api/requests/${id}/history${query}`,
       headers: {
         origin: t.deps.config.APP_BASE_URL,
         ...(email ? { cookie: await cookieFor(email) } : {}),

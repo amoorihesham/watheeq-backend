@@ -1,7 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import { Refusal } from '../core/refusal.ts';
-import type { Deps } from '../deps.ts';
-import { hostNameOf } from '../platform/http/hosts.ts';
 
 /** `GET` and `HEAD` read; every other method changes something (ADR 0017). */
 const READS = new Set(['GET', 'HEAD']);
@@ -15,11 +13,9 @@ const READS = new Set(['GET', 'HEAD']);
  * An operation with no session (sign-up, accepting an invite) knows no tenant here; its command
  * judges the tenant it finds from the email or the token.
  */
-export function registerReadOnlyGate(app: FastifyInstance, deps: Deps) {
-  const operatorHost = deps.config.OPERATOR_API_HOST;
+export function registerReadOnlyGate(app: FastifyInstance) {
   app.addHook('preValidation', async (request) => {
     if (request.routeOptions.url === undefined) return;
-    if (hostNameOf(request.headers.host) === operatorHost) return;
     if (READS.has(request.method)) return;
     const { config } = request.routeOptions;
     if (config.public || config.allowedWhenReadOnly) return;

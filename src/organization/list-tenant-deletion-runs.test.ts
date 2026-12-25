@@ -35,10 +35,10 @@ afterAll(() => app.close());
 
 async function runsOf(tenantId: string) {
   const operator = await addActiveOperator(t.deps, { at: day.instant, role: 'support' });
-  const headers = { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL };
+  const headers = { origin: t.deps.config.APP_BASE_URL };
   const login = await app.inject({
     method: 'POST',
-    url: '/auth/login',
+    url: '/op/auth/login',
     payload: {
       email: operator.email,
       password: TEST_PASSWORD,
@@ -49,7 +49,7 @@ async function runsOf(tenantId: string) {
   const cookie = login.cookies.find((c) => c.name === 'watheeq_ops_session')?.value;
   const res = await app.inject({
     method: 'GET',
-    url: `/tenants/${tenantId}/deletion-runs`,
+    url: `/op/tenants/${tenantId}/deletion-runs`,
     headers: { ...headers, cookie: `watheeq_ops_session=${cookie}` },
   });
   assertMatchesContract('listTenantDeletionRuns', res, contract);
