@@ -117,7 +117,12 @@ Path routing ([ADR 0018](decisions/0018-one-origin-split-by-path.md)): one web a
 
 A route's path in a contract has no prefix; the scope adds it, and a path without a prefix is 404.
 The backend owns the prefix, so a proxy forwards it unchanged.
-A route registered outside both scopes would have no session check, and `test/route-prefixes.test.ts` fails for it.
+A route registered outside both scopes would have no session check.
+`test/route-prefixes.test.ts` reads every route the app registers, leaving out the automatic `HEAD` routes, and proves four things:
+- Every route starts with `/api/` or `/op/`.
+- The method and path pairs are exactly the built (not planned) operations of the two contracts, tenant ones under `/api` and operator ones under `/op`.
+- The public routes are exactly the ten listed by hand in that test, so a new public operation is added there too.
+- Every other route answers 401 to a call with no session.
 Each session hook is registered in its own scope only, so neither side reads the other's session.
 The one `Origin` check covers the whole app and accepts only the origin of `APP_BASE_URL`.
 The app does not look at the `Host` header, and it sends no cross-origin (`Access-Control-*`) headers, since no other origin needs to read a reply.
