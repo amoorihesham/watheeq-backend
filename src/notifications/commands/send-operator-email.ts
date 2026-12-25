@@ -19,8 +19,9 @@ export type OperatorEmailRef = { id: string };
 
 /**
  * Sends one operator outbox email: the same rules as `sendOutboxEmail` (retries, failure, only
- * the sweep calls it), with the link on `OPERATOR_APP_BASE_URL`. An operator deactivated since
- * the email was queued gets nothing; the row goes to `failed`, which is final.
+ * the sweep calls it), with the link under `/operator` on
+ * `APP_BASE_URL`'s origin, where the operator pages live. An operator deactivated since the email
+ * was queued gets nothing; the row goes to `failed`, which is final.
  */
 export async function sendOperatorEmail(
   { db, now, mail, config }: Pick<Deps, 'db' | 'now' | 'mail' | 'config'>,
@@ -34,7 +35,7 @@ export async function sendOperatorEmail(
     return 'failed';
   }
 
-  const link = new URL(email.linkPath, config.OPERATOR_APP_BASE_URL).toString();
+  const link = new URL(`/operator${email.linkPath}`, config.APP_BASE_URL).toString();
   const template = email.template as OperatorTemplate;
   const purpose = LINK_PURPOSE[template];
   const content = renderOperatorEmail(

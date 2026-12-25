@@ -6,7 +6,6 @@ import { type Contract, loadContract } from '../contract/contract.ts';
 import { inputValidatorOptions } from '../contract/register-operation.ts';
 import type { Now } from '../time/now.ts';
 import { clientErrorHandler, frameworkErrors, registerErrorHandler } from './error-handler.ts';
-import { HOST_CONSTRAINT, hostConstraintStrategy } from './hosts.ts';
 import { withLogRules } from './logging.ts';
 
 declare module 'fastify' {
@@ -27,7 +26,7 @@ declare module 'fastify' {
     actor: Actor | null;
     /** What the actor's tenant allows right now, read with the session; null when there is no actor. */
     tenantAccess: TenantAccess | null;
-    /** The signed-in operator on the operator host; null until that scope's session hook sets it. */
+    /** The signed-in operator, set by the session hook of the `/op` scope. */
     operator: OperatorActor | null;
   }
 }
@@ -49,7 +48,6 @@ export function createHttpApp({
     frameworkErrors,
     clientErrorHandler,
     ajv: inputValidatorOptions,
-    routerOptions: { constraints: { [HOST_CONSTRAINT]: hostConstraintStrategy } },
   });
 
   app.decorate('now', now);

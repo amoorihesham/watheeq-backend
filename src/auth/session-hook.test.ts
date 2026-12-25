@@ -1,24 +1,30 @@
 import { randomUUID } from 'node:crypto';
+import cookiePlugin from '@fastify/cookie';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
-import { buildApp } from '../app.ts';
+import { createHttpApp } from '../platform/http/http-app.ts';
 import { login } from './commands/login.ts';
+import { registerSessionHook } from './session-hook.ts';
 
 /**
  * The hook over HTTP, through stand-in routes: one that needs a session and one that does not.
  * The real routes behind it (`GET /me`, logout) are tested with their own routes.
  */
 const t = useTestDeps();
-let app: ReturnType<typeof buildApp>;
+let app: ReturnType<typeof createHttpApp>;
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
 let sessionId: string;
 
 beforeAll(async () => {
-  app = buildApp(t.deps);
-  app.get('/needs-session', (request) => ({ actor: request.actor }));
-  app.post('/needs-session', (request) => ({ actor: request.actor }));
-  app.post('/open', { config: { public: true } }, (request) => ({ actor: request.actor }));
+  app = createHttpApp(t.deps);
+  app.register(cookiePlugin);
+  app.register(async (scope) => {
+    registerSessionHook(scope, t.deps);
+    scope.get('/needs-session', (request) => ({ actor: request.actor }));
+    scope.post('/needs-session', (request) => ({ actor: request.actor }));
+    scope.post('/open', { config: { public: true } }, (request) => ({ actor: request.actor }));
+  });
 
   tenant = await makeTenant(t.deps, { domain: `hook-${randomUUID()}.sa` });
   ({ sessionId } = await login(t.deps, {
@@ -29,7 +35,6 @@ beforeAll(async () => {
 });
 afterAll(() => app.close());
 
-const frontend = () => t.deps.config.APP_BASE_URL;
 const cookie = (id: string) => `watheeq_session=${id}`;
 
 describe('session check', () => {
@@ -55,7 +60,7 @@ describe('session check', () => {
   });
 
   it('lets a public route through without a session, with no actor', async () => {
-    const res = await app.inject({ method: 'POST', url: '/open', headers: { origin: frontend() } });
+    const res = await app.inject({ method: 'POST', url: '/open' });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().actor).toBeNull();
@@ -65,51 +70,10 @@ describe('session check', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/needs-session',
-      headers: { origin: frontend(), 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json' },
       payload: '{not json',
     });
 
     expect(res.statusCode).toBe(401);
-  });
-});
-
-describe('Origin check on state-changing calls', () => {
-  it.each([
-    ['another site', { origin: 'https://evil.example' }],
-    ['no Origin at all', {}],
-  ])('answers 403 origin_not_allowed for %s, even on a public route', async (_, headers) => {
-    const res = await app.inject({ method: 'POST', url: '/open', headers });
-
-    expect(res.statusCode).toBe(403);
-    expect(res.json()).toMatchObject({ code: 'origin_not_allowed' });
-  });
-
-  it('refuses a foreign Origin even with a live session', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/needs-session',
-      headers: { origin: 'https://evil.example', cookie: cookie(sessionId) },
-    });
-
-    expect(res.statusCode).toBe(403);
-  });
-
-  it('does not ask a GET for an Origin', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: '/needs-session',
-      headers: { cookie: cookie(sessionId) },
-    });
-
-    expect(res.statusCode).toBe(200);
-  });
-});
-
-describe('unknown URLs', () => {
-  it('still answer 404 not_found, with no session and no Origin', async () => {
-    const res = await app.inject({ method: 'POST', url: '/no-such-route' });
-
-    expect(res.statusCode).toBe(404);
-    expect(res.json()).toMatchObject({ code: 'not_found' });
   });
 });

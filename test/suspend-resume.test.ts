@@ -6,7 +6,7 @@ import { addActiveOperator, authenticatorCode, clearOperators } from './support/
 import { addRequester, makeTenant, TEST_PASSWORD } from './support/tenant.ts';
 
 /**
- * FR-O5.1 and FR-O5.3 over both hosts: an operator suspends a tenant, its requester is refused a
+ * FR-O5.1 and FR-O5.3 over both sides: an operator suspends a tenant, its requester is refused a
  * new request with 409 `tenant_suspended`, the operator resumes it, and the requester submits.
  */
 const t = useTestDeps();
@@ -30,12 +30,12 @@ const newRequest = {
   acceptNow: null,
 };
 
-async function cookieOf(url: string, host: string | null, payload: object, origin: string) {
+async function cookieOf(url: string, payload: object) {
   const res = await app.inject({
     method: 'POST',
     url,
     payload,
-    headers: { ...(host ? { host } : {}), origin },
+    headers: { origin: t.deps.config.APP_BASE_URL },
   });
   const cookie = res.cookies[0];
   if (res.statusCode !== 200 || !cookie) throw new Error(`Sign-in at ${url}: ${res.statusCode}`);
@@ -47,30 +47,22 @@ describe('suspending and resuming a tenant', () => {
     const tenant = await makeTenant(t.deps, { domain: `suspend-${randomUUID()}.sa` });
     const sami = await addRequester(t.deps, tenant, 'Sami');
     const billing = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'billing' });
-    const opsCookie = await cookieOf(
-      '/op/auth/login',
-      'ops.localhost',
-      {
-        email: billing.email,
-        password: TEST_PASSWORD,
-        code: authenticatorCode(billing.secret, DEMO_INSTANT),
-      },
-      t.deps.config.OPERATOR_APP_BASE_URL,
-    );
-    const requesterCookie = await cookieOf(
-      '/api/auth/login',
-      null,
-      { email: sami.email, password: TEST_PASSWORD },
-      t.deps.config.APP_BASE_URL,
-    );
+    const opsCookie = await cookieOf('/op/auth/login', {
+      email: billing.email,
+      password: TEST_PASSWORD,
+      code: authenticatorCode(billing.secret, DEMO_INSTANT),
+    });
+    const requesterCookie = await cookieOf('/api/auth/login', {
+      email: sami.email,
+      password: TEST_PASSWORD,
+    });
     const operate = (action: 'suspend' | 'resume') =>
       app.inject({
         method: 'POST',
         url: `/op/tenants/${tenant.tenantId}/${action}`,
         payload: {},
         headers: {
-          host: 'ops.localhost',
-          origin: t.deps.config.OPERATOR_APP_BASE_URL,
+          origin: t.deps.config.APP_BASE_URL,
           cookie: opsCookie,
         },
       });

@@ -6,6 +6,7 @@ import { clearMailTo, mailTo } from '../../test/support/mailpit.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
 import type { Deps } from '../deps.ts';
 import { queueEmail } from '../notifications/commands/queue-email.ts';
+import type { OperatorTemplate } from '../notifications/core/operator-email-templates.ts';
 import { createMail, type Mail } from '../platform/mail/mail.ts';
 import { fixedNow } from '../platform/time/now.ts';
 import { createSweep } from './sweep.ts';
@@ -68,7 +69,7 @@ async function addOperator(status: 'invited' | 'deactivated' = 'invited') {
 
 async function queueOperatorEmail(
   operatorId: string,
-  template: 'operator_invited' | 'operator_relink',
+  template: OperatorTemplate,
   linkPath: string,
 ) {
   await t.deps.db
@@ -109,8 +110,10 @@ describe('operator emails', () => {
   it.each([
     ['operator_invited', '/enrol?token=abc'],
     ['operator_relink', '/relink?token=abc'],
+    ['tenant_deletion_failed', '/tenants/0f8b0f4e-3c1a-4a55-9a2e-1d6f3b2c7a10'],
+    ['tenant_deletion_stopped', '/tenants/0f8b0f4e-3c1a-4a55-9a2e-1d6f3b2c7a10'],
   ] as const)(
-    '%s is delivered with the link on the operator app, in both languages',
+    '%s is delivered with the link under /operator, in both languages',
     async (template, path) => {
       const operator = await addOperator();
       await queueOperatorEmail(operator.id, template, path);
@@ -119,7 +122,7 @@ describe('operator emails', () => {
 
       const [mail, ...rest] = await mailTo(operator.email);
       expect(rest).toEqual([]);
-      expect(mail?.text).toContain(`http://ops.localhost:5174${path}`);
+      expect(mail?.text).toContain(`http://localhost:5173/operator${path}`);
       expect(mail?.text).toMatch(/[؀-ۿ]/);
       expect(mail?.text).toMatch(/[A-Za-z]/);
       expect(mail?.subject).toMatch(/[؀-ۿ]/);

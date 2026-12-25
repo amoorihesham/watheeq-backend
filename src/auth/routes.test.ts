@@ -637,29 +637,3 @@ describe('POST /auth/logout', () => {
     assertMatchesContract('logout', res);
   });
 });
-
-describe('CORS', () => {
-  const preflight = (origin: string) =>
-    app.inject({
-      method: 'OPTIONS',
-      url: '/api/auth/login',
-      headers: {
-        origin,
-        'access-control-request-method': 'POST',
-        'access-control-request-headers': 'content-type',
-      },
-    });
-
-  it('lets the frontend call with credentials', async () => {
-    const res = await preflight(t.deps.config.APP_BASE_URL);
-
-    expect(res.headers['access-control-allow-origin']).toBe(t.deps.config.APP_BASE_URL);
-    expect(res.headers['access-control-allow-credentials']).toBe('true');
-  });
-
-  it('names only the frontend, so a browser on another site gets no permission', async () => {
-    const res = await preflight('https://evil.example');
-
-    expect(res.headers['access-control-allow-origin']).not.toBe('https://evil.example');
-  });
-});

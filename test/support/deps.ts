@@ -29,7 +29,6 @@ export const localEnv = {
   SMTP_PORT: '51025',
   MAIL_FROM: 'Watheeq <no-reply@watheeq.test>',
   APP_BASE_URL: 'http://localhost:5173',
-  OPERATOR_APP_BASE_URL: 'http://ops.localhost:5174',
   // Random test value (32 bytes, base64); never a real secret.
   OPERATOR_SECRET_KEY: 'Uqwh8WXFGf9zYrzrSdMstvaRp33AekvUefW4PcbLBhM=',
 } as const;

@@ -20,8 +20,8 @@ import { OPERATOR_SESSION_COOKIE, operatorSessionCookieOptions } from './session
 import { operatorOf } from './session-hook.ts';
 
 /**
- * The operator operations of this feature, registered in the operator host's scope (see
- * `registerOperatorScope`), where `app.ts` also registers the operator session hook.
+ * The operator operations of this feature, registered in the `/op` scope, where
+ * `app.ts` also registers the operator session hook.
  * Fastify has already checked each body against `contracts/operator.yaml`.
  */
 export function registerOperatorRoutes(scope: FastifyInstance, deps: Deps) {

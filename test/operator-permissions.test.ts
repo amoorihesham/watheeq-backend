@@ -51,7 +51,7 @@ async function startedLink(purpose: 'enrol' | 'relink') {
     method: 'POST',
     url: '/op/auth/enrol/start',
     payload: { token: link.token },
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+    headers: { origin: t.deps.config.APP_BASE_URL },
   });
   const secret = secretOfUri(String((JSON.parse(res.body) as { otpauthUri: string }).otpauthUri));
   return { token: link.token, secret };
@@ -253,8 +253,8 @@ async function signIn(role: Role) {
 }
 
 function send(call: Call, cookie?: string) {
-  const headers: Record<string, string> = { host: 'ops.localhost' };
-  if (call.method !== 'GET') headers.origin = t.deps.config.OPERATOR_APP_BASE_URL;
+  const headers: Record<string, string> = {};
+  if (call.method !== 'GET') headers.origin = t.deps.config.APP_BASE_URL;
   if (cookie) headers.cookie = cookie;
   return app.inject({
     method: call.method,

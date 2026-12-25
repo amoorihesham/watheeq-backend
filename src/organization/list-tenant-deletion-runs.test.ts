@@ -35,7 +35,7 @@ afterAll(() => app.close());
 
 async function runsOf(tenantId: string) {
   const operator = await addActiveOperator(t.deps, { at: day.instant, role: 'support' });
-  const headers = { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL };
+  const headers = { origin: t.deps.config.APP_BASE_URL };
   const login = await app.inject({
     method: 'POST',
     url: '/op/auth/login',

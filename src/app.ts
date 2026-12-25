@@ -1,11 +1,9 @@
 import cookie from '@fastify/cookie';
-import cors from '@fastify/cors';
-import type { FastifyInstance, FastifyRequest, FastifyServerOptions } from 'fastify';
+import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { registerAttachmentsRoutes } from './attachments/routes.ts';
 import { registerAuditRoutes } from './audit/routes.ts';
 import { registerAuthRoutes } from './auth/routes.ts';
 import { registerSessionHook } from './auth/session-hook.ts';
-import { Refusal } from './core/refusal.ts';
 import type { Deps } from './deps.ts';
 import { registerLegalTeamRoutes } from './legal-team/routes.ts';
 import { registerNotificationsRoutes } from './notifications/routes.ts';
@@ -15,8 +13,8 @@ import { registerOrganizationOperatorRoutes } from './organization/operator-rout
 import { registerReadOnlyGate } from './organization/read-only-gate.ts';
 import { registerOrganizationRoutes } from './organization/routes.ts';
 import { registerOversightRoutes } from './oversight/routes.ts';
-import { constrainRoutesToHost, hostNameOf, registerOperatorScope } from './platform/http/hosts.ts';
 import { createHttpApp } from './platform/http/http-app.ts';
+import { registerOriginCheck } from './platform/http/origin-check.ts';
 import { registerPrivacyRoutes } from './privacy/routes.ts';
 import { registerRequestsRoutes } from './requests/routes.ts';
 import { registerUsersRoutes } from './users/routes.ts';
@@ -26,55 +24,32 @@ export type AppOptions = {
   logger?: FastifyServerOptions['logger'];
 };
 
-/** Builds the Fastify app from the parts it is given: the HTTP rules, then each feature's routes. */
+/**
+ * Builds the Fastify app from the parts it is given: the HTTP rules, then each feature's routes.
+ * The path picks the side (ADR 0018). Each side's session hook is registered in its own scope, so
+ * a route belongs inside one of the two scopes: outside them nothing checks who is calling.
+ */
 export function buildApp(deps: Deps, { logger = false }: AppOptions = {}): FastifyInstance {
   const app = createHttpApp({ now: deps.now, logger });
 
-  const { API_HOST, OPERATOR_API_HOST } = deps.config;
-  const tenantOrigin = new URL(deps.config.APP_BASE_URL).origin;
-  const operatorOrigin = new URL(deps.config.OPERATOR_APP_BASE_URL).origin;
-
-  // A host that is neither API host gets 404 for everything, a CORS preflight included.
-  app.addHook('onRequest', async (request) => {
-    const host = hostNameOf(request.headers.host);
-    if (host !== API_HOST && host !== OPERATOR_API_HOST)
-      throw new Refusal('not_found', 'not_found');
-  });
-  // Each host allows only its own web origin.
-  app.register(cors, {
-    delegator: async (request: FastifyRequest) => ({
-      origin:
-        hostNameOf(request.headers.host) === OPERATOR_API_HOST ? operatorOrigin : tenantOrigin,
-      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      credentials: true,
-    }),
-  });
-  // Every route below is a tenant route; the operator scope narrows its own routes to its host.
-  constrainRoutesToHost(app, API_HOST);
   app.register(cookie);
-  registerSessionHook(app, deps);
-  registerReadOnlyGate(app, deps);
-  // Each side answers at its bare paths and under its prefix until the callers have moved
-  // (ADR 0018); the '' entries go away then.
-  for (const prefix of ['', '/api']) {
-    app.register(async (scope) => registerTenantRoutes(scope, deps), { prefix });
-  }
-  for (const prefix of ['', '/op']) {
-    app.register(
-      async (prefixed) => {
-        registerOperatorScope(
-          prefixed,
-          { operatorHost: OPERATOR_API_HOST, operatorOrigin },
-          (scope) => {
-            registerOperatorSessionHook(scope, deps);
-            registerOperatorRoutes(scope, deps);
-            registerOrganizationOperatorRoutes(scope, deps);
-          },
-        );
-      },
-      { prefix },
-    );
-  }
+  registerOriginCheck(app, deps.config);
+  app.register(
+    async (scope) => {
+      registerSessionHook(scope, deps);
+      registerReadOnlyGate(scope);
+      registerTenantRoutes(scope, deps);
+    },
+    { prefix: '/api' },
+  );
+  app.register(
+    async (scope) => {
+      registerOperatorSessionHook(scope, deps);
+      registerOperatorRoutes(scope, deps);
+      registerOrganizationOperatorRoutes(scope, deps);
+    },
+    { prefix: '/op' },
+  );
 
   return app;
 }

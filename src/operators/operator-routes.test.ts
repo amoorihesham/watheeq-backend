@@ -28,13 +28,13 @@ beforeAll(async () => {
 beforeEach(() => clearOperators(t.ownerUrl));
 afterAll(() => app.close());
 
-// The operator host, with the operator web app's origin on every state-changing call.
+// The web app's origin on every state-changing call.
 const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
   app.inject({
     method: 'POST',
     url: `/op${url}`,
     payload,
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL, ...headers },
+    headers: { origin: t.deps.config.APP_BASE_URL, ...headers },
   });
 const ownerCookie = (operator: { cookies: Record<string, string> }) =>
   `watheeq_ops_session=${operator.cookies.watheeq_ops_session}`;
@@ -70,12 +70,9 @@ describe('POST /auth/enrol/start', () => {
     assertMatchesContract('startOperatorEnrolment', bad, contract);
   });
 
-  it('is 404 on the tenant host, and 403 from the wrong origin', async () => {
+  it('is 403 from the wrong origin', async () => {
     const { token } = await addOperatorWithLink(t.deps.db, { purpose: 'enrol', at: DEMO_INSTANT });
 
-    expect((await post('/auth/enrol/start', { token }, { host: 'localhost' })).statusCode).toBe(
-      404,
-    );
     const wrongOrigin = await post('/auth/enrol/start', { token }, { origin: 'http://evil.test' });
     expect(wrongOrigin.statusCode).toBe(403);
     expect(reply(wrongOrigin).code).toBe('origin_not_allowed');
@@ -262,7 +259,7 @@ describe('POST /auth/login', () => {
       method: 'POST',
       url: '/api/auth/login',
       payload: { email: operator.email, password: TEST_PASSWORD },
-      headers: { host: 'localhost', origin: t.deps.config.APP_BASE_URL },
+      headers: { origin: t.deps.config.APP_BASE_URL },
     });
 
     expect(tenantAtOperator.statusCode).toBe(401);
@@ -285,7 +282,7 @@ describe('GET /me and POST /auth/logout', () => {
     return { ...operator, cookies: { watheeq_ops_session: cookie } };
   }
   const get = (cookies: Record<string, string> = {}) =>
-    app.inject({ method: 'GET', url: '/op/me', headers: { host: 'ops.localhost' }, cookies });
+    app.inject({ method: 'GET', url: '/op/me', cookies });
 
   it('answers /me with the signed-in operator', async () => {
     const { operatorId, email, cookies } = await signedIn();
@@ -319,12 +316,11 @@ describe('GET /me and POST /auth/logout', () => {
     expect((await get(cookies)).statusCode).toBe(401);
   });
 
-  it('does not take the operator cookie on the tenant host', async () => {
+  it('does not take the operator cookie at the tenant API', async () => {
     const { cookies } = await signedIn();
     const res = await app.inject({
       method: 'GET',
       url: '/api/me',
-      headers: { host: 'localhost' },
       cookies,
     });
     expect(res.statusCode).toBe(401);
@@ -337,7 +333,7 @@ describe('GET /me and POST /auth/logout', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/op/auth/logout',
-      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+      headers: { origin: t.deps.config.APP_BASE_URL },
       cookies,
     });
 
@@ -358,7 +354,7 @@ describe('GET /me and POST /auth/logout', () => {
     const again = await app.inject({
       method: 'POST',
       url: '/op/auth/logout',
-      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+      headers: { origin: t.deps.config.APP_BASE_URL },
       cookies,
     });
     expect(again.statusCode).toBe(401);
@@ -391,7 +387,6 @@ describe('GET /operator-events', () => {
     app.inject({
       method: 'GET',
       url: `/op/operator-events${query}`,
-      headers: { host: 'ops.localhost' },
       cookies,
     });
   const record = (
@@ -441,7 +436,7 @@ describe('GET /operator-events', () => {
     const loggedOut = await app.inject({
       method: 'POST',
       url: '/op/auth/logout',
-      headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+      headers: { origin: t.deps.config.APP_BASE_URL },
       cookies: again.cookies,
     });
     expect(loggedOut.statusCode).toBe(204);
@@ -564,7 +559,7 @@ describe('operator management', () => {
     return { ...operator, headers: { cookie: `watheeq_ops_session=${cookie}` } };
   }
   const get = (url: string, headers: Record<string, string> = {}) =>
-    app.inject({ method: 'GET', url: `/op${url}`, headers: { host: 'ops.localhost', ...headers } });
+    app.inject({ method: 'GET', url: `/op${url}`, headers: { ...headers } });
   const idOf = (res: { body: string }) => reply(res).id as string;
   const unchanged = async (run: () => Promise<unknown>) => {
     const before = await operatorSnapshot(t.deps.db);

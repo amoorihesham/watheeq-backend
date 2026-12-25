@@ -75,7 +75,7 @@ beforeAll(async () => {
       password: TEST_PASSWORD,
       code: authenticatorCode(owner.secret, DEMO_INSTANT),
     },
-    headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+    headers: { origin: t.deps.config.APP_BASE_URL },
   });
   cookie = `watheeq_ops_session=${res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value}`;
 });
@@ -136,9 +136,8 @@ function send(operationId: string, tenantId: string, body: object | undefined) {
     method: op.method as 'GET' | 'POST' | 'PUT',
     url: `/op${op.path.replace('{id}', tenantId)}`,
     headers: {
-      host: 'ops.localhost',
       cookie,
-      ...(op.method === 'GET' ? {} : { origin: t.deps.config.OPERATOR_APP_BASE_URL }),
+      ...(op.method === 'GET' ? {} : { origin: t.deps.config.APP_BASE_URL }),
     },
     ...(body ? { payload: body } : {}),
   });
@@ -223,10 +222,10 @@ describe('operator commands on a deleting or deleted tenant', () => {
               password: TEST_PASSWORD,
               code: authenticatorCode(owner.secret, day.instant),
             },
-            headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
+            headers: { origin: t.deps.config.APP_BASE_URL },
           });
           const liveCookie = `watheeq_ops_session=${login.cookies.find((c) => c.name === 'watheeq_ops_session')?.value}`;
-          const headers = { host: 'ops.localhost', cookie: liveCookie };
+          const headers = { cookie: liveCookie };
 
           const view = await live.inject({
             method: 'GET',

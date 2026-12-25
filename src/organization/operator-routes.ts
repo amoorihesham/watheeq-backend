@@ -27,7 +27,7 @@ async function viewAfterCommand(deps: Deps, tenantId: string) {
 }
 
 /**
- * The tenant operations of the operator API, on the operator host's scope. `app.ts` registers the
+ * The tenant operations of the operator API, in the `/op` scope. `app.ts` registers the
  * operator session hook on that scope.
  */
 export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps: Deps) {

@@ -11,7 +11,7 @@ export function toOperatorRole(value: string): OperatorRole {
   return role;
 }
 
-/** Who is calling on the operator host: set by the operator session hook, never by a tenant one. */
+/** Who is calling the operator API: set by the operator session hook, never by a tenant one. */
 export type OperatorActor = {
   operatorId: string;
   role: OperatorRole;
