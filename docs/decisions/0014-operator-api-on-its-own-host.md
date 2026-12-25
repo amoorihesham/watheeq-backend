@@ -1,6 +1,6 @@
 # 0014 - Operator API in the same process, on its own host name
 
-Status: accepted, 2026-12-15
+Status: replaced by [ADR 0018](0018-one-origin-split-by-path.md), 2026-12-25
 
 ## Context
 Operators reach every tenant (operator-prd.md), so a stolen or misused operator session harms every customer, not one.
