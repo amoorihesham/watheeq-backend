@@ -1,18 +1,18 @@
 openapi: 3.1.0
 info:
   title: Watheeq Operator API
-  version: 0.11.1
+  version: 0.12.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
   description: |
     The API of Watheeq's own staff (operators): who may sign in, who the operators are, and the tenants (customers) they onboard.
-    Design: docs/operator-design.md. Requirements: docs/operator-prd.md. Decisions: docs/decisions/0014-operator-api-on-its-own-host.md and docs/decisions/0015-operator-sign-in.md.
+    Design: docs/operator-design.md. Requirements: docs/operator-prd.md. Decisions: docs/decisions/0018-one-origin-split-by-path.md and docs/decisions/0015-operator-sign-in.md.
     The tenant API is a separate contract, `contracts/openapi.yaml`; this file shares its conventions and error shape and nothing else.
 
     Conventions (the same as the tenant contract unless stated):
-    - This API answers only on the operator API host (`OPERATOR_API_HOST`, locally `ops.localhost`); the tenant API answers only on its own host.
-      A path of one contract sent to the other host is 404 `not_found`.
+    - This API answers only under the prefix `/op`, and the tenant API only under `/api`, on one web origin (ADR 0018).
+      A session of one side is 401 `unauthenticated` on the other.
     - An operator is a member of no tenant: operator accounts and tenant accounts are separate, an operator's credentials are refused by tenant sign-in, and a tenant user's by operator sign-in (FR-O0.1).
       The same email may hold one of each; they are two accounts.
     - No operation here returns request content: subject, description, messages, internal notes, attachments, or file names (FR-O0.2).
@@ -32,18 +32,21 @@ info:
       Every operation without the mark is live on the branch this document comes from; removing a mark bumps the patch version.
       Adding or changing an operation before it is built bumps the minor version.
 
-    Links in operator emails point at these pages of the operator web app (`OPERATOR_APP_BASE_URL`); each email is in Arabic and English and names only the event, and a page that says so carries a single-use token:
-    - `/enrol?token=<token>`: the invitation email (`operator_invited`), valid 7 days. The page calls `POST /auth/enrol/start`, shows the returned `otpauthUri` as a QR code, asks for a password and the first code, and calls `POST /auth/enrol/finish`.
-    - `/relink?token=<token>`: the email sent after an Owner resets a second factor (`operator_relink`), valid 24 hours. The page works as above, but asks for the existing password instead of a new one (`purpose` of the start reply says which).
-    - `/login`: the sign-in page.
-    - `/tenants/<id>`: the deletion-failure alert (`tenant_deletion_failed`) and the urgent email sent when the retries stop (`tenant_deletion_stopped`), no token, sign-in required, and sign-in returns to the page.
+    Links in operator emails point at these operator pages of the web app, on the origin of `APP_BASE_URL`; each email is in Arabic and English and names only the event, and a page that says so carries a single-use token:
+    - `/operator/enrol?token=<token>`: the invitation email (`operator_invited`), valid 7 days. The page calls `POST /auth/enrol/start`, shows the returned `otpauthUri` as a QR code, asks for a password and the first code, and calls `POST /auth/enrol/finish`.
+    - `/operator/relink?token=<token>`: the email sent after an Owner resets a second factor (`operator_relink`), valid 24 hours. The page works as above, but asks for the existing password instead of a new one (`purpose` of the start reply says which).
+    - `/operator/login`: the sign-in page.
+    - `/operator/tenants/<id>`: the deletion-failure alert (`tenant_deletion_failed`) and the urgent email sent when the retries stop (`tenant_deletion_stopped`), no token, sign-in required, and sign-in returns to the page.
 
     Sessions: see the `operatorSession` security scheme.
     Sign-in needs a password and a 6-digit authenticator code (TOTP, RFC 6238); there is no sign-in with a password alone.
 
 servers:
-  - url: /
-    description: Paths are relative to the operator API's own origin, which is not the tenant API's; locally http://ops.localhost:3000. Each client reads the base URL from its own config.
+  - url: /op
+    description: |
+      Relative to the web app's own origin, the full path is `/op` + the path (`/auth/login` is `/op/auth/login`).
+      The proxy passes the prefix through unchanged, and paths without the prefix are 404 (ADR 0018).
+      Locally the backend itself listens on http://localhost:3000.
 
 security:
   - operatorSession: []
@@ -139,7 +142,7 @@ paths:
           headers:
             Set-Cookie:
               description: The session cookie (see the `operatorSession` security scheme).
-              schema: { type: string, example: watheeq_ops_session=o_9f2c...; Path=/; HttpOnly; Secure; SameSite=Strict }
+              schema: { type: string, example: watheeq_ops_session=o_9f2c...; Path=/op; HttpOnly; Secure; SameSite=Strict }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorMe' }
@@ -176,7 +179,7 @@ paths:
           headers:
             Set-Cookie:
               description: The session cookie (see the `operatorSession` security scheme).
-              schema: { type: string, example: watheeq_ops_session=o_9f2c...; Path=/; HttpOnly; Secure; SameSite=Strict }
+              schema: { type: string, example: watheeq_ops_session=o_9f2c...; Path=/op; HttpOnly; Secure; SameSite=Strict }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorMe' }
@@ -819,9 +822,10 @@ components:
       name: watheeq_ops_session
       description: |
         Server-side session (ADR 0007, ADR 0015), set by `POST /auth/login` or `POST /auth/enrol/finish` and cleared by `POST /auth/logout`.
-        `HttpOnly`, `Secure`, `SameSite=Strict`, host-only (no `Domain` attribute), so the browser never sends it to the tenant API host.
+        `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/op`, no `Domain` attribute, so the browser sends it on calls under `/op` and not on tenant calls under `/api`.
         The session ends after 15 minutes idle or 8 hours in total, on deactivation, and when an Owner resets the operator's authenticator.
-        State-changing calls (POST, PUT, PATCH, DELETE) must carry an `Origin` header equal to the operator web app's origin, or they are refused with 403 `origin_not_allowed`.
+        State-changing calls (POST, PUT, PATCH, DELETE) must carry an `Origin` header equal to the origin of the web app (`APP_BASE_URL`), or they are refused with 403 `origin_not_allowed`, sign-in included.
+        The tenant and operator sides share that one web origin and that one check, so neither the check nor the cookie path protects this session from a script injected into any page of the site (ADR 0018).
         The frontend sends credentials with every call and never reads the cookie.
 
   parameters:
@@ -869,7 +873,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     NotFound:
-      description: 'The resource does not exist, a link is unknown, used, or expired, a path or token is malformed, or the path belongs to the other API host. Code: `not_found`.'
+      description: 'The resource does not exist, a link is unknown, used, or expired, a path or token is malformed, or no operation has that path. Code: `not_found`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
