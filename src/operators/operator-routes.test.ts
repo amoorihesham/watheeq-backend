@@ -99,7 +99,13 @@ describe('POST /auth/enrol/finish', () => {
     assertMatchesContract('finishOperatorEnrolment', res, contract);
     expect(reply(res)).toEqual({ id: operatorId, email, name: 'Reem', role: 'support' });
     const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session');
-    expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Strict', path: '/' });
+    expect(cookie).toMatchObject({
+      path: '/op',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+      maxAge: 8 * 60 * 60,
+    });
     expect(cookie?.domain).toBeUndefined();
     expect(cookie?.value).not.toBe('');
     expect((await counts()).sessions).toBe(1);
@@ -201,7 +207,13 @@ describe('POST /auth/login', () => {
     assertMatchesContract('operatorLogin', res, contract);
     expect(reply(res)).toEqual({ id: operatorId, email, name: 'Reem', role: 'support' });
     const cookie = res.cookies.find((c) => c.name === 'watheeq_ops_session');
-    expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Strict', path: '/' });
+    expect(cookie).toMatchObject({
+      path: '/op',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+      maxAge: 8 * 60 * 60,
+    });
     expect(cookie?.domain).toBeUndefined();
     expect((await counts()).sessions).toBe(1);
   });
@@ -339,7 +351,18 @@ describe('GET /me and POST /auth/logout', () => {
 
     expect(res.statusCode).toBe(204);
     assertMatchesContract('operatorLogout', res, contract);
-    expect(res.cookies.find((c) => c.name === 'watheeq_ops_session')?.value).toBe('');
+    // A clear carries the path of the set, or the browser keeps the cookie.
+    expect(res.cookies).toEqual([
+      expect.objectContaining({
+        name: 'watheeq_ops_session',
+        value: '',
+        path: '/op',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Strict',
+        maxAge: 0,
+      }),
+    ]);
     expect((await counts()).sessions).toBe(0);
     expect((await get(cookies)).statusCode).toBe(401);
     const actions = await t.deps.db

@@ -395,7 +395,7 @@ describe('POST /auth/login', () => {
     expect(res.cookies).toEqual([
       expect.objectContaining({
         name: 'watheeq_session',
-        path: '/',
+        path: '/api',
         httpOnly: true,
         secure: true,
         sameSite: 'Lax',
@@ -624,7 +624,16 @@ describe('POST /auth/logout', () => {
     expect(res.statusCode).toBe(204);
     assertMatchesContract('logout', res);
     expect(res.cookies).toEqual([
-      expect.objectContaining({ name: 'watheeq_session', value: '', maxAge: 0, path: '/' }),
+      // A clear carries the path of the set, or the browser keeps the cookie.
+      expect.objectContaining({
+        name: 'watheeq_session',
+        value: '',
+        path: '/api',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax',
+        maxAge: 0,
+      }),
     ]);
     // Sent by hand, as someone holding a copy would: the server ended it, not the browser.
     expect((await getMe(cookie)).statusCode).toBe(401);
