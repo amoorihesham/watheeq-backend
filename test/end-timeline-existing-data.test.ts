@@ -191,7 +191,7 @@ describe('a tenant ended under the old rule', () => {
     apps.push(app);
     const login = await app.inject({
       method: 'POST',
-      url: '/auth/login',
+      url: '/api/auth/login',
       headers: { origin: t.deps.config.APP_BASE_URL },
       payload: { email: tenant.gc.email, password: TEST_PASSWORD },
     });
@@ -199,7 +199,7 @@ describe('a tenant ended under the old rule', () => {
     const session = login.cookies[0];
     const link = await app.inject({
       method: 'GET',
-      url: '/tenant-export',
+      url: '/api/tenant-export',
       headers: { cookie: `${session?.name}=${session?.value}` },
     });
     expect(link.statusCode).toBe(200);

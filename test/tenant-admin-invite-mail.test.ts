@@ -26,7 +26,7 @@ afterAll(() => app.close());
 const accept = (token: string | null) =>
   app.inject({
     method: 'POST',
-    url: '/auth/accept-invite',
+    url: '/api/auth/accept-invite',
     payload: { token, name: 'Layla', password: ACCEPT_PASSWORD, locale: 'en' },
     headers: { origin: t.deps.config.APP_BASE_URL },
   });

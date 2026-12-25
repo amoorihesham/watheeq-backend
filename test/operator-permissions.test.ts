@@ -49,7 +49,7 @@ async function startedLink(purpose: 'enrol' | 'relink') {
   const link = await addOperatorWithLink(t.deps.db, { purpose, at: DEMO_INSTANT });
   const res = await app.inject({
     method: 'POST',
-    url: '/auth/enrol/start',
+    url: '/op/auth/enrol/start',
     payload: { token: link.token },
     headers: { host: 'ops.localhost', origin: t.deps.config.OPERATOR_APP_BASE_URL },
   });
@@ -258,7 +258,7 @@ function send(call: Call, cookie?: string) {
   if (cookie) headers.cookie = cookie;
   return app.inject({
     method: call.method,
-    url: call.url,
+    url: `/op${call.url}`,
     headers,
     ...(call.payload ? { payload: call.payload } : {}),
   });

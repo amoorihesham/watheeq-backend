@@ -91,7 +91,7 @@ function check(condition: boolean, what: string, got?: unknown): void {
 }
 
 async function call(method: string, path: string, body?: unknown) {
-  const response = await fetch(`${API}${path}`, {
+  const response = await fetch(`${API}/api${path}`, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     method,
     headers: {
@@ -133,7 +133,7 @@ function submitRequest(
 async function uploadPdf(): Promise<string> {
   const form = new FormData();
   form.append('file', new Blob(['%PDF-1.4\n%%EOF\n'], { type: 'application/pdf' }), 'check.pdf');
-  const response = await fetch(`${API}/attachments`, {
+  const response = await fetch(`${API}/api/attachments`, {
     method: 'POST',
     headers: { origin: ORIGIN, cookie },
     body: form,

@@ -122,6 +122,7 @@ async function spawnServer(env: NodeJS.ProcessEnv): Promise<DemoServer> {
 /**
  * A browser on the frontend's page: its Origin on every call, and the session cookie it was given.
  * Every reply is checked against the contract operation the call names.
+ * `path` is the contract's path; `/api` is added here.
  */
 export function browser(base: string) {
   let cookie: string | undefined;
@@ -129,7 +130,7 @@ export function browser(base: string) {
     const headers = new Headers(init.headers);
     headers.set('origin', localEnv.APP_BASE_URL);
     if (cookie) headers.set('cookie', cookie);
-    const res = await fetch(`${base}${path}`, {
+    const res = await fetch(`${base}/api${path}`, {
       signal: AbortSignal.timeout(10_000),
       ...init,
       headers,
@@ -212,6 +213,7 @@ export function requestOnHost(
  * A browser on the operator web app: the operator host name, the operator app's Origin, and the
  * operator session cookie it was given. Every reply is checked against `operator.yaml`.
  * The connection goes to the server's own address; only the `Host` header names the operator host.
+ * `path` is the contract's path; `/op` is added here.
  */
 export function operatorBrowser(base: string) {
   const contract = loadContract('operator');
@@ -225,7 +227,7 @@ export function operatorBrowser(base: string) {
     const headers = new Headers(init.headers);
     headers.set('origin', localEnv.OPERATOR_APP_BASE_URL);
     if (cookie) headers.set('cookie', cookie);
-    const res = await requestOnHost(new URL(`${base}${path}`), `${OPERATOR_HOST}:${port}`, {
+    const res = await requestOnHost(new URL(`${base}/op${path}`), `${OPERATOR_HOST}:${port}`, {
       ...init,
       headers,
     });

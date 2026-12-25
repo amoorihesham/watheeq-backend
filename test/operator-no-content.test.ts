@@ -88,7 +88,7 @@ function send(
   return app
     .inject({
       method: op.method as 'GET' | 'POST' | 'PUT',
-      url: options.path + (options.query ?? ''),
+      url: `/op${options.path}${options.query ?? ''}`,
       headers,
       ...(options.payload ? { payload: options.payload } : {}),
     })

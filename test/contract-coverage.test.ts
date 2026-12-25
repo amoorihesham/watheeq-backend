@@ -31,18 +31,26 @@ afterAll(() => app.close());
 
 const hasRoute = (operationId: string) => {
   const { method, url } = contract.operation(operationId);
-  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } });
+  return app.hasRoute({
+    method,
+    url: `/api${url}`,
+    constraints: { apiHost: deps.config.API_HOST },
+  });
 };
 
 const operator = loadContract('operator');
 const hasOperatorRoute = (operationId: string) => {
   const { method, url } = operator.operation(operationId);
-  return app.hasRoute({ method, url, constraints: { apiHost: deps.config.OPERATOR_API_HOST } });
+  return app.hasRoute({
+    method,
+    url: `/op${url}`,
+    constraints: { apiHost: deps.config.OPERATOR_API_HOST },
+  });
 };
 
 describe('operator routes', () => {
   it.each(operator.operationIds.filter((id) => !operator.operation(id).planned))(
-    '%s has a route on the operator host at its contract method and path',
+    '%s has a route on the operator host at /op and its contract path',
     (operationId) => {
       expect(hasOperatorRoute(operationId)).toBe(true);
     },
@@ -59,7 +67,8 @@ describe('operator routes', () => {
 
 describe('routes', () => {
   it('hasRoute tells the hosts apart: a tenant operation is not on the operator host', () => {
-    const { method, url } = contract.operation(built[0] as string);
+    const { method, url: path } = contract.operation(built[0] as string);
+    const url = `/api${path}`;
     expect(app.hasRoute({ method, url, constraints: { apiHost: deps.config.API_HOST } })).toBe(
       true,
     );
@@ -68,7 +77,7 @@ describe('routes', () => {
     ).toBe(false);
   });
 
-  it.each(built)('%s has a route at its contract method and path', (operationId) => {
+  it.each(built)('%s has a route at /api and its contract path', (operationId) => {
     expect(hasRoute(operationId)).toBe(true);
   });
 
@@ -91,7 +100,7 @@ describe('CORS', () => {
   it.each(contractMethods)('lets the frontend send %s', async (method) => {
     const res = await app.inject({
       method: 'OPTIONS',
-      url: '/requests',
+      url: '/api/requests',
       headers: { origin: deps.config.APP_BASE_URL, 'access-control-request-method': method },
     });
 

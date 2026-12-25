@@ -48,7 +48,7 @@ describe('suspending and resuming a tenant', () => {
     const sami = await addRequester(t.deps, tenant, 'Sami');
     const billing = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'billing' });
     const opsCookie = await cookieOf(
-      '/auth/login',
+      '/op/auth/login',
       'ops.localhost',
       {
         email: billing.email,
@@ -58,7 +58,7 @@ describe('suspending and resuming a tenant', () => {
       t.deps.config.OPERATOR_APP_BASE_URL,
     );
     const requesterCookie = await cookieOf(
-      '/auth/login',
+      '/api/auth/login',
       null,
       { email: sami.email, password: TEST_PASSWORD },
       t.deps.config.APP_BASE_URL,
@@ -66,7 +66,7 @@ describe('suspending and resuming a tenant', () => {
     const operate = (action: 'suspend' | 'resume') =>
       app.inject({
         method: 'POST',
-        url: `/tenants/${tenant.tenantId}/${action}`,
+        url: `/op/tenants/${tenant.tenantId}/${action}`,
         payload: {},
         headers: {
           host: 'ops.localhost',
@@ -77,7 +77,7 @@ describe('suspending and resuming a tenant', () => {
     const submit = () =>
       app.inject({
         method: 'POST',
-        url: '/requests',
+        url: '/api/requests',
         payload: newRequest,
         headers: { origin: t.deps.config.APP_BASE_URL, cookie: requesterCookie },
       });

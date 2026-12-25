@@ -82,7 +82,7 @@ async function call(
 ) {
   const res = await a.inject({
     method: method as 'GET',
-    url: path,
+    url: `/api${path}`,
     headers: {
       origin: t.deps.config.APP_BASE_URL,
       ...(cookie ? { cookie } : {}),

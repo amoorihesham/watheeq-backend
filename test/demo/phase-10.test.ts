@@ -133,12 +133,12 @@ describe('phase 10 exit demo, against a running server with the clock pinned', {
     // The two hosts answer only their own API.
     const port = new URL(base()).port;
     const tenantApiOnOperatorHost = await requestOnHost(
-      new URL(`${base()}/auth/me`),
+      new URL(`${base()}/api/me`),
       `${OPERATOR_HOST}:${port}`,
       {},
     );
     expect(tenantApiOnOperatorHost.status).toBe(404);
-    const operatorApiOnTenantHost = await fetch(`${base()}/tenants`, {
+    const operatorApiOnTenantHost = await fetch(`${base()}/op/tenants`, {
       signal: AbortSignal.timeout(10_000),
     });
     expect(operatorApiOnTenantHost.status).toBe(404);
