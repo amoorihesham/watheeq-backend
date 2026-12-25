@@ -1,6 +1,6 @@
 # 0015 - Operator sign-in: password and authenticator code, sealed secret, emailed relink, its own contract
 
-Status: accepted, 2026-12-20
+Status: accepted, 2026-12-20; amended 2026-12-25
 
 ## Context
 One operator account reaches every tenant (ADR 0014), so one stolen password must never be enough (NFR-O1), and a leaked database backup must not hand over both factors.
@@ -33,3 +33,8 @@ Phase 10 questions Q2 to Q4 and three defaults shape this and are hard to change
 - A reset needs the operator's mailbox, which Watheeq controls; if operators ever share no such mailbox, revisit the relink step.
 - The frontend's API client holds two contracts and two base URLs, and the operator app is built against `operator.yaml` (phase 10 Q1).
 - The tenant contract's coverage and isolation tests stay as they are; the operator contract gets its own coverage in the same phase.
+
+## Amendment, 2026-12-25
+[ADR 0018](0018-one-origin-split-by-path.md) replaces the separate operator host of ADR 0014, so the two base URLs in the consequences above are now the two paths `/api` and `/op` of one origin.
+The operator app is the pages under `/operator`.
+The operator session cookie has `Path=/op`.

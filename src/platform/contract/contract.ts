@@ -43,7 +43,7 @@ export type Contract = {
 };
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch'] as const;
-/** The two contract files: the tenant API and the operator API (ADR 0014). */
+/** The two contract files: the tenant API and the operator API (ADR 0018). */
 const CONTRACT_URLS = {
   tenant: new URL('../../../contracts/openapi.yaml', import.meta.url),
   operator: new URL('../../../contracts/operator.yaml', import.meta.url),

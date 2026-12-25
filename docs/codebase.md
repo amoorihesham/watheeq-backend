@@ -204,7 +204,8 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
 - Migrations never run at boot; they are a deploy step (section 7).
 - On `SIGTERM`: stop the sweep, finish in-flight requests, close the pool.
 - One origin variable, `APP_BASE_URL`: the web app's address.
-  Its origin is the only accepted `Origin`, and every email link is built on it, operator links under `/operator`.
+  Its origin is the only accepted `Origin`, and every email link is built on that origin, operator links under `/operator`.
+  A path in the value is ignored.
   `OPERATOR_SECRET_KEY` is 32 random bytes as base64; config refuses a key of any other length.
   `S3_EXPORT_TIMEOUT_MS` (default 60000, from 1000 to 600000) limits the read of one stored file into the tenant export, and the time also counts the upload of that file's parts to the archive, because the read waits for the writer (backpressure); the 5 second `S3_TIMEOUT_MS` only watches for an idle connection.
   `BACKUP_RETENTION_DAYS` (default 25, from 1 to 25) is the days after a deletion that the last backup holding the tenant expires; the deletion certificate states the deletion date plus it.

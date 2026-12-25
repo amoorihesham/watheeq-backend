@@ -25,15 +25,25 @@ The two protections against it are in "Deferred hardening" below, each with the 
 
 ## Exit criteria
 
-- [ ] Every route of the app starts with `/api/` or `/op/`, and a test fails when one does not.
-- [ ] A path without a prefix, such as `/auth/login`, is 404.
-- [ ] A tenant session gets 401 on `/op/me`, and an operator session gets 401 on `/api/me`.
-- [ ] A state-changing call on either prefix with a missing or foreign `Origin` is 403 `origin_not_allowed`, sign-in included.
-- [ ] A suspended tenant's write is 409, while `POST /op/tenants/{id}/resume` still works.
-- [ ] Each cookie is set and cleared with its own path, `/api` or `/op`.
-- [ ] Every operator email links to a page under `/operator`.
-- [ ] The app starts with `APP_BASE_URL` as its only origin setting, and answers under any `Host` header.
-- [ ] `pnpm check`, the phase demos, and the e2e profile check pass.
+- [x] Every route of the app starts with `/api/` or `/op/`, and a test fails when one does not.
+  Met: `starts every route of the app with /api/ or /op/` in `test/route-prefixes.test.ts`.
+- [x] A path without a prefix, such as `/auth/login`, is 404.
+  Met: `answers 404 for a path without a prefix, with or without an Origin` in `src/app.test.ts`.
+- [x] A tenant session gets 401 on `/op/me`, and an operator session gets 401 on `/api/me`.
+  Met: `refuses each side the session of the other, under either cookie name` in `src/app.test.ts`.
+- [x] A state-changing call on either prefix with a missing or foreign `Origin` is 403 `origin_not_allowed`, sign-in included.
+  Met: `refuses every state-changing operation under $prefix from a missing or foreign Origin` in `src/app.test.ts`.
+- [x] A suspended tenant's write is 409, while `POST /op/tenants/{id}/resume` still works.
+  Met: `refuses the requester a new request while suspended and accepts it after the resume` in `test/suspend-resume.test.ts`.
+- [x] Each cookie is set and cleared with its own path, `/api` or `/op`.
+  Met: the sign-in and sign-out cookie cases of `src/auth/routes.test.ts` and `src/operators/operator-routes.test.ts`.
+- [x] Every operator email links to a page under `/operator`.
+  Met: `%s is delivered with the link under /operator, in both languages` in `src/sweep/send-due-operator-emails.test.ts`, one case per template.
+- [x] The app starts with `APP_BASE_URL` as its only origin setting, and answers under any `Host` header.
+  Met: `returns every value as written, with the port as a number` in `src/platform/config/config.test.ts`, and `answers under any Host header` in `src/app.test.ts`.
+- [x] `pnpm check`, the phase demos, and the e2e profile check pass.
+  Met: on 2026-12-25 `pnpm check` passed, with the phase demos of `test/demo/` in it, and `test/profile/check-profile.ts` passed before and after a restart.
+  A seeded tenant user also signed in, reloaded, and signed out in a browser through a proxy that keeps the `/api` prefix.
 
 ## Design
 
@@ -90,10 +100,14 @@ Old and new paths answer side by side only between T2 and T5, inside this branch
   `registerSessionHook` and `registerOperatorSessionHook` each failed `answers 401 without a session on every route not marked public` in `test/route-prefixes.test.ts` and the session cases of `src/app.test.ts`.
   `registerReadOnlyGate` failed `test/suspend-resume.test.ts`.
   A `/health` route added outside both scopes failed `starts every route of the app with /api/ or /op/`; an `/api/health` route there failed the 401 test.
-- [ ] T6 Contracts - done when: `operator.yaml` 0.12.0 has the server URL `/op`, the `/operator` email links, and no host rule; `openapi.yaml` 0.23.0 has the server URL `/api` / test: the contract tests stay green / needs: T5.
-- [ ] T7 Cookie paths - done when: sign-in sets and sign-out clears each cookie with its own path, `/api` or `/op` / test: the `Set-Cookie` header in both route test files / needs: T5.
-- [ ] T8 Docs - done when: `docs/codebase.md`, `docs/design.md`, `docs/operator-design.md`, `docs/test-profile.md`, and the deployment checklist in `docs/roadmap.md` describe one origin; the plans of finished phases stay as history / needs: T7.
-- [ ] T9 Check end to end - done when: `pnpm check`, the phase demos, and the e2e profile check pass, and a browser signs in as a tenant user through the frontend's proxy / needs: T8.
+  Added after review, each in `test/route-prefixes.test.ts` and restored:
+  a public `/api/debug` route in `src/app.ts` failed `has exactly the built operations of the two contracts, each under its side` and `makes public only the routes listed by hand`;
+  `registerNotificationsRoutes` also called in the `/op` scope of `src/app.ts` failed `has exactly the built operations of the two contracts, each under its side`;
+  `security: []` on `getMe` in `contracts/openapi.yaml` failed `makes public only the routes listed by hand`.
+- [x] T6 Contracts - done when: `operator.yaml` 0.12.0 has the server URL `/op`, the `/operator` email links, and no host rule; `openapi.yaml` 0.23.0 has the server URL `/api` / test: the contract tests stay green / needs: T5.
+- [x] T7 Cookie paths - done when: sign-in sets and sign-out clears each cookie with its own path, `/api` or `/op` / test: the `Set-Cookie` header in both route test files / needs: T5.
+- [x] T8 Docs - done when: `docs/codebase.md`, `docs/design.md`, `docs/operator-design.md`, `docs/test-profile.md`, and the deployment checklist in `docs/roadmap.md` describe one origin; the plans of finished phases stay as history / needs: T7.
+- [x] T9 Check end to end - done when: `pnpm check`, the phase demos, and the e2e profile check pass, and a browser signs in as a tenant user through the frontend's proxy / needs: T8.
   The operator half of the browser check waits for the frontend's operator pages; until then `test/demo/phase-10.test.ts` covers it over HTTP.
 
 ## Frontend work

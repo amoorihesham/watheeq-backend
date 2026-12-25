@@ -132,6 +132,18 @@ describe('operator emails', () => {
     },
   );
 
+  it('builds the link on the origin of APP_BASE_URL, ignoring a path in it', async () => {
+    const operator = await addOperator();
+    await queueOperatorEmail(operator.id, 'operator_invited', '/enrol?token=path');
+
+    await sweepWith({
+      config: { ...t.deps.config, APP_BASE_URL: 'http://localhost:5173/app/' },
+    }).tick();
+
+    const [mail] = await mailTo(operator.email);
+    expect(mail?.text).toContain('http://localhost:5173/operator/enrol?token=path');
+  });
+
   it('is retried after a failure and delivered once the server is back', async () => {
     const operator = await addOperator();
     await queueOperatorEmail(operator.id, 'operator_invited', '/enrol?token=back');

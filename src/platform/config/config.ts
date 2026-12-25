@@ -34,7 +34,10 @@ export type Config = {
   SMTP_PORT: number;
   /** The sender address on every email, such as `Watheeq <no-reply@watheeq.example>`. */
   MAIL_FROM: string;
-  /** The web app's address: its origin is the only accepted `Origin`, and every email link is built on it. */
+  /**
+   * The web app's address. Only its origin is used: it is the only accepted `Origin`, and every
+   * email link is built on it, so a path in this value is ignored.
+   */
   APP_BASE_URL: string;
   /** The key that seals operator authenticator secrets (AES-256-GCM): 32 bytes, from base64. */
   OPERATOR_SECRET_KEY: Buffer;

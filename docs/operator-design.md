@@ -17,11 +17,6 @@ Status: in progress, started 2026-12-15.
  │  /api: tenant routes    /op: operator routes                    │
  │  sweep loop (also runs the operator's scheduled work)           │
  └─────────────────────────────────────────────────────────────────┘
-                       ▼   routed by Host header (ADR 0014)
- ┌──────────────────── one process (ADR 0002) ─────────────────────┐
- │  tenant routes        operator routes                           │
- │  sweep loop (also runs the operator's scheduled work)           │
- └─────────────────────────────────────────────────────────────────┘
 ```
 
 ## 2. Components and what each owns
