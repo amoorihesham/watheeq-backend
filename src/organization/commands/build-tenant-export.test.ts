@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
 import {
@@ -12,6 +12,7 @@ import {
   useLiveDay,
   useTestDeps,
 } from '../../../test/support/deps.ts';
+import { blockedOrSettled } from '../../../test/support/lock-waiters.ts';
 import { addActiveOperator } from '../../../test/support/operators.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
 import {
@@ -20,6 +21,7 @@ import {
   endDateOnDay,
   lastReadOnlyDay,
   openSuspensionRow,
+  setEndsOn,
 } from '../../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../../test/support/zip-reader.ts';
 import { insertAttachment } from '../../attachments/queries.ts';
@@ -40,11 +42,15 @@ import { postMessage } from '../../requests/commands/post-message.ts';
 import { rejectRequest } from '../../requests/commands/reject-request.ts';
 import { createSweep } from '../../sweep/sweep.ts';
 import { deactivateUser } from '../../users/commands/deactivate-user.ts';
-import { replaceCustomerContacts } from '../queries.ts';
-import { buildTenantExport, exportKeyOf, tenantExportEntries } from './build-tenant-export.ts';
+import { addDays } from '../core/tenant-lifecycle.ts';
+import { deleteTenantExport, insertExportDiscard, replaceCustomerContacts } from '../queries.ts';
+import { buildTenantExport, tenantExportEntries } from './build-tenant-export.ts';
 import { cancelTenantEnd } from './cancel-tenant-end.ts';
+import { deleteTenantData } from './delete-tenant-data.ts';
+import { getTenantExport } from './get-tenant-export.ts';
 import { setTenantEndDate } from './set-tenant-end-date.ts';
 
+const quietLog = { error: () => {} };
 const t = useTestDeps();
 /**
  * The end date every tenant of this file shares: the database's own Riyadh date, read once the
@@ -187,12 +193,75 @@ async function seed(label: string) {
   };
 }
 
-async function archiveOf(tenantId: string, endsOn = END) {
+/** The key on the export row, the only place a reader takes it from. */
+async function storedKeyOf(tenantId: string, endsOn: string) {
+  const row = await t.deps.db
+    .selectFrom('tenant_exports')
+    .select('storage_key')
+    .where('tenant_id', '=', tenantId)
+    .where('ends_on', '=', endsOn)
+    .executeTakeFirstOrThrow();
+  if (row.storage_key === null) throw new Error('The export row has no key');
+  return row.storage_key;
+}
+
+async function objectAt(key: string) {
   const { Body } = await t.deps.storage.client.send(
-    new GetObjectCommand({ Bucket: t.deps.storage.bucket, Key: exportKeyOf(tenantId, endsOn) }),
+    new GetObjectCommand({ Bucket: t.deps.storage.bucket, Key: key }),
   );
   if (!Body) throw new Error('No export object');
-  return readZip(Buffer.from(await Body.transformToByteArray()));
+  return Buffer.from(await Body.transformToByteArray());
+}
+
+const archiveOf = async (tenantId: string, endsOn = END) =>
+  readZip(await objectAt(await storedKeyOf(tenantId, endsOn)));
+
+const discardedKeys = async (tenantId: string) =>
+  (
+    await t.deps.db
+      .selectFrom('tenant_export_discards')
+      .select('storage_key')
+      .where('tenant_id', '=', tenantId)
+      .orderBy('id')
+      .execute()
+  ).map((row) => row.storage_key);
+
+/** The keys of everything stored under the tenant's exports folder. */
+const exportObjects = async (tenantId: string) =>
+  (
+    await t.deps.storage.client.send(
+      new ListObjectsV2Command({
+        Bucket: t.deps.storage.bucket,
+        Prefix: `exports/${tenantId}/`,
+      }),
+    )
+  ).Contents?.map((object) => object.Key) ?? [];
+
+/** A build's key: its own folder under the tenant's end date. */
+const buildKey = (tenantId: string, endsOn: string) =>
+  new RegExp(`^exports/${tenantId}/${endsOn}/[0-9a-f-]{36}/export\\.zip$`);
+
+/**
+ * The store, running `then` once a build's archive is stored (these archives are small, so one
+ * plain put), before the build hears of it.
+ */
+function storeThatThen(tenantId: string, then: (key: string) => Promise<void>): Deps['storage'] {
+  const real = t.deps.storage.client;
+  return {
+    ...t.deps.storage,
+    client: {
+      send: async (command: Parameters<typeof real.send>[0]) => {
+        const result = await real.send(command);
+        if (
+          command instanceof PutObjectCommand &&
+          command.input.Key?.startsWith(`exports/${tenantId}/`)
+        ) {
+          await then(command.input.Key);
+        }
+        return result;
+      },
+    },
+  } as unknown as Deps['storage'];
 }
 
 const json = (zip: Map<string, Buffer>, name: string) => {
@@ -385,7 +454,7 @@ describe('buildTenantExport', () => {
     expect(row).toMatchObject({
       status: 'ready',
       ends_on: END,
-      storage_key: exportKeyOf(a.tenant.tenantId, END),
+      storage_key: expect.stringMatching(buildKey(a.tenant.tenantId, END)),
       attempts: 1,
     });
     expect(Number(row.size_bytes)).toBeGreaterThan(300_000);
@@ -472,7 +541,11 @@ describe('the sweep builds the export', () => {
 
     await pass(day.instant, refusing);
     expect(await exportRows(e.tenantId)).toEqual([
-      expect.objectContaining({ status: 'building', attempts: 1, storage_key: null }),
+      expect.objectContaining({
+        status: 'building',
+        attempts: 1,
+        storage_key: expect.stringMatching(buildKey(e.tenantId, END)),
+      }),
     ]);
     expect(await notices(e.tenantId)).toEqual([]);
 
@@ -571,6 +644,8 @@ describe('a cancelled end', () => {
       .where('tenant_id', '=', tenantId)
       .where('template', '=', 'tenant_export_ready')
       .execute();
+  /** A store that refuses every upload. */
+  const refusing = () => ({ ...t.deps.storage, bucket: 'watheeq-no-such-bucket' });
 
   async function endedTenant(label: string) {
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'owner' });
@@ -613,7 +688,7 @@ describe('a cancelled end', () => {
     expect((await rows(tenant.tenantId))[0]?.status).toBe('ready');
     expect(await notices(tenant.tenantId)).toHaveLength(1);
 
-    await cancelTenantEnd(live(), actor, tenant.tenantId);
+    await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
     expect(await rows(tenant.tenantId)).toEqual([]);
     expect(await notices(tenant.tenantId)).toEqual([]);
 
@@ -629,45 +704,314 @@ describe('a cancelled end', () => {
     ]);
   });
 
-  // Guard: the `attempts` and `status = building` conditions in markExportReady (organization/queries.ts).
-  it('does not mark ready a build whose export row a cancel deleted while it ran', async () => {
+  // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
+  // Guard: the orphan discard in buildTenantExport (build-tenant-export.ts).
+  it('does not mark ready a build whose export row a cancel deleted while it ran, and discards its file', async () => {
     const { tenant, actor } = await endedTenant('Nettle');
+    let built = '';
+    const cancelling = storeThatThen(tenant.tenantId, async (key) => {
+      built = key;
+      await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+    });
+
+    await buildTenantExport(
+      { ...live(), storage: cancelling },
+      { tenantId: tenant.tenantId, endsOn: day.date },
+    );
+
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(built).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
+  });
+
+  // Guard: the orphan discard in buildTenantExport (build-tenant-export.ts).
+  it('leaves a discard for an upload that lands after the cancel deleted its key', async () => {
+    const { tenant, actor } = await endedTenant('Hazel');
     const real = t.deps.storage.client;
-    const cancelling = {
+    let built = '';
+    // The cancel runs, its delete included, before the archive reaches the store.
+    const late = {
       ...t.deps.storage,
       client: {
         send: async (command: Parameters<typeof real.send>[0]) => {
-          const result = await real.send(command);
-          if (
-            command instanceof PutObjectCommand &&
-            command.input.Key === exportKeyOf(tenant.tenantId, day.date)
-          ) {
-            await cancelTenantEnd(live(), actor, tenant.tenantId);
-            await t.deps.db
-              .insertInto('tenant_exports')
-              .values({
-                tenant_id: tenant.tenantId,
-                ends_on: day.date,
-                attempts: 2,
-                next_attempt_at: DEMO_INSTANT,
-                created_at: DEMO_INSTANT,
-              })
-              .execute();
+          if (command instanceof PutObjectCommand && command.input.Key) {
+            built = command.input.Key;
+            await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+            expect(await discardedKeys(tenant.tenantId)).toEqual([]);
           }
-          return result;
+          return real.send(command);
         },
       },
     } as unknown as Deps['storage'];
 
     await buildTenantExport(
-      { ...t.deps, storage: cancelling },
+      { ...live(), storage: late },
       { tenantId: tenant.tenantId, endsOn: day.date },
     );
 
-    // The build stored its object with a plain put (small archive), then a cancel and a new row (attempt 2) landed; attempt 1 must not mark it.
-    expect(await rows(tenant.tenantId)).toEqual([
-      expect.objectContaining({ status: 'building', attempts: 2, storage_key: null }),
-    ]);
+    expect(await exportObjects(tenant.tenantId)).toEqual([built]);
+    expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
+  });
+
+  // Guard: the discard of a failed upload in buildTenantExport (build-tenant-export.ts).
+  it.each([
+    ['cancelled', 'Teak'],
+    ['taken over', 'Banyan'],
+  ] as const)(
+    'records the file of an upload that fails though stored, after its build was %s',
+    async (how, label) => {
+      const { tenant, actor } = await endedTenant(label);
+      const id = { tenantId: tenant.tenantId, endsOn: day.date };
+      const real = t.deps.storage.client;
+      let built = '';
+      // The row lets go of the key, then the store keeps the file and the answer is lost.
+      const lost = {
+        ...t.deps.storage,
+        client: {
+          send: async (command: Parameters<typeof real.send>[0]) => {
+            if (!(command instanceof PutObjectCommand)) return real.send(command);
+            built = command.input.Key as string;
+            if (how === 'cancelled') {
+              await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+            } else {
+              await buildTenantExport(live(), id);
+            }
+            await real.send(command);
+            throw new Error('the answer never came');
+          },
+        },
+      } as unknown as Deps['storage'];
+
+      await expect(buildTenantExport({ ...live(), storage: lost }, id)).rejects.toThrow(
+        'the answer never came',
+      );
+
+      expect(await exportObjects(tenant.tenantId)).toContain(built);
+      // A takeover records the key too.
+      const times = how === 'cancelled' ? 1 : 2;
+      expect(await discardedKeys(tenant.tenantId)).toEqual(Array(times).fill(built));
+    },
+  );
+
+  // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
+  it('does not let a build from before a cancel mark the row of the same date set again', async () => {
+    const { tenant, actor } = await endedTenant('Linden');
+    const id = { tenantId: tenant.tenantId, endsOn: day.date };
+    let stale = '';
+    const setAgain = storeThatThen(tenant.tenantId, async (key) => {
+      stale = key;
+      await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+      await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn: day.date });
+      // The new end's first build fails, leaving its row building at the same attempt number.
+      await expect(buildTenantExport({ ...live(), storage: refusing() }, id)).rejects.toThrow();
+    });
+
+    await buildTenantExport({ ...live(), storage: setAgain }, id);
+
+    const [row, ...others] = await rows(tenant.tenantId);
+    expect(others).toEqual([]);
+    expect(row).toMatchObject({ status: 'building', attempts: 1 });
+    expect(row?.storage_key).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(row?.storage_key).not.toBe(stale);
+    expect(await discardedKeys(tenant.tenantId)).toEqual([stale]);
+  });
+
+  // Guard: the discard of the earlier key in startExportAttempt (organization/queries.ts).
+  it('keeps the key of a build that died after its upload, and the next build discards it', async () => {
+    const { tenant } = await endedTenant('Quince');
+    const id = { tenantId: tenant.tenantId, endsOn: day.date };
+    const gc = testActor(tenant.tenantId, tenant.gc.id, ['gc']);
+    let died = '';
+    const dying = storeThatThen(tenant.tenantId, async (key) => {
+      died = key;
+      throw new Error('the process died');
+    });
+
+    await expect(buildTenantExport({ ...live(), storage: dying }, id)).rejects.toThrow(
+      'the process died',
+    );
+
+    expect((await objectAt(died)).length).toBeGreaterThan(0);
+    expect((await rows(tenant.tenantId))[0]).toMatchObject({
+      status: 'building',
+      storage_key: died,
+    });
+    expect(await discardedKeys(tenant.tenantId)).toEqual([]);
+    await expect(getTenantExport(live(), gc)).rejects.toMatchObject({ code: 'export_not_ready' });
+
+    await buildTenantExport(live(), id);
+
+    const next = await storedKeyOf(tenant.tenantId, day.date);
+    expect(next).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(next).not.toBe(died);
+    expect((await rows(tenant.tenantId))[0]).toMatchObject({ status: 'ready', attempts: 2 });
+    expect(await discardedKeys(tenant.tenantId)).toEqual([died]);
+  });
+
+  // Guard: the transaction around startExportAttempt (build-tenant-export.ts).
+  it('leaves the earlier key on the row when the claim cannot record its discard', async () => {
+    const { tenant } = await endedTenant('Rowan');
+    const id = { tenantId: tenant.tenantId, endsOn: day.date };
+    await expect(buildTenantExport({ ...live(), storage: refusing() }, id)).rejects.toThrow();
+    const [before] = await rows(tenant.tenantId);
+    const noDiscards = t.deps.db.withPlugin({
+      transformQuery({ node }) {
+        if (node.kind === 'InsertQueryNode' && JSON.stringify(node.into).includes('discards')) {
+          throw new Error('the discard failed');
+        }
+        return node;
+      },
+      transformResult: async ({ result }) => result,
+    });
+
+    await expect(buildTenantExport({ ...live(), db: noDiscards }, id)).rejects.toThrow(
+      'the discard failed',
+    );
+
+    expect(before?.storage_key).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(await rows(tenant.tenantId)).toEqual([before]);
+  });
+
+  // Guard: the recheck of the end date in the claim of buildTenantExport (build-tenant-export.ts).
+  it.each([
+    ['cancelled', 'Alder', null],
+    ['moved to another date', 'Aspen', 1],
+  ] as const)(
+    'builds nothing for a date that was %s after the sweep chose the tenant',
+    async (_name, label, movedBy) => {
+      const { tenant, actor } = await endedTenant(label);
+      const chosen = { tenantId: tenant.tenantId, endsOn: day.date };
+      await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+      if (movedBy !== null) {
+        const endsOn = addDays(day.date, movedBy);
+        await setTenantEndDate(live(), actor, tenant.tenantId, { endsOn });
+      }
+
+      expect(await buildTenantExport(live(), chosen)).toBe(false);
+
+      expect(await rows(tenant.tenantId)).toEqual([]);
+      expect(await exportObjects(tenant.tenantId)).toEqual([]);
+    },
+  );
+
+  // Guard: the `deleted_at` recheck in the claim of buildTenantExport (build-tenant-export.ts).
+  it('builds nothing for a tenant deleted after the sweep chose it', async () => {
+    const { tenant } = await endedTenant('Beech');
+    const due = endDateOnDay(day.date, deletionDay);
+    await setEndsOn(t.ownerDb, tenant.tenantId, due);
+    await deleteTenantData(t.deps, tenant.tenantId, { backupRetentionDays: 25 });
+
+    expect(await buildTenantExport(live(), { tenantId: tenant.tenantId, endsOn: due })).toBe(false);
+
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(await exportObjects(tenant.tenantId)).toEqual([]);
+  });
+
+  // Guard: the tenant row lock in the claim of buildTenantExport (build-tenant-export.ts).
+  it('waits for a cancel in flight before it claims, then builds nothing', async () => {
+    const { tenant, actor } = await endedTenant('Yew');
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reached = () => {};
+    const holding = new Promise<void>((resolve) => (reached = resolve));
+    const deletes = new WeakSet<object>();
+    // Stops the real cancel right after it deleted the export row, its transaction still open.
+    const paused = t.deps.db.withPlugin({
+      transformQuery({ node, queryId }) {
+        if (
+          node.kind === 'DeleteQueryNode' &&
+          JSON.stringify(node.from).includes('tenant_exports')
+        ) {
+          deletes.add(queryId);
+        }
+        return node;
+      },
+      transformResult: async ({ result, queryId }) => {
+        if (deletes.has(queryId)) {
+          reached();
+          await released;
+        }
+        return result;
+      },
+    });
+    const cancel = cancelTenantEnd({ ...live(), db: paused }, actor, tenant.tenantId, quietLog);
+    await holding;
+
+    const build = buildTenantExport(live(), { tenantId: tenant.tenantId, endsOn: day.date });
+    const first = await blockedOrSettled(t.deps.db, 1, build);
+    release();
+    await cancel;
+
+    expect(await build).toBe(false);
+    expect(first).toBe('blocked');
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(await exportObjects(tenant.tenantId)).toEqual([]);
+  });
+
+  // What the cancel reads to discard a file (T20).
+  it('gives the key of a building row when the row is deleted', async () => {
+    const { tenant } = await endedTenant('Sorrel');
+    await expect(
+      buildTenantExport(
+        { ...live(), storage: refusing() },
+        { tenantId: tenant.tenantId, endsOn: day.date },
+      ),
+    ).rejects.toThrow();
+    const [row] = await rows(tenant.tenantId);
+
+    expect(await deleteTenantExport(t.deps.db, tenant.tenantId, day.date)).toBe(row?.storage_key);
+    expect(row?.storage_key).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(await deleteTenantExport(t.deps.db, tenant.tenantId, day.date)).toBeNull();
+  });
+
+  // Guard: the key of its own that each build takes (newExportKey, build-tenant-export.ts).
+  it('gives two builds of the same date different keys, and discards only the one that lost', async () => {
+    const { tenant } = await endedTenant('Olive');
+    const id = { tenantId: tenant.tenantId, endsOn: day.date };
+    let lost = '';
+    // A pass that lost its lock: another instance builds the same date while its build runs.
+    const overtaken = storeThatThen(tenant.tenantId, async (key) => {
+      lost = key;
+      await buildTenantExport(live(), id);
+    });
+
+    await buildTenantExport({ ...live(), storage: overtaken }, id);
+
+    const won = await storedKeyOf(tenant.tenantId, day.date);
+    expect(won).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(lost).toMatch(buildKey(tenant.tenantId, day.date));
+    expect(won).not.toBe(lost);
+    // Recorded by the takeover, and again by the lost build's mark that matched no row.
+    expect(await discardedKeys(tenant.tenantId)).toEqual([lost, lost]);
+    expect((await readZip(await objectAt(won))).has('export.json')).toBe(true);
+  });
+
+  it('records the file of a build that finishes after its tenant was deleted', async () => {
+    const { tenant } = await endedTenant('Poplar');
+    let built = '';
+    const deleting = storeThatThen(tenant.tenantId, async (key) => {
+      built = key;
+      await setEndsOn(t.ownerDb, tenant.tenantId, endDateOnDay(day.date, deletionDay));
+      await deleteTenantData(t.deps, tenant.tenantId, { backupRetentionDays: 25 });
+    });
+
+    await buildTenantExport(
+      { ...live(), storage: deleting },
+      { tenantId: tenant.tenantId, endsOn: day.date },
+    );
+
+    expect(await rows(tenant.tenantId)).toEqual([]);
+    expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
+  });
+
+  it('keeps each record of one key as its own discard', async () => {
+    const { tenant } = await endedTenant('Tamarisk');
+    const key = `exports/${tenant.tenantId}/${day.date}/export.zip`;
+
+    await insertExportDiscard(t.deps.db, tenant.tenantId, key, DEMO_INSTANT);
+    await insertExportDiscard(t.deps.db, tenant.tenantId, key, DEMO_INSTANT);
+
+    expect(await discardedKeys(tenant.tenantId)).toEqual([key, key]);
   });
 });
 

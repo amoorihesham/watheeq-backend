@@ -21,6 +21,7 @@ import {
 } from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
+import { buildTenantExport } from './commands/build-tenant-export.ts';
 import { addDays } from './core/tenant-lifecycle.ts';
 
 const day = useLiveDay(() => t.deps.db);
@@ -704,6 +705,40 @@ describe('POST /tenants/{id}/end and /end/cancel', () => {
       assertMatchesContract('cancelTenantEnd', res, contract);
     }
     expect(await writes()).toBe(before);
+  });
+
+  it('answers 200 to a cancel while the store refuses to delete the export', async () => {
+    const owner = await signedIn('owner');
+    const made = await makeTenant(t.deps, { name: 'Sidra', domain: 'sidra.sa' });
+    await addCustomerContact(t.deps.db, made.tenantId, day.instant);
+    await post(`/tenants/${made.tenantId}/end`, { endsOn: today }, owner.headers);
+    await buildTenantExport(t.deps, { tenantId: made.tenantId, endsOn: today });
+    const broken = buildApp({
+      ...t.deps,
+      storage: { ...t.deps.storage, bucket: 'watheeq-no-such-bucket' },
+    });
+
+    const cancel = await broken.inject({
+      method: 'POST',
+      url: `/tenants/${made.tenantId}/end/cancel`,
+      payload: {},
+      headers: {
+        host: 'ops.localhost',
+        origin: t.deps.config.OPERATOR_APP_BASE_URL,
+        ...owner.headers,
+      },
+    });
+    await broken.close();
+
+    expect(cancel.statusCode).toBe(200);
+    assertMatchesContract('cancelTenantEnd', cancel, contract);
+    expect(reply(cancel)).toMatchObject({ state: 'ready', endsOn: null });
+    const discards = await t.deps.db
+      .selectFrom('tenant_export_discards')
+      .select('id')
+      .where('tenant_id', '=', made.tenantId)
+      .execute();
+    expect(discards).toHaveLength(1);
   });
 
   it('answers 409 invalid_transition to a cancel from the deletion day', async () => {

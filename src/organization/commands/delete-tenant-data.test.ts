@@ -48,6 +48,7 @@ import { recordDeletionFailure } from './record-deletion-failure.ts';
  * relative to the database's own Riyadh date, since `delete_tenant_audit_events` and the command's
  * due check read the database clock (ADR 0016); the app clock stays pinned.
  */
+const quietLog = { error: () => {} };
 const t = useTestDeps();
 const RETENTION_DAYS = 25;
 const options = { backupRetentionDays: RETENTION_DAYS };
@@ -229,6 +230,11 @@ async function seed(label: string) {
   await putObject(exportKey);
   await sql`INSERT INTO tenant_exports (tenant_id, ends_on, status, storage_key, size_bytes, built_at, attempts, next_attempt_at, created_at)
             VALUES (${tn.tenantId}, ${endsOn}, 'ready', ${exportKey}, 10, ${at}, 1, ${at}, ${at})`.execute(
+    t.deps.db,
+  );
+  // A discarded export not yet removed; its object is under the same folder as the others.
+  await sql`INSERT INTO tenant_export_discards (tenant_id, storage_key, created_at)
+            VALUES (${tn.tenantId}, ${`exports/${tn.tenantId}/${endsOn}/discarded/export.zip`}, ${at})`.execute(
     t.deps.db,
   );
   await addCustomerContact(t.deps.db, tn.tenantId, at);
@@ -675,7 +681,8 @@ describe('deleteTenantData', () => {
     async function race(order: 'run first' | 'cancel first', seeded: Seeded, actor: OperatorActor) {
       const holder = await heldOpen(t.deps.db, (tx) => findTenantRowForUpdate(tx, seeded.tenantId));
       const run = (): Promise<unknown> => deleteTenantData(t.deps, seeded.tenantId, options);
-      const cancel = (): Promise<unknown> => cancelTenantEnd(t.deps, actor, seeded.tenantId);
+      const cancel = (): Promise<unknown> =>
+        cancelTenantEnd(t.deps, actor, seeded.tenantId, quietLog);
       const settle = <T>(started: Promise<T>) =>
         started.then(
           (value) => ({ value, error: null }),
@@ -748,7 +755,7 @@ describe('deleteTenantData', () => {
       );
       const before = await rowCountsOf(t.deps.db, seeded.tenantId);
 
-      await cancelTenantEnd(t.deps, actor, seeded.tenantId);
+      await cancelTenantEnd(t.deps, actor, seeded.tenantId, quietLog);
       const untouched = {
         ...t.deps,
         storage: {

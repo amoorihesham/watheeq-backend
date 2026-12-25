@@ -7,6 +7,7 @@ import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/sup
 import {
   dateOfDay,
   deletionDay,
+  endDateOnDay,
   lastReadOnlyDay,
   openSuspensionRow,
   setEndsOn,
@@ -18,6 +19,7 @@ import { buildTenantExport } from './commands/build-tenant-export.ts';
 import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
 import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
 
+const quietLog = { error: () => {} };
 const t = useTestDeps();
 let app: ReturnType<typeof buildApp>;
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
@@ -496,7 +498,9 @@ describe('GET /tenant-export', () => {
     assertMatchesContract('getTenantExport', res);
     const { url, expiresAt, sizeBytes, deletesOn } = res.json();
     expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
-    expect(new URL(url).pathname).toContain(`/exports/${site.tenantId}/${today}/export.zip`);
+    expect(new URL(url).pathname).toMatch(
+      new RegExp(`/exports/${site.tenantId}/${today}/[0-9a-f-]{36}/export\\.zip$`),
+    );
     expect(expiresAt).toBe(new Date(issuedAt.getTime() + 3_600_000).toISOString());
     expect(deletesOn).toBe(dateOfDay(today, deletionDay));
     const stored = await fetch(url);
@@ -508,13 +512,30 @@ describe('GET /tenant-export', () => {
     expect(JSON.parse(archive.get('export.json')?.toString() ?? '')).toEqual({ formatVersion: 1 });
   });
 
+  it('links the file the row names, also one stored with no build folder', async () => {
+    const site = await newTenant();
+    await setEndsOn(t.ownerDb, site.tenantId, TODAY);
+    await startedBuilding(site.tenantId, TODAY);
+    const oldKey = `exports/${site.tenantId}/${TODAY}/export.zip`;
+    await t.deps.db
+      .updateTable('tenant_exports')
+      .set({ status: 'ready', storage_key: oldKey, size_bytes: 10, built_at: DEMO_INSTANT })
+      .where('tenant_id', '=', site.tenantId)
+      .execute();
+
+    const res = await ask(site.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(new URL(res.json().url).pathname.endsWith(`/${oldKey}`)).toBe(true);
+  });
+
   it('answers 409 export_not_ready while the export is building and when none was started', async () => {
     const building = await newTenant();
     await setEndsOn(t.ownerDb, building.tenantId, TODAY);
     await startedBuilding(building.tenantId, TODAY);
     const none = await newTenant();
     await setEndsOn(t.ownerDb, none.tenantId, TODAY);
-    // A row that is building but already names a file: the status alone says "not ready".
+    // A building row names its build's file, also after a failure: the status alone says "not ready".
     const named = await newTenant();
     await setEndsOn(t.ownerDb, named.tenantId, TODAY);
     await startedBuilding(named.tenantId, TODAY);
@@ -556,7 +577,7 @@ describe('GET /tenant-export', () => {
 
   it('serves the export of the current end date only, never the one of a cancelled end', async () => {
     const site = await newTenant();
-    await endedAndBuilt(site.tenantId, addDays(TODAY, -3));
+    await endedAndBuilt(site.tenantId, endDateOnDay(TODAY, 4));
     await setEndsOn(t.ownerDb, site.tenantId, null);
     await setEndsOn(t.ownerDb, site.tenantId, TODAY);
     await startedBuilding(site.tenantId, TODAY);
@@ -580,6 +601,7 @@ describe('GET /tenant-export', () => {
       { ...t.deps, now: fixedNow(day.instant) },
       { operatorId: operator.operatorId, role: 'owner' },
       site.tenantId,
+      quietLog,
     );
 
     const res = await ask(site.gc.email, live);

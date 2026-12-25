@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { allAuditEvents } from '../../audit/list-audit-events.ts';
 import type { Deps } from '../../deps.ts';
 import { putZip, type ZipEntry } from '../../platform/archive/zip.ts';
@@ -6,14 +7,26 @@ import { exportedRequests } from '../../requests/request-export.ts';
 import { allPeople } from '../../users/all-people.ts';
 import { exportRetryMinutes } from '../core/export-retry.ts';
 import { readOnlyWindowEndDates, riyadhDate } from '../core/tenant-lifecycle.ts';
-import { findNextExportDue, markExportReady, startExportAttempt } from '../queries.ts';
+import {
+  findNextExportDue,
+  findTenantExport,
+  findTenantRow,
+  insertExportDiscard,
+  lockTenantRowShared,
+  markExportReady,
+  startExportAttempt,
+} from '../queries.ts';
 
 /** The version marker of the archive layout; a changed layout bumps it (ADR 0017). */
 export const EXPORT_FORMAT_VERSION = 1;
 
-/** Where a tenant's export for an end date is stored; deletion removes the `exports/<tenantId>/` prefix. */
-export const exportKeyOf = (tenantId: string, endsOn: string) =>
-  `exports/${tenantId}/${endsOn}/export.zip`;
+/**
+ * Where one build stores its file. Each build has its own key, so a late removal of one file can
+ * never take a newer one; deletion removes the `exports/<tenantId>/` prefix. Readers take the key
+ * from the row and never rebuild it, since older rows hold a key with no build folder.
+ */
+const newExportKey = (tenantId: string, endsOn: string) =>
+  `exports/${tenantId}/${endsOn}/${randomUUID()}/export.zip`;
 
 const json = (name: string, value: unknown): ZipEntry => ({
   name,
@@ -55,9 +68,15 @@ export async function* tenantExportEntries(
 
 /**
  * Builds and stores the export of one tenant for its end date, then marks it ready. The attempt is
- * recorded first with the time of the next try, so a failure anywhere (the store, a file, a crash)
- * leaves a building row that the sweep retries, and a notice is queued only for a ready export.
- * A failure propagates to the sweep, which logs it. Returns false when it was already ready.
+ * claimed first, with the build's key and the time of the next try, so a failure anywhere (the
+ * store, a file, a crash) leaves a building row that the sweep retries, and a notice is queued
+ * only for a ready export. A failure propagates to the sweep, which logs it. Returns false, having
+ * built nothing, when the export is already ready, or the tenant no longer ends on `endsOn` or is
+ * deleted. The claim judges that under the tenant row lock `FOR SHARE`.
+ *
+ * The file of a failed or died build stays named by its row: the next claim discards it, or else
+ * the tenant's deletion removes it with the folder. A build that fails after its row let go of the
+ * key records the discard itself.
  */
 export async function buildTenantExport(
   deps: Pick<Deps, 'db' | 'now' | 'config' | 'storage'>,
@@ -65,19 +84,43 @@ export async function buildTenantExport(
 ): Promise<boolean> {
   const { db, now, storage } = deps;
   const started = now();
-  const attempt = await startExportAttempt(
-    db,
-    tenantId,
-    endsOn,
-    started,
-    (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
-  );
-  if (attempt === null) return false;
+  const storageKey = newExportKey(tenantId, endsOn);
+  const claimed = await db.transaction().execute(async (tx) => {
+    // A cancel, a changed date, or the deletion may have committed since the tenant was chosen.
+    // The lock makes one still in flight finish first, and holds back a later one.
+    await lockTenantRowShared(tx, tenantId);
+    const tenant = await findTenantRow(tx, tenantId);
+    if (tenant?.ends_on !== endsOn || tenant.deleted_at !== null) return false;
+    return startExportAttempt(
+      tx,
+      tenantId,
+      endsOn,
+      storageKey,
+      started,
+      (attempts) => new Date(started.getTime() + exportRetryMinutes(attempts) * 60_000),
+    );
+  });
+  if (!claimed) return false;
 
-  const storageKey = exportKeyOf(tenantId, endsOn);
-  const sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
-  // A cancel that landed during the build deleted the row: nothing is marked and no notice follows.
-  await markExportReady(db, tenantId, endsOn, attempt, { storageKey, sizeBytes, at: now() });
+  let sizeBytes: number;
+  try {
+    sizeBytes = await putZip(storage, storageKey, tenantExportEntries(deps, tenantId));
+  } catch (error) {
+    // The store may have stored the file all the same. A row that still holds the key names it;
+    // after a cancel, a takeover, or the deletion, only a new discard does.
+    const row = await findTenantExport(db, tenantId, endsOn);
+    if (row?.storage_key !== storageKey) {
+      await insertExportDiscard(db, tenantId, storageKey, now());
+    }
+    throw error;
+  }
+  const ready = { storageKey, sizeBytes, at: now() };
+  // The row no longer holds this key: a cancel or the tenant's deletion removed it, or a later
+  // build claimed it. A discard of the key may already be done with, from before the file was
+  // stored, so it is recorded again.
+  if (!(await markExportReady(db, tenantId, endsOn, ready))) {
+    await insertExportDiscard(db, tenantId, storageKey, now());
+  }
   return true;
 }
 

@@ -379,6 +379,13 @@ export interface TenantDeletionRuns {
   tenant_id: string;
 }
 
+export interface TenantExportDiscards {
+  created_at: Timestamp;
+  id: Generated<string>;
+  storage_key: string;
+  tenant_id: string;
+}
+
 export interface TenantExports {
   attempts: Generated<number>;
   built_at: Timestamp | null;
@@ -473,6 +480,7 @@ export interface DB {
   sessions: Sessions;
   sla_policies: SlaPolicies;
   tenant_deletion_runs: TenantDeletionRuns;
+  tenant_export_discards: TenantExportDiscards;
   tenant_exports: TenantExports;
   tenant_suspensions: TenantSuspensions;
   tenants: Tenants;

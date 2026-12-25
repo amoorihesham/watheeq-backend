@@ -29,8 +29,13 @@ import {
   findUnfinishedDeletionRuns,
   recordDeletionFailure,
 } from '../organization/commands/record-deletion-failure.ts';
+import {
+  findExportDiscardsDue,
+  removeDiscardedExport,
+} from '../organization/commands/remove-discarded-export.ts';
 import { withAdvisoryLock } from '../platform/db/advisory-lock.ts';
 import { serializeError } from '../platform/http/logging.ts';
+import { storeAnswered } from '../platform/storage/upload.ts';
 import {
   type EscalationCandidate,
   fireEscalations,
@@ -112,6 +117,7 @@ export function createSweep(
       queueNotices,
       queueReminders,
       sendContactEmails,
+      removeDiscardedExports,
       cleanUp,
     ]) {
       await step(isHeld);
@@ -197,7 +203,8 @@ export function createSweep(
    * time, the first 00:00 Riyadh after the run started, so it never blocks the others, and for good once its deletion
    * stopped (`DELETION_MAX_ATTEMPTS`). It runs right after the escalations and before
    * every outbox; from the deletion day (`tenant-lifecycle.ts`) no session, operator command, or
-   * other step touches the tenant (the lock order exception of `deleteTenantData`). A failure is
+   * other step touches the tenant, except the removal of discarded exports, which touches only
+   * `tenant_export_discards` (the lock order exception of `deleteTenantData`). A failure is
    * recorded on the tenant and alerts the Owners (`recordDeletionFailure`), and each of the two is
    * logged apart, so one never hides the other. When even the record fails, the tenant still waits
    * for that midnight, so it cannot hold the others. The pass logs the run's time, and a run over 30 seconds
@@ -304,6 +311,32 @@ export function createSweep(
           { contactEmailId: email.id, err: serializeError(error) },
           'sweep: sending a contact email failed',
         );
+      }
+    }
+  }
+
+  /**
+   * Removes the export files that a cancel or a build left to remove, after the emails, so it never
+   * delays one of this pass. A call the store refuses leaves its discard for the next pass and the
+   * rest go on. A call that got no answer ends the step, so a store that is down costs one timeout
+   * a pass and not one per file.
+   */
+  async function removeDiscardedExports(isHeld: IsHeld) {
+    let due: Awaited<ReturnType<typeof findExportDiscardsDue>> = [];
+    try {
+      due = await findExportDiscardsDue(deps);
+    } catch (error) {
+      log.error({ err: serializeError(error) }, 'sweep: listing discarded exports failed');
+    }
+    for (const discard of whileHeld(due, isHeld)) {
+      try {
+        await removeDiscardedExport(deps, discard);
+      } catch (error) {
+        log.error(
+          { ...discard, err: serializeError(error) },
+          'sweep: removing a discarded export failed',
+        );
+        if (!storeAnswered(error)) break;
       }
     }
   }

@@ -148,7 +148,7 @@ export function registerOrganizationOperatorRoutes(scope: FastifyInstance, deps:
     'cancelTenantEnd',
     async (request) => {
       const { id } = request.params as { id: string };
-      await cancelTenantEnd(deps, operatorOf(request), id);
+      await cancelTenantEnd(deps, operatorOf(request), id, request.log);
       return viewAfterCommand(deps, id);
     },
     contract,

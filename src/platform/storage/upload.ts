@@ -7,7 +7,7 @@ import {
   PutObjectCommand,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
-import type { S3Settings } from './s3.ts';
+import { S3_TIMEOUT_MS, type S3Settings } from './s3.ts';
 
 /** S3's smallest allowed size for every part but the last. */
 const PART_BYTES = 5 * 1024 * 1024;
@@ -95,9 +95,23 @@ export async function putStream(
   }
 }
 
-/** Removes an object; used when its database row could not be written. Absent keys are fine. */
+/**
+ * Removes the object stored under exactly this key; absent keys are fine. The whole call, retries
+ * included, ends after `S3_TIMEOUT_MS`.
+ */
 export async function deleteObject({ client, bucket }: S3Settings, key: string): Promise<void> {
-  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), {
+    abortSignal: AbortSignal.timeout(S3_TIMEOUT_MS),
+  });
+}
+
+/**
+ * Whether the store answered the failed call, if only to refuse it. False after a timeout or a
+ * failed connection, when the next call would most likely wait as long.
+ */
+export function storeAnswered(error: unknown): boolean {
+  const { $metadata } = error as { $metadata?: { httpStatusCode?: number } };
+  return $metadata?.httpStatusCode !== undefined;
 }
 
 /** A fresh storage key that says nothing about the file or its owner. */

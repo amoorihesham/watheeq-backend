@@ -10,7 +10,7 @@ import { insertAttachment } from '../attachments/queries.ts';
 import type { Deps } from '../deps.ts';
 import { queueContactEmail } from '../notifications/commands/queue-contact-email.ts';
 import { queueEmail } from '../notifications/commands/queue-email.ts';
-import { findTenantRowForUpdate } from '../organization/queries.ts';
+import { findTenantRowForUpdate, insertExportDiscard } from '../organization/queries.ts';
 import { createDb, type Db } from '../platform/db/db.ts';
 import { createMail, type Mail } from '../platform/mail/mail.ts';
 import { randomKey } from '../platform/storage/upload.ts';
@@ -352,6 +352,39 @@ async function staleUploads(): Promise<Case> {
   };
 }
 
+async function discardedExports(): Promise<Case> {
+  const keys: string[] = [];
+  // Listed by the time of the discard, oldest first.
+  for (const hoursAgo of [2, 1]) {
+    const key = randomKey(`exports/${tenant.tenantId}`);
+    const at = new Date(DEMO_INSTANT.getTime() - hoursAgo * 3_600_000);
+    await insertExportDiscard(t.deps.db, tenant.tenantId, key, at);
+    keys.push(key);
+  }
+  let deletes = 0;
+  const client = {
+    send: async (command: Parameters<S3Client['send']>[0]) => {
+      deletes += 1;
+      if (deletes === 1) await dropLockConnection();
+      return t.deps.storage.client.send(command);
+    },
+  } as S3Client;
+  return {
+    overrides: { storage: { ...t.deps.storage, client } },
+    done: () =>
+      Promise.all(
+        keys.map(async (key) => {
+          const left = await t.deps.db
+            .selectFrom('tenant_export_discards')
+            .select('id')
+            .where('storage_key', '=', key)
+            .execute();
+          return left.length === 0;
+        }),
+      ),
+  };
+}
+
 describe('a pass that loses its lock', () => {
   it.each([
     ['tenant emails', tenantEmails],
@@ -361,6 +394,7 @@ describe('a pass that loses its lock', () => {
     ['escalation candidates', escalationCandidates],
     ['purges', purges],
     ['stale uploads', staleUploads],
+    ['discarded exports', discardedExports],
   ])('finishes the item in progress and leaves the rest: %s', async (_loop, arrange) => {
     const { overrides, during, done, stopped, finished } = await arrange();
     // A pinned duration keeps the escalation log an info line, however long the row was held.
