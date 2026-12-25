@@ -203,7 +203,8 @@ export function createSweep(
    * time, the first 00:00 Riyadh after the run started, so it never blocks the others, and for good once its deletion
    * stopped (`DELETION_MAX_ATTEMPTS`). It runs right after the escalations and before
    * every outbox; from the deletion day (`tenant-lifecycle.ts`) no session, operator command, or
-   * other step touches the tenant (the lock order exception of `deleteTenantData`). A failure is
+   * other step touches the tenant, except the removal of discarded exports, which touches only
+   * `tenant_export_discards` (the lock order exception of `deleteTenantData`). A failure is
    * recorded on the tenant and alerts the Owners (`recordDeletionFailure`), and each of the two is
    * logged apart, so one never hides the other. When even the record fails, the tenant still waits
    * for that midnight, so it cannot hold the others. The pass logs the run's time, and a run over 30 seconds

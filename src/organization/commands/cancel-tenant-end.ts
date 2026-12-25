@@ -55,18 +55,21 @@ export async function cancelTenantEnd(
       throw new Refusal('conflict', 'invalid_transition');
     }
     const storageKey = await deleteTenantExport(tx, tenantId, row.ends_on);
-    if (storageKey !== null) await insertExportDiscard(tx, tenantId, storageKey, at);
+    const discard =
+      storageKey === null
+        ? null
+        : { id: await insertExportDiscard(tx, tenantId, storageKey, at), storageKey };
     await cancelExportNotices(tx, { tenantId, endsOn: row.ends_on });
     const event = tenantEndCancelled({ id: tenantId });
     const clock = { db: tx, now: () => at };
     await recordAuditEvent(clock, { tenantId, actorId: null, actorKind: 'watheeq', ...event });
     await recordOperatorEvent(clock, { operatorId: actor.operatorId, tenantId, ...event });
-    return storageKey;
+    return discard;
   });
   if (discarded === null) return;
 
   try {
-    await removeDiscardedExport({ db, storage }, { tenantId, storageKey: discarded });
+    await removeDiscardedExport({ db, storage }, { tenantId, ...discarded });
   } catch (error) {
     log.error({ tenantId, err: serializeError(error) }, 'removing a cancelled export failed');
   }

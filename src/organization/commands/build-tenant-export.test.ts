@@ -704,7 +704,7 @@ describe('a cancelled end', () => {
     ]);
   });
 
-  // Guard: the `attempts` and `status = building` conditions in markExportReady (organization/queries.ts).
+  // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
   // Guard: the orphan discard in buildTenantExport (build-tenant-export.ts).
   it('does not mark ready a build whose export row a cancel deleted while it ran, and discards its file', async () => {
     const { tenant, actor } = await endedTenant('Nettle');
@@ -752,6 +752,46 @@ describe('a cancelled end', () => {
     expect(await exportObjects(tenant.tenantId)).toEqual([built]);
     expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
   });
+
+  // Guard: the discard of a failed upload in buildTenantExport (build-tenant-export.ts).
+  it.each([
+    ['cancelled', 'Teak'],
+    ['taken over', 'Banyan'],
+  ] as const)(
+    'records the file of an upload that fails though stored, after its build was %s',
+    async (how, label) => {
+      const { tenant, actor } = await endedTenant(label);
+      const id = { tenantId: tenant.tenantId, endsOn: day.date };
+      const real = t.deps.storage.client;
+      let built = '';
+      // The row lets go of the key, then the store keeps the file and the answer is lost.
+      const lost = {
+        ...t.deps.storage,
+        client: {
+          send: async (command: Parameters<typeof real.send>[0]) => {
+            if (!(command instanceof PutObjectCommand)) return real.send(command);
+            built = command.input.Key as string;
+            if (how === 'cancelled') {
+              await cancelTenantEnd(live(), actor, tenant.tenantId, quietLog);
+            } else {
+              await buildTenantExport(live(), id);
+            }
+            await real.send(command);
+            throw new Error('the answer never came');
+          },
+        },
+      } as unknown as Deps['storage'];
+
+      await expect(buildTenantExport({ ...live(), storage: lost }, id)).rejects.toThrow(
+        'the answer never came',
+      );
+
+      expect(await exportObjects(tenant.tenantId)).toContain(built);
+      // A takeover records the key too.
+      const times = how === 'cancelled' ? 1 : 2;
+      expect(await discardedKeys(tenant.tenantId)).toEqual(Array(times).fill(built));
+    },
+  );
 
   // Guard: the `storage_key` condition of markExportReady (organization/queries.ts).
   it('does not let a build from before a cancel mark the row of the same date set again', async () => {
@@ -941,7 +981,8 @@ describe('a cancelled end', () => {
     expect(won).toMatch(buildKey(tenant.tenantId, day.date));
     expect(lost).toMatch(buildKey(tenant.tenantId, day.date));
     expect(won).not.toBe(lost);
-    expect(await discardedKeys(tenant.tenantId)).toEqual([lost]);
+    // Recorded by the takeover, and again by the lost build's mark that matched no row.
+    expect(await discardedKeys(tenant.tenantId)).toEqual([lost, lost]);
     expect((await readZip(await objectAt(won))).has('export.json')).toBe(true);
   });
 
@@ -963,21 +1004,14 @@ describe('a cancelled end', () => {
     expect(await discardedKeys(tenant.tenantId)).toEqual([built]);
   });
 
-  // Guard: UNIQUE on tenant_export_discards.storage_key (migration 0046).
-  it('records a discarded key once', async () => {
+  it('keeps each record of one key as its own discard', async () => {
     const { tenant } = await endedTenant('Tamarisk');
     const key = `exports/${tenant.tenantId}/${day.date}/export.zip`;
 
     await insertExportDiscard(t.deps.db, tenant.tenantId, key, DEMO_INSTANT);
     await insertExportDiscard(t.deps.db, tenant.tenantId, key, DEMO_INSTANT);
 
-    expect(await discardedKeys(tenant.tenantId)).toEqual([key]);
-    await expect(
-      t.deps.db
-        .insertInto('tenant_export_discards')
-        .values({ tenant_id: tenant.tenantId, storage_key: key, created_at: DEMO_INSTANT })
-        .execute(),
-    ).rejects.toMatchObject({ code: '23505' });
+    expect(await discardedKeys(tenant.tenantId)).toEqual([key, key]);
   });
 });
 

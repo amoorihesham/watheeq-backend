@@ -8,6 +8,8 @@ import { addActiveOperator, clearOperators } from '../../test/support/operators.
 import { makeBareTenant, makeTenant } from '../../test/support/tenant.ts';
 import {
   addCustomerContact,
+  deletionDay,
+  endDateOnDay,
   markDeleted,
   openSuspensionRow,
   setEndsOn,
@@ -17,7 +19,6 @@ import { queueEmail } from '../notifications/commands/queue-email.ts';
 import { buildTenantExport } from '../organization/commands/build-tenant-export.ts';
 import { cancelTenantEnd } from '../organization/commands/cancel-tenant-end.ts';
 import { setTenantEndDate } from '../organization/commands/set-tenant-end-date.ts';
-import { addDays } from '../organization/core/tenant-lifecycle.ts';
 import { insertExportDiscard } from '../organization/queries.ts';
 import { s3 } from '../platform/storage/s3.ts';
 import { createSweep } from './sweep.ts';
@@ -96,7 +97,7 @@ describe('the sweep removes discarded exports', () => {
     const [open, suspended, deleted] = tenants as [string, string, string];
     await openSuspensionRow(t.deps.db, suspended, day.instant);
     // A deleted tenant has an end date; only the owner connection may write one that is past.
-    await setEndsOn(t.ownerDb, deleted, addDays(day.date, -40));
+    await setEndsOn(t.ownerDb, deleted, endDateOnDay(day.date, deletionDay + 1));
     await markDeleted(t.deps.db, deleted, day.instant);
     for (const tenantId of tenants) await discarded(tenantId);
 
@@ -135,6 +136,90 @@ describe('the sweep removes discarded exports', () => {
     await tick();
 
     expect(await objectsOf(tenantId)).toEqual([current]);
+    expect(await discards()).toEqual([]);
+  });
+
+  // Guard: a discard is deleted by its own id (deleteExportDiscard, organization/queries.ts).
+  it('keeps the discard of a build that finishes between a cancel deleting the object and the row', async () => {
+    const operator = await addActiveOperator(t.deps, { at: day.instant, role: 'owner' });
+    const actor = { operatorId: operator.operatorId, role: 'owner' as const };
+    const { tenantId } = await makeBareTenant(t.deps);
+    await addCustomerContact(t.deps.db, tenantId, day.instant);
+    await setTenantEndDate(t.deps, actor, tenantId, { endsOn: day.date });
+
+    const objectDeleted = Promise.withResolvers<void>();
+    const buildDone = Promise.withResolvers<void>();
+    const real = t.deps.storage.client;
+    const heldCancel = {
+      ...t.deps.storage,
+      client: {
+        send: async (command: Parameters<S3Client['send']>[0]) => {
+          const result = await real.send(command);
+          if (command instanceof DeleteObjectCommand) {
+            objectDeleted.resolve();
+            await buildDone.promise;
+          }
+          return result;
+        },
+      } as S3Client,
+    };
+    let built = '';
+    let cancel: Promise<void> | undefined;
+    // The upload reaches the store only after the cancel has deleted its key.
+    const lateUpload = {
+      ...t.deps.storage,
+      client: {
+        send: async (command: Parameters<S3Client['send']>[0]) => {
+          if (command instanceof PutObjectCommand) {
+            built = command.input.Key as string;
+            cancel = cancelTenantEnd({ ...t.deps, storage: heldCancel }, actor, tenantId, log);
+            await objectDeleted.promise;
+          }
+          return real.send(command);
+        },
+      } as S3Client,
+    };
+
+    await buildTenantExport({ ...t.deps, storage: lateUpload }, { tenantId, endsOn: day.date });
+    buildDone.resolve();
+    await cancel;
+
+    expect(await objectsOf(tenantId)).toEqual([built]);
+    expect(await discards()).toEqual([built]);
+
+    await tick();
+
+    expect(await objectsOf(tenantId)).toEqual([]);
+    expect(await discards()).toEqual([]);
+  });
+
+  // Guard: a discard is deleted by its own id (deleteExportDiscard, organization/queries.ts).
+  it('keeps a discard recorded for the same key while the sweep removes the first', async () => {
+    const { tenantId } = await makeBareTenant(t.deps);
+    const key = await discarded(tenantId);
+    const real = t.deps.storage.client;
+    const storedAgain = {
+      ...t.deps.storage,
+      client: {
+        send: async (command: Parameters<S3Client['send']>[0]) => {
+          const result = await real.send(command);
+          if (command instanceof DeleteObjectCommand) {
+            await store(key);
+            await insertExportDiscard(t.deps.db, tenantId, key, day.instant);
+          }
+          return result;
+        },
+      } as S3Client,
+    };
+
+    await tick({ storage: storedAgain });
+
+    expect(await objectsOf(tenantId)).toEqual([key]);
+    expect(await discards()).toEqual([key]);
+
+    await tick();
+
+    expect(await objectsOf(tenantId)).toEqual([]);
     expect(await discards()).toEqual([]);
   });
 

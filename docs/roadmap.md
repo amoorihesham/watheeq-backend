@@ -70,7 +70,12 @@ Before the first deployment (collected during the build; each phase retro adds t
   Time one export of a real-size tenant; the build runs inside the sweep pass and logs its time, and a build over 30 seconds is the trigger to move exports to their own loop.
 - Put the export prefix in the bucket's lifecycle (phase 11, T19, T23): a rule that expires objects under `exports/` after 35 days, longer than the 30 days from the earliest build on day 1 to the last download on day 30.
   A cancel deletes its export at once, the sweep retries until the file is gone, and a tenant's deletion removes the whole prefix, so the rule is the backstop for a file that nothing names (phase 12).
-  Until that deletion, two kinds of file still depend on it: one whose build stored it after a cancel or a later build had cleared its discard, and then died before recording it again; and one of a `building` row written before each build had its own key, which holds none (only development databases can have one).
+  Until that deletion, these files still depend on it:
+  - a file whose build stored it after its row had let go of the key, and then died, or could not reach the database, before recording it;
+  - a file the store completes only after the build gave up on the upload and the discard of its key was already removed;
+  - with a second app instance, a file stored while another instance's deletion run was between emptying the tenant's prefix and removing its rows;
+  - the file of a `building` row written before each build had its own key, which holds none (only development databases can have one);
+  - the archive of an end cancelled before a cancel removed it, which no row names (only development databases can have one).
   The same bucket needs the abort-incomplete-multipart-uploads rule above, which also covers `exports/`, since the export is written as a multipart upload and the deletion run removes objects by prefix but not unfinished uploads.
 
 Decided by the owner on 2026-12-24 (phase 11):
