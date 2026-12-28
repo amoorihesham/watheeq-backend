@@ -62,9 +62,8 @@ describe('S3_PUBLIC_ENDPOINT, the storage address in download links', () => {
     yield BYTES;
   }
 
-  // The real clock: the store checks the signing time against its own.
   const linkFrom = (storage: ReturnType<typeof s3>) =>
-    signDownloadLink(storage, key, 'contract.pdf', new Date());
+    signDownloadLink(storage, key, 'contract.pdf');
 
   async function download(url: string) {
     const response = await fetch(url, { signal: AbortSignal.timeout(4_000) });

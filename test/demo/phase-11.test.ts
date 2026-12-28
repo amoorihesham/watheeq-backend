@@ -38,8 +38,8 @@ import { readZip } from '../support/zip-reader.ts';
  * Time. The database decides when a tenant is due (`tenant_deletion_due(ends_on, now())`, ADR
  * 0016), and the end-date trigger of migration 0041 refuses a date in the past or one already due,
  * except from the table owner. So day 1 is real: the Owner sets the end date to the database's
- * Riyadh date through the API, and the app clock is pinned to the database's `now()`, read once in
- * `beforeAll` with that date. The export link is signed at the real time, not the app clock,
+ * Riyadh date through the API, and the app clock is pinned to 09:00Z of that date, read once in
+ * `beforeAll`. The export link is signed at the real time, not the app clock,
  * because the object store checks the signing time against its real clock. The reminder's first day
  * and the deletion day cannot be reached by moving the app clock alone, so the demo moves the end
  * date back from the owner connection (`t.ownerDb`), as the command tests do, and with it the dates
@@ -67,7 +67,7 @@ let billing: { email: string; secret: string };
 let owner: { email: string; secret: string };
 
 beforeAll(async () => {
-  day = await liveDay(t.deps.db, { atDatabaseNow: true });
+  day = await liveDay(t.deps.db);
   const early = { db: t.deps.db, now: () => day.instant };
   world = await newWorld(early);
   // makeTenant writes no `tenant.created`; this is the event `createTenant` writes, with the ID and domain.

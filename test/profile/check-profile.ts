@@ -265,6 +265,14 @@ async function checkDownload() {
     `the download link points at ${STORAGE_ORIGIN}`,
     url,
   );
+  // docs/test-profile.md "Attachments": expiresAt follows the pinned clock, the link lives 5 minutes.
+  check(
+    link.body?.expiresAt === '2026-11-08T07:05:00.000Z',
+    'expiresAt is 5 minutes after the pinned instant',
+    link.body?.expiresAt,
+  );
+  const lifetime = new URL(url).searchParams.get('X-Amz-Expires');
+  check(lifetime === '300', 'the download link is signed for 5 minutes', lifetime);
 
   // `fetch` keeps no cookies, and none is passed: the link alone is the permission.
   const file = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
