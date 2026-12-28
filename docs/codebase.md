@@ -290,6 +290,8 @@ Why this shape: the transaction boundary is the action, and it is written where 
   The exception is the sweep's listings (due emails, stale uploads, escalation candidates, discarded exports): they read every tenant with no actor, and each later read and write is scoped to the row's tenant.
 - A list filtered by a stored value (the paused queues) filters and pages in SQL; a list ordered or filtered by a derived clock value (`triage` by notice deadline, `at_risk` and `overdue` by `clockStatusOf`) reads the whole visible set, derives the value, and pages in the app with a keyset cursor.
   Why: the database cannot filter on a status it does not store, and the oversight figures count the same set with the same classifier, so a figure and its list never drift.
+  `awaiting_my_approval` is filtered and paged in the app too: the database narrows to open requests in Approval, and `canApprove` keeps the rows the caller may act on.
+  Why: the list uses the same rule as `allowedActions`, so the two cannot differ.
 - Queries return plain typed rows; table types are generated into `platform/db/schema.ts` by `kysely-codegen` from the migrated database (`pnpm db:types`), and the file is committed.
   A test regenerates it in check-only mode against a fresh migrated copy, so a stale file fails `pnpm check`.
 - A type narrower than the column (`text[]` holding weekdays, `text` holding an enum) is made by a check in `core` at the read, such as `toWeekdays`, never by a codegen column override.

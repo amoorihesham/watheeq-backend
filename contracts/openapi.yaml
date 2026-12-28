@@ -477,6 +477,7 @@ paths:
         While the tenant is suspended or read-only it still lists what waits, but those rows have no `approve` action: `allowedActions` on each request's detail is empty.
         The outgoing GC (`request.read_all`, until their `endsAt`) reads the whole tenant through every queue but `awaiting_my_approval`, as the GC does; after `endsAt` (or after `endOutgoingGc`) they are a requester again: every queue but `mine` is 403 and `mine` lists only the requests they filed.
         Each queue is visible to a legal caller only through the visibility rules, so the GC reads the whole tenant and a handler reads only what is assigned to them; the others (`mine`, `assigned_to_me`, `rejected`, and `closed` for every caller whose scope is not a section) are unchanged.
+        `assigned_to_me` holds every request whose assigned handler is the caller, closed ones included.
         `handlerId` narrows any of them to one handler, which is how a workload row opens its list.
         For a caller whose `GET /oversight` scope is `section` (a section manager who manages a section), the figure queues `triage`, `open`, `at_risk`, `overdue`, `paused_requester`, `paused_court`, and `closed` hold exactly the requests stored with their section, which is what their figures count; `triage` is then always empty, since a request waiting for triage has no section.
         Their own investigations stay in `assigned_to_me`, and requests they filed in `mine`; an investigation is in none of the figure queues for them, even one their section's handler holds (FR-R11, FR-7.2).

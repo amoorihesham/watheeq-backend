@@ -159,6 +159,7 @@ Details and rejected options in ADR 0010.
   Trigger: each pass logs its escalation duration, at `warn` over 1 second (phase 6).
   Fix: store a `next_check_at` per request from the same escalation rule (it already returns the next due instant), recompute it on every change, and sweep only due rows, with an ADR; move the loop to its own process if that is not enough (ADR 0002).
 - **Derived list cost** grows with the live requests: `triage` is ordered by the derived notice deadline, and `at_risk`, `overdue`, and the oversight figures filter by the derived clock status, so each reads the whole visible set and pages or counts in the app (phase 1 T22, phase 6).
+  `awaiting_my_approval` also pages in the app: it reads the visible open requests in Approval and keeps those `canApprove` allows.
   Fix: store the deadline or status and rewrite it on every calendar change, which needs an ADR; trigger is a triage queue or open set in the thousands.
 - **Postgres 18 on the Saudi provider**: managed databases lag new major versions.
   Fix: generate UUIDv7 in the app; nothing else needs version 18.

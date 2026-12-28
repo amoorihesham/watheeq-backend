@@ -241,6 +241,22 @@ describe('listRequests filters and access', () => {
       body: JSON.stringify(page),
     });
   });
+
+  it("keeps a handler's closed request in assigned_to_me, with no clock", async () => {
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler');
+    const id = await submit(tenant.tenantId, sara.id);
+    await acceptRequest(t.deps, gc, id, { handlerId: handler.userId });
+    await closeRequest(t.deps, handler, id, { outcome: 'withdrawn' });
+
+    const page = await listRequests(t.deps, handler, { queue: 'assigned_to_me' });
+
+    expect(page.items.map((item) => [item.id, item.state, item.clock])).toContainEqual([
+      id,
+      'closed',
+      null,
+    ]);
+  });
 });
 
 // Guard: `listRequests` starts at `visibleRequests`, so the section clause decides which requests
