@@ -163,7 +163,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
     The "refused after 5 minutes" case still passes by giving an old signing time.
   - Needs: T4 (same function).
   - Files: `src/platform/storage/download-link.ts`, `src/attachments/commands/download-attachment.ts`, `src/organization/commands/get-tenant-export.ts`, `src/attachments/routes.test.ts`, `src/organization/routes.test.ts` (stale comment), `docs/codebase.md` (settings, the clock exception, the signed-link test rule).
-- [ ] T6 Publish storage from the profile and prove a download
+- [x] T6 Publish storage from the profile and prove a download
   - What: in `compose.e2e.yaml`, publish `127.0.0.1:${E2E_S3_PORT:-58433}:8333` and set `S3_PUBLIC_ENDPOINT` to the same address.
     `S3_ENDPOINT` stays `http://s3:8333`.
     Update the comments there that say S3 is not published.
