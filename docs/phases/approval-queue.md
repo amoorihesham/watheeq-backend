@@ -142,7 +142,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
 
 ### Part B - downloads in the test profile
 
-- [ ] T4 Sign links for a public storage address
+- [x] T4 Sign links for a public storage address
   - What: add the optional `S3_PUBLIC_ENDPOINT` to the config, with the same URL checks as `S3_ENDPOINT`.
     `s3()` also returns a signing client built from it, and `signDownloadLink` uses that client.
     Uploads, reads, and deletes keep the internal client.
