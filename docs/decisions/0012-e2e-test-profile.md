@@ -26,6 +26,7 @@ B.
 - The backend can change how it boots, migrates, or seeds without touching the frontend, as long as the page's promises hold.
 - The frontend's CI builds the API image from source (about a minute) and needs read access to this private repo.
 - Two dev-only settings exist for the profile: `WATHEEQ_NOW` and `SWEEP_INTERVAL_MS`; both are refused unless `NODE_ENV` is development or test.
+- The clock moves during a run by recreating only the API container with a later `E2E_NOW` (issue #106), not through an address in the API: the server gets no route that changes time, and the price is about 4 seconds a move and Docker access for the suite.
 - The profile's API port (3000) equals `pnpm dev`'s, so the two do not run side by side locally.
 - A was rejected because it is the coupling issue #21 asks to remove.
 - C was deferred, not rejected: a published image needs a registry and a publish workflow, which the first deployment (after phase 9) brings anyway.

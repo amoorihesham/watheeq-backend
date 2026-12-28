@@ -26,7 +26,7 @@ Every start begins with an empty database and empty storage, then migrates and s
 This holds for `down` then `up` and for `stop` then `up` alike.
 The suite may rely on it: nothing from an earlier run is left.
 
-Why it matters: the clock never moves, so time windows never empty.
+Why it matters: the clock stands still, so time windows never empty.
 Five wrong passwords lock an account, and with a frozen clock that lock would never expire if the data survived a restart.
 
 ## Addresses
@@ -54,15 +54,71 @@ Five wrong passwords lock an account, and with a frozen clock that lock would ne
 ## Pinned clock
 
 The server's clock is frozen at `2026-11-08T10:00:00+03:00` (`2026-11-08T07:00:00Z`), a working Sunday in Riyadh.
-Every "now" is that instant, for the whole run.
+Every "now" is that instant until the suite moves the clock (see "Moving the clock").
+Everything on this page holds at the pinned instant, before any move, unless it says otherwise.
 
 - A request submitted in the profile has `submittedAt` `2026-11-08T07:00:00.000Z`.
 - A normal `legal_opinion` request has its notice deadline (`clock.deadlineAt`) at `2026-11-09T06:00:00.000Z`, Monday 09:00 Riyadh.
 - Records created in one run share the same timestamp.
   Lists stay in a fixed order because every list breaks ties by ID, and IDs grow in creation order: newest first where a list is newest first.
-- Nothing becomes overdue, escalates, or expires during a run.
-- The shared budget of 60 lookups and loggings per user per hour is counted on this clock, so it never refills during a run: a user's 61st lookup or logging answers 429 `too_many_attempts`.
+- Nothing becomes overdue, escalates, or expires during a run that does not move the clock.
+- The shared budget of 60 lookups and loggings per user per hour is counted on this clock, so it does not refill while the clock stands still: a user's 61st lookup or logging answers 429 `too_many_attempts`.
   Spread a suite over several users, or restart the profile, if one user needs more.
+
+## Moving the clock
+
+```
+E2E_NOW=2026-11-09T10:00:00+03:00 docker compose -f compose.e2e.yaml up --no-deps --wait api
+```
+
+The command replaces the API container with one frozen at `E2E_NOW`, and returns once that API answers at the new instant, after about 4 seconds.
+The API, the sweep, and pauses all read the new instant, and it stays frozen there until the next move.
+Requests, messages, open pauses, files, and the emails in Mailpit all stay.
+
+Rules for a move:
+
+- `E2E_NOW` is an ISO 8601 instant with an offset (`Z` or `+03:00`); with any other value the API does not start and the command fails.
+- Move forward only.
+  Nothing refuses an earlier instant, but the page promises nothing after one.
+- Keep `--no-deps`, so nothing but the API is touched.
+- Set `E2E_NOW` for this one command only, never for the whole shell or CI job: a fresh start would read it too.
+- Pass `E2E_API_PORT` and `E2E_APP_BASE_URL` again if the run started with them, or the API returns to the defaults.
+- The API is away for a few seconds and its open connections close, so make no call during a move.
+
+`down` then `up`, or `stop` then `up`, without `E2E_NOW` returns to the pinned instant with a fresh seed.
+Outside development and test the API refuses to start with a pinned clock, so this cannot move a real one.
+
+### What a move does to the rest of the run
+
+A move affects the whole run, so the specs that move the clock run last.
+
+- **Sessions:** a session ends after 30 minutes without use, and after 12 hours in any case, so sign in again after each move.
+- **Links in emails:** a password reset link works for 1 hour, an email verification link for 24 hours, and an invitation link for 7 days, all counted on the profile's clock.
+- **Limits:** the lockout after five wrong passwords ends after 15 minutes, and the budget of 60 lookups and loggings refills after an hour.
+- **Promised deadlines:** a deadline already promised stays the same, except that a pause moves it later by the paused working time.
+  The deadlines in the table below are for a request accepted at the pinned instant; one accepted after a move counts from the new instant.
+- **Alerts:** the first sweep after a move, within about a second, sends every alert that has come due, for every request in the run.
+  - A request still waiting for triage alerts the GC in the app at 70% of its notice time, and in the app and by email once the notice deadline has passed.
+    For a normal request submitted at the pinned instant that is Monday 2026-11-09 09:00 Riyadh, so a move of one day already sends it.
+  - An accepted request alerts its handler in the app at 70% of its SLA.
+    Once the deadline has passed it alerts the section's manager (the GC when there is none) in the app and by email, and one working day later the GC again, in the app and by email.
+  - An open pause holds these back.
+
+The seeded request (`2026-0001`, a normal `legal_opinion`) goes through these steps unless a test closes or pauses it:
+
+| Clock (Riyadh) | What the sweep sends |
+|---|---|
+| from Tue 2026-11-17 10:00 | `sla_at_risk` to `leaver@acme.sa`, in the app |
+| after Sun 2026-11-22 10:00 | `sla_breached` to `gc@acme.sa`, in the app and by email |
+| from Mon 2026-11-23 10:00 | `sla_breached_escalated` to `gc@acme.sa`, in the app and by email |
+
+### Example: a pause of 3 working days
+
+| Step | Clock (Riyadh) | `legal_opinion`, question and answer | `litigation_case`, court wait and resume |
+|---|---|---|---|
+| The GC accepts, normal priority | Sun 2026-11-08 10:00 | due `2026-11-22T07:00:00.000Z` | due `2026-11-29T07:00:00.000Z` |
+| The pause starts | Mon 2026-11-09 10:00 | `deadlineAt` null, `pause.kind` `requester` | `deadlineAt` null, `pause.kind` `court` |
+| The pause ends | Thu 2026-11-12 10:00 | due `2026-11-25T07:00:00.000Z` | due `2026-12-02T07:00:00.000Z` |
 
 ## SLA deadlines
 
@@ -114,7 +170,7 @@ It is seeded open, and `DELETE /requests/{id}` answers 409 `invalid_transition` 
 
 The Acme tenant is shared by every test of a run, and its settings are editable.
 A test that changes the calendar (working week, hours, time zone), a holiday or Ramadan range, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
-A deadline in another test moves with any of them, and the clock never moves to hide it.
+A deadline in another test moves with any of them.
 Prefer a test that does not touch them: build the state in a tenant of its own when the suite can, and restart the profile when it cannot.
 
 ## Seed
@@ -167,6 +223,7 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | Reset your password | `/reset-password?token=<token>` |
 | Sign-up for an address that already has an account | `/login` |
 | A request event (accepted, rejected, approved, closed, new message) | `/requests/<request id>` |
+| A deadline that passed, after the clock was moved (`notice_breached`, `sla_breached`, `sla_breached_escalated`) | `/requests/<request id>` |
 | Approval waits for you (`approval_requested`, to the stamped section's manager; to the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed) | `/requests/<request id>` |
 | Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
 | Request logged for you, to an account in any other status | `/requests/<request id>` |
@@ -182,7 +239,7 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 - An address has one live invite link, so only the newest `request_logged` link for it works.
   An older link answers `POST /auth/accept-invite` with 400 `token_invalid`.
   Pick the newest by Mailpit's `Created` time, never by result order.
-- The clock is frozen, so two loggings for one address share a submit instant, and the later call wins.
+- The clock is frozen, so two loggings for one address with no move between them share a submit instant, and the later call wins.
   An older logging that loses a real race never replaces the newer invite, and its email links to `/requests/<request id>` instead.
 
 The order of Mailpit's search results is not part of the profile: it belongs to Mailpit and may change with its version.
@@ -212,3 +269,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-17: the accounts `leaver@acme.sa` (one open request, `2026-0001`) and `former@acme.sa` (deactivated), a roster of nine and a handler picker of six, the first new request of a run is now `2026-0002`, the `gc_replaced`, `approval_inherited`, and `requester_changed` email links, and the rule for lifecycle actions on the shared tenant (phase 9, T19).
 - 2026-12-17: correction to the entry above: an appointment runs last in a run (it makes `gc@acme.sa` the outgoing GC), the leaver's request must be closed or rejected before it can be deleted, and the seed's traces (the leaver's unread `assigned` notification, the `request_accepted` email to `commercial@acme.sa`) are listed (phase 9, F review).
 - 2026-12-25: one origin split by path (ADR 0018): the API is called at `/api/...` and a path without it is 404, the proxy no longer strips `/api`, any `Host` header is accepted, and the session cookie has `Path=/api`.
+- 2026-12-28: the suite can move the clock forward during a run, what a move does to the rest of the run, and the emails of passed deadlines; nothing changes for a run that never moves it (issue #106).
