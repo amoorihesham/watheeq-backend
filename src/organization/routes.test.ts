@@ -486,7 +486,7 @@ const startedBuilding = (tenantId: string, endsOn: string) =>
 
 describe('GET /tenant-export', () => {
   it('gives the GC a one-hour link that downloads the archive, matching the contract', async () => {
-    // The store checks the signature against its real clock, so this case runs at the real time.
+    // The app runs at the real time here, so `expiresAt` and the end date are today's.
     const issuedAt = new Date();
     const today = riyadhDate(issuedAt);
     const site = await newTenant();
@@ -510,6 +510,37 @@ describe('GET /tenant-export', () => {
     expect(bytes.length).toBe(sizeBytes);
     const archive = await readZip(bytes);
     expect(JSON.parse(archive.get('export.json')?.toString() ?? '')).toEqual({ formatVersion: 1 });
+  });
+
+  it('gives a link the store opens while the app clock is pinned to 2026-11-08', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId, '2026-11-08');
+
+    const res = await ask(site.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('getTenantExport', res);
+    const { url, sizeBytes } = res.json();
+    expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('3600');
+    const stored = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+    const bytes = Buffer.from(await stored.arrayBuffer());
+    expect(stored.status, bytes.toString('utf8', 0, 500)).toBe(200);
+    expect(stored.headers.get('content-disposition')).toMatch(
+      /^attachment;.*watheeq-export-2026-11-08\.zip/,
+    );
+    expect(bytes.length).toBe(sizeBytes);
+    const archive = await readZip(bytes);
+    expect(JSON.parse(archive.get('export.json')?.toString() ?? '')).toEqual({ formatVersion: 1 });
+  });
+
+  it('says the link expires one hour after the pinned instant', async () => {
+    const site = await newTenant();
+    await endedAndBuilt(site.tenantId, '2026-11-08');
+
+    const res = await ask(site.gc.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().expiresAt).toBe('2026-11-08T08:00:00.000Z');
   });
 
   it('links the file the row names, also one stored with no build folder', async () => {

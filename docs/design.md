@@ -132,6 +132,7 @@ The items below are the tenant side's.
 - **Backups keep erased data**: an erasure clears the live database at once, but backups made before it hold the data until they expire after 25 days (ADR 0001); the contract says so and the operator runbook names it.
 - **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
 - **Attachments**: at most 25 MiB (26,214,400 bytes); PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
+  A link is signed for the storage address the browser can reach (`S3_PUBLIC_ENDPOINT`, when storage's own address is private) and at the real time, which storage judges it by.
   No virus scanning yet; add a self-hosted scanner when a customer security review asks for it.
 
 ## 6. Stack
@@ -159,7 +160,9 @@ Details and rejected options in ADR 0010.
   Trigger: each pass logs its escalation duration, at `warn` over 1 second (phase 6).
   Fix: store a `next_check_at` per request from the same escalation rule (it already returns the next due instant), recompute it on every change, and sweep only due rows, with an ADR; move the loop to its own process if that is not enough (ADR 0002).
 - **Derived list cost** grows with the live requests: `triage` is ordered by the derived notice deadline, and `at_risk`, `overdue`, and the oversight figures filter by the derived clock status, so each reads the whole visible set and pages or counts in the app (phase 1 T22, phase 6).
+  `awaiting_my_approval` also pages in the app: it reads the visible open requests in Approval and keeps those `canApprove` allows.
   Fix: store the deadline or status and rewrite it on every calendar change, which needs an ADR; trigger is a triage queue or open set in the thousands.
+  For `awaiting_my_approval` the fix is an index on open requests in Approval, when the list misses NFR-10 or a tenant's open requests reach the thousands.
 - **Postgres 18 on the Saudi provider**: managed databases lag new major versions.
   Fix: generate UUIDv7 in the app; nothing else needs version 18.
 - **No virus scanning on uploads** will be the first question in a customer IT security review.

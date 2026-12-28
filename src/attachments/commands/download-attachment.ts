@@ -32,7 +32,7 @@ export async function downloadAttachment(
     throw new Refusal('not_found', 'not_found');
 
   const issuedAt = now();
-  const url = await signDownloadLink(storage, file.storage_key, file.filename, issuedAt);
+  const url = await signDownloadLink(storage, file.storage_key, file.filename);
   return {
     url,
     expiresAt: new Date(issuedAt.getTime() + DOWNLOAD_LINK_SECONDS * 1000).toISOString(),

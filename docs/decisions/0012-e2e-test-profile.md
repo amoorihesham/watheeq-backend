@@ -1,6 +1,6 @@
 # 0012 - The e2e test profile is a versioned interface the backend owns
 
-Status: accepted, 2026-11-26
+Status: accepted, 2026-11-26; amended 2026-12-28
 
 ## Context
 The frontend's end-to-end suite runs against a real backend (issue #21).
@@ -31,3 +31,9 @@ B.
 - A was rejected because it is the coupling issue #21 asks to remove.
 - C was deferred, not rejected: a published image needs a registry and a publish workflow, which the first deployment (after phase 9) brings anyway.
 - Revisit when the first deployment adds an image registry (move to C), or when the frontend needs attachment downloads (the profile then needs a storage address the browser can reach).
+
+## Amendment, 2026-12-28
+The frontend needs attachment downloads (issue #101), so the second "revisit when" above is met and no longer open.
+The profile publishes the storage server's S3 port on 127.0.0.1 (58433, or `E2E_S3_PORT`) and signs download links for that address with `S3_PUBLIC_ENDPOINT`.
+The API's own calls to storage stay inside the compose network.
+The first "revisit when", an image registry, still stands.

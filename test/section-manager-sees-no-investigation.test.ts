@@ -394,10 +394,11 @@ describe('FR-R11: a section manager reaches no investigation', () => {
         else expect(res.body.items, `lina ${url}`).toEqual([]);
       }
     }
-    // The control is real in the lists: Mona's open queue and her late queue hold it, and her
-    // closed queue holds the closed one; the investigation filter finds nothing.
+    // The control is real in the lists: Mona's open queue, her late queue, and the queue of what
+    // she may approve hold it, and her closed queue holds the closed one; the investigation filter finds nothing.
     expect(seenByMona.get('/requests?queue=open')).toEqual([controlId]);
     expect(seenByMona.get('/requests?queue=overdue')).toEqual([controlId]);
+    expect(seenByMona.get('/requests?queue=awaiting_my_approval')).toEqual([controlId]);
     expect(seenByMona.get('/requests?queue=closed')).toEqual([closedControlId]);
     expect(seenByMona.get('/requests?queue=triage')).toEqual([]);
     expect(seenByMona.get('/requests?serviceType=investigation')).toEqual([]);

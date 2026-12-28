@@ -1,7 +1,7 @@
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
-import { EXPORT_LINK_SECONDS, signDownloadLink } from '../../platform/storage/download-link.ts';
+import { EXPORT_LINK_SECONDS, signExportLink } from '../../platform/storage/download-link.ts';
 import { deriveTenantLifecycle } from '../core/tenant-lifecycle.ts';
 import { findTenantExport, findTenantRow } from '../queries.ts';
 
@@ -34,12 +34,10 @@ export async function getTenantExport(
   if (file?.status !== 'ready' || file.storage_key === null || lifecycle.deletesOn === null)
     throw new Refusal('conflict', 'export_not_ready');
 
-  const url = await signDownloadLink(
+  const url = await signExportLink(
     storage,
     file.storage_key,
     `watheeq-export-${tenant.ends_on}.zip`,
-    issuedAt,
-    EXPORT_LINK_SECONDS,
   );
   return {
     url,

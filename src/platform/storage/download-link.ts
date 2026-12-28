@@ -1,5 +1,6 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { systemNow } from '../time/now.ts';
 import type { S3Settings } from './s3.ts';
 
 /** How long a download link works, in seconds; the contract says 5 minutes. */
@@ -24,18 +25,17 @@ export function attachmentDisposition(filename: string): string {
 
 /**
  * A presigned GET address for one stored object: the permission is inside the URL, signed with the
- * server's key, so the browser fetches from storage directly. Signed at `signedAt` (the app's
- * clock) and valid for `expiresInSeconds` (5 minutes unless the caller says otherwise) from then.
+ * server's key, so the browser fetches from storage directly.
  */
-export function signDownloadLink(
-  { client, bucket }: S3Settings,
+function presign(
+  { signingClient, bucket }: S3Settings,
   key: string,
   filename: string,
   signedAt: Date,
-  expiresInSeconds = DOWNLOAD_LINK_SECONDS,
+  expiresInSeconds: number,
 ): Promise<string> {
   return getSignedUrl(
-    client,
+    signingClient,
     new GetObjectCommand({
       Bucket: bucket,
       Key: key,
@@ -43,4 +43,26 @@ export function signDownloadLink(
     }),
     { expiresIn: expiresInSeconds, signingDate: signedAt },
   );
+}
+
+/**
+ * A link to one stored file, valid for 5 minutes. It is signed at the real time, not the app's
+ * clock, because storage judges a link by its own real clock. Only a test passes `signedAt`.
+ */
+export function signDownloadLink(
+  storage: S3Settings,
+  key: string,
+  filename: string,
+  signedAt = systemNow(),
+): Promise<string> {
+  return presign(storage, key, filename, signedAt, DOWNLOAD_LINK_SECONDS);
+}
+
+/** A link to the tenant's export file, valid for 1 hour, signed at the real time as above. */
+export function signExportLink(
+  storage: S3Settings,
+  key: string,
+  filename: string,
+): Promise<string> {
+  return presign(storage, key, filename, systemNow(), EXPORT_LINK_SECONDS);
 }

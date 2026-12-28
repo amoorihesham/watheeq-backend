@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
+import { type ApprovalFixture, makeApprovalFixture } from '../../test/support/section-approval.ts';
 import {
   plantRequestInSameSectionOfAnotherTenant,
   seedSection,
@@ -11,10 +12,14 @@ import { addRequester, addUser, makeTenant } from '../../test/support/tenant.ts'
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { acceptRequest } from './commands/accept-request.ts';
+import { approveRequest } from './commands/approve-request.ts';
 import { closeRequest } from './commands/close-request.ts';
 import { createRequest } from './commands/create-request.ts';
+import { postMessage } from './commands/post-message.ts';
+import { rejectRequest } from './commands/reject-request.ts';
 import { listRequests } from './list-requests.ts';
 import { allocateReference, insertRequest } from './queries.ts';
+import { getRequestDetail } from './request-detail.ts';
 
 const t = useTestDeps();
 const MINUTE = 60_000;
@@ -235,6 +240,22 @@ describe('listRequests filters and access', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(page),
     });
+  });
+
+  it("keeps a handler's closed request in assigned_to_me, with no clock", async () => {
+    const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
+    const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, 'handler');
+    const id = await submit(tenant.tenantId, sara.id);
+    await acceptRequest(t.deps, gc, id, { handlerId: handler.userId });
+    await closeRequest(t.deps, handler, id, { outcome: 'withdrawn' });
+
+    const page = await listRequests(t.deps, handler, { queue: 'assigned_to_me' });
+
+    expect(page.items.map((item) => [item.id, item.state, item.clock])).toContainEqual([
+      id,
+      'closed',
+      null,
+    ]);
   });
 });
 
@@ -523,5 +544,220 @@ describe('listRequests for a section manager (the section set, T14)', () => {
     expect(await listed(manager, { queue: 'open' })).toEqual(
       idsOfKinds('running', 'moved', 'court', 'asked'),
     );
+  });
+});
+
+// Guard: the approval filter of `awaiting_my_approval` in list-requests.ts. The queue holds what the
+// caller may approve now, which is less than what a section manager may see.
+describe('listRequests awaiting_my_approval', () => {
+  const queue = 'awaiting_my_approval';
+  let s: ApprovalFixture;
+  const ids: Record<string, string> = {};
+
+  const listed = async (actor: Actor, query: Parameters<typeof listRequests>[2] = {}) =>
+    (await listRequests(t.deps, actor, { queue, limit: 100, ...query })).items
+      .map((item) => item.id)
+      .sort();
+  const idsOfKinds = (...kinds: string[]) => kinds.map((kind) => ids[kind] as string).sort();
+
+  beforeAll(async () => {
+    s = await makeApprovalFixture(t.deps);
+    // Omar is in Mona's section, Ivan in Lina's, Hana and Zed in none.
+    ids.review = await s.openAt('contract_review', 'approval', s.omar);
+    ids.opinion = await s.openAt('legal_opinion', 'approval', s.omar);
+    ids.otherSection = await s.openAt('contract_review', 'approval', s.ivan);
+    ids.noSection = await s.openAt('contract_review', 'approval', s.hana);
+    ids.handledByZed = await s.openAt('contract_review', 'approval', s.zed);
+    ids.investigation = await s.openAt('investigation', 'approval', s.omar);
+    ids.investigationOfMona = await s.openAt('investigation', 'approval', s.mona);
+    ids.handledByMona = await s.openAt('contract_review', 'approval', s.mona);
+    ids.filedByMona = await s.openAt('contract_review', 'approval', s.omar, s.mona);
+    ids.handledByGc = await s.openAt('contract_review', 'approval', s.gc);
+    ids.filedByGc = await s.openAt('contract_review', 'approval', s.hana, s.gc);
+    ids.paused = await s.openAt('contract_review', 'approval', s.omar);
+    await postMessage(t.deps, s.omar, ids.paused, {
+      kind: 'question',
+      body: 'Which annex applies?',
+      attachmentIds: [],
+      answersMessageId: null,
+    });
+
+    // Not waiting for approval: another stage, triage, rejected, and approved already.
+    ids.negotiation = await s.openAt('contract_review', 'negotiation', s.omar);
+    ids.triage = await submit(s.tenantId, s.sara.userId);
+    ids.rejected = await submit(s.tenantId, s.sara.userId);
+    await rejectRequest(t.deps, s.gc, ids.rejected, { reason: 'Out of scope.' });
+    ids.approved = await s.openAt('contract_review', 'approval', s.omar);
+    await approveRequest(t.deps, s.gc, ids.approved);
+
+    // Another tenant's, in a section with the same ID as Mona's (sections are keyed by tenant too).
+    const { section_id: commercial } = await s.requestRow(ids.review);
+    ids.foreign = await plantRequestInSameSectionOfAnotherTenant(t.deps, commercial as string);
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('id', '=', ids.foreign)
+      .execute();
+  });
+
+  it('gives the GC every request in Approval in their tenant, and nothing else', async () => {
+    expect(await listed(s.gc)).toEqual(
+      idsOfKinds(
+        'review',
+        'opinion',
+        'otherSection',
+        'noSection',
+        'handledByZed',
+        'investigation',
+        'investigationOfMona',
+        'handledByMona',
+        'filedByMona',
+        'handledByGc',
+        'filedByGc',
+        'paused',
+      ),
+    );
+  });
+
+  it("gives a section manager their section's requests, without the ones they handle or filed", async () => {
+    // Mona may read all three, so their absence is the approval rule and not visibility.
+    for (const kind of ['investigationOfMona', 'handledByMona', 'filedByMona'])
+      expect((await getRequestDetail(t.deps, s.mona, ids[kind] as string)).id).toBe(ids[kind]);
+
+    expect(await listed(s.mona)).toEqual(idsOfKinds('review', 'opinion', 'paused'));
+    expect(await listed(s.lina)).toEqual(idsOfKinds('otherSection'));
+  });
+
+  it('gives a section manager of no section an empty list, even with a request they handle', async () => {
+    const handled = ids.handledByZed as string;
+    expect((await getRequestDetail(t.deps, s.zed, handled)).id).toBe(handled);
+
+    expect(await listRequests(t.deps, s.zed, { queue })).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('lists a paused request in Approval, and not one paused at another stage', async () => {
+    const local = await makeApprovalFixture(t.deps);
+    const [paused] = [
+      await local.openAt('contract_review', 'approval', local.omar),
+      await local.openAt('contract_review', 'negotiation', local.omar),
+    ];
+    for (const { id } of (await listRequests(t.deps, local.gc, { queue: 'open' })).items)
+      await postMessage(t.deps, local.omar, id, {
+        kind: 'question',
+        body: 'Which annex applies?',
+        attachmentIds: [],
+        answersMessageId: null,
+      });
+
+    for (const actor of [local.gc, local.mona]) {
+      expect((await listRequests(t.deps, actor, { queue })).items).toMatchObject([
+        {
+          id: paused,
+          clock: { pause: { kind: 'requester' } },
+          openQuestion: { askedAt: '2026-11-08T07:00:00.000Z' },
+        },
+      ]);
+    }
+  });
+
+  it('narrows by service type and by handler', async () => {
+    expect(await listed(s.gc, { serviceType: 'investigation' })).toEqual(
+      idsOfKinds('investigation', 'investigationOfMona'),
+    );
+    expect(await listed(s.gc, { handlerId: s.ivan.userId })).toEqual(idsOfKinds('otherSection'));
+    expect(await listed(s.mona, { serviceType: 'legal_opinion' })).toEqual(idsOfKinds('opinion'));
+    expect(await listed(s.mona, { handlerId: s.omar.userId })).toEqual(
+      idsOfKinds('review', 'opinion', 'paused'),
+    );
+    expect(await listed(s.mona, { handlerId: s.ivan.userId })).toEqual([]);
+  });
+
+  it('holds exactly the requests whose detail offers approve, for the GC and every section manager', async () => {
+    const all = await t.deps.db
+      .selectFrom('requests')
+      .select('id')
+      .where('tenant_id', '=', s.tenantId)
+      .execute();
+    const offersApprove = async (actor: Actor, id: string) => {
+      const detail = await getRequestDetail(t.deps, actor, id).catch((error: unknown) => {
+        // A request the caller may not see has no detail, so it offers nothing.
+        if ((error as { code?: string }).code === 'not_found') return null;
+        throw error;
+      });
+      return detail?.allowedActions.includes('approve') ?? false;
+    };
+
+    // The counts are by hand, so two empty answers cannot agree by accident.
+    for (const [name, actor, count] of [
+      ['the GC', s.gc, 12],
+      ['Mona', s.mona, 3],
+      ['Lina', s.lina, 1],
+      ['Zed', s.zed, 0],
+      ['Nadia', s.nadia, 0],
+    ] as const) {
+      const approvable: string[] = [];
+      for (const { id } of all) if (await offersApprove(actor, id)) approvable.push(id);
+      expect(approvable, name).toHaveLength(count);
+      expect(await listed(actor), name).toEqual(approvable.sort());
+    }
+  });
+
+  it('goes by the section stored on the request, not by where its handler is now', async () => {
+    const local = await makeApprovalFixture(t.deps);
+    const stamped = await local.openAt('contract_review', 'approval', local.omar);
+    const { section_id: disputes } = await local.requestRow(
+      await local.openAt('contract_review', 'negotiation', local.ivan),
+    );
+    await t.deps.db
+      .updateTable('section_members')
+      .set({ section_id: disputes as string })
+      .where('tenant_id', '=', local.tenantId)
+      .where('user_id', '=', local.omar.userId)
+      .execute();
+
+    expect(await listed(local.mona)).toEqual([stamped]);
+    expect(await listed(local.lina)).toEqual([]);
+  });
+
+  it('follows the section to its new manager', async () => {
+    const local = await makeApprovalFixture(t.deps);
+    const id = await local.openAt('contract_review', 'approval', local.omar);
+    await local.openAt('contract_review', 'negotiation', local.omar);
+    expect(await listed(local.mona)).toEqual([id]);
+    expect(await listed(local.nadia)).toEqual([]);
+
+    await local.replaceCommercialManager();
+
+    expect(await listed(local.nadia)).toEqual([id]);
+    expect(await listed(local.mona)).toEqual([]);
+  });
+
+  it('lists the newest submission first and pages one by one with no repeat and no skip', async () => {
+    let at = DEMO_INSTANT;
+    const local = await makeApprovalFixture({ ...t.deps, now: () => at });
+    const submittedAgo = (minutes: number, stageKey = 'approval') => {
+      at = new Date(DEMO_INSTANT.getTime() - minutes * MINUTE);
+      return local.openAt('contract_review', stageKey, local.omar);
+    };
+    // Made out of order, since IDs grow with creation; two share an instant, and requests at
+    // another stage sit between them, which must not leave a short or an empty page.
+    const middle = await submittedAgo(20);
+    const newest = await submittedAgo(10);
+    const oldest = await submittedAgo(40);
+    const tied = [await submittedAgo(30), await submittedAgo(30)];
+    await submittedAgo(5, 'negotiation');
+    await submittedAgo(25, 'negotiation');
+    await submittedAgo(50, 'negotiation');
+    const [tiedLow, tiedHigh] = tied.sort() as [string, string];
+
+    for (const actor of [local.gc, local.mona]) {
+      expect(await allPages(actor, { queue, limit: 1 })).toEqual([
+        [newest],
+        [middle],
+        [tiedHigh],
+        [tiedLow],
+        [oldest],
+      ]);
+    }
   });
 });

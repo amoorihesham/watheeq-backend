@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.23.0
+  version: 0.24.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -452,7 +452,7 @@ paths:
       summary: Requests the caller may see, filtered by queue
       description: |
         Every list is limited by the visibility rules (FR-R9 to FR-R11).
-        `queue` values for legal roles: `triage`, `open`, `at_risk`, `overdue`, `paused_requester`, `paused_court`, `assigned_to_me`, `closed`, `rejected`.
+        `queue` values for legal roles: `triage`, `open`, `at_risk`, `overdue`, `paused_requester`, `paused_court`, `assigned_to_me`, `closed`, `rejected`, and, for those who approve, `awaiting_my_approval`.
         Requesters may only use `mine` (the default for them).
 
         What each queue holds, so that a figure of `GET /oversight` and the list behind it never disagree (the list has exactly as many requests as the figure counts):
@@ -465,13 +465,19 @@ paths:
         | `overdue` | state `open` with `clock.status` `overdue`, paused or not | newest first |
         | `paused_requester` | state `open` with an open pause of kind `requester` (`clock.pause.kind`) | newest first |
         | `paused_court` | state `open` with an open pause of kind `court` | newest first |
+        | `awaiting_my_approval` | state `open` at `stageKey` `approval`, paused or not, that the caller may approve or send back | newest first |
 
         Newest first means by `submittedAt` descending, ties broken by ID, like every list but `triage`.
         `at_risk` and `overdue` are exclusive, as `clock.status` is: a request is in at most one of them, and one that is `overdue` is not also `at_risk`.
         A paused request is classified by the counted time it had used when the pause began, so a paused request is in `open`, in its pause queue, and in `at_risk` or `overdue` when its `clock.status` says so.
         A request that was already `overdue` when its pause opened keeps `clock.status` `overdue` (with `clock.deadlineAt` null, as for every paused request), stays in `overdue`, and is also in `paused_requester` or `paused_court`.
-        The outgoing GC (`request.read_all`, until their `endsAt`) reads the whole tenant through every queue, as the GC does; after `endsAt` (or after `endOutgoingGc`) they are a requester again: every queue but `mine` is 403 and `mine` lists only the requests they filed.
+        `awaiting_my_approval` needs `request.approve` (a section manager) or `request.approve_any` (the GC); anyone else is 403 `forbidden`, a handler and the outgoing GC included.
+        It holds for the GC every request in Approval, and for a section manager those stored with the section they manage, except the ones they handle or filed; a section manager who manages no section gets an empty list.
+        No `GET /oversight` figure counts it.
+        While the tenant is suspended or read-only it still lists what waits, but those rows have no `approve` action: `allowedActions` on each request's detail is empty.
+        The outgoing GC (`request.read_all`, until their `endsAt`) reads the whole tenant through every queue but `awaiting_my_approval`, as the GC does; after `endsAt` (or after `endOutgoingGc`) they are a requester again: every queue but `mine` is 403 and `mine` lists only the requests they filed.
         Each queue is visible to a legal caller only through the visibility rules, so the GC reads the whole tenant and a handler reads only what is assigned to them; the others (`mine`, `assigned_to_me`, `rejected`, and `closed` for every caller whose scope is not a section) are unchanged.
+        `assigned_to_me` holds every request whose assigned handler is the caller, closed ones included.
         `handlerId` narrows any of them to one handler, which is how a workload row opens its list.
         For a caller whose `GET /oversight` scope is `section` (a section manager who manages a section), the figure queues `triage`, `open`, `at_risk`, `overdue`, `paused_requester`, `paused_court`, and `closed` hold exactly the requests stored with their section, which is what their figures count; `triage` is then always empty, since a request waiting for triage has no section.
         Their own investigations stay in `assigned_to_me`, and requests they filed in `mine`; an investigation is in none of the figure queues for them, even one their section's handler holds (FR-R11, FR-7.2).
@@ -2541,7 +2547,7 @@ components:
         `completed` only for a request that was accepted; `withdrawn` also for one withdrawn while waiting for triage.
     RequestQueue:
       type: string
-      enum: [mine, triage, open, at_risk, overdue, paused_requester, paused_court, assigned_to_me, closed, rejected]
+      enum: [mine, triage, open, at_risk, overdue, paused_requester, paused_court, assigned_to_me, closed, rejected, awaiting_my_approval]
     RequestAction:
       type: string
       description: |

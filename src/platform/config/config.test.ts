@@ -158,6 +158,52 @@ describe('the WATHEEQ_NOW clock pin', () => {
   );
 });
 
+describe('S3_PUBLIC_ENDPOINT', () => {
+  it.each(['http://127.0.0.1:58433', 'https://files.watheeq.test'])(
+    'takes %s as written, and leaves S3_ENDPOINT as it is',
+    (address) => {
+      expect(loadConfig({ ...valid, S3_PUBLIC_ENDPOINT: address })).toMatchObject({
+        S3_PUBLIC_ENDPOINT: address,
+        S3_ENDPOINT: 'http://127.0.0.1:58333',
+      });
+    },
+  );
+
+  it.each([undefined, ''])('is optional: the server starts when it is %j', (address) => {
+    expect(() => loadConfig({ ...valid, S3_PUBLIC_ENDPOINT: address })).not.toThrow();
+  });
+
+  it('refuses a value that is not a URL', () => {
+    expect(problemsOf({ ...valid, S3_PUBLIC_ENDPOINT: 'not a url' })).toEqual([
+      'S3_PUBLIC_ENDPOINT must be a URL',
+    ]);
+  });
+
+  it('refuses a URL that is not http or https', () => {
+    expect(problemsOf({ ...valid, S3_PUBLIC_ENDPOINT: 'ftp://127.0.0.1:58433' })).toEqual([
+      'S3_PUBLIC_ENDPOINT must start with http: or https:, got "ftp:"',
+    ]);
+  });
+
+  // Guard: `originUrl` in config.ts. The signer would put a path into every link, which storage
+  // answers with 404 while nothing reaches our logs.
+  it.each([
+    'https://files.watheeq.test/storage',
+    'https://files.watheeq.test//',
+    'https://files.watheeq.test?tenant=1',
+    'https://files.watheeq.test/#files',
+  ])('refuses %s, which has more than a scheme, host, and port', (address) => {
+    expect(problemsOf({ ...valid, S3_PUBLIC_ENDPOINT: address })).toEqual([
+      'S3_PUBLIC_ENDPOINT must have no path, query, or fragment',
+    ]);
+  });
+
+  it('allows a trailing slash', () => {
+    const address = 'https://files.watheeq.test/';
+    expect(loadConfig({ ...valid, S3_PUBLIC_ENDPOINT: address }).S3_PUBLIC_ENDPOINT).toBe(address);
+  });
+});
+
 describe('S3_EXPORT_TIMEOUT_MS', () => {
   it('defaults to 60 seconds and takes a value from 1 second to 10 minutes', () => {
     expect(loadConfig(valid).S3_EXPORT_TIMEOUT_MS).toBe(60_000);

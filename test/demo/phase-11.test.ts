@@ -38,21 +38,18 @@ import { readZip } from '../support/zip-reader.ts';
  * Time. The database decides when a tenant is due (`tenant_deletion_due(ends_on, now())`, ADR
  * 0016), and the end-date trigger of migration 0041 refuses a date in the past or one already due,
  * except from the table owner. So day 1 is real: the Owner sets the end date to the database's
- * Riyadh date through the API, and the app clock is pinned to the database's `now()`, read once in
- * `beforeAll` with that date. The instant must be near the real time because the export link is
- * signed at the app clock and the object store checks the signing time against its real clock (a
- * link signed at a fixed 09:00Z was refused from 10:00Z on). The reminder's first day and the
- * deletion day cannot be reached by moving the app clock alone, so the demo moves the end date back
- * from the owner connection (`t.ownerDb`), as the command tests do, and with it the dates of the
- * rows that name that end date (the export and its notice), which is what they would hold had the
- * end date been that day from the start. No guard is changed.
+ * Riyadh date through the API, and the app clock is pinned to 09:00Z of that date, read once in
+ * `beforeAll`. The export link is signed at the real time, not the app clock,
+ * because the object store checks the signing time against its real clock. The reminder's first day
+ * and the deletion day cannot be reached by moving the app clock alone, so the demo moves the end
+ * date back from the owner connection (`t.ownerDb`), as the command tests do, and with it the dates
+ * of the rows that name that end date (the export and its notice), which is what they would hold had
+ * the end date been that day from the start. No guard is changed.
  *
  * The sweep's pass, which builds the export, queues and sends the emails, and deletes, is called
  * from here; the server runs without a sweep so nothing else holds the pass lock.
  * Because `liveDay` is read once in `beforeAll`, a run that crosses 21:00Z (Riyadh midnight)
- * breaks steps 4 to 8: the end date it sets is then a past date. A run must also end within an
- * hour of `beforeAll`, when the export link expires. Both windows are short (seconds), and the old
- * 09:00Z instant had the same midnight window.
+ * breaks steps 4 to 8: the end date it sets is then a past date. The window is short (seconds).
  * Operator authenticator codes: the clock is pinned, so each operator signs in once and keeps the session.
  */
 const t = useTestDeps();
@@ -70,7 +67,7 @@ let billing: { email: string; secret: string };
 let owner: { email: string; secret: string };
 
 beforeAll(async () => {
-  day = await liveDay(t.deps.db, { atDatabaseNow: true });
+  day = await liveDay(t.deps.db);
   const early = { db: t.deps.db, now: () => day.instant };
   world = await newWorld(early);
   // makeTenant writes no `tenant.created`; this is the event `createTenant` writes, with the ID and domain.
@@ -354,7 +351,7 @@ describe('phase 11 exit demo, against a running server at full password cost', {
     const link = await gc.call('getTenantExport', '/tenant-export');
     expect(link.status).toBe(200);
     expect(link.json().deletesOn).toBe(dateOfDay(day.date, deletionDay));
-    // The store checks the signature against its real clock, so the link must be signed near it.
+    // The link is signed at the real time, which is what the store checks it against.
     const signedAt = new URL(link.json().url).searchParams.get('X-Amz-Date') ?? '';
     const signedMs = Date.parse(
       signedAt.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),

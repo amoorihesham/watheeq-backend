@@ -35,6 +35,7 @@ Five wrong passwords lock an account, and with a frozen clock that lock would ne
 |---|---|---|
 | API | `http://localhost:3000`, every tenant path under `/api/` | `E2E_API_PORT` |
 | Mailpit web UI and API | `http://127.0.0.1:58125` | `E2E_MAIL_PORT` |
+| Storage, only for opening download links | `http://127.0.0.1:58433` | `E2E_S3_PORT` |
 | Frontend origin the API accepts | `http://localhost:5173` | `E2E_APP_BASE_URL` |
 
 - Everything is published on the loopback addresses only: 127.0.0.1, and for the API also `[::1]`, so the name `localhost` works whichever address a client tries first.
@@ -43,7 +44,8 @@ Five wrong passwords lock an account, and with a frozen clock that lock would ne
 - Any `Host` header works, so `127.0.0.1:3000` answers like `localhost:3000`, and a proxy may set `changeOrigin` either way.
 - The session cookie has `Path=/api`, so the browser must call the API under `/api` on the frontend's origin too.
 - The operator side answers under `/op`, but the profile does not support it yet: it seeds no operator account, so nobody can sign in there, and this page promises nothing about `/op` or operator emails.
-- Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
+- Postgres and Mailpit's SMTP port are not published; only the API talks to them.
+  Storage publishes its S3 port only, for download links (see "Attachments").
 - The frontend's proxy forwards `/api/` to the API unchanged; it no longer strips the prefix.
   When operator pages arrive it forwards `/op/` the same way, matched with the slash, so the page `/operator` is not sent to the API.
 - `E2E_APP_BASE_URL` is the only `Origin` accepted on state-changing requests (any other gets 403) and the base of every link in an email.
@@ -82,7 +84,8 @@ Rules for a move:
   Nothing refuses an earlier instant, but the page promises nothing after one.
 - Keep `--no-deps`, so nothing but the API is touched.
 - Set `E2E_NOW` for this one command only, never for the whole shell or CI job: a fresh start would read it too.
-- Pass `E2E_API_PORT` and `E2E_APP_BASE_URL` again if the run started with them, or the API returns to the defaults.
+- Pass `E2E_API_PORT`, `E2E_APP_BASE_URL`, and `E2E_S3_PORT` again if the run started with them, or the API returns to the defaults.
+  Without `E2E_S3_PORT`, new download links would name the default port, where this run's storage does not listen.
 - The API is away for a few seconds and its open connections close, so make no call during a move.
 
 `down` then `up`, or `stop` then `up`, without `E2E_NOW` returns to the pinned instant with a fresh seed.
@@ -248,9 +251,14 @@ Sort by `Created` when the newest email matters.
 
 ## Attachments
 
-Uploads go through the API, so the browser never talks to storage.
-Downloads are not supported by the profile yet: download links point at a storage host the browser cannot reach.
-The frontend asks before the phase that adds downloads (issue #21).
+Uploads go through the API.
+Downloads go straight to storage: `GET /attachments/{id}/download-link` answers a `url` on `http://127.0.0.1:58433` (or the `E2E_S3_PORT` port).
+
+- The link needs no session cookie, and it saves the file under its original name, Arabic names included (`Content-Disposition: attachment`).
+- A link lives 5 real minutes from the moment it is asked for, however far the profile's clock is from the real time.
+- `expiresAt` follows the pinned clock, so never compare it with the real time: the link would look expired while it still works.
+- Open the link in the browser (a navigation or a download) rather than `fetch` it.
+  The profile promises nothing about a cross-origin `fetch` of storage.
 
 ## How it is checked
 
@@ -270,3 +278,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-17: correction to the entry above: an appointment runs last in a run (it makes `gc@acme.sa` the outgoing GC), the leaver's request must be closed or rejected before it can be deleted, and the seed's traces (the leaver's unread `assigned` notification, the `request_accepted` email to `commercial@acme.sa`) are listed (phase 9, F review).
 - 2026-12-25: one origin split by path (ADR 0018): the API is called at `/api/...` and a path without it is 404, the proxy no longer strips `/api`, any `Host` header is accepted, and the session cookie has `Path=/api`.
 - 2026-12-28: the suite can move the clock forward during a run, what a move does to the rest of the run, and the emails of passed deadlines; nothing changes for a run that never moves it (issue #106).
+- 2026-12-28: attachment downloads work from the host: storage is published on `127.0.0.1:58433` (`E2E_S3_PORT`), and download links point there (issue #101).
