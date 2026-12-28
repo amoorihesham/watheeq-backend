@@ -155,7 +155,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
     - A storage test where `S3_ENDPOINT` is a dead port and `S3_PUBLIC_ENDPOINT` is the local store: the link downloads, while a direct storage call fails.
   - Needs: nothing.
   - Files: `src/platform/config/config.ts`, `config.test.ts`, `src/platform/storage/s3.ts`, `s3.test.ts`, `download-link.ts`, `.env.example`, `docs/roadmap.md` (its line about a storage host now names the setting).
-- [ ] T5 Sign links with the real clock
+- [x] T5 Sign links with the real clock
   - What: `signDownloadLink` signs at the real time by default; only a test passes another time.
     `downloadAttachment` and `getTenantExport` stop passing `now()` for signing and keep it for `expiresAt`.
   - Done when: with the app's clock pinned to 2026-11-08, a link answers 200 with the file's bytes, and `expiresAt` is 5 minutes after the pinned instant.
