@@ -105,7 +105,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
   - Test: the existing `list-requests.test.ts`, `derived-queues.test.ts`, and `get-oversight.test.ts` pass unedited.
   - Needs: nothing.
   - Files: `src/requests/list-requests.ts`.
-- [ ] T2 Add the queue `awaiting_my_approval` (adds a guard: run the mutation check)
+- [x] T2 Add the queue `awaiting_my_approval` (adds a guard: run the mutation check)
   - What: add the value to the contract enum and `REQUEST_QUEUES`, the permission rule to `mayUseQueue`, and the filter to `listRequests`.
     Select `section_id`, and look up each distinct section's manager once per call with `findManagerOfStamp`, as `notify-approver.ts` does.
     In the contract: bump to 0.24.0, add a table row, add the 403 rule, correct "the outgoing GC reads through every queue", and add Q1's sentence.
