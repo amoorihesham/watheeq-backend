@@ -131,7 +131,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
   - Tests with their own hard-coded queue list: `test/internal-note-guard.test.ts` and `test/demo/phase-5.test.ts` expect 200 for handlers, so they stay as they are.
   - Needs: T1.
   - Files: `contracts/openapi.yaml`, `src/requests/core/queues.ts`, `src/requests/list-requests.ts`, and the five test files named above as edited.
-- [ ] T3 State what `assigned_to_me` holds, and update the docs
+- [x] T3 State what `assigned_to_me` holds, and update the docs
   - What: add to `listRequests` in the contract: "`assigned_to_me` holds every request whose assigned handler is the caller, closed ones included."
     Add the new queue to the app-filtered lists in codebase.md section 7 and to "Derived list cost" in design.md.
     `prd.md` does not change: FR-5.9 to FR-5.11 stay true, and no requirement lists the queues.
