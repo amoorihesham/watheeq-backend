@@ -1,7 +1,7 @@
 # Approval queue and browser downloads in the test profile (backend)
 
 Inputs: issues [#100](https://github.com/amoorihesham/watheeq-backend/issues/100) and [#101](https://github.com/amoorihesham/watheeq-backend/issues/101), [design.md](../design.md), [codebase.md](../codebase.md), [test-profile.md](../test-profile.md), [phase-8.md](phase-8.md) Q3 and Q4, ADR 0012, contract [openapi.yaml](../../contracts/openapi.yaml) v0.23.0.
-Status: approved by the owner 2026-12-28; Q1 resolved, building.
+Status: approved by the owner 2026-12-28 as one PR; Q1 resolved, building.
 
 ## Goal
 
@@ -97,9 +97,9 @@ Downloads:
 
 Each task is done only when `pnpm check` passes, run as in "Verification".
 
-### Slice A - the approval queue (branch `feat/approval-queue`)
+### Part A - the approval queue
 
-- [ ] T1 Let the app-filtered list path take any filter
+- [x] T1 Let the app-filtered list path take any filter
   - What: in `listRequests`, replace the `at_risk`/`overdue` comparison with a "keep this row" function, so another queue can use the same read, sort, and paging.
   - Done when: `at_risk` and `overdue` return the same requests, order, and pages as before.
   - Test: the existing `list-requests.test.ts`, `derived-queues.test.ts`, and `get-oversight.test.ts` pass unedited.
@@ -140,7 +140,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
   - Needs: T2, for the shared version bump.
   - Files: `contracts/openapi.yaml`, `src/requests/list-requests.test.ts`, `docs/codebase.md`, `docs/design.md`.
 
-### Slice B - downloads in the test profile (own branch from `dev`, `feat/profile-downloads`)
+### Part B - downloads in the test profile
 
 - [ ] T4 Sign links for a public storage address
   - What: add the optional `S3_PUBLIC_ENDPOINT` to the config, with the same URL checks as `S3_ENDPOINT`.
@@ -181,27 +181,26 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
   - Needs: T4, T5.
   - Files: `compose.e2e.yaml`, `test/profile/check-profile.ts`, and the three docs above.
 
-### After the merges
+### After the merge
 
 - [ ] T7 Tell the frontend and sync
   - What: open one `handoff` issue for contract 0.24.0 and one for the profile change, answer and close #100 and #101, and update `.product-sync` the way commit `5c5d3f7` did.
   - Done when: both hand-offs exist on `amoorihesham/watheeq-front`, both requests are closed with a comment, and `contract_sha` is the merged contract commit.
   - Test: `gh issue view` on each, and `.product-sync` read back.
-  - Needs: both slices merged; pushes and merges wait for the owner.
+  - Needs: the PR merged; pushes and merges wait for the owner.
 
-## Slices
+## Slice
 
-| Slice | Tasks | Files | Demo |
+One PR from `feat/approval-queue`, about 30 files, reviewed as a whole after T6 (owner, 2026-12-28).
+
+| Part | Tasks | Files | Demo |
 |---|---|---|---|
-| A, one PR | T1 to T3 | about 12 with this plan | The GC and a section manager each open their approval list, approve one, and it disappears |
-| B, one PR | T4 to T6 | about 19 | A file with an Arabic name downloads in a browser from the running profile |
-
-The slices do not depend on each other.
-Both edit `design.md` and `codebase.md`, so the second to merge may need a small conflict fix.
+| A | T1 to T3 | about 12 with this plan | The GC and a section manager each open their approval list, approve one, and it disappears |
+| B | T4 to T6 | about 19 | A file with an Arabic name downloads in a browser from the running profile |
 
 ## Verification
 
-Full check for each slice, outside VS Code's process tree:
+Full check for each task, outside VS Code's process tree:
 
 ```
 pnpm infra:up
