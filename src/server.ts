@@ -38,6 +38,7 @@ async function shutdown(signal: NodeJS.Signals) {
   await deps.db.destroy();
   deps.mail.close();
   deps.storage.client.destroy();
+  deps.storage.signingClient.destroy();
 }
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);

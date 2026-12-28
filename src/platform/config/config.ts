@@ -12,6 +12,8 @@ export type Config = {
   PORT: number;
   DATABASE_URL: string;
   S3_ENDPOINT: string;
+  /** The storage address a browser can reach, used only in download links; unset means `S3_ENDPOINT`. */
+  S3_PUBLIC_ENDPOINT: string | undefined;
   S3_REGION: string;
   S3_BUCKET: string;
   S3_ACCESS_KEY_ID: string;
@@ -189,6 +191,11 @@ function reader(env: Env, problems: string[]) {
       return key;
     },
 
+    /** A URL that may be left unset; a value that is there passes the same checks as `url`. */
+    optionalUrl(name: string, protocols: readonly string[]): string | undefined {
+      return env[name] ? this.url(name, protocols) : undefined;
+    },
+
     url(name: string, protocols: readonly string[]): string {
       const value = read(name);
       if (value === undefined) return '';
@@ -241,6 +248,7 @@ export function loadConfig(env: Env = process.env): Config {
     PORT: check.port('PORT', 3000),
     DATABASE_URL: check.url('DATABASE_URL', ['postgres:', 'postgresql:']),
     S3_ENDPOINT: check.url('S3_ENDPOINT', ['http:', 'https:']),
+    S3_PUBLIC_ENDPOINT: check.optionalUrl('S3_PUBLIC_ENDPOINT', ['http:', 'https:']),
     S3_REGION: check.text('S3_REGION'),
     S3_BUCKET: check.text('S3_BUCKET'),
     S3_ACCESS_KEY_ID: check.text('S3_ACCESS_KEY_ID'),

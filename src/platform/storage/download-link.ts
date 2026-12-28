@@ -28,14 +28,14 @@ export function attachmentDisposition(filename: string): string {
  * clock) and valid for `expiresInSeconds` (5 minutes unless the caller says otherwise) from then.
  */
 export function signDownloadLink(
-  { client, bucket }: S3Settings,
+  { signingClient, bucket }: S3Settings,
   key: string,
   filename: string,
   signedAt: Date,
   expiresInSeconds = DOWNLOAD_LINK_SECONDS,
 ): Promise<string> {
   return getSignedUrl(
-    client,
+    signingClient,
     new GetObjectCommand({
       Bucket: bucket,
       Key: key,

@@ -11,7 +11,10 @@ import type { S3Settings } from '../../src/platform/storage/s3.ts';
  * bucket by default). Global setup runs it over the test bucket at the start of each run, inside
  * the run lock, so a run killed midway leaves nothing behind for long (issue #29).
  */
-export async function emptyBucket({ client, bucket }: S3Settings, prefix = '') {
+export async function emptyBucket(
+  { client, bucket }: Pick<S3Settings, 'client' | 'bucket'>,
+  prefix = '',
+) {
   let token: string | undefined;
   do {
     // A page holds at most 1,000 keys, the most one DeleteObjects call accepts.
