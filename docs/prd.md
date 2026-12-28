@@ -454,9 +454,9 @@ Arabic with right-to-left layout must be the default, with English selectable pe
 *Check:* every screen and email exists in both languages with no untranslated text, and Arabic is right-to-left.
 
 **NFR-6. Two calendars.**
-Every displayed date must show both Hijri (Umm al-Qura) and Gregorian.
-*Reason:* Saudi legal and official work uses both calendars.
-*Check:* every displayed date shows both, and they agree with the Umm al-Qura calendar.
+The person must be able to choose Hijri (Umm al-Qura) or Gregorian in one place, and every date the app displays must then show in that calendar.
+*Reason:* Saudi legal and official work uses both calendars, and one at a time is easier to read.
+*Check:* switching the calendar changes every date the app displays, and Hijri dates agree with the Umm al-Qura calendar.
 
 **NFR-7. Exact deadlines.**
 SLA and notice-time calculations must be exact to the minute against the working calendar.
