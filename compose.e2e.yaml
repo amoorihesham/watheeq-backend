@@ -13,8 +13,10 @@
 #   E2E_NOW=2026-11-09T10:00:00+03:00 docker compose -f compose.e2e.yaml up --no-deps --wait api
 #
 # Published on 127.0.0.1 only: a server with a frozen clock and a known password stays off the
-# network. Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
-# The host ports can be moved (E2E_API_PORT, E2E_MAIL_PORT) when another project holds the default.
+# network. S3's own port is published so that a browser on the host can open download links.
+# Postgres, S3's other ports, and Mailpit's SMTP port are not published.
+# The host ports can be moved (E2E_API_PORT, E2E_MAIL_PORT, E2E_S3_PORT) when another project
+# holds the default.
 #
 # Every service gets `init: true`, so no service is PID 1 (see compose.yaml, db service).
 name: watheeq-e2e
@@ -89,6 +91,8 @@ services:
       - ./compose/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
     tmpfs:
       - /data
+    ports:
+      - '127.0.0.1:${E2E_S3_PORT:-58433}:8333'
     healthcheck:
       test:
         - CMD-SHELL
@@ -119,6 +123,9 @@ services:
       <<: *api-environment
       # Only the API moves: the seed above always runs at the pinned instant.
       WATHEEQ_NOW: ${E2E_NOW:-2026-11-08T10:00:00+03:00}
+      # Download links are signed for the port `s3` publishes on the host, because the browser
+      # cannot reach S3_ENDPOINT. The API's own calls still use S3_ENDPOINT.
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:${E2E_S3_PORT:-58433}
     ports:
       - '127.0.0.1:${E2E_API_PORT:-3000}:3000'
       - '[::1]:${E2E_API_PORT:-3000}:3000'

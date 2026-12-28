@@ -19,6 +19,8 @@ import { SESSION_COOKIE } from '../../src/auth/session-cookie.ts';
 const API = process.env.E2E_API_URL ?? 'http://localhost:3000';
 const MAIL = process.env.E2E_MAIL_URL ?? 'http://127.0.0.1:58125';
 const ORIGIN = process.env.E2E_APP_BASE_URL ?? 'http://localhost:5173';
+/** Where download links point. `||`, because compose also reads an empty E2E_S3_PORT as unset. */
+const STORAGE_ORIGIN = `http://127.0.0.1:${process.env.E2E_S3_PORT || '58433'}`;
 
 const PASSWORD = '16734950TestUser!';
 const IT = { email: 'it@acme.sa', password: PASSWORD };
@@ -146,9 +148,9 @@ function submitRequest(
 }
 
 /** Uploads a one-page PDF, for the types that need an attachment. */
-async function uploadPdf(): Promise<string> {
+async function uploadPdf(content = '%PDF-1.4\n%%EOF\n', filename = 'check.pdf'): Promise<string> {
   const form = new FormData();
-  form.append('file', new Blob(['%PDF-1.4\n%%EOF\n'], { type: 'application/pdf' }), 'check.pdf');
+  form.append('file', new Blob([content], { type: 'application/pdf' }), filename);
   const response = await fetch(`${API}/api/attachments`, {
     method: 'POST',
     headers: { origin: ORIGIN, cookie },
@@ -236,6 +238,68 @@ async function checkSlaDeadlines(handlerId: string | undefined) {
       );
     }
   }
+}
+
+/**
+ * A download from outside the compose network: the GC (signed in) uploads a PDF with an Arabic
+ * name, submits it, and opens the link the way a browser does, with no session cookie. The upload
+ * goes through the API, so it also shows that the API still reaches storage inside the network.
+ */
+async function checkDownload() {
+  const filename = 'عقد توريد.pdf';
+  // The random line makes the bytes this upload's own, and the Arabic one is more than ASCII.
+  const content = `%PDF-1.4\n% عقد توريد ${randomUUID()}\n%%EOF\n`;
+  const id = await uploadPdf(content, filename);
+  const submitted = await submitRequest('contract_review', 'normal', [id]);
+  check(
+    submitted.status === 201,
+    'the GC submits a contract_review with an Arabic-named PDF',
+    submitted.status,
+  );
+
+  const link = await call('GET', `/attachments/${id}/download-link`);
+  check(link.status === 200, 'the GC gets a download link', link.status);
+  const url: string = link.body?.url ?? '';
+  check(
+    URL.canParse(url) && new URL(url).origin === STORAGE_ORIGIN,
+    `the download link points at ${STORAGE_ORIGIN}`,
+    url,
+  );
+
+  // `fetch` keeps no cookies, and none is passed: the link alone is the permission.
+  const file = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+    .then(async (response) => ({
+      status: response.status,
+      disposition: response.headers.get('content-disposition') ?? '',
+      bytes: Buffer.from(await response.arrayBuffer()),
+    }))
+    .catch((error: Error) => ({ error: `${error.message}: ${error.cause ?? 'no cause'}` }));
+  if ('error' in file) {
+    check(false, 'the download link opens from the host', file.error);
+    return;
+  }
+  check(file.status === 200, 'the download link answers 200 with no cookie', {
+    status: file.status,
+    body: file.bytes.toString().slice(0, 300),
+  });
+  check(
+    file.bytes.equals(Buffer.from(content)),
+    `the download is exactly the uploaded bytes, ${JSON.stringify(content)}`,
+    file.bytes.toString().slice(0, 300),
+  );
+  check(
+    /^attachment(;|$)/.test(file.disposition),
+    'the download has Content-Disposition attachment',
+    file.disposition,
+  );
+  // URLSearchParams decodes %XX as UTF-8 and never throws; a literal `+` is not a space here.
+  const encoded = file.disposition.match(/; *filename\*=UTF-8''([^;]+)/)?.[1] ?? '';
+  const decoded = new URLSearchParams(`name=${encoded.replaceAll('+', '%2B')}`).get('name');
+  check(
+    decoded === filename,
+    `the download's filename* decodes to the original name, ${filename}`,
+    { decoded, header: file.disposition },
+  );
 }
 
 /**
@@ -689,6 +753,7 @@ async function beforeRestart() {
 
   await checkSlaDeadlines(ids.get('handler1@acme.sa'));
   await checkRequestLogged(ids.get('handler1@acme.sa'));
+  await checkDownload();
 
   const approvalRequestId = await checkApprovalNotices(ids);
   // Last of the checks that change the shared tenant: it appoints a new GC.

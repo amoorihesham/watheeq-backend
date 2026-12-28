@@ -132,6 +132,7 @@ The items below are the tenant side's.
 - **Backups keep erased data**: an erasure clears the live database at once, but backups made before it hold the data until they expire after 25 days (ADR 0001); the contract says so and the operator runbook names it.
 - **Time**: all clock code reads time from one injectable `now()`, so the NFR-7 test set can pin any moment.
 - **Attachments**: at most 25 MiB (26,214,400 bytes); PDF, Word, Excel, JPEG, PNG; stored under random keys; downloads through short-lived signed links.
+  A link is signed for the storage address the browser can reach (`S3_PUBLIC_ENDPOINT`, when storage's own address is private) and at the real time, which storage judges it by.
   No virus scanning yet; add a self-hosted scanner when a customer security review asks for it.
 
 ## 6. Stack
