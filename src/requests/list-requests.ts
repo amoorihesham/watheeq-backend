@@ -134,38 +134,40 @@ export async function listRequests(
     return pageOf(rest, limit, order);
   }
 
-  const derived = queue ? DERIVED_QUEUE_STATUSES[queue] : undefined;
-  if (derived) {
+  // The queues the app filters, because the database cannot: each says which rows to keep, and
+  // all of them share the read, sort, and paging below.
+  let keep: ((row: Row) => boolean) | undefined;
+  const status = queue ? DERIVED_QUEUE_STATUSES[queue] : undefined;
+  if (status) {
     // Only legal users may ask for these queues, so they see deadlines and have a calendar.
     if (!calendar) throw new Error(`Queue ${queue} was read without a calendar`);
-    const open = await rows.execute();
+    keep = (row) =>
+      clockStatusOf(
+        {
+          state: row.state,
+          submittedAt: row.submitted_at,
+          noticeMinutes: row.notice_minutes,
+          acceptedAt: row.accepted_at,
+          slaMinutes: row.sla_minutes,
+          pauses: pauses.get(row.id) ?? [],
+        },
+        calendar,
+        at,
+      ) === status;
+  }
+  if (keep) {
+    const all = await rows.execute();
     pauses = await findPausesByRequest(
       db,
       actor.tenantId,
-      open.map((row) => row.id),
+      all.map((row) => row.id),
     );
-    const matching = open
-      .filter(
-        (row) =>
-          clockStatusOf(
-            {
-              state: row.state,
-              submittedAt: row.submitted_at,
-              noticeMinutes: row.notice_minutes,
-              acceptedAt: row.accepted_at,
-              slaMinutes: row.sla_minutes,
-              pauses: pauses.get(row.id) ?? [],
-            },
-            calendar,
-            at,
-          ) === derived,
-      )
-      .map((row) => ({
-        row,
-        clock: clockOf(row),
-        openQuestion: openQuestionOf(row.state, pauses.get(row.id) ?? []),
-        key: { at: row.submitted_at, id: row.id },
-      }));
+    const matching = all.filter(keep).map((row) => ({
+      row,
+      clock: clockOf(row),
+      openQuestion: openQuestionOf(row.state, pauses.get(row.id) ?? []),
+      key: { at: row.submitted_at, id: row.id },
+    }));
     matching.sort((a, b) => compareKeys(b.key, a.key));
     return pageOf(
       after ? matching.filter((item) => compareKeys(item.key, after) < 0) : matching,
