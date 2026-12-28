@@ -177,7 +177,7 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
     - `docs/test-profile.md`: the address table, the "not published" line, passing `E2E_S3_PORT` again on a clock move, the Attachments section, and a Changes entry.
       Attachments must say that a link lives 5 real minutes, that `expiresAt` follows the pinned clock, and that the browser should open the link rather than `fetch` it.
     - `docs/design.md`: the Attachments line.
-    - ADR 0012: remove the "revisit for downloads" trigger, now met.
+    - ADR 0012: add a dated amendment saying the "revisit for downloads" trigger is met.
   - Needs: T4, T5.
   - Files: `compose.e2e.yaml`, `test/profile/check-profile.ts`, and the three docs above.
 
@@ -220,6 +220,10 @@ Issue 101, end to end:
 2. Restart with `down` then `up --wait`, and run `after-restart`, then `clock-move`, as CI does.
 3. In a real browser on the host, open a link for a file with an Arabic name, and check the saved file's name and content.
 4. Repeat step 3 with `E2E_S3_PORT` set to another port.
+
+Results:
+- Issue 100, 2026-12-28, passed on the running profile: walked as GC, manager, handlers, IT-Admin, and leaver, and approve and send-back each removed the request.
+- Issue 101, 2026-12-28, passed on the running profile: headless Chromium saved the Arabic-named PDF from port 58433 with its exact bytes, and port 58500 was checked with the profile script (`fetch`), not a browser.
 
 ## Risks
 

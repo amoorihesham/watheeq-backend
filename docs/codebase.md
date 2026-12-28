@@ -208,8 +208,8 @@ Why this shape: every dependency is a visible parameter, so a test hands in a cl
   A path in the value is ignored.
   `OPERATOR_SECRET_KEY` is 32 random bytes as base64; config refuses a key of any other length.
   `S3_PUBLIC_ENDPOINT` (optional) is the storage address a browser can reach, used only to sign download links; unset, links use `S3_ENDPOINT`.
-  It holds only a scheme, host, and port (a trailing slash is fine); a path, query, or fragment is refused at start, since every link would answer 404 with nothing in our logs.
-  Give it as scheme, host, and port: a path becomes part of the signed address.
+  It holds only a scheme, host, and port (a trailing slash is fine); a path, query, or fragment is refused at start.
+  A path would become part of the signed address, and every link would answer 404 with nothing in our logs.
   `S3_EXPORT_TIMEOUT_MS` (default 60000, from 1000 to 600000) limits the read of one stored file into the tenant export, and the time also counts the upload of that file's parts to the archive, because the read waits for the writer (backpressure); the 5 second `S3_TIMEOUT_MS` only watches for an idle connection.
   `BACKUP_RETENTION_DAYS` (default 25, from 1 to 25) is the days after a deletion that the last backup holding the tenant expires; the deletion certificate states the deletion date plus it.
 - Two database URLs: `DATABASE_URL` is the app's login, a member of `watheeq_app`, and is read by `loadConfig`; `MIGRATION_DATABASE_URL` is the table owner, is read only by `loadMigrationConfig` for `pnpm db:migrate`, and is never in the running app's environment (section 7, ADR 0016).

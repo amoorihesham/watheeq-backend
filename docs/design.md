@@ -162,6 +162,7 @@ Details and rejected options in ADR 0010.
 - **Derived list cost** grows with the live requests: `triage` is ordered by the derived notice deadline, and `at_risk`, `overdue`, and the oversight figures filter by the derived clock status, so each reads the whole visible set and pages or counts in the app (phase 1 T22, phase 6).
   `awaiting_my_approval` also pages in the app: it reads the visible open requests in Approval and keeps those `canApprove` allows.
   Fix: store the deadline or status and rewrite it on every calendar change, which needs an ADR; trigger is a triage queue or open set in the thousands.
+  For `awaiting_my_approval` the fix is an index on open requests in Approval, when the list misses NFR-10 or a tenant's open requests reach the thousands.
 - **Postgres 18 on the Saudi provider**: managed databases lag new major versions.
   Fix: generate UUIDv7 in the app; nothing else needs version 18.
 - **No virus scanning on uploads** will be the first question in a customer IT security review.

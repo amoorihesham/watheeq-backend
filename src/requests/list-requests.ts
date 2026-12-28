@@ -138,8 +138,9 @@ export async function listRequests(
     return pageOf(rest, limit, order);
   }
 
-  // The queues the app filters, because the database cannot: each says which rows to keep, and
-  // all of them share the read, sort, and paging below.
+  // The queues the app filters: each says which rows to keep, and all of them share the read,
+  // sort, and paging below. The database cannot filter by the derived clock status; the approval
+  // queue's rule stays in `canApprove` so it has one copy.
   let filterInApp: ((all: Row[]) => Row[] | Promise<Row[]>) | undefined;
   const status = queue ? DERIVED_QUEUE_STATUSES[queue] : undefined;
   if (status) {
