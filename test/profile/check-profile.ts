@@ -5,12 +5,15 @@
  * docs/test-profile.md promises fails here first, not in the frontend's CI.
  *
  *   node test/profile/check-profile.ts before-restart   then restart the profile, then
- *   node test/profile/check-profile.ts after-restart
+ *   node test/profile/check-profile.ts after-restart    then, on the same run,
+ *   node test/profile/check-profile.ts clock-move       then restart and run after-restart again
  *
  * The values below are the ones docs/test-profile.md documents; change both together.
  * Not a vitest file: it needs the profile running instead of the dev stack.
  */
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { SESSION_COOKIE } from '../../src/auth/session-cookie.ts';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:3000';
@@ -30,6 +33,8 @@ const FORMER = { email: 'former@acme.sa', password: PASSWORD };
 const ROSTER_SIZE = 9;
 /** Every call that leaves the process fails when it passes this. */
 const FETCH_TIMEOUT_MS = 10_000;
+/** A move recreates one container and waits for its healthcheck: about 4 seconds locally. */
+const MOVE_TIMEOUT_MS = 60_000;
 // Every seeded account as `GET /me` shows it at the start of a run. The GC is last, so the
 // session left behind is the GC's.
 const SEED = [
@@ -79,6 +84,17 @@ const SLA_POLICIES = {
   investigation: [20, 10],
   litigation_case: [15, 5],
 } as const;
+
+// docs/test-profile.md "Moving the clock": the walk, and the deadline of each request before and
+// after a pause from Monday 10:00 to Thursday 10:00 Riyadh, 3 working days.
+const PAUSE_START = '2026-11-09T07:00:00.000Z';
+const PAUSE_END = '2026-11-12T07:00:00.000Z';
+const PAUSED_DEADLINES = {
+  legal_opinion: { before: '2026-11-22T07:00:00.000Z', after: '2026-11-25T07:00:00.000Z' },
+  litigation_case: { before: '2026-11-29T07:00:00.000Z', after: '2026-12-02T07:00:00.000Z' },
+} as const;
+/** One minute after the seeded request's deadline. */
+const SEEDED_REQUEST_LATE = '2026-11-22T07:01:00.000Z';
 
 let cookie = '';
 
@@ -684,6 +700,122 @@ async function beforeRestart() {
   check(locked.status === 429, 'failed logins lock the GC out', locked.status);
 }
 
+/** Moves the profile's clock with the command docs/test-profile.md gives the frontend. */
+async function moveClock(to: string) {
+  // Async, so fetch notices the old container closing its connections and does not reuse one.
+  await promisify(execFile)(
+    'docker',
+    ['compose', '-f', 'compose.e2e.yaml', 'up', '--no-deps', '--wait', 'api'],
+    {
+      cwd: `${import.meta.dirname}/../..`,
+      env: { ...process.env, E2E_NOW: to },
+      timeout: MOVE_TIMEOUT_MS,
+    },
+  );
+  const me = await call('GET', '/me');
+  check(me.status === 401, `after a move to ${to} the old session has expired`, me.status);
+}
+
+/**
+ * A question and a court wait that last 3 working days, by moving the clock twice (issue #106):
+ * the requests outlive the moves, and each deadline moves by exactly the paused working time.
+ * A last move makes the seeded request late, which shows the sweep reads the moved clock too.
+ */
+async function clockMove() {
+  const signIn = async (email: string) => {
+    const signedIn = await login(PASSWORD, email);
+    check(signedIn.status === 200, `${email} signs in`, signedIn.status);
+  };
+  const checkClock = async (
+    id: string,
+    what: string,
+    deadlineAt: string | null,
+    pause: { kind: string; since: string } | null,
+  ) => {
+    const { clock } = (await call('GET', `/requests/${id}`)).body ?? {};
+    check(
+      clock?.deadlineAt === deadlineAt &&
+        (pause === null
+          ? clock.pause === null
+          : clock.pause?.kind === pause.kind && clock.pause.since === pause.since),
+      what,
+      clock,
+    );
+  };
+
+  await signIn(COMMERCIAL.email);
+  const submitted = {
+    legal_opinion: await submitRequest('legal_opinion'),
+    litigation_case: await submitRequest('litigation_case'),
+  };
+  const opinion: string = submitted.legal_opinion.body?.id;
+  const litigation: string = submitted.litigation_case.body?.id;
+  const both = [
+    ['legal_opinion', opinion],
+    ['litigation_case', litigation],
+  ] as const;
+
+  await signIn(GC.email);
+  const picker = await call('GET', '/users?assignable=true');
+  const handlerId = picker.body?.items?.find(
+    (u: { email: string }) => u.email === 'handler1@acme.sa',
+  )?.id;
+  for (const [type, id] of both) {
+    const accepted = await call('POST', `/requests/${id}/accept`, { handlerId });
+    check(accepted.status === 200, `the GC accepts a ${type}`, accepted.status);
+    const { before } = PAUSED_DEADLINES[type];
+    await checkClock(id, `the ${type} is due ${before}`, before, null);
+  }
+
+  await moveClock(PAUSE_START);
+  await signIn('handler1@acme.sa');
+  const question = await call('POST', `/requests/${opinion}/messages`, {
+    kind: 'question',
+    body: 'Which contract is this about?',
+    attachmentIds: [],
+    answersMessageId: null,
+  });
+  check(question.status === 201, 'the handler asks a question', question.status);
+  await checkClock(opinion, `the question pauses the clock at ${PAUSE_START}`, null, {
+    kind: 'requester',
+    since: PAUSE_START,
+  });
+  const waiting = await call('POST', `/requests/${litigation}/court-wait`, {
+    nextHearingDate: '2026-11-12',
+  });
+  check(waiting.status === 200, 'the handler starts a court wait', waiting.status);
+  await checkClock(litigation, `the court wait pauses the clock at ${PAUSE_START}`, null, {
+    kind: 'court',
+    since: PAUSE_START,
+  });
+
+  await moveClock(PAUSE_END);
+  await signIn(COMMERCIAL.email);
+  const answer = await call('POST', `/requests/${opinion}/messages`, {
+    kind: 'answer',
+    body: 'The supply contract.',
+    attachmentIds: [],
+    answersMessageId: question.body?.id,
+  });
+  check(answer.status === 201, 'the requester answers', answer.status);
+  await signIn('handler1@acme.sa');
+  const resumed = await call('POST', `/requests/${litigation}/court-resume`);
+  check(resumed.status === 200, 'the handler ends the court wait', resumed.status);
+  for (const [type, id] of both) {
+    const { after } = PAUSED_DEADLINES[type];
+    await checkClock(id, `after 3 paused working days the ${type} is due ${after}`, after, null);
+  }
+
+  await signIn(LEAVER.email);
+  const seeded: string = (await call('GET', '/requests')).body?.items?.[0]?.id;
+  await moveClock(SEEDED_REQUEST_LATE);
+  checkLink(
+    await linkWithPath(GC.email, `/requests/${seeded}`, 5_000),
+    new RegExp(`/requests/${seeded}`),
+    'the overdue email to the GC for the seeded request',
+  );
+}
+
 async function afterRestart() {
   const signedIn = await login(GC.password);
   check(signedIn.status === 200, 'after a restart the lockout is gone', signedIn.status);
@@ -694,12 +826,21 @@ async function afterRestart() {
     'after a restart the first request is 2026-0002 again',
     submitted.body?.reference,
   );
+  const detail = await call('GET', `/requests/${submitted.body?.id}`);
+  check(
+    detail.body?.submittedAt === PINNED_NOW,
+    'after a restart the clock is at the pinned instant',
+    detail.body?.submittedAt,
+  );
 }
 
 const step = process.argv[2];
 if (step === 'before-restart') await beforeRestart();
 else if (step === 'after-restart') await afterRestart();
+else if (step === 'clock-move') await clockMove();
 else {
-  console.error('usage: node test/profile/check-profile.ts before-restart|after-restart');
+  console.error(
+    'usage: node test/profile/check-profile.ts before-restart|after-restart|clock-move',
+  );
   process.exit(2);
 }

@@ -81,5 +81,11 @@ jobs:
             - run: docker compose -f compose.e2e.yaml up --wait
             - run: node test/profile/check-profile.ts after-restart
 
+            # Moves the clock during the run, then a restart must bring the pinned instant back.
+            - run: node test/profile/check-profile.ts clock-move
+            - run: docker compose -f compose.e2e.yaml down
+            - run: docker compose -f compose.e2e.yaml up --wait
+            - run: node test/profile/check-profile.ts after-restart
+
             - if: failure()
               run: docker compose -f compose.e2e.yaml logs --no-color

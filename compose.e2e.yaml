@@ -5,8 +5,12 @@
 #   docker compose -f compose.e2e.yaml down                  stop and forget everything
 #
 # Every start is fresh: Postgres and S3 keep their data in memory (tmpfs), so each start migrates
-# and seeds an empty database. The pinned clock needs that: time never moves, so time windows such
+# and seeds an empty database. The pinned clock needs that: time stands still, so time windows such
 # as the login failure limit never empty, and state kept across runs would lock accounts for good.
+#
+# To move the clock during a run, recreate only the API with a later E2E_NOW; the data stays:
+#
+#   E2E_NOW=2026-11-09T10:00:00+03:00 docker compose -f compose.e2e.yaml up --no-deps --wait api
 #
 # Published on 127.0.0.1 only: a server with a frozen clock and a known password stays off the
 # network. Postgres, S3, and Mailpit's SMTP port are not published; only the API talks to them.
@@ -111,6 +115,10 @@ services:
 
   api:
     <<: *api
+    environment:
+      <<: *api-environment
+      # Only the API moves: the seed above always runs at the pinned instant.
+      WATHEEQ_NOW: ${E2E_NOW:-2026-11-08T10:00:00+03:00}
     ports:
       - '127.0.0.1:${E2E_API_PORT:-3000}:3000'
       - '[::1]:${E2E_API_PORT:-3000}:3000'
