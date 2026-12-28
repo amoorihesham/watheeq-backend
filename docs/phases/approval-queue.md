@@ -1,7 +1,7 @@
 # Approval queue and browser downloads in the test profile (backend)
 
 Inputs: issues [#100](https://github.com/amoorihesham/watheeq-backend/issues/100) and [#101](https://github.com/amoorihesham/watheeq-backend/issues/101), [design.md](../design.md), [codebase.md](../codebase.md), [test-profile.md](../test-profile.md), [phase-8.md](phase-8.md) Q3 and Q4, ADR 0012, contract [openapi.yaml](../../contracts/openapi.yaml) v0.23.0.
-Status: approved by the owner 2026-12-28 as one PR; Q1 resolved, building.
+Status: done, merged 2026-12-28 as one PR (#110).
 
 ## Goal
 
@@ -183,9 +183,10 @@ Each task is done only when `pnpm check` passes, run as in "Verification".
 
 ### After the merge
 
-- [ ] T7 Tell the frontend and sync
-  - What: open one `handoff` issue for contract 0.24.0 and one for the profile change, answer and close #100 and #101, and update `.product-sync` the way commit `5c5d3f7` did.
-  - Done when: both hand-offs exist on `amoorihesham/watheeq-front`, both requests are closed with a comment, and `contract_sha` is the merged contract commit.
+- [x] T7 Tell the frontend and sync
+  - What: answer #100 and #101 with what the frontend needs, and update `.product-sync` the way commit `5c5d3f7` did.
+    No `handoff` issues: the owner chose comments on the two requests instead (2026-12-28).
+  - Done when: both requests are closed with a comment, and `contract_sha` is the merged contract commit.
   - Test: `gh issue view` on each, and `.product-sync` read back.
   - Needs: the PR merged; pushes and merges wait for the owner.
 
