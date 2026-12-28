@@ -232,10 +232,14 @@ const queues: string[] = parse(
 const pathFor = (operationId: string, id: string) =>
   contract.operation(operationId).path.replace('{id}', id);
 
-/** Every request ID in every queue, as this cookie reads them. */
+/** The one queue that lists what the caller may approve, so reading everything does not open it. */
+const APPROVAL_QUEUE = 'awaiting_my_approval';
+
+/** Every request ID in every queue but the approval one, as this cookie reads them. */
 async function idsInQueues(a: typeof app, cookie: string): Promise<Set<string>> {
   const seen = new Set<string>();
-  for (const url of ['/requests', ...queues.map((q) => `/requests?queue=${q}`)]) {
+  const readable = queues.filter((q) => q !== APPROVAL_QUEUE);
+  for (const url of ['/requests', ...readable.map((q) => `/requests?queue=${q}`)]) {
     const res = await call(a, 'GET', url, cookie);
     expect(res.status, url).toBe(200);
     for (const item of res.body.items) seen.add(item.id);
@@ -450,6 +454,17 @@ describe('FR-8.9, FR-R11: before ends_at the outgoing GC reads everything', () =
     for (const id of [...foreignIds, ownId]) expect(seen.has(id), id).toBe(true);
     const filtered = await call(app, 'GET', '/requests?serviceType=investigation', hudaCookie);
     expect(filtered.body.items.map((i: { id: string }) => i.id)).toContain(investigationId);
+  });
+
+  it('listRequests refuses her the approval queue, which the new GC reads', async () => {
+    const url = `/requests?queue=${APPROVAL_QUEUE}`;
+    const forKhalid = await call(app, 'GET', url, khalidCookie);
+    expect(forKhalid.status).toBe(200);
+    expect(forKhalid.body.items.map((i: { id: string }) => i.id)).toEqual([byLabel.approval]);
+
+    const forHuda = await call(app, 'GET', url, hudaCookie);
+    expect(forHuda.status).toBe(403);
+    expect(forHuda.body.code).toBe('forbidden');
   });
 });
 

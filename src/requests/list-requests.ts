@@ -1,11 +1,12 @@
 import type { Actor } from '../core/actor.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
+import { findManagerOfStamp } from '../legal-team/section-membership.ts';
 import { getWorkingCalendar } from '../organization/working-calendar.ts';
 import type { ServiceType } from '../platform/db/schema.ts';
 import { decodeTimeCursor, encodeTimeCursor } from '../platform/http/cursor.ts';
 import { type OpenQuestion, openQuestionOf } from './core/open-question.ts';
-import { seesDeadlines } from './core/policies.ts';
+import { canApprove, seesDeadlines } from './core/policies.ts';
 import { defaultQueue, mayUseQueue, type RequestQueue } from './core/queues.ts';
 import { clockStatusOf, requestClock, type StoredPause } from './core/request-clock.ts';
 import { findPausesByRequest } from './queries.ts';
@@ -44,6 +45,8 @@ const DEFAULT_LIMIT = 25;
  *   each request, and the app pages what is left with the same `(submitted_at, id)` cursor. If the
  *   open set ever reaches thousands, storing the status is the next step, and it needs an ADR.
  * - the paused queues are a SQL filter on the open pause's kind, a stored fact.
+ * - `awaiting_my_approval` is newest first and app-paged too: the database narrows to open requests
+ *   in Approval, and `canApprove` keeps the rows, so the list cannot differ from `allowedActions`.
  */
 export async function listRequests(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -89,6 +92,7 @@ export async function listRequests(
         ),
       );
   }
+  if (queue === 'awaiting_my_approval') rows = rows.where('requests.stage_key', '=', 'approval');
   if (queue === 'mine') rows = rows.where('requests.requester_id', '=', actor.userId);
   if (queue === 'assigned_to_me') rows = rows.where('requests.handler_id', '=', actor.userId);
   if (query.serviceType) rows = rows.where('requests.service_type', '=', query.serviceType);
@@ -136,33 +140,56 @@ export async function listRequests(
 
   // The queues the app filters, because the database cannot: each says which rows to keep, and
   // all of them share the read, sort, and paging below.
-  let keep: ((row: Row) => boolean) | undefined;
+  let filterInApp: ((all: Row[]) => Row[] | Promise<Row[]>) | undefined;
   const status = queue ? DERIVED_QUEUE_STATUSES[queue] : undefined;
   if (status) {
     // Only legal users may ask for these queues, so they see deadlines and have a calendar.
     if (!calendar) throw new Error(`Queue ${queue} was read without a calendar`);
-    keep = (row) =>
-      clockStatusOf(
-        {
-          state: row.state,
-          submittedAt: row.submitted_at,
-          noticeMinutes: row.notice_minutes,
-          acceptedAt: row.accepted_at,
-          slaMinutes: row.sla_minutes,
-          pauses: pauses.get(row.id) ?? [],
-        },
-        calendar,
-        at,
-      ) === status;
+    filterInApp = (all) =>
+      all.filter(
+        (row) =>
+          clockStatusOf(
+            {
+              state: row.state,
+              submittedAt: row.submitted_at,
+              noticeMinutes: row.notice_minutes,
+              acceptedAt: row.accepted_at,
+              slaMinutes: row.sla_minutes,
+              pauses: pauses.get(row.id) ?? [],
+            },
+            calendar,
+            at,
+          ) === status,
+      );
   }
-  if (keep) {
+  if (queue === 'awaiting_my_approval') {
+    filterInApp = async (all) => {
+      // One lookup for each section among the rows, not one for each row.
+      const managers = new Map<string | null, string | null>();
+      for (const { section_id } of all) {
+        if (!managers.has(section_id)) {
+          managers.set(section_id, await findManagerOfStamp(db, actor.tenantId, section_id));
+        }
+      }
+      return all.filter((row) =>
+        canApprove(actor, {
+          requesterId: row.requester_id,
+          handlerId: row.handler_id,
+          sectionManagerId: managers.get(row.section_id) ?? null,
+          state: row.state,
+          stageKey: row.stage_key,
+        }),
+      );
+    };
+  }
+  if (filterInApp) {
     const all = await rows.execute();
     pauses = await findPausesByRequest(
       db,
       actor.tenantId,
       all.map((row) => row.id),
     );
-    const matching = all.filter(keep).map((row) => ({
+    const matching = (await filterInApp(all)).map((row) => ({
       row,
       clock: clockOf(row),
       openQuestion: openQuestionOf(row.state, pauses.get(row.id) ?? []),
@@ -229,6 +256,7 @@ function summaryRows(base: ReturnType<typeof visibleRequests>) {
       'requests.confirmed_subject',
       'requests.requester_id',
       'requests.handler_id',
+      'requests.section_id',
       'requests.submitted_at',
       'requests.notice_minutes',
       'requests.accepted_at',
@@ -262,6 +290,7 @@ const QUEUE_STATES: Partial<Record<RequestQueue, Row['state']>> = {
   open: 'open',
   closed: 'closed',
   rejected: 'rejected',
+  awaiting_my_approval: 'open',
 };
 
 /** The queues that are an open pause of one kind, a stored fact the database can filter. */

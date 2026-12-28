@@ -12,6 +12,18 @@ describe('mayUseQueue', () => {
   it.each(ROLES)('opens the triage queue to %s only if they are legal', (role) => {
     expect(mayUseQueue(permissionsOf([role]), 'triage')).toBe(LEGAL.includes(role));
   });
+
+  it.each([
+    ['requester', false],
+    ['handler', false],
+    ['section_manager', true],
+    ['gc', true],
+    ['it_admin', false],
+    ['tenant_admin', false],
+    ['outgoing_gc', false],
+  ] as const)('opens awaiting_my_approval only to roles that approve: %s %s', (role, allowed) => {
+    expect(mayUseQueue(permissionsOf([role]), 'awaiting_my_approval')).toBe(allowed);
+  });
 });
 
 describe('defaultQueue', () => {

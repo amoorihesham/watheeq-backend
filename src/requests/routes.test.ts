@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
+import { openSuspensionRow, setEndsOn } from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { insertAttachment } from '../attachments/queries.ts';
 import { insertAuditEvent } from '../audit/queries.ts';
@@ -715,6 +716,168 @@ describe('GET /requests', () => {
     expect(res.statusCode).toBe(401);
     assertMatchesContract('listRequests', res);
   });
+});
+
+describe('GET /requests?queue=awaiting_my_approval', () => {
+  type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+  let acme: Tenant;
+  let requesterEmail: string;
+  let outgoingEmail: string;
+
+  beforeAll(async () => {
+    acme = await makeTenant(t.deps, { domain: `awaiting-${randomUUID()}.sa` });
+    requesterEmail = (await addRequester(t.deps, acme, 'Noura')).email;
+    // As the handover leaves them: a requester again, with `outgoing_gc` until its end date.
+    const outgoing = await addUser(t.deps, acme, 'Salma', 'requester');
+    await t.deps.db
+      .insertInto('role_grants')
+      .values({
+        tenant_id: acme.tenantId,
+        user_id: outgoing.id,
+        role: 'outgoing_gc',
+        granted_at: t.deps.now(),
+        ends_at: new Date(t.deps.now().getTime() + 24 * 3_600_000),
+      })
+      .execute();
+    outgoingEmail = outgoing.email;
+  });
+
+  const call = async (
+    method: 'GET' | 'POST',
+    path: string,
+    email: string,
+    payload?: Record<string, unknown>,
+  ) =>
+    app.inject({
+      method,
+      url: `/api/requests${path}`,
+      ...(payload ? { payload } : {}),
+      headers: { origin: t.deps.config.APP_BASE_URL, cookie: await cookieFor(email) },
+    });
+  const waiting = (email: string) => call('GET', '?queue=awaiting_my_approval&limit=100', email);
+
+  /** A requester's request, accepted for the handler of the section "Commercial", in Approval. */
+  async function inApproval(tenant: Tenant, email: string) {
+    const created = await call('POST', '', email, {
+      serviceType: 'legal_opinion',
+      priority: 'normal',
+      urgentReason: null,
+      subject: 'Supply contract with Najd Foods',
+      description: 'Please review the liability clause before we sign.',
+      attachmentIds: [],
+      onBehalfOf: null,
+      acceptNow: null,
+    });
+    const id = created.json().id as string;
+    const accepted = await call('POST', `/${id}/accept`, tenant.gc.email, {
+      handlerId: tenant.commercialHandler.id,
+    });
+    expect(accepted.statusCode).toBe(200);
+    await t.deps.db
+      .updateTable('requests')
+      .set({ stage_key: 'approval' })
+      .where('tenant_id', '=', tenant.tenantId)
+      .where('id', '=', id)
+      .execute();
+    return id;
+  }
+
+  it.each([
+    ['the GC', () => acme.gc.email],
+    ['the section manager', () => acme.sectionManager.email],
+  ])('answers 200 to %s in the shape the contract declares', async (_name, emailOf) => {
+    const id = await inApproval(acme, requesterEmail);
+
+    const res = await waiting(emailOf());
+
+    expect(res.statusCode).toBe(200);
+    assertMatchesContract('listRequests', res);
+    expect(res.json().items).toContainEqual(
+      expect.objectContaining({ id, state: 'open', stageKey: 'approval' }),
+    );
+  });
+
+  it.each([
+    ['a requester', () => requesterEmail],
+    ['a handler', () => acme.commercialHandler.email],
+    ['the IT-Admin', () => acme.itAdmin.email],
+    ['the Tenant-Admin', () => acme.tenantAdmin.email],
+    ['the outgoing GC', () => outgoingEmail],
+  ])('answers 403 forbidden to %s', async (_name, emailOf) => {
+    const res = await waiting(emailOf());
+
+    expect(res.statusCode).toBe(403);
+    assertMatchesContract('listRequests', res);
+    expect(res.json().code).toBe('forbidden');
+  });
+
+  it.each([
+    ['approved by the GC', () => acme.gc.email, 'approve', undefined],
+    ['approved by the section manager', () => acme.sectionManager.email, 'approve', undefined],
+    ['sent back by the GC', () => acme.gc.email, 'send-back', { reason: 'Cap the liability.' }],
+    [
+      'sent back by the section manager',
+      () => acme.sectionManager.email,
+      'send-back',
+      { reason: 'Cap the liability.' },
+    ],
+  ] as const)(
+    'no longer lists a request once it is %s',
+    async (_name, emailOf, action, payload) => {
+      const id = await inApproval(acme, requesterEmail);
+      const stays = await inApproval(acme, requesterEmail);
+      const idsFor = async (email: string): Promise<string[]> => {
+        const res = await waiting(email);
+        expect(res.statusCode).toBe(200);
+        return res.json().items.map((item: { id: string }) => item.id);
+      };
+      const approvers = [acme.gc.email, acme.sectionManager.email];
+      for (const email of approvers) expect(await idsFor(email)).toContain(id);
+
+      const done = await call('POST', `/${id}/${action}`, emailOf(), payload);
+      expect(done.statusCode).toBe(200);
+
+      for (const email of approvers) {
+        const after = await idsFor(email);
+        expect(after).not.toContain(id);
+        expect(after).toContain(stays);
+      }
+    },
+  );
+
+  it.each([
+    [
+      'is suspended',
+      'tenant_suspended',
+      (tenantId: string) => openSuspensionRow(t.deps.db, tenantId, t.deps.now()),
+    ],
+    [
+      // The end date is the pinned day. The owner sets it: the app may not write a past date.
+      'has an ended subscription',
+      'tenant_ended',
+      (tenantId: string) => setEndsOn(t.ownerDb, tenantId, '2026-11-08'),
+    ],
+  ])(
+    'keeps listing what waits while the tenant %s, though no action is offered',
+    async (_name, refusal, close) => {
+      const tenant = await makeTenant(t.deps, { domain: `closed-${randomUUID()}.sa` });
+      const noura = await addRequester(t.deps, tenant, 'Noura');
+      const id = await inApproval(tenant, noura.email);
+      await close(tenant.tenantId);
+
+      for (const { email } of [tenant.gc, tenant.sectionManager]) {
+        const refused = await call('POST', `/${id}/approve`, email);
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json().code).toBe(refusal);
+        expect((await call('GET', `/${id}`, email)).json().allowedActions).toEqual([]);
+
+        const res = await waiting(email);
+        expect(res.statusCode).toBe(200);
+        assertMatchesContract('listRequests', res);
+        expect(res.json().items.map((item: { id: string }) => item.id)).toEqual([id]);
+      }
+    },
+  );
 });
 
 describe('POST /requests/{id}/edit', () => {
