@@ -184,6 +184,24 @@ describe('S3_PUBLIC_ENDPOINT', () => {
       'S3_PUBLIC_ENDPOINT must start with http: or https:, got "ftp:"',
     ]);
   });
+
+  // Guard: `originUrl` in config.ts. The signer would put a path into every link, which storage
+  // answers with 404 while nothing reaches our logs.
+  it.each([
+    'https://files.watheeq.test/storage',
+    'https://files.watheeq.test//',
+    'https://files.watheeq.test?tenant=1',
+    'https://files.watheeq.test/#files',
+  ])('refuses %s, which has more than a scheme, host, and port', (address) => {
+    expect(problemsOf({ ...valid, S3_PUBLIC_ENDPOINT: address })).toEqual([
+      'S3_PUBLIC_ENDPOINT must have no path, query, or fragment',
+    ]);
+  });
+
+  it('allows a trailing slash', () => {
+    const address = 'https://files.watheeq.test/';
+    expect(loadConfig({ ...valid, S3_PUBLIC_ENDPOINT: address }).S3_PUBLIC_ENDPOINT).toBe(address);
+  });
 });
 
 describe('S3_EXPORT_TIMEOUT_MS', () => {

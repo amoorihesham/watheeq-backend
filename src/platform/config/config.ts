@@ -191,9 +191,21 @@ function reader(env: Env, problems: string[]) {
       return key;
     },
 
-    /** A URL that may be left unset; a value that is there passes the same checks as `url`. */
-    optionalUrl(name: string, protocols: readonly string[]): string | undefined {
-      return env[name] ? this.url(name, protocols) : undefined;
+    /**
+     * A URL that may be left unset, holding only a scheme, host, and port (a trailing slash is
+     * fine). The S3 signer keeps a path in every link it signs, and storage then answers 404,
+     * which nothing on our side would log.
+     */
+    originUrl(name: string, protocols: readonly string[]): string | undefined {
+      if (!env[name]) return undefined;
+      const before = problems.length;
+      const value = this.url(name, protocols);
+      if (problems.length > before) return value;
+      const { pathname, search, hash } = new URL(value);
+      if (pathname !== '/' || search !== '' || hash !== '') {
+        problems.push(`${name} must have no path, query, or fragment`);
+      }
+      return value;
     },
 
     url(name: string, protocols: readonly string[]): string {
@@ -248,7 +260,7 @@ export function loadConfig(env: Env = process.env): Config {
     PORT: check.port('PORT', 3000),
     DATABASE_URL: check.url('DATABASE_URL', ['postgres:', 'postgresql:']),
     S3_ENDPOINT: check.url('S3_ENDPOINT', ['http:', 'https:']),
-    S3_PUBLIC_ENDPOINT: check.optionalUrl('S3_PUBLIC_ENDPOINT', ['http:', 'https:']),
+    S3_PUBLIC_ENDPOINT: check.originUrl('S3_PUBLIC_ENDPOINT', ['http:', 'https:']),
     S3_REGION: check.text('S3_REGION'),
     S3_BUCKET: check.text('S3_BUCKET'),
     S3_ACCESS_KEY_ID: check.text('S3_ACCESS_KEY_ID'),
