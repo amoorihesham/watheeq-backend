@@ -15,7 +15,7 @@ import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
 import { signDownloadLink } from '../platform/storage/download-link.ts';
 import { randomKey } from '../platform/storage/upload.ts';
-import { systemNow } from '../platform/time/now.ts';
+import { fixedNow, systemNow } from '../platform/time/now.ts';
 import { acceptRequest } from '../requests/commands/accept-request.ts';
 import { createRequest } from '../requests/commands/create-request.ts';
 import { postMessage } from '../requests/commands/post-message.ts';
@@ -186,8 +186,9 @@ describe('POST /attachments', () => {
   });
 });
 
-// The link is really fetched from the local store, which judges its signature against the real
-// time, so this file runs on the real clock; one test signs at a pinned past instant on purpose.
+// Links are really fetched from the local store, which judges a signature against the real time;
+// they are signed at the real time whatever the app's clock says. One test passes a past signing
+// time on purpose.
 let site: Awaited<ReturnType<typeof makeTenant>>;
 
 const actorOf = (tenantId: string, userId: string, roles: Role[]): Actor => ({
@@ -234,8 +235,8 @@ async function storedFile(uploadedBy: string, filename: string) {
   return row.id;
 }
 
-async function cookieFor(email: string) {
-  const login = await app.inject({
+async function cookieFor(email: string, at = app) {
+  const login = await at.inject({
     method: 'POST',
     url: '/api/auth/login',
     payload: { email, password: TEST_PASSWORD },
@@ -245,11 +246,11 @@ async function cookieFor(email: string) {
   return `${session?.name}=${session?.value}`;
 }
 
-async function link(email: string, id: string) {
-  return app.inject({
+async function link(email: string, id: string, at = app) {
+  return at.inject({
     method: 'GET',
     url: `/api/attachments/${id}/download-link`,
-    headers: { cookie: await cookieFor(email) },
+    headers: { cookie: await cookieFor(email, at) },
   });
 }
 
@@ -333,6 +334,40 @@ describe('GET /attachments/{id}/download-link', () => {
     expect(disposition).toContain('attachment;');
     expect(disposition).toContain(`filename*=UTF-8''${encodeURIComponent(ARABIC_NAME)}`);
     expect(disposition).toContain('filename="_');
+  });
+
+  describe('with the app clock pinned to 2026-11-08 07:00 UTC', () => {
+    let pinned: ReturnType<typeof buildApp>;
+
+    beforeAll(() => {
+      pinned = buildApp({ ...t.deps, now: fixedNow(DEMO_INSTANT) });
+    });
+    afterAll(() => pinned.close());
+
+    it('gives a link the store opens, with the original bytes under the original Arabic name', async () => {
+      const res = await link(sara.email, file.onRequest, pinned);
+      expect(res.statusCode).toBe(200);
+      assertMatchesContract('downloadAttachment', res);
+
+      const { url } = res.json();
+      expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('300');
+      const stored = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+      const body = await stored.text();
+      expect(stored.status, body).toBe(200);
+      expect(body).toBe(PDF);
+      const disposition = stored.headers.get('content-disposition');
+      expect(disposition).toMatch(/^attachment;/);
+      expect(disposition).toContain(
+        "filename*=UTF-8''%D8%B9%D9%82%D8%AF%20%D8%AA%D9%88%D8%B1%D9%8A%D8%AF.pdf",
+      );
+    });
+
+    it('says the link expires 5 minutes after the pinned instant', async () => {
+      const res = await link(sara.email, file.onRequest, pinned);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().expiresAt).toBe('2026-11-08T07:05:00.000Z');
+    });
   });
 
   it('is refused by the store once 5 minutes have passed since signing', async () => {

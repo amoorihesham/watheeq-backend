@@ -303,6 +303,8 @@ Why this shape: the transaction boundary is the action, and it is written where 
 - Every tenant table's primary key is `(tenant_id, id)`, the target of every composite foreign key; IDs default to `uuidv7()`.
 - Time columns have no default; commands pass every instant from `now()`.
   Why: a pinned clock and the database's real time never mix in one row.
+- All time comes from `now()`, with one named exception: a download or export link is signed at the real time (`platform/storage/download-link.ts`), while its `expiresAt` follows `now()`.
+  Why: storage judges the link by its own real clock, so a link signed at a pinned instant is refused.
 - Fixed vocabularies are Postgres enum types, except in arrays: node-pg parses arrays of built-in types only, so an array column is `text[]` with a check.
 - A `date` column reads as `YYYY-MM-DD` text (`platform/db/db.ts`), never a `Date`, since a calendar date has no time zone.
 - Migrations are plain `migrations/NNNN_name.sql`, forward only, each in its own transaction, with a checksum that refuses an applied file that changed, under an advisory lock.
@@ -337,8 +339,9 @@ Why this shape: each layer is proven where it lives, so a failing test points at
   The one exception is a test of a command that also reads the database's own date (`tenant_deletion_due(ends_on, now())`, which no test can pin): each case reads the database's Riyadh date with `liveDay(db)` (`test/support/deps.ts`; `useLiveDay` does it before every case), pins `now` to that day's 09:00Z instant, and sets end dates relative to its date.
   The remaining window is one case, not one file: only a case that straddles Riyadh midnight (21:00 UTC) can disagree with itself.
   Why: the database's `now()` cannot be pinned, so a clock pinned weeks back made every end date set in the test long past the deletion day by the database's reckoning, and the database refused it or called the tenant due.
-  A test that fetches a signed link (a download or an export) runs at `liveDay(db, { atDatabaseNow: true })` or the real clock, never at a fixed hour, because the store checks the signing time against its own clock and a link lives one hour (the phase 11 demo pinned at 09:00Z failed from 10:00Z).
   The rule for such a test: set the end date to `day.date` or later, never read the clock once at import, and move the app clock by offsets from `day.instant` to reach the reminder's first day or the last read-only day; a past or due end date is seeded as the owner (the end-date trigger exempts it), and the sweep then deletes that tenant, so a test that wants a tenant to live keeps it away from its deletion day by the database's date.
+  A test may fetch a signed link (a download or an export) with the app clock pinned to any instant, because links are signed at the real time (section 7).
+  Only a test passes `signDownloadLink` another signing time, for example to get a link that has already expired.
 - A test judges only the state it created: it filters by its own tenant, user, or storage prefix, and never asserts on a whole shared resource.
   Test files run in parallel and share Mailpit and the test bucket, and Mailpit outlives every run, so a check over "everything" fails at random or forever once a killed run leaves something behind (phase 2 T3: one leftover upload failed 167 runs in a row).
 - Tests upload into their own bucket, `watheeq-test`, never the dev bucket `watheeq-attachments` (issue #29: tests filled the dev bucket with 8.8 GB in 2.5 weeks).
