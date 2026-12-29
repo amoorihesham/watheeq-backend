@@ -5,7 +5,7 @@
 - Conventions: docs/codebase.md
 - Default branch: dev
 - Extras (each off unless set):
-  - Cross-repo protocol: on - see ~/agentic/protocols/cross-repo.md
+  - Cross-repo protocol: on - see docs/cross-repo.md
     - Side: backend
     - Product docs: ./docs
     - Contract: ./contracts/openapi.yaml
