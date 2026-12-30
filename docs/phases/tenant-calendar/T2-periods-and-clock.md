@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1a.
 Needs: [T1](T1-hijri-dates.md).
-Status: ready to build after T1.
+Status: built.
 
 ## Goal
 
@@ -214,17 +214,17 @@ They show that stored rows, answers, and deadlines did not move.
 Make each one, see the named case fail, and put the code back.
 Write the counts here, only from runs that were made.
 - Repeat an Eid by its Gregorian date: Q32 and the 2028 row fail.
-  Result:
+  Result: 14 of 369 `src/core` unit tests failed, among them Q32, Q36, Q37, and the Eid rows for 2027 to 2029 and 2033.
 - Drop the first-year limit: Q28 and the 2026 rows fail.
-  Result:
+  Result: 6 of 369 failed: Q28 (twice, the key and `clock.test.ts`) and the rows before the first year, "across New Year, the first year" included.
 - Ignore changed years: Q36 and the changed-year table fail.
-  Result:
+  Result: 8 of 369 failed: Q36 (twice) and six rows of the changed-year table.
 - Let a season win over Ramadan: Q41 fails.
-  Result:
+  Result: 2 of 369 failed: Q41 (twice).
 - Keep the first year's periods for the whole walk: Q44 fails.
-  Result:
+  Result: 2 of 369 failed: Q44 (twice).
 - Look only at repeats that start in the year asked for: the 2027 row of the New Year entry fails.
-  Result:
+  Result: 6 of 369 failed: "across New Year, twice in one year", "120 days across New Year", Q29, and Q42 (each case twice).
 
 ## Edge cases
 

@@ -50,7 +50,16 @@ describe('addWorkingMinutes refuses what cannot be a clock', () => {
   it('a calendar whose every day is a holiday', () => {
     const allHoliday: WorkingCalendar = {
       ...fr12,
-      days: [{ kind: 'holiday', startDate: '2026-01-01', endDate: '2030-12-31' }],
+      days: [
+        {
+          kind: 'holiday',
+          builtIn: null,
+          startDate: '2026-01-01',
+          lengthDays: 1826,
+          repeats: 'once',
+          changedYears: [],
+        },
+      ],
     };
     expect(() => addWorkingMinutes(start, 60, allHoliday)).toThrow(/no working day/);
   });

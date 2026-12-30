@@ -1,0 +1,130 @@
+/**
+ * A calendar entry, a holiday or seasonal hours given as a first date, a length, and whether it
+ * repeats, and the periods it gives in a year. Pure.
+ */
+import { gregorianDateOf, hijriDateOf } from './hijri-date.ts';
+import type { HoursRange } from './working-calendar.ts';
+
+export const BUILT_IN_DAYS = [
+  'ramadan',
+  'eid_al_fitr',
+  'eid_al_adha',
+  'founding_day',
+  'national_day',
+] as const;
+export type BuiltInDay = (typeof BUILT_IN_DAYS)[number];
+
+/** One year of a yearly entry that the tenant moved or gave another length. */
+export type ChangedYear = { repeatYear: number; startDate: string; lengthDays: number };
+
+export type CalendarDay = {
+  builtIn: BuiltInDay | null;
+  startDate: string;
+  lengthDays: number;
+  repeats: 'once' | 'yearly';
+  changedYears: readonly ChangedYear[];
+} & ({ kind: 'holiday' } | { kind: 'seasonal_hours'; hours: HoursRange });
+
+export type CalendarPeriod = {
+  /** Null for a one-time entry. */
+  repeatYear: number | null;
+  startDate: string;
+  /** Inclusive. */
+  endDate: string;
+  changed: boolean;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The built-in entries that repeat by the Hijri calendar; all others repeat by the Gregorian. */
+const HIJRI_DAYS: readonly BuiltInDay[] = ['ramadan', 'eid_al_fitr', 'eid_al_adha'];
+
+export function isBuiltInDay(value: string): value is BuiltInDay {
+  return BUILT_IN_DAYS.some((day) => day === value);
+}
+
+export function lastDayOf(startDate: string, lengthDays: number): string {
+  return new Date(Date.parse(startDate) + (lengthDays - 1) * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Both dates counted: from a day to itself is 1. */
+export function lengthInDays(startDate: string, endDate: string): number {
+  return (Date.parse(endDate) - Date.parse(startDate)) / DAY_MS + 1;
+}
+
+/** The entry's periods that touch a Gregorian year, whole, in date order. */
+export function periodsTouching(day: CalendarDay, year: number): CalendarPeriod[] {
+  const periods =
+    day.repeats === 'once' ? [periodOf(null, day, false)] : yearlyPeriodsNear(day, year);
+  return periods
+    .filter((p) => yearOf(p.startDate) <= year && year <= yearOf(p.endDate))
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
+
+/** Every period of a yearly entry that could touch a year: the rule's near it, and every change. */
+function yearlyPeriodsNear(day: CalendarDay, year: number): CalendarPeriod[] {
+  const rule = HIJRI_DAYS.some((builtIn) => builtIn === day.builtIn)
+    ? hijriRule(day.startDate)
+    : gregorianRule(day.startDate);
+  // A changed year counts wherever it lands, however far from the rule's date.
+  const repeatYears = new Set([
+    ...rule.yearsNear(year),
+    ...day.changedYears.map((change) => change.repeatYear),
+  ]);
+  return [...repeatYears]
+    .filter((repeatYear) => repeatYear >= rule.firstYear)
+    .map((repeatYear) => {
+      const change = day.changedYears.find((c) => c.repeatYear === repeatYear);
+      if (change) return periodOf(repeatYear, change, true);
+      const startDate = rule.startIn(repeatYear);
+      return periodOf(repeatYear, { startDate, lengthDays: day.lengthDays }, false);
+    });
+}
+
+/**
+ * How a yearly entry repeats. A yearly period is shorter than its own year, so `yearsNear` needs
+ * to reach back only one repeat year.
+ */
+type YearlyRule = {
+  firstYear: number;
+  yearsNear: (year: number) => number[];
+  startIn: (repeatYear: number) => string;
+};
+
+function gregorianRule(firstDate: string): YearlyRule {
+  const monthDay = firstDate.slice(5);
+  return {
+    firstYear: yearOf(firstDate),
+    yearsNear: (year) => [year - 1, year],
+    startIn: (year) =>
+      monthDay === '02-29' && !isLeapYear(year) ? `${year}-02-28` : `${year}-${monthDay}`,
+  };
+}
+
+function hijriRule(firstDate: string): YearlyRule {
+  const first = hijriDateOf(firstDate);
+  return {
+    firstYear: first.year,
+    yearsNear: (year) => {
+      const from = hijriDateOf(`${year}-01-01`).year - 1;
+      const to = hijriDateOf(`${year}-12-31`).year;
+      return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    },
+    startIn: (year) => gregorianDateOf({ year, month: first.month, day: first.day }),
+  };
+}
+
+function periodOf(
+  repeatYear: number | null,
+  { startDate, lengthDays }: { startDate: string; lengthDays: number },
+  changed: boolean,
+): CalendarPeriod {
+  return { repeatYear, startDate, endDate: lastDayOf(startDate, lengthDays), changed };
+}
+
+function yearOf(date: string): number {
+  return Number(date.slice(0, 4));
+}
+
+function isLeapYear(year: number): boolean {
+  return new Date(Date.UTC(year, 1, 29)).getUTCMonth() === 1;
+}

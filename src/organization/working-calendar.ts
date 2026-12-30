@@ -1,8 +1,5 @@
-import {
-  type CalendarDay,
-  toWeekdays,
-  type WorkingCalendar,
-} from '../core/calendar/working-calendar.ts';
+import { type CalendarDay, isBuiltInDay, lengthInDays } from '../core/calendar/calendar-day.ts';
+import { toWeekdays, type WorkingCalendar } from '../core/calendar/working-calendar.ts';
 import type { Db } from '../platform/db/db.ts';
 import { findCalendarDays, findWorkingCalendar } from './queries.ts';
 
@@ -22,18 +19,24 @@ export async function getWorkingCalendar(db: Db, tenantId: string): Promise<Work
     timeZone: calendar.time_zone,
     workDays: toWeekdays(calendar.work_days),
     workingHours: { start: calendar.working_start, end: calendar.working_end },
+    // The table holds one-time rows: seasonal hours are stored as `ramadan`, and a built-in mark
+    // as the label.
     days: days.map((day): CalendarDay => {
-      if (day.kind === 'holiday') {
-        return { kind: 'holiday', startDate: day.start_date, endDate: day.end_date };
-      }
+      const entry = {
+        builtIn: isBuiltInDay(day.label) ? day.label : null,
+        startDate: day.start_date,
+        lengthDays: lengthInDays(day.start_date, day.end_date),
+        repeats: 'once' as const,
+        changedYears: [],
+      };
+      if (day.kind === 'holiday') return { ...entry, kind: 'holiday' };
       // The table's check guarantees Ramadan rows carry both hours.
       if (day.hours_start === null || day.hours_end === null) {
         throw new Error(`Ramadan range ${day.start_date} has no hours`);
       }
       return {
-        kind: 'ramadan',
-        startDate: day.start_date,
-        endDate: day.end_date,
+        ...entry,
+        kind: 'seasonal_hours',
         hours: { start: day.hours_start, end: day.hours_end },
       };
     }),

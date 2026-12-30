@@ -13,10 +13,7 @@ describe('getWorkingCalendar', () => {
 
     const calendar = await getWorkingCalendar(t.deps.db, tenant.tenantId);
 
-    expect(calendar).toEqual({
-      ...provisioned,
-      days: provisioned.days.map(({ label: _label, ...day }) => day),
-    });
+    expect(calendar).toEqual(provisioned);
   });
 
   it('reads only its own tenant', async () => {

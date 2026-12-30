@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../src/core/actor.ts';
+import { periodsTouching } from '../src/core/calendar/calendar-day.ts';
 import { type DeadlineCase, nfr7Cases } from '../src/core/clock-engine/nfr7-cases.ts';
 import { permissionsOf, type Role } from '../src/core/permissions.ts';
 import { getWorkingCalendar } from '../src/organization/working-calendar.ts';
@@ -136,15 +137,19 @@ describe('NFR-7 answer key replayed through the real commands', () => {
       const first = c.start.slice(0, 10);
       const last = c.expectedDeadline.slice(0, 10);
       const touched = (from: string, to: string) => from <= last && first <= to;
+      const years = [...new Set([first, last].map((date) => Number(date.slice(0, 4))))];
+      const periods = seeded.days.flatMap((day) =>
+        years.flatMap((year) => periodsTouching(day, year).map((period) => ({ ...period, day }))),
+      );
       for (const date of c.calendar.holidays.filter((d) => touched(d, d))) {
-        const day = seeded.days.find(
-          (d) => d.kind === 'holiday' && d.startDate <= date && date <= d.endDate,
+        const day = periods.find(
+          (p) => p.day.kind === 'holiday' && p.startDate <= date && date <= p.endDate,
         );
         expect(day, `holiday ${date} is seeded`).toBeDefined();
       }
       for (const { from, to } of c.calendar.ramadan.filter((r) => touched(r.from, r.to))) {
-        const range = seeded.days.find(
-          (d) => d.kind === 'ramadan' && d.startDate === from && d.endDate === to,
+        const range = periods.find(
+          (p) => p.day.builtIn === 'ramadan' && p.startDate === from && p.endDate === to,
         );
         expect(range, `Ramadan ${from} to ${to} is seeded`).toBeDefined();
       }

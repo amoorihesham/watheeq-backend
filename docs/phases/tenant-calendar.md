@@ -414,7 +414,7 @@ Each task is done only when `pnpm check` passes, run outside VS Code's process t
   - Done when: the default calendar's stored rows are unchanged.
   - Test: the first day of Ramadan and both Eids for 1447 to 1450, typed from a published Umm al-Qura calendar and not from Node; and a 30th in a 29-day month.
   - Needs: nothing.
-- [ ] T2 Periods of a year, and the clock ([spec](tenant-calendar/T2-periods-and-clock.md))
+- [x] T2 Periods of a year, and the clock ([spec](tenant-calendar/T2-periods-and-clock.md))
   - What: add Q27 to Q42 and Q44 to the key and see them fail, then build the function described in "One entry, one rule", changed years included, and use it in the walk with the order of winners.
     Stored rows load as one-time entries for now.
   - Done when: Q1 to Q42 and Q44 match to the minute.
