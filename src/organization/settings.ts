@@ -1,8 +1,10 @@
 import type { Actor } from '../core/actor.ts';
-import { lengthInDays, periodsTouching } from '../core/calendar/calendar-day.ts';
+import { BUILT_IN_DAYS, lengthInDays, periodsTouching } from '../core/calendar/calendar-day.ts';
+import { dateIn } from '../core/calendar/time-zone.ts';
 import { type HoursRange, toWeekdays, type Weekday } from '../core/calendar/working-calendar.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
+import { suggestedEntry } from './core/built-in-days.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 import { canManageOrg, canReadSla } from './core/policies.ts';
 import type { CalendarDayValues } from './core/settings-events.ts';
@@ -100,7 +102,7 @@ export async function listCalendarDays(
   query: { year?: number },
 ): Promise<{ items: ListedCalendarDayView[] }> {
   if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
-  const year = query.year ?? (await currentYear({ db, now }, actor.tenantId));
+  const year = query.year ?? Number((await today({ db, now }, actor.tenantId)).slice(0, 4));
   const rows = await findCalendarDays(db, actor.tenantId);
   const listed = rows.flatMap((row) => {
     const periods = periodsTouching(toCalendarDay(row), year);
@@ -117,14 +119,32 @@ export async function listCalendarDays(
   return { items: listed.map(({ item }) => item) };
 }
 
-async function currentYear({ db, now }: Pick<Deps, 'db' | 'now'>, tenantId: string) {
+/** Today's date in the tenant's time zone. */
+async function today({ db, now }: Pick<Deps, 'db' | 'now'>, tenantId: string) {
   const calendar = await findWorkingCalendar(db, tenantId);
   if (!calendar) throw new Error(`Tenant ${tenantId} has no working calendar`);
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: calendar.time_zone,
-    year: 'numeric',
-  }).formatToParts(now());
-  return Number(parts.find((part) => part.type === 'year')?.value);
+  return dateIn(calendar.time_zone, now());
+}
+
+/**
+ * The built-in entries the tenant does not have, for `GET /calendar/suggestions` (FR-1.13), each
+ * with its next expected date, ordered by that date, then the mark. Only the mark counts: an entry
+ * of the company's own with the same name or date hides nothing.
+ */
+export async function listCalendarSuggestions(
+  { db, now }: Pick<Deps, 'db' | 'now'>,
+  actor: Actor,
+): Promise<{ items: ReturnType<typeof suggestedEntry>[] }> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const date = await today({ db, now }, actor.tenantId);
+  const held = new Set((await findCalendarDays(db, actor.tenantId)).map((row) => row.built_in));
+  const items = BUILT_IN_DAYS.filter((builtIn) => !held.has(builtIn)).map((builtIn) =>
+    suggestedEntry(builtIn, date),
+  );
+  items.sort(
+    (a, b) => a.startDate.localeCompare(b.startDate) || a.builtIn.localeCompare(b.builtIn),
+  );
+  return { items };
 }
 
 /** One of the tenant's days as the reply of `POST` and `PUT /calendar/days` shows it. */

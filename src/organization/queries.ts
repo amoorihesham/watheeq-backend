@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import type { BuiltInDay } from '../core/calendar/calendar-day.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { CalendarDayInput } from './core/calendar-rules.ts';
@@ -348,15 +349,16 @@ export async function findCalendarDay(db: Db, tenantId: string, id: string) {
 
 export type CalendarDayRow = Awaited<ReturnType<typeof findCalendarDays>>[number];
 
-/** Inserts an entry of the company's own, which has no built-in mark. */
+/** Inserts an entry; `builtIn` is null for one of the company's own. */
 export async function insertCalendarDay(
   db: Db,
   tenantId: string,
   day: CalendarDayInput,
+  builtIn: BuiltInDay | null,
 ): Promise<string> {
   const row = await db
     .insertInto('calendar_days')
-    .values({ tenant_id: tenantId, ...calendarDayValues(day) })
+    .values({ tenant_id: tenantId, built_in: builtIn, ...calendarDayValues(day) })
     .returning('id')
     .executeTakeFirstOrThrow();
   return row.id;

@@ -232,6 +232,7 @@ const READS: Record<
   listEmailDomains: { path: () => '/email-domains', as: 'admin' },
   getCalendar: { path: () => '/calendar', as: 'admin' },
   listCalendarDays: { path: () => '/calendar/days', as: 'admin' },
+  listCalendarSuggestions: { path: () => '/calendar/suggestions', as: 'admin' },
   listSlaPolicies: { path: () => '/sla-policies', as: 'admin' },
   listSections: { path: () => '/sections', as: 'admin' },
   listUsers: { path: () => '/users', as: 'admin' },
@@ -315,6 +316,7 @@ const REFUSED = [
   'addCalendarDay',
   'updateCalendarDay',
   'removeCalendarDay',
+  'acceptCalendarSuggestion',
   'updateSlaPolicy',
   'createSection',
   'updateSection',
@@ -336,6 +338,7 @@ const PATH_PARAMS: Record<string, () => string> = {
   serviceType: () => 'legal_opinion',
   priority: () => 'normal',
   role: () => 'handler',
+  builtIn: () => 'national_day',
 };
 const pathFor = (operationId: string) =>
   contract

@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { actorOf } from '../auth/session-hook.ts';
+import type { BuiltInDay } from '../core/calendar/calendar-day.ts';
 import type { Deps } from '../deps.ts';
 import { registerOperation } from '../platform/contract/register-operation.ts';
+import { acceptCalendarSuggestion } from './commands/accept-calendar-suggestion.ts';
 import { addCalendarDay } from './commands/add-calendar-day.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
 import { getTenantExport } from './commands/get-tenant-export.ts';
@@ -17,6 +19,7 @@ import {
   getEmailDomain,
   getSlaPolicy,
   listCalendarDays,
+  listCalendarSuggestions,
   listEmailDomains,
   listSlaPolicies,
 } from './settings.ts';
@@ -74,6 +77,17 @@ export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = request.params as { id: string };
     await removeCalendarDay(deps, actorOf(request), { dayId: id });
     return reply.code(204).send();
+  });
+
+  registerOperation(app, 'listCalendarSuggestions', async (request) =>
+    listCalendarSuggestions(deps, actorOf(request)),
+  );
+
+  registerOperation(app, 'acceptCalendarSuggestion', async (request, reply) => {
+    const actor = actorOf(request);
+    const { builtIn } = request.params as { builtIn: BuiltInDay };
+    const id = await acceptCalendarSuggestion(deps, actor, { builtIn });
+    return reply.code(201).send(await getCalendarDay(deps, actor, id));
   });
 
   registerOperation(app, 'listSlaPolicies', async (request) =>

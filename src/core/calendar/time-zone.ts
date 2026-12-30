@@ -11,3 +11,8 @@ export function isTimeZone(name: string): boolean {
     return false;
   }
 }
+
+/** The `YYYY-MM-DD` date that an instant falls on in a time zone. */
+export function dateIn(timeZone: string, at: Date): string {
+  return at.toLocaleDateString('en-CA', { timeZone });
+}

@@ -32,7 +32,7 @@ export async function addCalendarDay(
     const errors = checkCalendarDay(day, null, others);
     if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
 
-    const id = await insertCalendarDay(tx, actor.tenantId, day);
+    const id = await insertCalendarDay(tx, actor.tenantId, day, null);
     await recordAuditEvent(
       { db: tx, now },
       {

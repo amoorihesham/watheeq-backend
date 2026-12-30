@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.26.0
+  version: 0.27.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -84,7 +84,7 @@ tags:
     description: GC and section manager figures (J7).
   - name: organization
     description: |
-      Email domains and working calendar (FR-1.1 to FR-1.3, FR-1.6).
+      Email domains and working calendar (FR-1.1 to FR-1.3, FR-1.6, FR-1.13).
       Every operation here needs `org.manage` (IT-Admin, Tenant-Admin), reads included; anyone else gets 403.
       Each change is written to the record of changes (`GET /audit-events`) with who made it and when.
 
@@ -93,6 +93,7 @@ tags:
       | `listEmailDomains`, `addEmailDomain`, `removeEmailDomain` | IT-Admin, Tenant-Admin |
       | `getCalendar`, `updateCalendar` | IT-Admin, Tenant-Admin |
       | `listCalendarDays`, `addCalendarDay`, `updateCalendarDay`, `removeCalendarDay` | IT-Admin, Tenant-Admin |
+      | `listCalendarSuggestions`, `acceptCalendarSuggestion` | IT-Admin, Tenant-Admin |
   - name: legal-team
     description: |
       Sections and SLA policies (FR-1.4, FR-1.5, FR-1.8, FR-1.9).
@@ -1725,9 +1726,84 @@ paths:
       description: |
         Needs `org.manage`.
         Removes the entry from every year, past years included; every clock recomputes, and an alert already sent stays sent.
+        A built-in entry that is removed is offered again by `listCalendarSuggestions`.
         Writes `calendar_day.removed` to the record of changes.
       responses:
         '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /calendar/suggestions:
+    get:
+      tags: [organization]
+      operationId: listCalendarSuggestions
+      summary: Known holidays and Ramadan the calendar does not have (FR-1.13)
+      description: |
+        Needs `org.manage`.
+        A suggestion counts in no deadline until it is accepted.
+        Every built-in entry the company does not have is listed, one it removed included, ordered by `startDate`, then `builtIn`; the list is empty when it has all of them.
+        `startDate` is the first day of the first expected period whose last day is today or later in the company's time zone, so a Ramadan already running is listed from its first day.
+        Hijri dates come from the Umm al-Qura calendar; the official date can differ by a day.
+      responses:
+        '200':
+          description: Suggestions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CalendarSuggestion' }
+              example:
+                items:
+                  - builtIn: ramadan
+                    kind: seasonal_hours
+                    nameAr: رمضان
+                    nameEn: Ramadan
+                    startDate: '2027-02-08'
+                    lengthDays: 30
+                    repeats: yearly
+                    hours: { start: '10:00', end: '16:00' }
+                  - builtIn: eid_al_fitr
+                    kind: holiday
+                    nameAr: عيد الفطر
+                    nameEn: Eid al-Fitr
+                    startDate: '2027-03-09'
+                    lengthDays: 4
+                    repeats: yearly
+                    hours: null
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /calendar/suggestions/{builtIn}/accept:
+    parameters:
+      - name: builtIn
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/BuiltInDay' }
+    post:
+      tags: [organization]
+      operationId: acceptCalendarSuggestion
+      summary: Add a suggested holiday or Ramadan to the calendar (FR-1.13)
+      description: |
+        Needs `org.manage`.
+        Takes no body and adds the entry as `listCalendarSuggestions` shows it, yearly and with both names; change it afterwards with `updateCalendarDay`.
+        `startDate` is worked out again at this moment, so read it from the reply.
+        Every running clock recomputes, and an alert already sent stays sent.
+        404 when the company already has the entry, and for a `builtIn` that is not known: read the list again.
+        Writes `calendar_day.added` to the record of changes, without the names.
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarDay' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -3429,6 +3505,17 @@ components:
               type: [string, 'null']
               enum: [ramadan, eid_al_fitr, eid_al_adha, founding_day, national_day, null]
               description: Set by the server for the known entries, null for the company's own. Read only; sent in a request it is 422 `unknown_field`.
+        - $ref: '#/components/schemas/CalendarDayInput'
+    BuiltInDay:
+      type: string
+      enum: [ramadan, eid_al_fitr, eid_al_adha, founding_day, national_day]
+      description: An entry the server knows. A company has each at most once.
+    CalendarSuggestion:
+      allOf:
+        - type: object
+          required: [builtIn]
+          properties:
+            builtIn: { $ref: '#/components/schemas/BuiltInDay' }
         - $ref: '#/components/schemas/CalendarDayInput'
     ListedCalendarDay:
       allOf:
