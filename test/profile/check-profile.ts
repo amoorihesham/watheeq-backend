@@ -401,6 +401,23 @@ async function checkCalendar() {
     'GET /calendar is the documented working week',
     calendar.body,
   );
+  // 366 days from Sunday 2026-11-15 would leave no working day for more than a year (FR-1.15).
+  const tooLong = await call('POST', '/calendar/days', {
+    kind: 'holiday',
+    nameAr: 'إجازة طويلة',
+    nameEn: 'Long holiday',
+    startDate: '2026-11-15',
+    lengthDays: 366,
+    repeats: 'once',
+    hours: null,
+  });
+  check(
+    tooLong.status === 422 &&
+      isDeepStrictEqual(tooLong.body?.errors, [{ field: 'lengthDays', code: 'invalid_value' }]),
+    'a holiday that leaves no work is 422 on lengthDays',
+    { status: tooLong.status, body: tooLong.body },
+  );
+  // The lists below come after it, so they also show that nothing was stored.
   // The seed picked the five on 2026-11-08, so the first is Ramadan 2027: the list of the pinned
   // year is empty. A leftover holiday from an earlier test would show here.
   // Every key but the ID is compared, since the ID is new on each start.

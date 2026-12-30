@@ -344,3 +344,58 @@ describe('addCalendarDay', () => {
     expect(await dayEvents(own)).toHaveLength(1);
   });
 });
+
+// Guard: the leavesNoWork call in add-calendar-day.ts.
+describe('addCalendarDay, when the holiday would leave no work', () => {
+  const TOO_LONG = [{ field: 'lengthDays', code: 'invalid_value' }];
+  const add = (tenant: Tenant, change: object) =>
+    addCalendarDay(t.deps, adminOf(tenant), holiday(change));
+  const rows = (tenant: Tenant) =>
+    t.deps.db
+      .selectFrom('calendar_days')
+      .select(['kind', 'start_date', 'length_days'])
+      .where('tenant_id', '=', tenant.tenantId)
+      .orderBy('start_date')
+      .execute();
+
+  it('refuses 366 days once from a Sunday with 422 on lengthDays, and writes nothing', async () => {
+    const own = await makeTenant(t.deps);
+
+    const refusal = await refusalOf(add(own, { startDate: '2026-11-15', lengthDays: 366 }));
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual(TOO_LONG);
+    expect(await rows(own)).toEqual([]);
+    expect(await dayEvents(own)).toEqual([]);
+  });
+
+  it('counts the holiday beside it: 182 days are added, 183 are refused', async () => {
+    const own = await makeTenant(t.deps);
+    await add(own, { startDate: '2026-11-15', lengthDays: 182 });
+
+    const refusal = await refusalOf(add(own, { startDate: '2027-05-16', lengthDays: 183 }));
+
+    expect(refusal.errors).toEqual(TOO_LONG);
+    expect(await rows(own)).toEqual([
+      { kind: 'holiday', start_date: '2026-11-15', length_days: 182 },
+    ]);
+    expect(await dayEvents(own)).toHaveLength(1);
+
+    await add(own, { startDate: '2027-05-16', lengthDays: 182 });
+    expect(await rows(own)).toHaveLength(2);
+  });
+
+  it('adds seasonal hours of the same dates, which take no day away', async () => {
+    const own = await makeTenant(t.deps);
+
+    await addCalendarDay(
+      t.deps,
+      adminOf(own),
+      season({ startDate: '2026-11-15', lengthDays: 366 }),
+    );
+
+    expect(await rows(own)).toEqual([
+      { kind: 'seasonal_hours', start_date: '2026-11-15', length_days: 366 },
+    ]);
+  });
+});

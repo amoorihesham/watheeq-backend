@@ -574,7 +574,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1e - the 366-day check (contract 0.31.0, minor)
 
-- [ ] T10 The 366-day check
+- [x] T10 The 366-day check
   - What: reproduce the 500 on the running profile, then the check in six commands: add, update, pick, change a year, put a year back, and `PUT /calendar`; its sentences in the contract, and FR-1.15 in `prd.md`.
     This is a guard: take the call out of each of the six in turn and see its test fail.
   - Done when: the reproduction is refused and the request lists answer 200; a yearly holiday of 365 days, two that fill the year together, and work days cut to one that is always off are each refused; the five built-in entries together pass.

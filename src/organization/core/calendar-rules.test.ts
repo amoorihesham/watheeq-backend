@@ -5,6 +5,7 @@ import {
   checkCalendar,
   checkCalendarDay,
   checkChangedYear,
+  leavesNoWork,
   splitChangedYears,
   trimNames,
   yearExists,
@@ -566,5 +567,22 @@ describe('checkChangedYear', () => {
     expect(checkChangedYear(summerHours, period(2027, '2027-03-01', '2027-03-20'), others)).toEqual(
       [],
     );
+  });
+});
+
+describe('leavesNoWork', () => {
+  const holiday: CalendarDay = {
+    kind: 'holiday',
+    builtIn: null,
+    startDate: '2026-11-15',
+    lengthDays: 366,
+    repeats: 'once',
+    changedYears: [],
+  };
+  const seasonal: CalendarDay = { ...holiday, kind: 'seasonal_hours', hours: HOURS };
+
+  it('is true for a holiday that leaves no work, and false for seasonal hours of those dates', () => {
+    expect(leavesNoWork(valid.workDays, holiday, [])).toBe(true);
+    expect(leavesNoWork(valid.workDays, seasonal, [holiday])).toBe(false);
   });
 });

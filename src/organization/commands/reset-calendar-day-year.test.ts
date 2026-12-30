@@ -101,6 +101,29 @@ const holdCalendar = (tenant: Tenant) =>
       .execute(),
   );
 
+/** Starts two commands in turn on the held calendar row, each waiting before the next starts. */
+async function inTurn(
+  tenant: Tenant,
+  first: () => Promise<unknown>,
+  second: () => Promise<unknown>,
+) {
+  const held = await holdCalendar(tenant);
+  const running: Promise<unknown>[] = [];
+  let settled: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  try {
+    for (const start of [first, second]) {
+      running.push(start());
+      settled = Promise.allSettled(running);
+      await waitForLockWaiters(t.deps.db, running.length);
+    }
+  } finally {
+    // Release even when the wait fails, so a broken lock never leaves a transaction open.
+    held.release();
+  }
+  await held.done;
+  return settled;
+}
+
 const notFound = { kind: 'not_found', code: 'not_found' };
 const taken = { kind: 'conflict', code: 'invalid_transition' };
 
@@ -263,28 +286,6 @@ describe('resetCalendarDayYear', () => {
  * waits), and the 409 judged again under it (the change queued first is not seen before the lock).
  */
 describe('resetCalendarDayYear beside a change of the year before', () => {
-  async function inTurn(
-    tenant: Tenant,
-    first: () => Promise<unknown>,
-    second: () => Promise<unknown>,
-  ) {
-    const held = await holdCalendar(tenant);
-    const running: Promise<unknown>[] = [];
-    let settled: Promise<PromiseSettledResult<unknown>[]> | undefined;
-    try {
-      for (const start of [first, second]) {
-        running.push(start());
-        settled = Promise.allSettled(running);
-        await waitForLockWaiters(t.deps.db, running.length);
-      }
-    } finally {
-      // Release even when the wait fails, so a broken lock never leaves a transaction open.
-      held.release();
-    }
-    await held.done;
-    return settled;
-  }
-
   it.each([
     ['the change first', true, taken, [2027, 2028]],
     ['the reset first', false, { kind: 'invalid', code: 'validation_failed' }, []],
@@ -303,5 +304,78 @@ describe('resetCalendarDayYear beside a change of the year before', () => {
     expect(results?.[0]?.status).toBe('fulfilled');
     expect(results?.[1]).toMatchObject({ status: 'rejected', reason: refused });
     expect((await changedRows(own)).map((row) => row.repeat_year)).toEqual(years);
+  });
+});
+
+/**
+ * A yearly holiday of 200 days from 2027-01-01 with 2028 moved to 2028-01-03 for 10 days. Beside
+ * it, 165 days once from 2027-07-20 fill 2027: 1 January 2027 to 1 January 2028 is 366 days, and
+ * Sunday 2 January works. With 2028 put back, its 200 days would follow on.
+ */
+const longYearly = { ...yearlyHoliday, startDate: '2027-01-01', lengthDays: 200 };
+const restOf2027 = {
+  ...yearlyHoliday,
+  startDate: '2027-07-20',
+  lengthDays: 165,
+  repeats: 'once' as const,
+};
+async function tenantWithShort2028() {
+  const own = await makeTenant(t.deps);
+  const dayId = await addCalendarDay(t.deps, adminOf(own), longYearly);
+  await change(own, dayId, 2028, '2028-01-03', 10);
+  return { own, dayId };
+}
+
+// Guard: the leavesNoWork call in judgeReset, reset-calendar-day-year.ts.
+describe('resetCalendarDayYear, when the expected period would leave no work', () => {
+  it('refuses with 409, to the GC too and not 403, until the other holiday is removed', async () => {
+    const { own, dayId } = await tenantWithShort2028();
+    const other = await addCalendarDay(t.deps, adminOf(own), restOf2027);
+
+    const refusal = await refusalOf(reset(own, dayId, 2028));
+    const gc = await refusalOf(
+      resetCalendarDayYear(t.deps, gcOf(own), { dayId, repeatYear: 2028 }),
+    );
+
+    expect(refusal).toMatchObject(taken);
+    expect(gc).toMatchObject(taken);
+    expect(await changedRows(own)).toEqual([{ repeat_year: 2028, start_date: '2028-01-03' }]);
+    expect(await resetEvents(own)).toEqual([]);
+
+    await removeCalendarDay(t.deps, adminOf(own), { dayId: other });
+    await reset(own, dayId, 2028);
+    expect(await changedRows(own)).toEqual([]);
+  });
+});
+
+/*
+ * Guard: the leavesNoWork call in judgeReset under the lock. The add queued first is not seen by
+ * the reading made before the lock.
+ */
+describe('resetCalendarDayYear beside an added holiday', () => {
+  it.each([
+    ['the add first', true, taken],
+    [
+      'the put-back first',
+      false,
+      {
+        kind: 'invalid',
+        code: 'validation_failed',
+        errors: [{ field: 'lengthDays', code: 'invalid_value' }],
+      },
+    ],
+  ])('ends with one success and one refusal, %s', async (_name, addFirst, refused) => {
+    const { own, dayId } = await tenantWithShort2028();
+    // Alone, either call would succeed.
+    const putBack = () => reset(own, dayId, 2028);
+    const added = () => addCalendarDay(t.deps, adminOf(own), restOf2027);
+
+    const results = addFirst
+      ? await inTurn(own, added, putBack)
+      : await inTurn(own, putBack, added);
+
+    expect(results?.[0]?.status).toBe('fulfilled');
+    expect(results?.[1]).toMatchObject({ status: 'rejected', reason: refused });
+    expect(await changedRows(own)).toHaveLength(addFirst ? 1 : 0);
   });
 });

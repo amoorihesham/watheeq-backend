@@ -469,3 +469,35 @@ describe('changeCalendarDayYear beside another calendar write', () => {
     ]);
   });
 });
+
+// Guard: the leavesNoWork call in change-calendar-day-year.ts.
+describe('changeCalendarDayYear, when the year would leave no work', () => {
+  it('gives 2027 of a yearly holiday 365 days, and refuses 366, which meet 2028', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), {
+      ...yearlyHoliday,
+      startDate: '2027-03-01',
+      lengthDays: 300,
+    });
+    const year2027 = (lengthDays: number) =>
+      changeCalendarDayYear(t.deps, adminOf(own), {
+        dayId,
+        repeatYear: 2027,
+        startDate: '2027-03-01',
+        lengthDays,
+      });
+
+    const refusal = await refusalOf(year2027(366));
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'lengthDays', code: 'invalid_value' }]);
+    expect(await changedRows(own)).toEqual([]);
+    expect(await changeEvents(own)).toEqual([]);
+
+    // To 28 February 2028; Tuesday the 29th works.
+    await year2027(365);
+    expect(await changedRows(own)).toEqual([
+      { calendar_day_id: dayId, repeat_year: 2027, start_date: '2027-03-01', length_days: 365 },
+    ]);
+  });
+});

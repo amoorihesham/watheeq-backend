@@ -295,3 +295,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-30: an invitation can be sent again, and only its newest link works (issue #113).
 - 2026-12-30: each occurrence of `GET /calendar/days` has `repeatYear` and `changed`; no date and no deadline moved (issue #112).
 - 2026-12-30: one year of a yearly entry can be changed (`PUT /calendar/days/{id}/years/{repeatYear}`) and put back (`DELETE` on the same path), and a test that changes a year puts it back; nothing changes for the seed or its deadlines.
+- 2026-12-30: a holiday, a pick, a put-back, or a cut of the work days that would leave more than 366 days in a row without work is refused; no seeded value and no deadline moved (issue #112).

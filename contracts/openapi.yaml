@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.30.0
+  version: 0.31.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1583,6 +1583,7 @@ paths:
         `timezone` is any IANA time zone name; an unknown one is 422 `invalid_value` on `timezone`.
         `workDays` has no duplicates and is not empty, and `workingHours.end` is after `workingHours.start`; otherwise 422 `invalid_value` on the field.
         Every running clock is recomputed on the next read and the next escalation check; an alert already sent is never sent again or taken back, and no notification is written for the change.
+        422 `invalid_value` on `workDays` when taking a work day away would leave more than 366 days in a row without a working day, holidays counted.
         Writes `calendar.updated` to the record of changes.
       requestBody:
         required: true
@@ -1669,6 +1670,7 @@ paths:
         One rule counts per day: a holiday wins, then Ramadan (`builtIn` `ramadan`), then other seasonal hours, then the normal hours.
         Two seasonal entries may not share a day in any year, except with the built-in Ramadan: 422 `overlaps` on `startDate`.
         A yearly entry that would reach its own next year is 422 `invalid_value` on `lengthDays`.
+        No holiday may leave more than 366 days in a row without a working day, weekends and the other holidays counted, in any year up to 2200: 422 `invalid_value` on `lengthDays`. A yearly holiday that leaves only a day or two of the year free is refused for this reason.
         Writes `calendar_day.added` to the record of changes, without the names.
       requestBody:
         required: true
@@ -1705,6 +1707,7 @@ paths:
         422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts, or when the edit would move that year's expected start by more than 183 days, because its own dates would then belong to another period; put that year back or change it first.
         Such a year is dropped when the entry becomes one-time, now starts in a later year, or would now expect that year to start after 2200-12-31; `droppedYears` in the record of changes lists the years.
         A built-in entry keeps its `builtIn` and its `kind`; another kind is 422 `invalid_value` on `kind`.
+        422 `invalid_value` on `lengthDays` when it would leave more than 366 days in a row without a working day, as in `addCalendarDay`.
         Writes `calendar_day.updated` to the record of changes, without the names.
       requestBody:
         required: true
@@ -1732,6 +1735,7 @@ paths:
         Needs `org.manage`.
         Removes the entry from every year, past years and years with their own dates included; every clock recomputes, and an alert already sent stays sent.
         A built-in entry that is removed is offered again by `listCalendarSuggestions`.
+        Never refused for what it leaves, so a calendar can always be repaired.
         Writes `calendar_day.removed` to the record of changes.
       responses:
         '204': { description: Removed. }
@@ -1763,6 +1767,7 @@ paths:
         The names and hours are the entry's and cannot differ in one year.
         The year must start after the year before it ends, and end before the year after it starts; for the entry's first year, the year before is the one it would have had. It may start before the entry's own `startDate`.
         422 `overlaps` on `startDate` when it does not, or when a year of seasonal hours shares a day with other seasonal hours that are not the built-in Ramadan.
+        422 `invalid_value` on `lengthDays` when it would leave more than 366 days in a row without a working day, as in `addCalendarDay`.
         404 for a one-time entry, and for a year before the entry's first or one that would start after 2200-12-31.
         Every running clock recomputes, and an alert already sent stays sent.
         Writes `calendar_day.year_changed` to the record of changes.
@@ -1794,7 +1799,7 @@ paths:
         Needs `org.manage`.
         The year follows the entry's own start date and length again; read the list to see where it falls.
         204 also when the year was not changed; then nothing is written.
-        409 `invalid_transition` when the expected period would now share a day with, or change places with, another changed year of this entry, or share a day with other seasonal hours; change that one first.
+        409 `invalid_transition` when the expected period would now share a day with, or change places with, another changed year of this entry, or share a day with other seasonal hours (change that one first), or when the expected period would leave more than 366 days in a row without a working day.
         404 as for `changeCalendarDayYear`.
         Every running clock recomputes, and an alert already sent stays sent.
         Writes `calendar_day.year_reset` to the record of changes.
@@ -1867,6 +1872,7 @@ paths:
         `startDate` is worked out again at this moment, so read it from the reply.
         Every running clock recomputes, and an alert already sent stays sent.
         404 when the company already has the entry, and for a `builtIn` that is not known: read the list again.
+        409 `invalid_transition` when the entry would leave more than 366 days in a row without a working day.
         Writes `calendar_day.added` to the record of changes, without the names.
       responses:
         '201':
@@ -1878,7 +1884,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantReadOnly' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   # ---------------------------------------------------------------- legal team
@@ -2623,7 +2629,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request; a year of a holiday that cannot go back to its expected date), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request; a year of a holiday that cannot go back to its expected date; a suggested holiday that would leave no working day in more than a year), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

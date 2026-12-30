@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1e.
 Needs: [T8](T8-change-one-year.md), [T11](T11-suggestions.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -76,7 +76,7 @@ With no holiday the answer is true, because a week always has a work day.
 Measured with a rough version of this function: 2 ms for the four built-in holidays, 9 ms for 20 yearly entries, 22 ms for 55 yearly entries starting in 1970, and 219 ms for 505 of them.
 Visiting every day with `workingWindows` took 652 ms for five entries, so the walk itself must not be reused here.
 The builder writes the time of the real function for the 20 and the 55 entries here.
-Time:
+Time: 9 to 17 ms for 20 yearly entries of 3 days from 1970, and 24 to 35 ms for 55 (six calls in one process, two processes each, Node 26, 12 cores, load average about 2; the first call is the slowest).
 
 ### `leavesNoWork`, in `calendar-rules.ts`
 
@@ -176,13 +176,22 @@ After FR-1.14:
    The days without work are Friday 13 November 2026 to Monday 15 November 2027, 368.
    Then once more with a yearly holiday of 365 days from the same date.
    Write what was seen here; if it is not this, stop and find out why before any fix.
-   Seen:
+   Seen (the owner, on the profile built from cd39ecd):
+   before, `GET /requests` and `GET /requests/{id}` as the GC and `GET /requests` as the leaver were 200.
+   With the one-time 366-day holiday from 2026-11-15 (201) all three were 500 while `GET /calendar/days` stayed 200.
+   The log had "unhandled error" and "sweep: firing escalations failed", with "The working calendar has no working day for 366 days".
+   `DELETE` was 204 and all three were 200 again.
+   The yearly 365-day holiday from the same date gave exactly the same.
 2. The same case as a failing test over HTTP in `routes.test.ts`: an open request, the holiday, 422, and the list still 200.
 3. `hasWorkLeft` and `leavesNoWork`, unit tests first; write the times above.
 4. The six commands one at a time, each with its failing test first.
 5. The contract, the profile check, the documents, and the mutations.
 6. Repeat step 1 on the profile built from the fixed code: the `POST` is 422 `invalid_value` on `lengthDays`, both lists are 200, and the log has no such line.
-   Seen:
+   Seen (profile built from this task's code):
+   the one-time 366-day and the yearly 365-day holiday were each 422 `validation_failed` with `invalid_value` on `lengthDays`.
+   `GET /calendar/days` was 200, the GC's list and the open request and the leaver's list were 200.
+   Over 73 sweeps the log had no "no working day", "unhandled error", or "firing escalations failed" line.
+   `check-profile.ts before-restart` then passed, 128 checks.
 
 ## Tests
 
@@ -268,34 +277,35 @@ As the leaver, `GET /requests` is already checked to be 200.
 | entries read after the lock | `updateCalendar` | the race with the add |
 
 Write the count of each run here, only from runs that were made.
+Each run below is one run of the same 967 tests (`src/organization`, `src/core/calendar`, `test/calendar-edits.test.ts`, `test/lock-order.test.ts`, `test/tenant-isolation.test.ts`, `test/tenant-read-only.test.ts`), with 0 failing unmutated.
 - Take the check out of the add.
-  Result:
+  Result: 5 failed: the two add refusals, the HTTP reproduction, and the two races in which the add comes second.
 - Take it out of the update.
-  Result:
+  Result: 5 failed: the four update refusals and the repair that shortens without solving.
 - Take it out of the change of a year.
-  Result:
+  Result: 1 failed: the 366-day year.
 - Take it out of the put-back.
-  Result:
+  Result: 3 failed: its 409 as a command and over HTTP, and its race with the add first.
 - Judge the put-back before the lock only.
-  Result:
+  Result: 1 failed: the put-back's race with the add first.
 - Take it out of the pick.
-  Result:
+  Result: 2 failed: the 409 as a command and over HTTP.
 - Take it out of `updateCalendar`.
-  Result:
+  Result: 3 failed: the 422 on `workDays` as a command and over HTTP, and its race with the add first.
 - Read the entries in `updateCalendar` before the lock.
-  Result:
+  Result: 1 failed: its race with the add first.
 - Allow 367 days: the 365-day row fails.
-  Result:
+  Result: 7 failed, the 365-day row among them.
 - Allow 365 days: the 366-day rows fail.
-  Result:
+  Result: 9 failed, the 366-day rows among them.
 - Stop looking after ten years: the Eid of 2034 still fails the calendar, and the changed year 2050 does not.
-  Result:
+  Result: 1 failed: the 2050 row; the Eid of 2034 row still passed.
 - Leave the weekends on both sides out of a run: the 365-day row fails.
-  Result:
+  Result: 11 failed, the 365-day row among them.
 - Ignore changed years: the 2050 row and the change of a year fail.
-  Result:
+  Result: 5 failed: the 2050 row, the change of a year, and three put-back tests.
 - Judge `updateCalendar` on every change: the repair with new hours fails.
-  Result:
+  Result: 2 failed: the repair with new hours and the repair with an added work day.
 
 ## Edge cases
 

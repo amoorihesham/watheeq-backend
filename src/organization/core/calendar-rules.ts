@@ -12,7 +12,11 @@ import {
   repeatsByHijri,
 } from '../../core/calendar/calendar-day.ts';
 import { isTimeZone } from '../../core/calendar/time-zone.ts';
-import type { HoursRange, Weekday } from '../../core/calendar/working-calendar.ts';
+import {
+  type HoursRange,
+  hasWorkLeft,
+  type Weekday,
+} from '../../core/calendar/working-calendar.ts';
 import type { FieldError } from '../../core/refusal.ts';
 import type { CalendarSettings } from './settings-events.ts';
 
@@ -162,6 +166,25 @@ export function checkChangedYear(
     return [{ field: 'startDate', code: 'invalid_value' }];
   }
   return yearCollides(day, period, others) ? [{ field: 'startDate', code: 'overlaps' }] : [];
+}
+
+/** A write of one entry that `leavesNoWork` refuses; also when the date or the kind was edited. */
+export const NO_WORK_LEFT: FieldError = { field: 'lengthDays', code: 'invalid_value' };
+
+/**
+ * Whether `next`, the entry as it would be stored with the changed years it keeps, is a holiday
+ * that leaves too long a time without work beside the tenant's other entries (FR-1.15). Seasonal
+ * hours take no day away, so they are never refused for it.
+ */
+export function leavesNoWork(
+  workDays: readonly Weekday[],
+  next: Recurrence & Pick<CalendarDay, 'kind'>,
+  others: readonly CalendarDay[],
+): boolean {
+  return (
+    next.kind === 'holiday' &&
+    !hasWorkLeft({ workDays, days: [{ ...next, kind: 'holiday' }, ...others] })
+  );
 }
 
 /** Seasonal hours that may share no day with each other; Ramadan moves through the year. */
