@@ -431,6 +431,7 @@ export interface Users {
   password_hash: string | null;
   status: UserStatus;
   tenant_id: string;
+  time_zone: Generated<string>;
 }
 
 export interface VerificationResends {

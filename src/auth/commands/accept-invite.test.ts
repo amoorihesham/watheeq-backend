@@ -82,7 +82,12 @@ describe('acceptInvite', () => {
     await accept(token);
 
     const { user, invitations } = await stateOf(userId);
-    expect(user).toMatchObject({ status: 'active', name: 'Khalid Hassan', locale: 'ar' });
+    expect(user).toMatchObject({
+      status: 'active',
+      name: 'Khalid Hassan',
+      locale: 'ar',
+      time_zone: 'Asia/Riyadh',
+    });
     expect(await verifyPassword(TEST_PASSWORD, user.password_hash ?? '')).toBe(true);
     expect(invitations).toEqual([]);
     const { userId: who } = await login(t.deps, { email, password: TEST_PASSWORD, ip: '10.0.0.1' });
@@ -133,7 +138,12 @@ describe('acceptInvite', () => {
     await accept(made.token, { name: 'Layla Nasser', locale: 'en' });
 
     const { user, invitations } = await stateOf(made.userId);
-    expect(user).toMatchObject({ status: 'active', name: 'Layla Nasser', locale: 'en' });
+    expect(user).toMatchObject({
+      status: 'active',
+      name: 'Layla Nasser',
+      locale: 'en',
+      time_zone: 'Asia/Riyadh',
+    });
     expect(invitations).toEqual([]);
     const roles = await t.deps.db
       .selectFrom('role_grants')

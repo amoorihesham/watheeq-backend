@@ -88,6 +88,7 @@ export const ERASURE_COLUMNS: Readonly<Record<string, ErasureClass>> = {
   'users.email': 'erased',
   'users.name': 'erased',
   'users.password_hash': 'erased',
+  'users.time_zone': 'never_personal',
   'verification_resends.email': 'erased',
   'working_calendars.time_zone': 'never_personal',
   'working_calendars.work_days': 'never_personal',

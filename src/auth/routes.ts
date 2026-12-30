@@ -73,7 +73,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: Deps) {
 
   registerOperation(app, 'updateMe', async (request) => {
     const actor = actorOf(request);
-    await updateMe(deps, actor, request.body as { name: string; locale: Locale });
+    await updateMe(
+      deps,
+      actor,
+      request.body as { name: string; locale: Locale; timezone?: string },
+    );
     const me = await getMe(deps.db, deps.now(), actor);
     if (!me) throw new Refusal('unauthenticated', 'unauthenticated');
     return me;

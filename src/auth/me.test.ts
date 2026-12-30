@@ -38,7 +38,7 @@ describe('getMe', () => {
     const me = await getMe(t.deps.db, DEMO_INSTANT, { tenantId: acme.tenantId, userId: id });
 
     expect(me).toEqual({
-      user: { id, name: 'Sara', email, locale: 'en' },
+      user: { id, name: 'Sara', email, locale: 'en', timezone: 'Asia/Riyadh' },
       tenant: { id: acme.tenantId, name: expect.any(String), state: 'active', deletesOn: null },
       roles: ['requester'],
       permissions: ['request.submit', 'request.withdraw_own'],
@@ -55,6 +55,7 @@ describe('getMe', () => {
 
     expect(me?.roles).toEqual(['gc']);
     expect(me?.permissions).toContain('request.triage');
+    expect(me?.user.timezone).toBe('Asia/Riyadh');
     assertIsContractMe(me);
   });
 

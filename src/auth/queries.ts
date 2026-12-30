@@ -349,6 +349,7 @@ export async function findUserWithTenant(db: Db, tenantId: string, userId: strin
       'u.name',
       'u.email',
       'u.locale',
+      'u.time_zone',
       't.id as tenant_id',
       't.name as tenant_name',
       't.ends_on',
@@ -611,11 +612,15 @@ export async function updateUserProfile(
   db: Db,
   tenantId: string,
   userId: string,
-  profile: { name: string; locale: Locale },
+  profile: { name: string; locale: Locale; timezone?: string },
 ) {
   await db
     .updateTable('users')
-    .set({ name: profile.name, locale: profile.locale })
+    .set({
+      name: profile.name,
+      locale: profile.locale,
+      ...(profile.timezone === undefined ? {} : { time_zone: profile.timezone }),
+    })
     .where('tenant_id', '=', tenantId)
     .where('id', '=', userId)
     .execute();

@@ -8,7 +8,7 @@ import { activeRolesOf, findUserWithTenant } from './queries.ts';
 
 /** The contract's `Me`: who is calling, in which tenant, and what they may do. */
 export type Me = {
-  user: { id: string; name: string; email: string; locale: Locale };
+  user: { id: string; name: string; email: string; locale: Locale; timezone: string };
   tenant: {
     id: string;
     name: string;
@@ -40,7 +40,13 @@ export async function getMe(
   if (access === 'closed') return null;
   const roles = await activeRolesOf(db, tenantId, userId, now);
   return {
-    user: { id: user.id, name: user.name, email: user.email, locale: user.locale },
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      locale: user.locale,
+      timezone: user.time_zone,
+    },
     tenant: {
       id: user.tenant_id,
       name: user.tenant_name,
