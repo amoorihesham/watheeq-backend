@@ -519,7 +519,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Needs: T5.
 ### 1c-2 - the empty start (no contract change)
 
-- [ ] T14 The empty start ([spec](tenant-calendar/T14-empty-start.md))
+- [x] T14 The empty start ([spec](tenant-calendar/T14-empty-start.md))
   - What: `buildTenant` writes no entry; the demo seed picks the five as `it@acme.sa` through the real command, only those missing; the tests in the table under "Starting state"; FR-1.2, FR-1.13, and J1 in `prd.md`; the page and check of the profile, with a "Changes" entry.
     FR-1.11 is among the `prd.md` edits, because its check says a tenant created in 1448 shows the Eid al-Fitr of 1450, which an empty start makes untrue.
     Its check becomes: a tenant created in 1448 that picked Eid al-Fitr shows the Eid al-Fitr of 1450 on 14 February 2029; moving it by one day leaves the Eid of 1451 on 4 February 2030.

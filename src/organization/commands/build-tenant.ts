@@ -1,6 +1,6 @@
 import type { Transaction } from 'kysely';
 import type { DB } from '../../platform/db/schema.ts';
-import { defaultCalendar } from '../core/default-calendar.ts';
+import { DEFAULT_CALENDAR } from '../core/default-calendar.ts';
 import { DEFAULT_SLA_POLICIES } from '../core/default-sla-policies.ts';
 import { insertCalendar, insertSlaPolicies, insertTenant } from '../queries.ts';
 
@@ -12,7 +12,7 @@ import { insertCalendar, insertSlaPolicies, insertTenant } from '../queries.ts';
  */
 export async function buildTenant(tx: Transaction<DB>, name: string, at: Date): Promise<string> {
   const tenantId = await insertTenant(tx, name, at);
-  await insertCalendar(tx, tenantId, defaultCalendar(at), at);
+  await insertCalendar(tx, tenantId, DEFAULT_CALENDAR, at);
   await insertSlaPolicies(tx, tenantId, DEFAULT_SLA_POLICIES, at);
   return tenantId;
 }

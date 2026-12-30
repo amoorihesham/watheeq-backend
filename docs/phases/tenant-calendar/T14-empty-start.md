@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1c-2.
 Needs: [T11](T11-suggestions.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -63,6 +63,8 @@ read `listCalendarSuggestions`, and call `acceptCalendarSuggestion` for each ite
 - `removeBuiltIns` goes, with its calls.
 - `builtInDay(deps, tenant, builtIn)` now picks the entry through `acceptCalendarSuggestion` as the Tenant-Admin and returns its ID.
   It takes `deps` for the clock, which decides the date.
+  It is a pick, so it answers 404 for an entry the tenant already holds.
+- `pickBuiltIns(deps, tenant)` picks all five through it, for a test that needs the whole calendar.
 - `test/support/tenant.ts`: "default calendar" stays; add that a new tenant has no holidays, and that the seed's Acme also picks the five.
 
 ## Every test that leans on the default entries
@@ -77,8 +79,10 @@ Found by searching for `defaultCalendar`, `builtInDay`, the five codes, `calenda
 | `create-tenant.test.ts` | `days` is `[]`, by hand; the comparison of names goes, since there are none |
 | `add-calendar-day.test.ts`, "share days with the built-in Ramadan" | the pick writes an event too, so expect three `calendar_day.added` events, the first with `builtIn` `ramadan` |
 | `update-calendar-day.test.ts`, "refuses the built-in Ramadan as a holiday" | the new call of `builtInDay`; no expected value changes |
-| `routes.test.ts` | the new call of `builtInDay`; the T11 cases without the removal; exit criterion 3 below |
-| `accept-calendar-suggestion.test.ts`, `tenant-isolation.test.ts`, `calendar-edits.test.ts` | without `removeBuiltIns`; a tenant that must have an entry picks it |
+| `routes.test.ts` | the new call of `builtInDay`; the T11 cases without the removal; the exit criterion 11 case picks the other four first, so only Eid al-Adha is suggested after the delete; exit criterion 3 below |
+| `accept-calendar-suggestion.test.ts` | without `removeBuiltIns`; a tenant that must have all five picks them |
+| `tenant-isolation.test.ts` | the list case picks the other four for A first, so its exact lists `['founding_day']` and `[]` stay, and removes A's entries at its end; the pick case needs no removal for A |
+| `calendar-edits.test.ts` | without `removeBuiltIns`; the suggested Eid case removes the entry by the ID its pick returns, and calls no `builtInDay` after it |
 | `nfr7-real-requests.test.ts` | after `makeTenant(at(c.start))`, pick all five at `c.start`; every expected deadline, and the check that the key's days are in the calendar, stay as they are; the header says "picked" instead of "seeded" |
 
 Must pass unedited, because they no longer lean on them or never did:
@@ -92,6 +96,9 @@ If another test fails, find what it leaned on and give it its own entry; do not 
 - After Eid al-Fitr is picked, the list of 2027 has 2027-03-09 to 2027-03-12, and that of 2028 has 2028-02-26 to 2028-02-29.
 
 **The operator's tenant, `create-tenant.test.ts`:** no entry, the same five suggestions, and no `calendar_day.added` event.
+
+**The operator's endpoint, `operator-routes.test.ts`:** after the 201 of `POST /op/tenants`, the tenant has no `calendar_days` row and is offered the five suggestions.
+Added after the review of 1c-2.
 
 **A deadline in an empty calendar, `calendar-edits.test.ts`.**
 A normal legal_opinion of 5,400 minutes, submitted and accepted Sunday 2027-03-07 08:00 in Riyadh, in a tenant that picked nothing:
@@ -150,13 +157,15 @@ FR-O2.1 in `docs/operator-prd.md` and the operator contract say "the default cal
 
 Write the count of each run here, only from runs that were made.
 - Let `buildTenant` pick the five after it writes the calendar: the empty-start cases fail for both kinds of tenant.
-  Result:
+  Result: `pnpm vitest run --project integration src test`: 45 failed, 3311 passed, 1 todo, in 11 files, among them the operator's tenant in `create-tenant.test.ts`, the provisioned Acme, exit criterion 3 over HTTP, the empty-calendar deadline, and the seed test.
 - Take the pick out of the seed: `seed-demo.test.ts` and `check-profile.ts` fail.
-  Result:
+  Result: `seed-demo.test.ts` 1 failed of 1; `check-profile.ts before-restart` stopped after 4 passing checks on `GET /calendar/days?year=2027 lists the five picked days`, got `{"items":[]}`.
 - Let the seed pick all five without reading the list first: the second run fails.
-  Result:
+  Result: `seed-demo.test.ts` 1 failed of 1: the second run of the script exits with `Refusal: not_found`.
 - Skip the picks in `nfr7-real-requests.test.ts`: Q22, Q25, and Q26 fail in both ways, and Q19, Q20, and Q21 pass, because no day off falls in them.
-  Result:
+  Result: 6 failed, 7 passed: Q22, Q25, and Q26 by question and by court.
+- Let the route of `POST /op/tenants` (`operator-routes.ts`) give the new tenant one entry: the 201 case of `operator-routes.test.ts` fails.
+  Result: 1 failed, 20 passed: the 201 case, on the `calendar_days` rows.
 
 ## Edge cases
 

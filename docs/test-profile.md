@@ -129,7 +129,8 @@ When the GC accepts a request (`POST /requests/{id}/accept`), its SLA (the deadl
 It is copied from the tenant's SLA policy for the request's confirmed type and priority, so a triage edit before the accept changes it.
 
 The seeded working calendar: Sunday to Thursday, 08:00 to 17:00, time zone `Asia/Riyadh`.
-Its holidays and Ramadan hours are yearly entries with both names; National Day is the only one in 2026 (`GET /calendar/days?year=2026`), and the next day off is in February 2027.
+Acme has picked all five known days (`GET /calendar/suggestions` is empty): Ramadan, Founding Day, Eid al-Fitr, Eid al-Adha, and National Day, yearly and with both names.
+The first is Ramadan on 2027-02-08, so `GET /calendar/days?year=2026` is empty and `year=2027` lists all five.
 No holiday falls before 2026-12-07, so every deadline below counts plain working days.
 
 The seeded SLA policies, as working days, with the notice time in working hours:
@@ -176,6 +177,8 @@ The Acme tenant is shared by every test of a run, and its settings are editable.
 A test that changes the calendar (working week, hours, time zone), a holiday or seasonal hours, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
 A deadline in another test moves with any of them.
 A yearly entry counts in every year, so put back all of its fields, not only its date.
+Put a removed built-in day back with `POST /calendar/suggestions/{builtIn}/accept`; `POST /calendar/days` cannot, because only the server sets `builtIn`.
+After the clock was moved past the day, the pick starts a year later, so restart the profile instead.
 The same holds for a seeded user's own `timezone`, which `PATCH /me` changes: put it back to `Asia/Riyadh`, or use a fresh sign-up.
 Prefer a test that does not touch them: build the state in a tenant of its own when the suite can, and restart the profile when it cannot.
 
@@ -213,8 +216,9 @@ Every account's `user.timezone` is `Asia/Riyadh` at the start of a run.
   Any other domain is refused with 422, field code `domain_not_registered`.
 - Service types (`GET /service-types`): `contract_review` requires an attachment (`attachmentRequired: true`); `draft_contract`, `legal_opinion`, `investigation`, and `litigation_case` do not.
   `investigation` cannot be submitted by a requester (`requesterCanSubmit: false`).
-- The seed runs real commands, so it leaves their traces: `leaver@acme.sa` has one unread `assigned` notification, and `commercial@acme.sa` receives a `request_accepted` email (link `/requests/<request id>`) at the first sweep of a run.
+- The seed runs real commands, so it leaves their traces: `leaver@acme.sa` has one unread `assigned` notification, and `commercial@acme.sa` receives a `request_accepted` email (link `/requests/<request id>`) at the first sweep of a run, and Acme's record of changes has five `calendar_day.added` events by `it@acme.sa`.
 - One request exists at start, the leaver's (`2026-0001`, open, requester `commercial@acme.sa`); the first request a test makes gets the reference `2026-0002`.
+- A tenant made in any other way starts with no holiday and no Ramadan hours, and with five suggestions.
 
 ## Mail
 
@@ -285,3 +289,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-28: attachment downloads work from the host: storage is published on `127.0.0.1:58433` (`E2E_S3_PORT`), and download links point there (issue #101).
 - 2026-12-30: `GET /me` returns `user.timezone`, `Asia/Riyadh` for every seeded account (issue #111).
 - 2026-12-30: the entries of `GET /calendar/days` have names, a length, `repeats`, `builtIn`, and `occurrences`, and no `label` or `endDate`; the kind `ramadan` is now `seasonal_hours`; a start date outside 1970-01-01 to 2200-12-31 is refused, and so is a length over 366 days; National Day is yearly; no deadline moved (issue #112).
+- 2026-12-30: the seeded Acme picks the five known days through the new `GET /calendar/suggestions` and `POST /calendar/suggestions/{builtIn}/accept`, so `GET /calendar/days?year=2026` is now empty, National Day starts in 2027, and the record of changes has five `calendar_day.added` events by `it@acme.sa`; no deadline moved (issue #112).

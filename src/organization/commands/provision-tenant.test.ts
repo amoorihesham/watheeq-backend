@@ -99,36 +99,8 @@ describe('provisionTenant with the Acme seed', () => {
     });
   });
 
-  it('stores Ramadan at 10:00 to 16:00, both 4-day Eids, Founding Day, and National Day, every year', async () => {
-    const entry = (
-      built_in: string,
-      name_ar: string,
-      name_en: string,
-      start_date: string,
-      length_days: number,
-    ) => ({
-      kind: 'holiday',
-      built_in,
-      name_ar,
-      name_en,
-      start_date,
-      length_days,
-      repeats: 'yearly',
-      hours_start: null,
-      hours_end: null,
-    });
-    expect(await calendarDaysOf(t.deps.db, acmeId)).toEqual([
-      entry('national_day', 'اليوم الوطني', 'National Day', '2026-09-23', 1),
-      {
-        ...entry('ramadan', 'رمضان', 'Ramadan', '2027-02-08', 30),
-        kind: 'seasonal_hours',
-        hours_start: '10:00',
-        hours_end: '16:00',
-      },
-      entry('founding_day', 'يوم التأسيس', 'Founding Day', '2027-02-22', 1),
-      entry('eid_al_fitr', 'عيد الفطر', 'Eid al-Fitr', '2027-03-09', 4),
-      entry('eid_al_adha', 'عيد الأضحى', 'Eid al-Adha', '2027-05-16', 4),
-    ]);
+  it('stores no holiday and no Ramadan hours', async () => {
+    expect(await calendarDaysOf(t.deps.db, acmeId)).toEqual([]);
   });
 
   it('stores the FR-1.4 SLA table', async () => {
@@ -250,9 +222,7 @@ describe('makeTenant', () => {
     expect(await calendarOf(t.deps.db, other.tenantId)).toEqual(
       await calendarOf(t.deps.db, acmeId),
     );
-    expect(await calendarDaysOf(t.deps.db, other.tenantId)).toEqual(
-      await calendarDaysOf(t.deps.db, acmeId),
-    );
+    expect(await calendarDaysOf(t.deps.db, other.tenantId)).toEqual([]);
     expect(await slaPoliciesOf(t.deps.db, other.tenantId)).toEqual(
       await slaPoliciesOf(t.deps.db, acmeId),
     );

@@ -70,6 +70,7 @@ async function provisionDemoTenant<K extends keyof DemoRoster>(
  * A new tenant built exactly as `pnpm seed:demo` builds Acme: default calendar, default SLA
  * table, a Tenant-Admin, an IT-Admin, a GC, two handlers, and the section "Commercial" with its
  * manager and one more handler, each able to log in with TEST_PASSWORD.
+ * A new tenant has no holidays; the seed's Acme also picks the five suggestions, this one does not.
  * Each call gets its own domain, `tenant-N.sa`.
  */
 export function makeTenant(deps: Pick<Deps, 'db' | 'now'>, options: TenantOptions = {}) {

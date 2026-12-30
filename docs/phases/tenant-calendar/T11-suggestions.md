@@ -315,6 +315,8 @@ Each run was `pnpm vitest run src/organization src/core/calendar test/calendar-e
   Result: 10 failed, 745 passed, the pick and the second pick among them.
 - Drop the tenant filter of `findCalendarDays`: the isolation case of the list fails.
   Result: 30 failed, 725 passed, the isolation case of the list among them.
+- Added after the review of 1c-1: use Riyadh instead of the tenant's zone for the default year of `GET /calendar/days` (`settings.ts`): the London case of `settings.test.ts` fails.
+  Result: 1 failed, 756 passed, of 757 tests in 42 files: the London case.
 
 ## Edge cases
 

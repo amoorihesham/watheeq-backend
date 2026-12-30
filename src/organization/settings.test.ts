@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
+import { insertDay } from '../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { makeTenant } from '../../test/support/tenant.ts';
+import { fixedNow } from '../platform/time/now.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
 import { updateSlaPolicy } from './commands/update-sla-policy.ts';
-import { listEmailDomains, listSlaPolicies } from './settings.ts';
+import { listCalendarDays, listEmailDomains, listSlaPolicies } from './settings.ts';
 
 const t = useTestDeps();
 let tenant: Awaited<ReturnType<typeof makeTenant>>;
@@ -68,4 +70,31 @@ describe('listSlaPolicies', () => {
     });
     expect(theirs).toMatchObject({ slaWorkingDays: 5, noticeWorkingHours: 2 });
   });
+});
+
+describe('listCalendarDays', () => {
+  // Guard: the tenant's time zone behind the default year, in settings.ts. 22:00 UTC on
+  // 31 December 2026 is already 2027 in Riyadh and still 2026 in London.
+  it.each([
+    ['Asia/Riyadh', '2027-03-01'],
+    ['Europe/London', '2026-03-01'],
+  ])(
+    "lists the current year of the tenant's zone, %s, when no year is asked",
+    async (zone, start) => {
+      const own = await makeTenant(t.deps);
+      await t.deps.db
+        .updateTable('working_calendars')
+        .set({ time_zone: zone })
+        .where('tenant_id', '=', own.tenantId)
+        .execute();
+      await insertDay(t.deps.db, own.tenantId, { startDate: '2026-03-01' });
+      await insertDay(t.deps.db, own.tenantId, { startDate: '2027-03-01' });
+      const deps = { ...t.deps, now: fixedNow(new Date('2026-12-31T22:00:00Z')) };
+      const admin = testActor(own.tenantId, own.tenantAdmin.id, ['tenant_admin']);
+
+      const { items } = await listCalendarDays(deps, admin, {});
+
+      expect(items.map((item) => item.startDate)).toEqual([start]);
+    },
+  );
 });

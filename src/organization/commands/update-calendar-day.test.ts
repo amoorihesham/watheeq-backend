@@ -198,7 +198,7 @@ describe('updateCalendarDay', () => {
 
   it('refuses the built-in Ramadan as a holiday, and lets it have 29 days, keeping its mark', async () => {
     const own = await makeTenant(t.deps);
-    const dayId = await builtInDay(t.deps.db, own.tenantId, 'ramadan');
+    const dayId = await builtInDay(t.deps, own, 'ramadan');
 
     const refusal = await refusalOf(
       updateCalendarDay(t.deps, adminOf(own), {

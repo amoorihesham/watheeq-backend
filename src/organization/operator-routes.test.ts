@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { testActor } from '../../test/support/actors.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { useLiveDay, useTestDeps } from '../../test/support/deps.ts';
 import {
@@ -21,8 +22,10 @@ import {
 } from '../../test/support/tenant-lifecycle.ts';
 import { buildApp } from '../app.ts';
 import { loadContract } from '../platform/contract/contract.ts';
+import { fixedNow } from '../platform/time/now.ts';
 import { buildTenantExport } from './commands/build-tenant-export.ts';
 import { addDays } from './core/tenant-lifecycle.ts';
+import { listCalendarSuggestions } from './settings.ts';
 
 const day = useLiveDay(() => t.deps.db);
 const t = useTestDeps({ now: () => day.instant });
@@ -92,6 +95,33 @@ describe('POST /tenants', () => {
       userCounts: { prepared: 0, invited: 1, pendingVerification: 0, active: 0, deactivated: 0 },
       adminInvite: { email: 'admin@nakheel.sa', state: 'pending' },
     });
+
+    // The new tenant starts empty (FR-1.2), with all five offered (FR-1.13).
+    const tenantId = reply(res).id as string;
+    expect(
+      await t.deps.db
+        .selectFrom('calendar_days')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .execute(),
+    ).toEqual([]);
+    const admin = await t.deps.db
+      .selectFrom('users')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .executeTakeFirstOrThrow();
+    // The clock of this file is the live day, and the order of the suggestions follows the date.
+    const { items } = await listCalendarSuggestions(
+      { db: t.deps.db, now: fixedNow(new Date('2026-11-08T07:00:00Z')) },
+      testActor(tenantId, admin.id, ['tenant_admin']),
+    );
+    expect(items.map((item) => item.builtIn)).toEqual([
+      'ramadan',
+      'founding_day',
+      'eid_al_fitr',
+      'eid_al_adha',
+      'national_day',
+    ]);
   });
 
   it('refuses with the contract shape: 422 for gmail.com, 409 for a taken domain and address, 403 for Billing, 401 with no session, 422 for a body with a missing field', async () => {
