@@ -56,7 +56,9 @@ It is one rule for normal and seasonal hours, and it takes the place of "end aft
 - Hours cannot pass midnight, as today.
 - **Each write is judged on its own hours only.**
   `PUT /calendar` does not look at the seasons, and a season does not look at the normal hours, so neither reads the other and no pair of writes at once can break the rule.
-  This is enough: one set of hours counts on a work day, and every set has at least an hour, so every work day that is no holiday gives at least an hour.
+  This is enough: one set of hours counts on a work day, and every set has at least an hour on the wall clock.
+  A day the clocks change can give less: in Europe/Berlin, hours of 02:00 to 03:00 on Sunday give nothing on the spring Sunday.
+  It is harmless, since it is one day in a year and the clock goes on to the next.
   A long Ramadan day never makes up for a normal day under an hour: 08:00 to 08:01 is refused beside a Ramadan of 6 hours too.
 - Only what is sent is judged: a company whose stored hours are fine is never refused for something else.
 
@@ -109,6 +111,9 @@ The longest working time a request can have is 260 days accepted while the day w
 - The worst case left is about 0.1 s for one clock, 58 times less than today, and about 0.2 s with 100 entries.
 - It adds up over a list: 100 such requests would hold the API for about 10 s, but every one of them must have been accepted with 260 days of 24 hours before the company cut its week to one hour.
   That is not a company that works, so nothing more is built; the trigger is in the plan under "Deferred".
+- The sweep pays more than a list: on every pass, 60 seconds by default, `dueEscalations` walks up to three times for each open request.
+  For one request of 6,236 hours on a one-hour week the review measured 93 ms for one clock and 242 ms for one sweep check.
+  So 100 such requests would block the thread for about 24 s of every minute, which the review extrapolated and did not measure.
 - The largest SLA is 260 days and the largest notice time 240 hours, in the contract already.
 - Nothing extends a request's working time: no operation does, a changed policy counts for new requests only, and a pause moves the deadline without adding work.
 - A long closure is skipped whole (T15), so it adds nothing.
@@ -191,6 +196,7 @@ One work day with one hour is accepted.
     By hand: 2,340 hours are 2,340 Sundays; the first is 15 November 2026, and 2,339 weeks later, 16,373 days, is Sunday 13 September 2071, 09:00 in Riyadh.
 - `update-calendar.test.ts`: 59 minutes are refused beside a picked Ramadan of 6 hours, and 60 accepted beside a season of 60.
 - `calendar-entries-migration.test.ts`, on the finished schema: 59 minutes refused by name and 60 accepted, for both tables; a holiday without hours is stored.
+- The same file, from a database at 0051: a stored week of 59 minutes, and a stored season of 59, each stop 0052 by its constraint name, with the row unchanged and neither constraint left behind; rows of 60 let it apply.
 
 ### Existing tests with shorter hours
 
@@ -215,6 +221,8 @@ Each run was `src/organization`, `test/calendar-entries-migration.test.ts`, and 
   Result: week 7 failed, add 12, edit 15; each includes that command's refusals of 59 minutes.
 - Leave each constraint out of the migration in turn: its schema test fails.
   Result: 1 failed each: the test of that constraint.
+- Add `NOT VALID` to each constraint in turn: its stored-row test fails.
+  Result: 1 failed each, of the 36 tests of `test/calendar-entries-migration.test.ts`.
 - Change the number in the contract: the test of `x-shortest-day-minutes` fails.
   Result: 1 failed, with `addCalendarDay` at 61.
 

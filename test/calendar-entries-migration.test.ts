@@ -16,8 +16,11 @@ const at = DEMO_INSTANT;
 const CHECK_VIOLATION = '23514';
 const UNIQUE_VIOLATION = '23505';
 
-/** A database migrated up to 0048, with the directory the later files are copied into. */
-function oldDatabase() {
+/**
+ * A database migrated up to the file before `first` (0048 by default), with the directory the later
+ * files are copied into.
+ */
+function oldDatabase(first = '0049') {
   const old = {} as {
     database: Awaited<ReturnType<typeof createTestDatabase>>;
     dir: string;
@@ -26,7 +29,7 @@ function oldDatabase() {
   beforeAll(async () => {
     old.database = await createTestDatabase('template0');
     old.dir = await mkdtemp(join(tmpdir(), 'watheeq-migrations-'));
-    await copyMigrations(old.dir, (name) => name < '0049');
+    await copyMigrations(old.dir, (name) => name < first);
     await migrate(old.database.ownerUrl, old.dir);
     old.client = new pg.Client({ connectionString: old.database.ownerUrl });
     await old.client.connect();
@@ -48,6 +51,12 @@ async function copyMigrations(dir: string, wanted: (name: string) => boolean) {
 /** Runs 0049 alone, so that a later migration cannot change what this file proves. */
 async function upgrade(old: ReturnType<typeof oldDatabase>) {
   await copyMigrations(old.dir, (name) => name.startsWith('0049'));
+  return migrate(old.database.ownerUrl, old.dir);
+}
+
+/** Runs 0052 alone on a database that stops at 0051. */
+async function shortestDayUpgrade(old: ReturnType<typeof oldDatabase>) {
+  await copyMigrations(old.dir, (name) => name.startsWith('0052'));
   return migrate(old.database.ownerUrl, old.dir);
 }
 
@@ -473,5 +482,95 @@ describe('the shortest working day in the database (migration 0052)', () => {
     });
     await insertEntry(tenantId, { start: '09:59', end: '10:59' });
     await insertEntry(tenantId, null);
+  });
+});
+
+/*
+ * 0052 meeting rows stored before it (T16): a row under an hour stops the file whole, so the
+ * company's owner sets longer hours; nothing is lengthened and no constraint stays behind.
+ */
+describe('0052 on stored hours', () => {
+  async function storeWeek(client: pg.Client, end: string) {
+    const tenantId = await insertTenantRow(client, 'Stored');
+    await insertWeek(client, tenantId);
+    await client.query(
+      "UPDATE working_calendars SET working_start = '09:59', working_end = $2 WHERE tenant_id = $1",
+      [tenantId, end],
+    );
+    return tenantId;
+  }
+
+  const storeSeason = (client: pg.Client, tenantId: string, end: string) =>
+    client.query(
+      `INSERT INTO calendar_days
+         (tenant_id, kind, name_ar, name_en, start_date, length_days, repeats, hours_start, hours_end)
+       VALUES ($1, 'seasonal_hours', 'دوام', 'Hours', '2027-05-04', 1, 'once', '09:59', $2)`,
+      [tenantId, end],
+    );
+
+  const stored = async (client: pg.Client) => ({
+    weeks: (await client.query('SELECT working_start, working_end FROM working_calendars')).rows,
+    seasons: (await client.query('SELECT hours_start, hours_end FROM calendar_days')).rows,
+  });
+
+  const constraints = async (client: pg.Client) =>
+    (
+      await client.query(
+        `SELECT conname FROM pg_constraint
+          WHERE conname IN ('working_calendars_shortest_day', 'calendar_days_shortest_hours')
+          ORDER BY conname`,
+      )
+    ).rows.map((row) => row.conname);
+
+  describe('a week of 59 minutes', () => {
+    const old = oldDatabase('0052');
+
+    it('stops on working_calendars_shortest_day and changes nothing', async () => {
+      await storeWeek(old.client, '10:58');
+
+      await expect(shortestDayUpgrade(old)).rejects.toMatchObject({
+        cause: { code: CHECK_VIOLATION, constraint: 'working_calendars_shortest_day' },
+      });
+
+      expect(await stored(old.client)).toEqual({
+        weeks: [{ working_start: '09:59', working_end: '10:58' }],
+        seasons: [],
+      });
+      expect(await constraints(old.client)).toEqual([]);
+    });
+  });
+
+  describe('a season of 59 minutes', () => {
+    const old = oldDatabase('0052');
+
+    it('stops on calendar_days_shortest_hours and changes nothing', async () => {
+      const tenantId = await storeWeek(old.client, '10:59');
+      await storeSeason(old.client, tenantId, '10:58');
+
+      await expect(shortestDayUpgrade(old)).rejects.toMatchObject({
+        cause: { code: CHECK_VIOLATION, constraint: 'calendar_days_shortest_hours' },
+      });
+
+      expect(await stored(old.client)).toEqual({
+        weeks: [{ working_start: '09:59', working_end: '10:59' }],
+        seasons: [{ hours_start: '09:59', hours_end: '10:58' }],
+      });
+      expect(await constraints(old.client)).toEqual([]);
+    });
+  });
+
+  describe('a week and a season of 60 minutes', () => {
+    const old = oldDatabase('0052');
+
+    it('applies, with both constraints', async () => {
+      const tenantId = await storeWeek(old.client, '10:59');
+      await storeSeason(old.client, tenantId, '10:59');
+
+      expect((await shortestDayUpgrade(old)).applied).toEqual(['0052_shortest_working_day.sql']);
+      expect(await constraints(old.client)).toEqual([
+        'calendar_days_shortest_hours',
+        'working_calendars_shortest_day',
+      ]);
+    });
   });
 });
