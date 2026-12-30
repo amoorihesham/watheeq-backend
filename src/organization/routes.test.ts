@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { builtInDay } from '../../test/support/calendar-days.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
@@ -21,6 +23,7 @@ import { fixedNow } from '../platform/time/now.ts';
 import { acceptRequest } from '../requests/commands/accept-request.ts';
 import { buildTenantExport } from './commands/build-tenant-export.ts';
 import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
+import { SHORTEST_DAY_MINUTES } from './core/calendar-rules.ts';
 import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
 
 const quietLog = { error: () => {} };
@@ -931,6 +934,106 @@ describe('a closure of any length', () => {
     assertMatchesContract('getRequest', detail);
     assertMatchesContract('listRequests', mine);
     assertMatchesContract('getOversight', oversight);
+  });
+});
+
+describe('the shortest working day (FR-1.16)', () => {
+  const short = { start: '08:00', end: '08:59' };
+  const week = (workingHours: { start: string; end: string }) => ({
+    timezone: 'Asia/Riyadh',
+    workDays: ['sunday'],
+    workingHours,
+  });
+  const season = {
+    kind: 'seasonal_hours',
+    nameAr: 'دوام الصيف',
+    nameEn: 'Summer hours',
+    startDate: '2027-07-01',
+    lengthDays: 30,
+    repeats: 'once',
+    hours: { start: '08:00', end: '09:00' },
+  };
+
+  it('answers 422 to 59 minutes on each of the three writes', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const added = await call('POST', '/calendar/days', admin, season);
+    expect(added.statusCode).toBe(201);
+
+    const writes = [
+      ['updateCalendar', 'workingHours', await call('PUT', '/calendar', admin, week(short))],
+      [
+        'addCalendarDay',
+        'hours',
+        await call('POST', '/calendar/days', admin, {
+          ...season,
+          startDate: '2028-07-01',
+          hours: short,
+        }),
+      ],
+      [
+        'updateCalendarDay',
+        'hours',
+        await call('PUT', `/calendar/days/${added.json().id}`, admin, { ...season, hours: short }),
+      ],
+    ] as const;
+
+    for (const [operation, field, res] of writes) {
+      expect(res.statusCode, operation).toBe(422);
+      expect(res.json().errors).toEqual([{ field, code: 'invalid_value' }]);
+      assertMatchesContract(operation, res);
+    }
+  });
+
+  it('publishes the number on the three operations that take hours', () => {
+    const contract = parse(
+      readFileSync(new URL('../../contracts/openapi.yaml', import.meta.url), 'utf8'),
+    );
+    const operations = [
+      contract.paths['/calendar'].put,
+      contract.paths['/calendar/days'].post,
+      contract.paths['/calendar/days/{id}'].put,
+    ];
+
+    expect(operations.map((o) => [o.operationId, o['x-shortest-day-minutes']])).toEqual([
+      ['updateCalendar', SHORTEST_DAY_MINUTES],
+      ['addCalendarDay', SHORTEST_DAY_MINUTES],
+      ['updateCalendarDay', SHORTEST_DAY_MINUTES],
+    ]);
+    expect(SHORTEST_DAY_MINUTES).toBe(60);
+  });
+
+  /*
+   * 260 days of 9 hours are 2,340 hours. Accepted on Sunday 2026-11-08 at 10:00, so the first
+   * Sunday of 08:00 to 09:00 is 15 November; 2,339 weeks later is Sunday 13 September 2071.
+   */
+  it('gives the largest SLA a deadline on a week of one hour', async () => {
+    const own = await makeTenant(t.deps);
+    const policy = await call('PUT', '/sla-policies/legal_opinion/normal', own.gc.email, {
+      slaWorkingDays: 260,
+      noticeWorkingHours: 8,
+    });
+    expect(policy.statusCode).toBe(200);
+    const { id } = await submitRequest(t.deps, own, 'Sara');
+    const gc = {
+      tenantId: own.tenantId,
+      userId: own.gc.id,
+      roles: ['gc' as const],
+      permissions: permissionsOf(['gc']),
+    };
+    await acceptRequest(t.deps, gc, id, { handlerId: own.handlerOne.id });
+
+    const cut = await call(
+      'PUT',
+      '/calendar',
+      own.tenantAdmin.email,
+      week({ start: '08:00', end: '09:00' }),
+    );
+    const detail = await call('GET', `/requests/${id}`, own.gc.email);
+
+    expect([cut.statusCode, detail.statusCode]).toEqual([200, 200]);
+    expect(detail.json().clock.deadlineAt).toBe('2071-09-13T06:00:00.000Z');
+    assertMatchesContract('getRequest', detail);
   });
 });
 

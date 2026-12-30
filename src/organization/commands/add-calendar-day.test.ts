@@ -344,3 +344,29 @@ describe('addCalendarDay', () => {
     expect(await dayEvents(own)).toHaveLength(1);
   });
 });
+
+describe('the shortest working day, on a new season (FR-1.16)', () => {
+  const hoursTo = (end: string) => season({ hours: { start: '08:00', end } });
+
+  it('refuses 59 minutes on hours, writing nothing', async () => {
+    const own = await makeTenant(t.deps);
+
+    const refusal = await refusalOf(addCalendarDay(t.deps, adminOf(own), hoursTo('08:59')));
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'hours', code: 'invalid_value' }]);
+    expect(await daysOf(own, 2031)).toEqual([]);
+    expect(await dayEvents(own)).toEqual([]);
+  });
+
+  it('accepts 60 minutes', async () => {
+    const own = await makeTenant(t.deps);
+
+    const id = await addCalendarDay(t.deps, adminOf(own), hoursTo('09:00'));
+
+    expect((await daysOf(own, 2031)).find((day) => day.id === id)?.hours).toEqual({
+      start: '08:00',
+      end: '09:00',
+    });
+  });
+});

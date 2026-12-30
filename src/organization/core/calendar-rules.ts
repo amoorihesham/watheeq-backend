@@ -13,13 +13,17 @@ import {
   repeatsByHijri,
 } from '../../core/calendar/calendar-day.ts';
 import { isTimeZone } from '../../core/calendar/time-zone.ts';
-import type { HoursRange, Weekday } from '../../core/calendar/working-calendar.ts';
+import {
+  type HoursRange,
+  minuteOfDay,
+  type Weekday,
+} from '../../core/calendar/working-calendar.ts';
 import type { FieldError } from '../../core/refusal.ts';
 import type { CalendarSettings } from './settings-events.ts';
 
 /**
  * What `PUT /calendar` may set (FR-1.2): a time zone `Intl` knows by name, one or more different
- * work days, and hours that end after they start. Returns every field error, in field order, or
+ * work days, and hours of at least `SHORTEST_DAY_MINUTES`. Returns every field error, in field order, or
  * an empty list. Pure: `Intl` reads no I/O and no clock. Each error is `invalid_value` on the field.
  * The `HH:MM` and weekday shapes are the contract schema's job and are judged before this runs.
  */
@@ -29,8 +33,7 @@ export function checkCalendar(input: CalendarSettings): FieldError[] {
   if (!hasDistinctWorkDays(input.workDays)) {
     errors.push({ field: 'workDays', code: 'invalid_value' });
   }
-  // `HH:MM` strings of one day compare in order as text.
-  if (input.workingHours.end <= input.workingHours.start) {
+  if (!lastsLongEnough(input.workingHours)) {
     errors.push({ field: 'workingHours', code: 'invalid_value' });
   }
   return errors;
@@ -38,6 +41,17 @@ export function checkCalendar(input: CalendarSettings): FieldError[] {
 
 function hasDistinctWorkDays(days: readonly Weekday[]): boolean {
   return days.length > 0 && new Set(days).size === days.length;
+}
+
+/**
+ * The shortest working day and seasonal day (FR-1.16), published as `x-shortest-day-minutes`. A
+ * shorter one makes a clock walk hundreds of thousands of days, on the thread that answers everyone.
+ */
+export const SHORTEST_DAY_MINUTES = 60;
+
+/** Hours that end before they start are shorter than any day, so they fail here too. */
+function lastsLongEnough({ start, end }: HoursRange): boolean {
+  return minuteOfDay(end) - minuteOfDay(start) >= SHORTEST_DAY_MINUTES;
 }
 
 /** What `POST /calendar/days` and `PUT /calendar/days/{id}` carry; the shapes are the schema's job. */
@@ -69,7 +83,7 @@ export function trimNames<T extends CalendarDayInput>(input: T): T {
  * What a holiday or seasonal hours may be (FR-1.3, FR-1.12): a built-in entry keeps its kind, both
  * names are there, the first date is from 1970 to 2200, a one-time entry ends by the last date, a
  * yearly entry ends before its next year,
- * hours go with seasonal hours only, each changed year stays between the years around it and with
+ * hours go with seasonal hours only and last at least `SHORTEST_DAY_MINUTES`, each changed year stays between the years around it and with
  * the period it was made for, and two seasons never share a day, the built-in Ramadan excepted.
  * `builtIn` is the stored entry's mark, null when adding; `others` are the tenant's other entries;
  * `stored` is the entry as it is before an edit, with its changed years, and is left out when
@@ -122,7 +136,7 @@ export function checkCalendarDay(
   const hoursOk =
     input.kind === 'holiday'
       ? input.hours === null
-      : input.hours !== null && input.hours.end > input.hours.start;
+      : input.hours !== null && lastsLongEnough(input.hours);
   if (!hoursOk) errors.push({ field: 'hours', code: 'invalid_value' });
   return errors;
 }

@@ -182,6 +182,9 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-1.15.** The system must let a company close for as long as it wants, once or every year, and its request pages must keep working.
 *Check:* with a one-time holiday for all of 2028, the request lists open, and a request accepted at 10:00 on Thursday 30 December 2027 with three working days is due at 10:00 on Wednesday 3 January 2029; a yearly holiday of 365 days is accepted too, and the lists still open.
 
+**FR-1.16.** The system must refuse working hours and seasonal hours shorter than one hour.
+*Check:* hours of 08:00 to 08:59 are refused with an error on the hours, for the normal week and for Ramadan, and 08:00 to 09:00 are accepted.
+
 ### 4.3 J2. Requester joins and submits
 
 **FR-2.1.** The system must let anyone with an address on a registered domain sign up as a requester.
