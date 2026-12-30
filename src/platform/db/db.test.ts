@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { insertDay } from '../../../test/support/calendar-days.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { createPool } from './db.ts';
 
@@ -27,22 +28,10 @@ describe('createDb', () => {
         updated_at: DEMO_INSTANT,
       })
       .execute();
-    await db
-      .insertInto('calendar_days')
-      .values({
-        tenant_id: tenant.id,
-        kind: 'holiday',
-        label: 'founding_day',
-        start_date: '2026-02-22',
-        end_date: '2026-02-22',
-      })
-      .execute();
+    await insertDay(db, tenant.id, { startDate: '2026-02-22' });
 
-    const day = await db
-      .selectFrom('calendar_days')
-      .select(['start_date', 'end_date'])
-      .executeTakeFirstOrThrow();
-    expect(day).toEqual({ start_date: '2026-02-22', end_date: '2026-02-22' });
+    const day = await db.selectFrom('calendar_days').select('start_date').executeTakeFirstOrThrow();
+    expect(day).toEqual({ start_date: '2026-02-22' });
 
     const calendar = await db
       .selectFrom('working_calendars')

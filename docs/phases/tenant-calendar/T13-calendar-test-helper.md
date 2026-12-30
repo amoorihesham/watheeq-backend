@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1b-1.
 Needs: [T2](T2-periods-and-clock.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -83,7 +83,7 @@ What each test does now:
 
 **Mutations**, because the isolation case changed how it compares.
 - Take the tenant filter out of `findCalendarDaysTouching`: the list case of `tenant-isolation` fails.
-  Result:
+  Result: with `.where('tenant_id', '=', tenantId)` removed from `findCalendarDaysTouching`, 1 of 65 tests failed, "listCalendarDays never reaches another tenant" (B's day ID was listed), and 64 passed; the filter was then restored.
 
 ## Checks
 

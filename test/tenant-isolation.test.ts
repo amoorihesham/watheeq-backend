@@ -13,6 +13,7 @@ import { createRequest } from '../src/requests/commands/create-request.ts';
 import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { appointGc } from '../src/users/commands/appoint-gc.ts';
 import { testActor } from './support/actors.ts';
+import { companyHoliday, insertDay } from './support/calendar-days.ts';
 import { useTestDeps } from './support/deps.ts';
 import { NOT_BUILT } from './support/operations.ts';
 import { submitRequest } from './support/requests.ts';
@@ -127,29 +128,11 @@ const userRow = (id: string) =>
     .where('id', '=', id)
     .executeTakeFirstOrThrow();
 
-const DAY = {
-  kind: 'holiday',
-  label: 'company_day',
-  startDate: '2031-05-04',
-  endDate: '2031-05-04',
-  hours: null,
-};
+const DAY = companyHoliday('2031-05-04');
 
 /** A holiday of `side`, added straight to the table, and its ID. */
-async function addDayOf(side: { tenantId: string }, label: string): Promise<string> {
-  const row = await t.deps.db
-    .insertInto('calendar_days')
-    .values({
-      tenant_id: side.tenantId,
-      kind: 'holiday',
-      label,
-      start_date: '2031-05-04',
-      end_date: '2031-05-04',
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return row.id;
-}
+const addDayOf = (side: { tenantId: string }) =>
+  insertDay(t.deps.db, side.tenantId, { startDate: '2031-05-04' });
 
 const dayRow = (id: string) =>
   t.deps.db.selectFrom('calendar_days').selectAll().where('id', '=', id).executeTakeFirst();
@@ -877,18 +860,18 @@ const CASES: Record<string, () => Promise<void>> = {
   // A's Tenant-Admin lists, changes, and removes days with B's day in reach: the list shows only
   // A's days, and B's day ID is 404 on update and remove and stays exactly as it was.
   async listCalendarDays() {
-    await addDayOf(b, 'b_only_day');
-    await addDayOf(a, 'a_own_day');
+    const theirs = await addDayOf(b);
+    const own = await addDayOf(a);
 
     const res = await call('GET', '/calendar/days?year=2031', {
       cookie: await sessionOf(a.tenantAdmin),
     });
 
     expect(res.status).toBe(200);
-    const labels = res.body.items.map((item: { label: string }) => item.label);
+    const ids = res.body.items.map((item: { id: string }) => item.id);
     // A's own day is there, so an empty list cannot pass; B's is not.
-    expect(labels).toContain('a_own_day');
-    expect(labels).not.toContain('b_only_day');
+    expect(ids).toContain(own);
+    expect(ids).not.toContain(theirs);
   },
 
   async addCalendarDay() {
@@ -903,7 +886,7 @@ const CASES: Record<string, () => Promise<void>> = {
 
     const res = await call('POST', '/calendar/days', {
       cookie: await sessionOf(a.tenantAdmin),
-      json: { ...DAY, label: 'a_added_day' },
+      json: DAY,
     });
 
     expect(res.status).toBe(201);
@@ -917,12 +900,12 @@ const CASES: Record<string, () => Promise<void>> = {
   },
 
   async updateCalendarDay() {
-    const theirs = await addDayOf(b, 'b_update_day');
+    const theirs = await addDayOf(b);
     const before = await dayRow(theirs);
 
     const res = await call('PUT', `/calendar/days/${theirs}`, {
       cookie: await sessionOf(a.tenantAdmin),
-      json: { ...DAY, label: 'hijacked' },
+      json: companyHoliday('2031-05-05'),
     });
 
     expect(res.status).toBe(404);
@@ -931,7 +914,7 @@ const CASES: Record<string, () => Promise<void>> = {
   },
 
   async removeCalendarDay() {
-    const theirs = await addDayOf(b, 'b_remove_day');
+    const theirs = await addDayOf(b);
     const before = await dayRow(theirs);
 
     const res = await call('DELETE', `/calendar/days/${theirs}`, {

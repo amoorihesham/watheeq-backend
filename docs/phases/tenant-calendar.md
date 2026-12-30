@@ -477,7 +477,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1b-1 - make room (no contract change)
 
-- [ ] T13 Tests write calendar days through one helper ([spec](tenant-calendar/T13-calendar-test-helper.md))
+- [x] T13 Tests write calendar days through one helper ([spec](tenant-calendar/T13-calendar-test-helper.md))
   - What: one test helper builds and inserts a company holiday, and the tests that only need "some day off" use it; two clock tests write their calendar by hand; FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md`.
   - Done when: `pnpm check` passes with no change under `src/` except tests, and no test outside the helper and the calendar's own tests names `label` or `end_date` of a day.
   - Needs: T2.

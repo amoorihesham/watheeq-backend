@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { loadContract } from '../../src/platform/contract/contract.ts';
 import { fixedNow } from '../../src/platform/time/now.ts';
 import { createSweep } from '../../src/sweep/sweep.ts';
+import { companyHoliday } from '../support/calendar-days.ts';
 import {
   browser as browserOn,
   DEMO_TEST_TIMEOUT,
@@ -39,9 +40,8 @@ import { addRequester, makeBareTenant, makeTenant, TEST_PASSWORD } from '../supp
  * so the deadline is Thursday 2026-11-19 17:00 = 2026-11-19T14:00:00.000Z. At Sunday 10:00 the
  * IT-Admin adds Tuesday 2026-11-17 as a holiday: it counts nothing, so the tenth day is the next
  * working day, Sunday 2026-11-22 (Fri 20 and Sat 21 are the weekend), and the deadline is
- * 2026-11-22T14:00:00.000Z, exactly one working day later. A new tenant is seeded with the default
- * calendar (src/organization/core/default-calendar.ts): National Day 2026-09-23, then Ramadan and
- * both Eids of Hijri 1448 in 2027, and Founding Day 2027-02-22, so none falls from 8 to 22 November.
+ * 2026-11-22T14:00:00.000Z, exactly one working day later. No holiday falls from 8 to 22 November
+ * 2026.
  */
 const SUN_0800 = '2026-11-08T08:00:00+03:00';
 const SUN_1000 = '2026-11-08T10:00:00+03:00'; // demo 2b: the IT-Admin adds Tuesday 2026-11-17
@@ -290,13 +290,7 @@ describe('phase 7 exit demos, against a running server with the clock pinned', {
     const added = await itAdmin.call(
       'addCalendarDay',
       '/calendar/days',
-      itAdmin.json('POST', {
-        kind: 'holiday',
-        label: 'company_day',
-        startDate: '2026-11-12',
-        endDate: '2026-11-12',
-        hours: null,
-      }),
+      itAdmin.json('POST', companyHoliday('2026-11-12')),
     );
     expect(added.status).toBe(201);
 
@@ -360,13 +354,7 @@ describe('phase 7 exit demos, against a running server with the clock pinned', {
     const added = await itAdmin.call(
       'addCalendarDay',
       '/calendar/days',
-      itAdmin.json('POST', {
-        kind: 'holiday',
-        label: 'company_day',
-        startDate: '2026-11-17',
-        endDate: '2026-11-17',
-        hours: null,
-      }),
+      itAdmin.json('POST', companyHoliday('2026-11-17')),
     );
     expect(added.status).toBe(201);
 
