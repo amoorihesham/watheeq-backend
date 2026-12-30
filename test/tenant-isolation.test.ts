@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { recordAuditEvent } from '../src/audit/commands/record-audit-event.ts';
 import { permissionsOf } from '../src/core/permissions.ts';
+import { addCalendarDay } from '../src/organization/commands/add-calendar-day.ts';
 import { buildTenantExport } from '../src/organization/commands/build-tenant-export.ts';
+import { changeCalendarDayYear } from '../src/organization/commands/change-calendar-day-year.ts';
 import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
 import { riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
@@ -137,6 +139,43 @@ const addDayOf = (side: { tenantId: string }) =>
 
 const dayRow = (id: string) =>
   t.deps.db.selectFrom('calendar_days').selectAll().where('id', '=', id).executeTakeFirst();
+
+/** A's call on a changed year of B's yearly holiday is 404 and leaves B's rows and events. */
+async function refusedOnTheirYear(method: 'PUT' | 'DELETE', json?: object) {
+  const actor = testActor(b.tenantId, b.tenantAdmin.id, ['tenant_admin']);
+  const dayId = await addCalendarDay(t.deps, actor, { ...DAY, repeats: 'yearly' });
+  await changeCalendarDayYear(t.deps, actor, {
+    dayId,
+    repeatYear: 2032,
+    startDate: '2032-05-05',
+    lengthDays: 1,
+  });
+  const theirs = async () => ({
+    day: await dayRow(dayId),
+    changes: await t.deps.db
+      .selectFrom('calendar_day_changes')
+      .selectAll()
+      .where('calendar_day_id', '=', dayId)
+      .execute(),
+    events: await t.deps.db
+      .selectFrom('audit_events')
+      .select(['id', 'action'])
+      .where('tenant_id', '=', b.tenantId)
+      .orderBy('id')
+      .execute(),
+  });
+  const before = await theirs();
+  expect(before.changes).toHaveLength(1);
+
+  const res = await call(method, `/calendar/days/${dayId}/years/2032`, {
+    cookie: await sessionOf(a.tenantAdmin),
+    ...(json ? { json } : {}),
+  });
+
+  expect(res.status).toBe(404);
+  expect(res.body.code).toBe('not_found');
+  expect(await theirs()).toEqual(before);
+}
 
 /** The cross-tenant case of each built operation, keyed by operationId. */
 const CASES: Record<string, () => Promise<void>> = {
@@ -925,6 +964,14 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(res.status).toBe(404);
     expect(res.body.code).toBe('not_found');
     expect(await dayRow(theirs)).toEqual(before);
+  },
+
+  async changeCalendarDayYear() {
+    await refusedOnTheirYear('PUT', { startDate: '2032-05-06', lengthDays: 1 });
+  },
+
+  async resetCalendarDayYear() {
+    await refusedOnTheirYear('DELETE');
   },
 
   // A has every built-in entry but Founding Day, which B holds: A is still offered it. Once A

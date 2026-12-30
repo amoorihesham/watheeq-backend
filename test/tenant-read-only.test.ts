@@ -316,6 +316,8 @@ const REFUSED = [
   'addCalendarDay',
   'updateCalendarDay',
   'removeCalendarDay',
+  'changeCalendarDayYear',
+  'resetCalendarDayYear',
   'acceptCalendarSuggestion',
   'updateSlaPolicy',
   'createSection',
@@ -340,6 +342,7 @@ const PATH_PARAMS: Record<string, () => string> = {
   priority: () => 'normal',
   role: () => 'handler',
   builtIn: () => 'national_day',
+  repeatYear: () => '1448',
 };
 const pathFor = (operationId: string) =>
   contract

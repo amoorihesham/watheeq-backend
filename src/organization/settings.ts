@@ -3,6 +3,7 @@ import {
   BUILT_IN_DAYS,
   type CalendarPeriod,
   lengthInDays,
+  periodInYear,
   periodsTouching,
 } from '../core/calendar/calendar-day.ts';
 import { dateIn } from '../core/calendar/time-zone.ts';
@@ -73,9 +74,16 @@ export async function getCalendar({ db }: Pick<Deps, 'db'>, actor: Actor): Promi
 
 export type CalendarDayView = CalendarDayValues;
 
+export type CalendarOccurrenceView = CalendarPeriod & { lengthDays: number };
+
 export type ListedCalendarDayView = CalendarDayView & {
-  occurrences: (CalendarPeriod & { lengthDays: number })[];
+  occurrences: CalendarOccurrenceView[];
 };
+
+/** A period as the contract's `CalendarDayOccurrence` shows it. */
+function toOccurrence(period: CalendarPeriod): CalendarOccurrenceView {
+  return { ...period, lengthDays: lengthInDays(period.startDate, period.endDate) };
+}
 
 /** A stored entry as the contract's `CalendarDay` and the event builders show it. */
 export function toCalendarDayView(row: CalendarDayRow): CalendarDayView {
@@ -113,10 +121,7 @@ export async function listCalendarDays(
     const periods = periodsTouching(toCalendarDay(row), year);
     const [first] = periods;
     if (!first) return [];
-    const occurrences = periods.map((period) => ({
-      ...period,
-      lengthDays: lengthInDays(period.startDate, period.endDate),
-    }));
+    const occurrences = periods.map(toOccurrence);
     return [{ start: first.startDate, item: { ...toCalendarDayView(row), occurrences } }];
   });
   listed.sort((a, b) => a.start.localeCompare(b.start) || a.item.id.localeCompare(b.item.id));
@@ -161,6 +166,19 @@ export async function getCalendarDay(
   const row = await findCalendarDay(db, actor.tenantId, id);
   if (!row) throw new Refusal('not_found', 'not_found');
   return toCalendarDayView(row);
+}
+
+/** One year of a yearly entry as the reply of `PUT /calendar/days/{id}/years/{repeatYear}` shows it. */
+export async function getCalendarDayYear(
+  { db }: Pick<Deps, 'db'>,
+  actor: Actor,
+  { dayId, repeatYear }: { dayId: string; repeatYear: number },
+): Promise<CalendarOccurrenceView> {
+  if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
+  const row = await findCalendarDay(db, actor.tenantId, dayId);
+  const period = row ? periodInYear(toCalendarDay(row), repeatYear) : null;
+  if (!period) throw new Refusal('not_found', 'not_found');
+  return toOccurrence(period);
 }
 
 export type SlaPolicyView = Pick<

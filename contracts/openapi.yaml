@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.29.0
+  version: 0.30.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -84,7 +84,7 @@ tags:
     description: GC and section manager figures (J7).
   - name: organization
     description: |
-      Email domains and working calendar (FR-1.1 to FR-1.3, FR-1.6, FR-1.13).
+      Email domains and working calendar (FR-1.1 to FR-1.3, FR-1.6, FR-1.11, FR-1.13).
       Every operation here needs `org.manage` (IT-Admin, Tenant-Admin), reads included; anyone else gets 403.
       Each change is written to the record of changes (`GET /audit-events`) with who made it and when.
 
@@ -94,6 +94,7 @@ tags:
       | `getCalendar`, `updateCalendar` | IT-Admin, Tenant-Admin |
       | `listCalendarDays`, `addCalendarDay`, `updateCalendarDay`, `removeCalendarDay` | IT-Admin, Tenant-Admin |
       | `listCalendarSuggestions`, `acceptCalendarSuggestion` | IT-Admin, Tenant-Admin |
+      | `changeCalendarDayYear`, `resetCalendarDayYear` | IT-Admin, Tenant-Admin |
   - name: legal-team
     description: |
       Sections and SLA policies (FR-1.4, FR-1.5, FR-1.8, FR-1.9).
@@ -1700,8 +1701,8 @@ paths:
       description: |
         Needs `org.manage`.
         Replaces the entry in every year, past years included; the same rules as `addCalendarDay`, and an entry does not overlap itself.
-        A year that has its own start date and length keeps them; every other year follows the new values.
-        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts, or when the edit would move that year's expected start by more than 183 days, because its own dates would then belong to another period.
+        A year that has its own start date and length (`changeCalendarDayYear`) keeps them; every other year follows the new values.
+        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts, or when the edit would move that year's expected start by more than 183 days, because its own dates would then belong to another period; put that year back or change it first.
         Such a year is dropped when the entry becomes one-time, now starts in a later year, or would now expect that year to start after 2200-12-31; `droppedYears` in the record of changes lists the years.
         A built-in entry keeps its `builtIn` and its `kind`; another kind is 422 `invalid_value` on `kind`.
         Writes `calendar_day.updated` to the record of changes, without the names.
@@ -1739,6 +1740,71 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TenantReadOnly' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /calendar/days/{id}/years/{repeatYear}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+      - name: repeatYear
+        in: path
+        required: true
+        description: The `repeatYear` of an occurrence in `listCalendarDays`; never worked out by the client.
+        schema: { type: integer, minimum: 1389, maximum: 2200 }
+    put:
+      tags: [organization]
+      operationId: changeCalendarDayYear
+      summary: Change one year of a yearly entry (FR-1.11)
+      description: |
+        Needs `org.manage`.
+        Gives this year its own start date and length, and leaves every other year as it is; use it when the official Eid differs from the expected date.
+        A second call replaces the first, and dates equal to the expected ones are kept as a change too, so a later edit of the entry does not move them.
+        The names and hours are the entry's and cannot differ in one year.
+        The year must start after the year before it ends, and end before the year after it starts; for the entry's first year, the year before is the one it would have had. It may start before the entry's own `startDate`.
+        422 `overlaps` on `startDate` when it does not, or when a year of seasonal hours shares a day with other seasonal hours that are not the built-in Ramadan.
+        404 for a one-time entry, and for a year before the entry's first or one that would start after 2200-12-31.
+        Every running clock recomputes, and an alert already sent stays sent.
+        Writes `calendar_day.year_changed` to the record of changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CalendarDayYearInput' }
+            example: { startDate: '2027-03-10', lengthDays: 4 }
+      responses:
+        '200':
+          description: Changed; this year's period, with `changed` true.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarDayOccurrence' }
+              example: { repeatYear: 1448, startDate: '2027-03-10', endDate: '2027-03-13', lengthDays: 4, changed: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TenantReadOnly' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [organization]
+      operationId: resetCalendarDayYear
+      summary: Put one year of a yearly entry back on its rule (FR-1.11)
+      description: |
+        Needs `org.manage`.
+        The year follows the entry's own start date and length again; read the list to see where it falls.
+        204 also when the year was not changed; then nothing is written.
+        409 `invalid_transition` when the expected period would now share a day with, or change places with, another changed year of this entry, or share a day with other seasonal hours; change that one first.
+        404 as for `changeCalendarDayYear`.
+        Every running clock recomputes, and an alert already sent stays sent.
+        Writes `calendar_day.year_reset` to the record of changes.
+      responses:
+        '204': { description: Put back. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
         '500': { $ref: '#/components/responses/InternalError' }
   /calendar/suggestions:
     get:
@@ -2557,7 +2623,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request; a year of a holiday that cannot go back to its expected date), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -3516,7 +3582,7 @@ components:
         startDate:
           type: string
           format: date
-          description: The first day, from 1970-01-01 to 2200-12-31. A yearly entry never falls before it.
+          description: The first day, from 1970-01-01 to 2200-12-31. A yearly entry never falls before it, except a first year changed with `changeCalendarDayYear`.
         lengthDays:
           type: integer
           minimum: 1
@@ -3564,6 +3630,12 @@ components:
               minItems: 1
               description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. One or more; more than one when a Hijri date falls twice in the year or a period crosses New Year.
               items: { $ref: '#/components/schemas/CalendarDayOccurrence' }
+    CalendarDayYearInput:
+      type: object
+      required: [startDate, lengthDays]
+      properties:
+        startDate: { type: string, format: date, description: 'The first day of this year''s period, from 1970-01-01 to 2200-12-31; a date outside is 422 `invalid_value`.' }
+        lengthDays: { type: integer, minimum: 1, maximum: 366, description: 'Calendar days, weekends included.' }
     CalendarDayOccurrence:
       type: object
       required: [repeatYear, startDate, endDate, lengthDays, changed]
@@ -3648,6 +3720,7 @@ components:
         - `calendar_day.added`: `kind`, `builtIn` (null for the company's own), `repeats`, `startDate`, `lengthDays`, `startTime`, `endTime` (the last two null for a holiday). `targetType` `calendar_day`, `targetId` the day's ID.
         - `calendar_day.removed`: the same keys as `calendar_day.added`, holding the values removed.
         - `calendar_day.updated`: `builtIn`, `fromKind`, `toKind`, `fromRepeats`, `toRepeats`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from seasonal hours to holiday has non-null `from` times and null `to` times), `namesChanged` (true when either name changed; the names are never in the record), and `droppedYears` (the `repeatYear` of each year whose own dates the edit dropped, empty when none; events written before 0.29.0 do not have it).
+        - `calendar_day.year_changed`, `calendar_day.year_reset`: `builtIn`, `repeatYear`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`. `targetType` `calendar_day`, `targetId` the day's ID.
         - Calendar events written before 0.26.0 keep their keys: `label` and `endDate` (with `from` and `to` in an update) in place of `builtIn`, `repeats`, `lengthDays`, and `namesChanged`, and the kind `ramadan`.
         - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
         - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID. Written again by `resendInvitation`, where `actor` is who sent it again and `roles` are the roles the person holds then (a requester is `[requester]`). Also written by Watheeq (tenant creation, invite resend).

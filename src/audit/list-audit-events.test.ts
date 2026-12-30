@@ -13,8 +13,10 @@ import { createSection } from '../legal-team/commands/create-section.ts';
 import { sectionDeleted, sectionUpdated } from '../legal-team/core/section-events.ts';
 import { addCalendarDay } from '../organization/commands/add-calendar-day.ts';
 import { addEmailDomain } from '../organization/commands/add-email-domain.ts';
+import { changeCalendarDayYear } from '../organization/commands/change-calendar-day-year.ts';
 import { removeCalendarDay } from '../organization/commands/remove-calendar-day.ts';
 import { removeEmailDomain } from '../organization/commands/remove-email-domain.ts';
+import { resetCalendarDayYear } from '../organization/commands/reset-calendar-day-year.ts';
 import { updateCalendar } from '../organization/commands/update-calendar.ts';
 import { updateCalendarDay } from '../organization/commands/update-calendar-day.ts';
 import { updateSlaPolicy } from '../organization/commands/update-sla-policy.ts';
@@ -85,7 +87,10 @@ describe('listAuditEvents', () => {
       workDays: ['sunday', 'monday'],
       workingHours: { start: '09:00', end: '15:00' },
     });
-    const dayId = await addCalendarDay(t.deps, admin, HOLIDAY);
+    const dayId = await addCalendarDay(t.deps, admin, { ...HOLIDAY, repeats: 'yearly' });
+    const year = { dayId, repeatYear: 2032 };
+    await changeCalendarDayYear(t.deps, admin, { ...year, startDate: '2032-05-05', lengthDays: 1 });
+    await resetCalendarDayYear(t.deps, admin, year);
     await updateCalendarDay(t.deps, admin, { dayId, ...RAMADAN_HOURS });
     await removeCalendarDay(t.deps, admin, { dayId });
     await updateSlaPolicy(t.deps, admin, {
@@ -134,12 +139,15 @@ describe('listAuditEvents', () => {
       'endTime',
     ];
     const pair = (names: string[]) => names.flatMap((n) => [`from${n}`, `to${n}`]);
+    const yearKeys = ['builtIn', 'repeatYear', ...pair(['StartDate', 'LengthDays'])];
     const expected: Record<string, string[]> = {
       'email_domain.added': ['domain'],
       'email_domain.removed': ['domain'],
       'calendar.updated': pair(['Timezone', 'WorkDays', 'StartTime', 'EndTime']),
       'calendar_day.added': dayKeys,
       'calendar_day.removed': dayKeys,
+      'calendar_day.year_changed': yearKeys,
+      'calendar_day.year_reset': yearKeys,
       'calendar_day.updated': [
         'builtIn',
         'namesChanged',

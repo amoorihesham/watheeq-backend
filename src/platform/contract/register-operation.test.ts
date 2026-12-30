@@ -224,6 +224,31 @@ describe('input validation from the contract', () => {
     assertMatchesContract('approveRequest', res);
   });
 
+  it('converts a whole number in a path, and answers any other value with 404 not_found', async () => {
+    const seen: unknown[] = [];
+    const app = createHttpApp(testDeps());
+    apps.push(app);
+    registerOperation(app, 'resetCalendarDayYear', (request, reply) => {
+      seen.push(request.params);
+      reply.code(204).send();
+    });
+    const id = '01933b6e-0000-7000-8000-00000000a001';
+    const reset = (year: string) =>
+      app.inject({ method: 'DELETE', url: `/calendar/days/${id}/years/${year}` });
+
+    const ok = await reset('1448');
+
+    expect(ok.statusCode).toBe(204);
+    expect(seen).toEqual([{ id, repeatYear: 1448 }]);
+    for (const year of ['abc', '14.5', '1388', '2201']) {
+      const res = await reset(year);
+      expect(res.statusCode, year).toBe(404);
+      expect(res.json()).toMatchObject({ code: 'not_found', errors: [] });
+      assertMatchesContract('resetCalendarDayYear', res);
+    }
+    expect(seen).toHaveLength(1);
+  });
+
   it('answers a malformed JSON body with 400 bad_request, as the contract declares', async () => {
     const res = await appWith('signup').inject({
       method: 'POST',

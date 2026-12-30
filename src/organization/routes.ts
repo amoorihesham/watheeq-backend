@@ -6,9 +6,11 @@ import { registerOperation } from '../platform/contract/register-operation.ts';
 import { acceptCalendarSuggestion } from './commands/accept-calendar-suggestion.ts';
 import { addCalendarDay } from './commands/add-calendar-day.ts';
 import { addEmailDomain } from './commands/add-email-domain.ts';
+import { changeCalendarDayYear } from './commands/change-calendar-day-year.ts';
 import { getTenantExport } from './commands/get-tenant-export.ts';
 import { removeCalendarDay } from './commands/remove-calendar-day.ts';
 import { removeEmailDomain } from './commands/remove-email-domain.ts';
+import { resetCalendarDayYear } from './commands/reset-calendar-day-year.ts';
 import { updateCalendar } from './commands/update-calendar.ts';
 import { updateCalendarDay } from './commands/update-calendar-day.ts';
 import { updateSlaPolicy } from './commands/update-sla-policy.ts';
@@ -16,6 +18,7 @@ import type { SlaPolicy } from './core/default-sla-policies.ts';
 import {
   getCalendar,
   getCalendarDay,
+  getCalendarDayYear,
   getEmailDomain,
   getSlaPolicy,
   listCalendarDays,
@@ -25,6 +28,8 @@ import {
 } from './settings.ts';
 
 type DayBody = Parameters<typeof addCalendarDay>[2];
+/** `registerOperation` has turned `repeatYear` into a number. */
+type YearParams = { id: string; repeatYear: number };
 
 /** The organization operations: the tenant's own setup. */
 export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
@@ -76,6 +81,21 @@ export function registerOrganizationRoutes(app: FastifyInstance, deps: Deps) {
   registerOperation(app, 'removeCalendarDay', async (request, reply) => {
     const { id } = request.params as { id: string };
     await removeCalendarDay(deps, actorOf(request), { dayId: id });
+    return reply.code(204).send();
+  });
+
+  registerOperation(app, 'changeCalendarDayYear', async (request) => {
+    const actor = actorOf(request);
+    const { id, repeatYear } = request.params as YearParams;
+    const { startDate, lengthDays } = request.body as { startDate: string; lengthDays: number };
+    const year = { dayId: id, repeatYear };
+    await changeCalendarDayYear(deps, actor, { ...year, startDate, lengthDays });
+    return getCalendarDayYear(deps, actor, year);
+  });
+
+  registerOperation(app, 'resetCalendarDayYear', async (request, reply) => {
+    const { id, repeatYear } = request.params as YearParams;
+    await resetCalendarDayYear(deps, actorOf(request), { dayId: id, repeatYear });
     return reply.code(204).send();
   });
 

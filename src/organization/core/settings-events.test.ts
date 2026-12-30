@@ -5,6 +5,8 @@ import {
   calendarDayAdded,
   calendarDayRemoved,
   calendarDayUpdated,
+  calendarDayYearChanged,
+  calendarDayYearReset,
   calendarUpdated,
   emailDomainAdded,
   emailDomainRemoved,
@@ -59,6 +61,10 @@ const policyBefore: SlaPolicyValues = {
 };
 const policyAfter: SlaPolicyValues = { ...policyBefore, slaWorkingDays: 3, noticeWorkingHours: 6 };
 
+/** The Eid al-Fitr of 1448 as the rule gives it, and moved by a day. */
+const expectedEid = { startDate: '2027-03-09', lengthDays: 4 };
+const movedEid = { startDate: '2027-03-10', lengthDays: 3 };
+
 /** Every builder, in the order of the table below, with the inputs its row is built from. */
 const BUILT: { name: string; event: SettingsEvent }[] = [
   { name: 'email_domain.added', event: emailDomainAdded({ id: DOMAIN_ID, domain: 'acme.sa' }) },
@@ -67,6 +73,14 @@ const BUILT: { name: string; event: SettingsEvent }[] = [
   { name: 'calendar_day.added', event: calendarDayAdded(holiday) },
   { name: 'calendar_day.removed', event: calendarDayRemoved(ramadan) },
   { name: 'calendar_day.updated', event: calendarDayUpdated(ramadan, holiday, [1448, 1455]) },
+  {
+    name: 'calendar_day.year_changed',
+    event: calendarDayYearChanged(holiday, 1448, expectedEid, movedEid),
+  },
+  {
+    name: 'calendar_day.year_reset',
+    event: calendarDayYearReset(holiday, 1448, movedEid, expectedEid),
+  },
   { name: 'sla_policy.updated', event: slaPolicyUpdated(TENANT, policyBefore, policyAfter) },
 ];
 
@@ -167,6 +181,38 @@ const TABLE: [string, SettingsEvent][] = [
     },
   ],
   [
+    'calendar_day.year_changed',
+    {
+      action: 'calendar_day.year_changed',
+      targetType: 'calendar_day',
+      targetId: DAY_ID,
+      data: {
+        builtIn: 'eid_al_fitr',
+        repeatYear: 1448,
+        fromStartDate: '2027-03-09',
+        toStartDate: '2027-03-10',
+        fromLengthDays: 4,
+        toLengthDays: 3,
+      },
+    },
+  ],
+  [
+    'calendar_day.year_reset',
+    {
+      action: 'calendar_day.year_reset',
+      targetType: 'calendar_day',
+      targetId: DAY_ID,
+      data: {
+        builtIn: 'eid_al_fitr',
+        repeatYear: 1448,
+        fromStartDate: '2027-03-10',
+        toStartDate: '2027-03-09',
+        fromLengthDays: 3,
+        toLengthDays: 4,
+      },
+    },
+  ],
+  [
     'sla_policy.updated',
     {
       action: 'sla_policy.updated',
@@ -254,7 +300,7 @@ describe('settings events', () => {
       return DATE.test(value) || TIME.test(value) || KNOWN.has(value);
     };
 
-    it('holds for every builder, after seeing all seven', () => {
+    it('holds for every builder, after seeing all nine', () => {
       expect(BUILT.map((b) => b.name).sort()).toEqual(TABLE.map(([, e]) => e.action).sort());
       for (const { name, event } of BUILT) {
         for (const [key, value] of Object.entries(event.data)) {

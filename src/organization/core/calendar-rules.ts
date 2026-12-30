@@ -107,12 +107,8 @@ export function checkCalendarDay(
         );
       });
     const sharesASeason =
-      input.kind === 'seasonal_hours' &&
-      builtIn !== 'ramadan' &&
-      others.some(
-        (other) =>
-          other.kind === 'seasonal_hours' && other.builtIn !== 'ramadan' && shareADay(day, other),
-      );
+      isOtherSeason({ kind: input.kind, builtIn }) &&
+      others.some((other) => isOtherSeason(other) && shareADay(day, other));
     if (misplaced || sharesASeason) errors.push({ field: 'startDate', code: 'overlaps' });
   }
   if (!lengthOk) errors.push({ field: 'lengthDays', code: 'invalid_value' });
@@ -136,6 +132,41 @@ export function staysInOrder(day: Recurrence, period: CalendarPeriod): boolean {
   const before = periodInYear(day, repeatYear - 1) ?? expectedPeriod(day, repeatYear - 1);
   const after = periodInYear(day, repeatYear + 1);
   return before.endDate < period.startDate && (after === null || period.endDate < after.startDate);
+}
+
+/**
+ * Whether one year of a yearly entry may not have this period, changed or put back: it would not
+ * stay in order, or it is of seasonal hours and shares a day with other seasonal hours, the
+ * built-in Ramadan excepted on both sides. `others` are the tenant's other entries.
+ */
+export function yearCollides(
+  day: CalendarDay,
+  period: CalendarPeriod,
+  others: readonly CalendarDay[],
+): boolean {
+  if (!staysInOrder(day, period)) return true;
+  if (!isOtherSeason(day)) return false;
+  const [from, to] = [yearOf(period.startDate), yearOf(period.endDate)];
+  return others.some(
+    (other) => isOtherSeason(other) && anyShared([period], periodsBetween(other, from, to)),
+  );
+}
+
+/** What one changed year may be (FR-1.11): a first day from 1970 to 2200 that does not collide. */
+export function checkChangedYear(
+  day: CalendarDay,
+  period: CalendarPeriod,
+  others: readonly CalendarDay[],
+): FieldError[] {
+  if (period.startDate < FIRST_DATE || period.startDate > LAST_DATE) {
+    return [{ field: 'startDate', code: 'invalid_value' }];
+  }
+  return yearCollides(day, period, others) ? [{ field: 'startDate', code: 'overlaps' }] : [];
+}
+
+/** Seasonal hours that may share no day with each other; Ramadan moves through the year. */
+function isOtherSeason(day: Pick<CalendarDay, 'kind' | 'builtIn'>): boolean {
+  return day.kind === 'seasonal_hours' && day.builtIn !== 'ramadan';
 }
 
 /** Whether the rule's date for a year lies more than half a year from where it lay before. */

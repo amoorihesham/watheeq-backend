@@ -150,6 +150,50 @@ export function calendarDayUpdated(
   };
 }
 
+type YearValues = Pick<CalendarDayValues, 'startDate' | 'lengthDays'>;
+
+function yearEvent(
+  action: 'calendar_day.year_changed' | 'calendar_day.year_reset',
+  day: Pick<CalendarDayValues, 'id' | 'builtIn'>,
+  repeatYear: number,
+  from: YearValues,
+  to: YearValues,
+): SettingsEvent {
+  return {
+    action,
+    targetType: 'calendar_day',
+    targetId: day.id,
+    data: {
+      builtIn: day.builtIn,
+      repeatYear,
+      fromStartDate: from.startDate,
+      toStartDate: to.startDate,
+      fromLengthDays: from.lengthDays,
+      toLengthDays: to.lengthDays,
+    },
+  };
+}
+
+/** `from` is the period the year had, changed before or not. */
+export function calendarDayYearChanged(
+  day: Pick<CalendarDayValues, 'id' | 'builtIn'>,
+  repeatYear: number,
+  from: YearValues,
+  to: YearValues,
+): SettingsEvent {
+  return yearEvent('calendar_day.year_changed', day, repeatYear, from, to);
+}
+
+/** `from` is the changed period, `to` the one the rule gives. */
+export function calendarDayYearReset(
+  day: Pick<CalendarDayValues, 'id' | 'builtIn'>,
+  repeatYear: number,
+  from: YearValues,
+  to: YearValues,
+): SettingsEvent {
+  return yearEvent('calendar_day.year_reset', day, repeatYear, from, to);
+}
+
 /** One policy row is one service type and priority; the row has no ID, so the target is the tenant. */
 export function slaPolicyUpdated(
   tenantId: string,
