@@ -136,7 +136,8 @@ A value that is not a whole number stays text and is 404 by the shared rule.
 
 ### The rules, in `calendar-rules.ts`
 
-- `yearExists(day: Recurrence, repeatYear: number): boolean`: the entry is yearly, the year is not before its first, and its expected start is not after 2200-12-31.
+- `yearExists(day: Recurrence, repeatYear: number): boolean` exists since T9: the entry is yearly, the year is not before its first, and its expected start is not after 2200-12-31.
+  Both commands use it, and so does the split of an edit, so an edit never keeps a year they would answer 404 for.
 - `yearCollides(day: CalendarDay, period: CalendarPeriod, others: readonly CalendarDay[]): boolean`: true when the period does not `staysInOrder`, or when the entry is a season other than Ramadan and the period shares a day with a period of another such season.
   The other seasons are asked for the calendar years the period touches.
 - `checkChangedYear(day, period, others): FieldError[]`: `invalid_value` on `startDate` outside 1970-01-01 to 2200-12-31, else `overlaps` on `startDate` when `yearCollides`.
@@ -235,7 +236,7 @@ The expected periods are 1447 on 2026-03-20 to 23, 1449 on 2028-02-26 to 29, 145
 - With 1449 changed to 2028-02-20, 1448 on 2028-02-20 is refused and on 2028-02-19 accepted.
 - Summer from 2027-07-01, 62 days, beside a once season on 2028-10-10 for 5 days: 2028 on 2028-09-15 for 25 days (to 9 October) is accepted, for 30 days (to 14 October) refused.
 - Ramadan 1448 moved by a day over a season, and a holiday moved onto a season, are accepted.
-- `yearExists` for the Eid: 1447 no, 1448 yes, 1627 yes, 1628 no (it starts in 2201).
+- `yearExists` is tested since T9.
 
 ### Integration, `change-calendar-day-year.test.ts`
 
@@ -273,6 +274,8 @@ Every reply valid to the contract:
 - **Exit criterion 4:** Eid picked, 1448 changed to 2027-03-10: 200 with `{ repeatYear: 1448, startDate: '2027-03-10', endDate: '2027-03-13', lengthDays: 4, changed: true }`; 2028 stays; `DELETE` is 204 and 2027 is 9 March again.
 - **Exit criterion 5:** Ramadan and Eid picked; 1452 changed to 2030-12-27, 29 days, leaves 1451 on 2030-01-05; 1455 changed to 2033-12-24, 4 days, leaves 1454 on 2033-01-03; then the same with 1451 on 2030-01-06 and 1454 on 2033-01-04, whose partners stay.
 - `repeatYear` taken from the list and sent back works; `1447`, `1388`, `2201`, and `abc` are 404 for the Tenant-Admin and the last three for the GC.
+- **A move over New Year:** a yearly holiday from 2028-01-01, 1 day, has 2028 changed to 2028-01-02.
+  Editing its start to 2027-12-30 is 422 `overlaps` on `startDate`; `DELETE` of 2028 is 204; the same edit is then 200, and the list of 2028 gives 2028 as 2028-12-30, not changed.
 - 422 for each schema row of the table; 409 on a refused `DELETE`; 403 for the GC and a handler and 401 without a session, on both.
 
 ### Walks

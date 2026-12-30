@@ -67,16 +67,24 @@ Checked with random entries: no two years of one entry ever shared a day or chan
 
 `splitChangedYears(day: Recurrence): { kept: ChangedYear[]; dropped: number[] }`, asked with the new values and the stored changes:
 - a one-time entry keeps none;
-- a yearly one drops each change of a year before its new first year, and keeps the rest;
+- a yearly one drops each change of a year that does not exist (`yearExists`): before its new first year, or expected to start after 2200-12-31; it keeps the rest;
 - `dropped` is in ascending order.
 
-The entry's calendar never changes, because `builtIn` never does, so a repeat year always means the same thing before and after an edit.
+`yearExists(day: Recurrence, repeatYear: number): boolean`, beside it, answers this for T9 and T8, so no edit keeps a year that could never be put back.
+
+The entry's calendar never changes, because `builtIn` never does, so a repeat year always counts the same kind of year.
+It does not always name the same period: a start moved across New Year, or by many months, puts the same number about a year away.
+From 2028-01-01 to 2027-12-30, the year 2028 moves from January 2028 to December 2028.
+The check therefore refuses a kept year whose expected start moves by more than 183 days.
+Why refuse and not drop: the owner's rule is that a correction never disappears silently, and the IT-Admin can put that year back first.
 
 ### The check
 
-`checkCalendarDay(input, builtIn, others, changedYears = [])`: the last parameter is the entry's own kept changes, which only `updateCalendarDay` passes.
-After the start date and the length are found good, `overlaps` on `startDate` is given once when either holds:
+`checkCalendarDay(input, builtIn, others, stored?)`: the last parameter is the entry as stored, with its old values and its changes, which only `updateCalendarDay` passes.
+The check keeps the changes that `splitChangedYears` keeps under the new values.
+After the start date and the length are found good, `overlaps` on `startDate` is given once when any holds:
 - one of the kept changes does not stay in order under the new values;
+- the expected start of a kept change's year differs by more than 183 days between the old values and the new ones, for Hijri entries too;
 - the entry is a season other than Ramadan, and it shares a day with another such season, changed years on both sides included.
 
 Name in the function's comment that an added entry has no changed years.
@@ -104,9 +112,11 @@ Both seasons repeat by the Gregorian calendar, so a `repeatYear` is a calendar y
 |---|---|
 | names, hours | stays |
 | another length | keeps its own length |
-| another start date | keeps its own start date |
+| another start date, moving that year's expected start by 183 days or less | keeps its own start date |
+| another start date, moving it by more | the edit is refused, 422 `overlaps` on `startDate` |
 | to once | dropped, and it does not come back when the entry is made yearly again |
 | a start date in a later repeat year | the years before it are dropped |
+| a start date that puts that year's expected start after 2200-12-31 | dropped |
 | any that puts a neighbour over it | the edit is refused, 422 `overlaps` on `startDate` |
 
 A longer entry that runs into a changed year is refused on `startDate` too, although the length was edited.
@@ -236,6 +246,12 @@ Each run was over `src/core/calendar`, `src/organization`, `src/audit`, `test/ca
   Result: 1 failed: that one.
 - Delete only the entry on removal: the foreign key fails the removal.
   Result: 1 failed: the removal of an entry with two changed years.
+
+Added after the review of 1d-1, over the same files, 781 tests:
+- Remove the 183-day rule.
+  Result: 7 failed: both refused moves through the command, the two New Year rows, the moves to 2027-10-10 and 2027-08-12, and the Eid moved 242 days.
+- Leave the upper limit out of `yearExists`.
+  Result: 3 failed: 1628, the split that drops 1627, and the command that drops and names it.
 
 The season check also has its two `others` sides proven: with the other entry's changes ignored, 5 failed (the added season on 2028-10-30 among them); with the entry's own changes ignored, 5 failed (the unit pairs and the holiday made into a season).
 

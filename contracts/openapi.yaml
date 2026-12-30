@@ -1701,8 +1701,8 @@ paths:
         Needs `org.manage`.
         Replaces the entry in every year, past years included; the same rules as `addCalendarDay`, and an entry does not overlap itself.
         A year that has its own start date and length keeps them; every other year follows the new values.
-        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts.
-        Such a year is dropped when the entry becomes one-time or now starts in a later year; `droppedYears` in the record of changes lists the years.
+        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts, or when the edit would move that year's expected start by more than 183 days, because its own dates would then belong to another period.
+        Such a year is dropped when the entry becomes one-time, now starts in a later year, or would now expect that year to start after 2200-12-31; `droppedYears` in the record of changes lists the years.
         A built-in entry keeps its `builtIn` and its `kind`; another kind is 422 `invalid_value` on `kind`.
         Writes `calendar_day.updated` to the record of changes, without the names.
       requestBody:
@@ -2849,7 +2849,7 @@ components:
         `handler_not_eligible` (the chosen handler is not an active user who may work requests; on `createSection` and `updateSection`, the manager is not an active `section_manager` or a handler is not an active `handler`, the GC being neither),
         `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`),
         `public_email_domain` (on `addEmailDomain`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain),
-        `overlaps` (on a calendar entry's `startDate`: seasonal hours that share a day, in any year, with other seasonal hours that are not the built-in Ramadan, or a year with its own dates that would no longer lie between the years before and after it).
+        `overlaps` (on a calendar entry's `startDate`: seasonal hours that share a day, in any year, with other seasonal hours that are not the built-in Ramadan, or a year with its own dates that would no longer lie between the years before and after it, or whose expected start the edit would move by more than 183 days).
         `domain_not_registered` is also used on `inviteUser`'s `email` when another tenant holds the address's domain.
       enum:
         - required

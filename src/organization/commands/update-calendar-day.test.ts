@@ -540,6 +540,42 @@ describe('updateCalendarDay on an entry with changed years', () => {
     expect(await updateEvents(own)).toEqual([]);
   });
 
+  it.each([
+    ['2028-01-01', '2028-01-02', '2027-12-30'],
+    ['2027-12-30', '2028-12-28', '2028-01-01'],
+  ])(
+    'refuses to move a holiday of %s so far that its changed year on %s goes with another period',
+    async (from, changedTo, to) => {
+      const own = await makeTenant(t.deps);
+      const entry = { ...yearlyHoliday, startDate: from };
+      const dayId = await addCalendarDay(t.deps, adminOf(own), entry);
+      await change(own, dayId, 2028, changedTo, 1);
+      const before = await rowOf(dayId);
+
+      const refusal = await refusalOf(
+        updateCalendarDay(t.deps, adminOf(own), { dayId, ...entry, startDate: to }),
+      );
+
+      expect(refusal.errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+      expect(await rowOf(dayId)).toEqual(before);
+      expect(await changedRows(own)).toEqual([
+        { calendar_day_id: dayId, repeat_year: 2028, start_date: changedTo, length_days: 1 },
+      ]);
+      expect(await updateEvents(own)).toEqual([]);
+    },
+  );
+
+  it('drops and names a changed year that the new start moves past 2200', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await builtInDay(t.deps, own, 'eid_al_fitr');
+    await change(own, dayId, 1627, '2200-11-10');
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, startDate: '2027-05-16' });
+
+    expect(await droppedOf(own)).toEqual([[1627]]);
+    expect(await changedRows(own)).toEqual([]);
+  });
+
   it('drops nothing when the edit that would drop a year is refused', async () => {
     const { own, dayId } = await tenantWithMovedEid();
 

@@ -23,8 +23,8 @@ import { toCalendarDay } from '../working-calendar.ts';
 /**
  * Changes a holiday or seasonal hours (FR-1.3) in every year, under the rules of `addCalendarDay`;
  * the entry does not overlap itself, and keeps its built-in mark. A year changed on its own keeps
- * its start date and length, or the edit is refused; one that no longer exists is dropped, and the
- * event names it. Another tenant's ID is
+ * its start date and length, or the edit is refused, also when it would leave that year with another
+ * period; one that no longer exists is dropped, and the event names it. Another tenant's ID is
  * `not_found`, like an ID that does not exist.
  * Refuses in the order of codebase.md section 5: 404, 403 (both before any lock), then the field
  * errors (422) after the calendar row lock, so the "before" values and the other entries cannot move.
@@ -47,14 +47,15 @@ export async function updateCalendarDay(
 
     const day = trimNames(input);
     const others = rows.filter((other) => other.id !== row.id).map(toCalendarDay);
-    const { kept, dropped } = splitChangedYears({
-      ...day,
-      builtIn: row.built_in,
-      changedYears: row.changed_years,
-    });
-    const errors = checkCalendarDay(day, row.built_in, others, kept);
+    const stored = toCalendarDay(row);
+    const errors = checkCalendarDay(day, row.built_in, others, stored);
     if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
 
+    const { dropped } = splitChangedYears({
+      ...day,
+      builtIn: row.built_in,
+      changedYears: stored.changedYears,
+    });
     await updateCalendarDayRow(tx, actor.tenantId, row.id, day);
     if (dropped.length > 0) await deleteChangedYears(tx, actor.tenantId, row.id, dropped);
     await recordAuditEvent(

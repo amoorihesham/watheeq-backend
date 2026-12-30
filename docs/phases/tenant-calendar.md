@@ -167,8 +167,9 @@ The changes live in a new table, `calendar_day_changes`: tenant, entry, repeat y
 
 **When the whole entry is edited later:**
 - A changed year keeps its own start date and length, because the tenant decided that year on its own.
-- A change is dropped when its year no longer exists: the entry became one-time, or now starts later.
+- A change is dropped when its year no longer exists: the entry became one-time, now starts later, or would now expect that year after 2200.
   The event lists the dropped years.
+- When the edit would move the expected start of a changed year by more than 183 days, it is refused with `overlaps` on `startDate`: the change would go with another period.
 - When the new rule would run into or past a year the tenant changed, the edit is refused with `overlaps` on `startDate`, so a correction never disappears silently.
 - Deleting the entry deletes its changes.
 
