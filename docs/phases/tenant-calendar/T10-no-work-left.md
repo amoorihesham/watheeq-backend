@@ -52,8 +52,9 @@ A calendar is refused when some run of days without work is longer than 366 days
 - Seasonal hours and Ramadan never take a day away, so they play no part.
 - Working hours and the time zone play no part either.
 
-**The dates looked at:** from 1 January of the year of the earliest holiday, or of its earliest changed year when that comes first, to 31 December 2201.
-- The end is a year after the last date an entry can start on, so a run that begins in 2200 is seen too.
+**The dates looked at:** from 1 January of the year of the earliest holiday, or of its earliest changed year when that comes first, to 31 December 2202.
+- The end is two years on from 2200, the last year an entry can start in: a run from 2200-12-31 reaches its 367th day on 2202-01-01.
+  The review of 1e found that the first horizon, 2201, was a day short.
 - Nothing shorter is safe.
   A Hijri holiday moves about 11 days a year against a Gregorian one, so two harmless entries can meet decades later, and a year can be changed as late as 2200.
 - Past years are judged like the others.
@@ -306,6 +307,13 @@ Each run below is one run of the same 967 tests (`src/organization`, `src/core/c
   Result: 5 failed: the 2050 row, the change of a year, and three put-back tests.
 - Judge `updateCalendar` on every change: the repair with new hours fails.
   Result: 2 failed: the repair with new hours and the repair with an added work day.
+
+After the review of 1e, each run below over the same files, with two more unit rows (970 tests), none failing unmutated.
+- Look to the end of 2201 only.
+  Result: 1 failed: the run from 2200-12-31 into 2202.
+  It also failed before the fix, so the horizon was a real defect.
+- Look to the end of 2200 only.
+  Result: 2 failed: that row and the run that begins in 2200.
 
 ## Edge cases
 

@@ -253,7 +253,7 @@ On 6,000 random pairs this gave the same answer as comparing every year to 2199.
 
 A pick and a put-back that would leave no work are 409 `invalid_transition`, because those calls have no body.
 
-**The 366-day check** looks at every year from the first holiday to the end of 2201, because Hijri holidays have no short cycle to stop at.
+**The 366-day check** looks at every year from the first holiday to the end of 2202, because Hijri holidays have no short cycle to stop at.
 It compares whole holiday periods and the gaps between them, not every day.
 A rough version took 9 ms for 20 yearly entries, and the walk of the clock took 652 ms for five, with the calendar row locked meanwhile.
 It never runs on a delete, so a broken calendar can always be repaired.

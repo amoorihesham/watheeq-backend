@@ -59,8 +59,8 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** A walk that finds no working day in this many days means the calendar has none left. */
 const MAX_DAYS_WITHOUT_WORK = 366;
-/** A year after the last date an entry can start on, so a run that begins in 2200 is seen too. */
-const LAST_YEAR_LOOKED_AT = 2201;
+/** Two years on from 2200: a run from 2200-12-31 reaches its 367th day on 2202-01-01. */
+const LAST_YEAR_LOOKED_AT = 2202;
 
 /** Minutes since midnight of an `HH:MM` time. */
 export function minuteOfDay(time: string): number {
@@ -117,7 +117,7 @@ export function* workingWindows(
  * Whether the calendar never has more than `MAX_DAYS_WITHOUT_WORK` days in a row without work, so
  * the walk above can always cross it. A day has work when its weekday is a work day and no holiday
  * covers it, as `hoursOn` decides.
- * It looks from the first year with a holiday to the end of 2201, since a Hijri holiday moves
+ * It looks from the first year with a holiday to the end of 2202, since a Hijri holiday moves
  * through the Gregorian year and two entries can meet decades later. It compares whole periods and
  * does not visit every day, because a write asks it while it holds the calendar row.
  */

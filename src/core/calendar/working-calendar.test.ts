@@ -14,6 +14,7 @@ describe('toWeekdays', () => {
 });
 
 const WEEK: Weekday[] = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'];
+const ALL_SEVEN: Weekday[] = [...WEEK, 'friday', 'saturday'];
 
 function holiday(
   repeats: 'once' | 'yearly',
@@ -116,6 +117,20 @@ describe('hasWorkLeft', () => {
           { repeatYear: 2050, startDate: '2050-01-01', lengthDays: 365 },
         ]),
       ],
+      left: false,
+    },
+    // The far end: 2200-12-31, all of 2201, and 2202-01-01 are 367 days.
+    {
+      name: 'the last date a holiday can start on, run into 2202',
+      days: [once('2200-12-31', 366), yearly('2027-01-01', 1)],
+      workDays: ALL_SEVEN,
+      left: false,
+    },
+    // 2200-01-01 to 2201-07-19 is 565 days; without the 200 days of 2201 it is 365.
+    {
+      name: 'a run that begins in 2200 and ends in 2201',
+      days: [once('2200-07-01', 184), yearly('2199-01-01', 200)],
+      workDays: ALL_SEVEN,
       left: false,
     },
     { name: 'yearly seasonal hours of 365 days', days: [season('2027-01-01', 365)], left: true },
