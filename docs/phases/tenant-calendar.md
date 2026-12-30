@@ -503,8 +503,8 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Done when: a new tenant's lists show Eid al-Fitr on 9 March 2027 and 26 February 2028, and exit criterion 9 holds for a database upgraded by T3.
   - Test: the five entries at the pinned instant, typed by hand: National Day 2026-09-23, Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16.
   - Needs: T4.
-- [ ] T6 Profile and design for the new entry ([spec](tenant-calendar/T6-profile-and-design.md))
-  - What: the new shape and the yearly National Day in `test/profile/check-profile.ts` and `docs/test-profile.md`, with a "Changes" entry; the data model line in `design.md`.
+- [x] T6 Profile and design for the new entry ([spec](tenant-calendar/T6-profile-and-design.md))
+  - What: the new shape and the yearly National Day in `test/profile/check-profile.ts` and `docs/test-profile.md`, with a "Changes" entry; the data model line in `design.md`; the amendment of Q9 in `operator-prd.md`.
   - Done when: `node test/profile/check-profile.ts before-restart` passes on a clean profile, with no deadline of the page moved.
   - Needs: T5.
 
@@ -563,14 +563,14 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 |---|---|---|---|---|---|
 | 1a. Engine | `feat/tenant-calendar` | T1, T2 | Seventeen new hand-counted deadlines pass | 19, built | nothing creates a yearly entry |
 | 1b-1. Room | `test/calendar-day-helper` | T13 | Nothing: tests and requirements only | 18 | no product code changes |
-| 1b-2. Entries | `feat/calendar-entries` | T3 to T6 | The IT-Admin adds a named yearly holiday and a season | 34 | a new tenant still gets the five days, now every year |
+| 1b-2. Entries | `feat/calendar-entries` | T3 to T6 | The IT-Admin adds a named yearly holiday and a season | 36, built | a new tenant still gets the five days, now every year |
 | 1c. Suggestions | `feat/calendar-suggestions` | T11, T14 | A new company starts empty and picks Eid; a deleted Eid comes back | about 28 | the empty start arrives with the way to pick |
 | 1d. One year | `feat/calendar-years` | T7 to T9 | This year's Eid moves by a day and next year's stays | about 33 | it only adds a way to correct one year |
 | 1e. The 366-day check | `fix/calendar-without-work` | T10, T12 | A holiday that would stop every clock is refused | about 20 | it only adds a refusal |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
 - **1b-1:** the helper, 10 changed tests, `prd.md`, this plan, and the five specs of 1b.
-- **1b-2:** the contract, the migration, 11 source files, 13 tests, the profile check, 3 docs (`test-profile.md`, `design.md`, this plan), and the 4 specs, whose result lines are filled in.
+- **1b-2:** the contract, the migration, 11 source files, 14 tests and test helpers, the profile check, 4 docs (`test-profile.md`, `design.md`, `operator-prd.md`, this plan), and the 4 specs, whose result lines are filled in.
 - **1c:** the contract, 8 source files, 12 tests, the profile check, 4 docs (`prd.md`, `test-profile.md`, this plan, and a comment in `test/support/tenant.ts`), and 2 specs.
 - **1d:** the contract, the migration, 11 source files, 14 tests, 3 docs, and 3 specs.
 - **1e:** the contract, 6 source files, 9 tests or answer-key files, this plan, and 2 specs.

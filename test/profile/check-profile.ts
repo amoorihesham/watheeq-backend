@@ -13,7 +13,7 @@
  */
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { SESSION_COOKIE } from '../../src/auth/session-cookie.ts';
 
 const API = process.env.E2E_API_URL ?? 'http://localhost:3000';
@@ -58,10 +58,14 @@ const CALENDAR = {
 const SEEDED_DAYS_2026 = [
   {
     kind: 'holiday',
-    label: 'national_day',
+    builtIn: 'national_day',
+    nameAr: 'اليوم الوطني',
+    nameEn: 'National Day',
     startDate: '2026-09-23',
-    endDate: '2026-09-23',
+    lengthDays: 1,
+    repeats: 'yearly',
     hours: null,
+    occurrences: [{ startDate: '2026-09-23', endDate: '2026-09-23', lengthDays: 1 }],
   },
 ];
 const TOKEN = '[A-Za-z0-9_-]{43}';
@@ -380,18 +384,11 @@ async function checkCalendar() {
   );
   // The seeded days of 2026 (the pinned year): only National Day (2026-09-23); Ramadan and both
   // Eids of Hijri 1448 fall in 2027. A leftover holiday from an earlier test would show here.
+  // Every key but the ID is compared, since the ID is new on each start.
   const days = await call('GET', '/calendar/days?year=2026');
-  const shown = (days.body?.items ?? []).map(
-    (d: { kind: string; label: string; startDate: string; endDate: string; hours: unknown }) => ({
-      kind: d.kind,
-      label: d.label,
-      startDate: d.startDate,
-      endDate: d.endDate,
-      hours: d.hours,
-    }),
-  );
+  const shown = (days.body?.items ?? []).map(({ id: _, ...rest }: { id: string }) => rest);
   check(
-    days.status === 200 && JSON.stringify(shown) === JSON.stringify(SEEDED_DAYS_2026),
+    days.status === 200 && isDeepStrictEqual(shown, SEEDED_DAYS_2026),
     'GET /calendar/days?year=2026 lists only the seeded National Day',
     days.body,
   );
