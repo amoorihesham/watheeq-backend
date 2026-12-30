@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1a.
 Needs: branch `feat/tenant-calendar`, no other task.
-Status: ready to build.
+Status: built.
 
 ## Goal
 
@@ -95,11 +95,11 @@ Existing tests that must pass unedited: `src/organization/core/default-calendar.
 Make each one, see the named test fail, and put the code back.
 Write the counts here, only from runs that were made.
 - Read the calendar as `islamic-civil`: the published dates fail.
-  Result:
+  Result: 5 of the file's 16 cases failed (1448-10-1, 1448-12-10, 1449-10-1, 1450-10-1, and "1448, 9, 30").
 - Leave out the rule for the 30th: "1448, 9, 30" fails.
-  Result:
+  Result: 1 of 16 failed: "1448, 9, 30" (2027-03-09 instead of 2027-03-08).
 - Look at no day but the estimate itself: the published dates or "there and back" fail.
-  Result:
+  Result: 5 of 16 failed: 1448-10-1, 1448-12-10, 1449-10-1, 1450-10-1, and "there and back".
 
 ## Edge cases
 

@@ -409,7 +409,7 @@ Each task is done only when `pnpm check` passes, run outside VS Code's process t
 
 ### 1a - the engine, no contract change
 
-- [ ] T1 Hijri dates ([spec](tenant-calendar/T1-hijri-dates.md))
+- [x] T1 Hijri dates ([spec](tenant-calendar/T1-hijri-dates.md))
   - What: a pure module in `src/core/calendar/` that turns a date into its Hijri date and back, keeping what it worked out; the default calendar uses it instead of its own copy.
   - Done when: the default calendar's stored rows are unchanged.
   - Test: the first day of Ramadan and both Eids for 1447 to 1450, typed from a published Umm al-Qura calendar and not from Node; and a 30th in a 29-day month.
