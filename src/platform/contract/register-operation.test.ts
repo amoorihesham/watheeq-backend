@@ -240,7 +240,7 @@ describe('input validation from the contract', () => {
 
     expect(ok.statusCode).toBe(204);
     expect(seen).toEqual([{ id, repeatYear: 1448 }]);
-    for (const year of ['abc', '14.5', '1388', '2201']) {
+    for (const year of ['abc', '1448.5', '1e3', '+1448', '1388', '2201']) {
       const res = await reset(year);
       expect(res.statusCode, year).toBe(404);
       expect(res.json()).toMatchObject({ code: 'not_found', errors: [] });

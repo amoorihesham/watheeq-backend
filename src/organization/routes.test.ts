@@ -566,6 +566,8 @@ describe('calendar year routes', () => {
     }
   });
 
+  // The move shifts the expected start of 2028 by more than 183 days, which the year's own dates
+  // have no part in: only putting it back lifts the refusal.
   it('lets a holiday be moved over New Year once the year changed there is put back', async () => {
     const own = await makeTenant(t.deps);
     const admin = own.tenantAdmin.email;
@@ -585,6 +587,11 @@ describe('calendar year routes', () => {
     const refused = await move();
     expect(refused.statusCode).toBe(422);
     expect(refused.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    const again = await changeYear(admin, id, 2028, { startDate: '2027-12-31', lengthDays: 1 });
+    expect(again.statusCode).toBe(200);
+    const stillRefused = await move();
+    expect(stillRefused.statusCode).toBe(422);
+    expect(stillRefused.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
     expect((await resetYear(admin, id, 2028)).statusCode).toBe(204);
     expect((await move()).statusCode).toBe(200);
 

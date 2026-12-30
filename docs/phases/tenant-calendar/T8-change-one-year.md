@@ -122,7 +122,7 @@ New schema, before `CalendarDayOccurrence`:
 
 Other text:
 - The `organization` tag's table: "`changeCalendarDayYear`, `resetCalendarDayYear` | IT-Admin, Tenant-Admin", and FR-1.11 beside the FR numbers above it.
-- `updateCalendarDay`: "A year that has its own start date and length (`changeCalendarDayYear`) keeps them", and "put that year back or change it first" after the refusal.
+- `updateCalendarDay`: "A year that has its own start date and length (`changeCalendarDayYear`) keeps them"; "put that year back or change it first" after the refusal about the years before and after it, and "put that year back first" after the refusal of a move of more than 183 days.
 - `CalendarDayInput.startDate`: "A yearly entry never falls before it, except a first year changed with `changeCalendarDayYear`."
 - `InvalidTransition`: add "a year of a holiday that cannot go back to its expected date" to the list after `invalid_transition`.
 - `AuditEvent`, after `calendar_day.updated`: "`calendar_day.year_changed`, `calendar_day.year_reset`: `builtIn`, `repeatYear`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`. `targetType` `calendar_day`, `targetId` the day's ID."
@@ -346,6 +346,17 @@ Guards beside this list, over the same set:
   Result: 1 failed: "does not count Ramadan or a holiday against a season".
 - Take the permission check out of `getCalendarDayYear`.
   Result: 1 failed: "reads one year back only for a caller who may manage the organization", a test added for it.
+
+After the review of 1d-2, in contract text and tests only; the product code did not change.
+- The refusal of a move of more than 183 days is lifted only by putting the year back, so the contract now says so apart from the refusal about the years before and after.
+  `routes.test.ts` shows it: the New Year move stays 422 after 2028 is changed again, and is 200 once 2028 is put back.
+- `calendar-rules.test.ts` has a season's year that runs past New Year onto another season, and `register-operation.test.ts` now tries `1448.5`, `1e3`, and `+1448`.
+- Ask the other seasons in `yearCollides` for the period's first year only (`yearOf(period.startDate)` for its end too).
+  Result: 1 failed of 102 in `calendar-rules.test.ts`: "past New Year".
+- Cut the fraction off a whole number in a path.
+  Result: 1 failed of 20 in `register-operation.test.ts`: the whole number in a path.
+- Read the path number with `Number.parseInt`.
+  Result: 1 failed of 20 in `register-operation.test.ts`: the same case.
 
 ## Edge cases
 

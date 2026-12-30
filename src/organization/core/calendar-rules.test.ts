@@ -548,10 +548,11 @@ describe('checkChangedYear', () => {
   };
 
   it.each([
-    [period(2028, '2028-09-15', '2028-10-09'), [], '25 days, to 9 October'],
-    [period(2028, '2028-09-15', '2028-10-14'), OVERLAPS, '30 days, to 14 October'],
-  ])('keeps a season off another season: %o %j (%s)', (asked, errors) => {
-    const other = season('2028-10-10', 5, 'once').stored;
+    [period(2028, '2028-09-15', '2028-10-09'), '2028-10-10', [], '25 days, to 9 October'],
+    [period(2028, '2028-09-15', '2028-10-14'), '2028-10-10', OVERLAPS, '30 days, to 14 October'],
+    [period(2028, '2028-12-20', '2029-01-18'), '2029-01-10', OVERLAPS, 'past New Year'],
+  ])('keeps a season off another season: %o from %s %j (%s)', (asked, otherStart, errors) => {
+    const other = season(otherStart, 5, 'once').stored;
     expect(checkChangedYear(summerHours, asked, [other])).toEqual(errors);
   });
 
