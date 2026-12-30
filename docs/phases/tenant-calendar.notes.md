@@ -9,5 +9,6 @@
   Likely cause: SeaweedFS, the S3 store, writes to the real disk and stalls when the disk is flooded ([phase-5.notes.md](phase-5.notes.md), 2026-12-02), and both files write to it while the image build writes to the same disk.
   The reviewer of 1d-1 measured a 2 ms write taking 838 ms under a flood.
   The full 5 s was not reproduced, so this is not proven.
-  The fix waits for the owner.
-  Until then, do not run `pnpm check` beside an image build.
+  Q9 (2026-12-30), whether tests get their own file store in memory: the owner chose to leave it as it is.
+  So do not run `pnpm check` beside an image build.
+  When an S3 test times out, look first at whether the disk was busy; with a quiet disk it is another bug.

@@ -442,6 +442,9 @@ A second path clears the same data: an IT-Admin or Tenant-Admin deactivating a u
 **FR-8.15.** The system must record that a deletion was carried out or refused, without keeping the deleted data.
 *Check:* the record shows the event, its date, and the GC, and contains none of the deleted data.
 
+**FR-8.16.** The system must let each user choose the time zone their times are shown in, starting at Asia/Riyadh; deadlines are still computed in the company's calendar time zone.
+*Check:* a user who picks Asia/Dubai sees the same deadline shown one hour later than a colleague in Asia/Riyadh, and the deadline itself does not move.
+
 ## 5. Non-functional requirements
 
 **NFR-1. Data residency.**
