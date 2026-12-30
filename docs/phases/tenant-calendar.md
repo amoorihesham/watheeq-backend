@@ -540,7 +540,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1d-1 - room for a changed year (contract 0.29.0, minor)
 
-- [ ] T7 Store changed years ([spec](tenant-calendar/T7-changed-years.md))
+- [x] T7 Store changed years ([spec](tenant-calendar/T7-changed-years.md))
   - What: migration 0050, the loader, the deletion list, and `repeatYear` and `changed` in the list.
   - Done when: a changed year written directly to the table moves the deadline and shows in the list as changed, and deleting the tenant removes it.
   - Test: the loader and list tests, with 2030 and 2033 written by hand.

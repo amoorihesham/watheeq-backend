@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1d-1.
 Needs: [T14](T14-empty-start.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -197,19 +197,19 @@ The "has a row in every table" test then covers the new table, and the run leave
 | tenant and entry in the subquery | the shared subquery in `queries.ts` | the other tenant's change; two entries with different changes |
 | the tenant's rows are deleted | `TENANT_DATA_TABLES` | `test/tenant-deletion-schema.test.ts` and the deletion run |
 
-Write the count of each run here, only from runs that were made.
+Each run was over the integration files of "Checks" below, 659 tests.
 - Give `toCalendarDay` an empty `changedYears` again.
-  Result:
+  Result: 6 failed, all in `working-calendar.test.ts` ("a changed year").
 - Drop the entry from the subquery's join, so every entry gets all changes of the tenant.
-  Result:
+  Result: 1 failed: two entries with different changes. The other tenant's change stays green, because the tenant is still joined.
 - Drop the order of the subquery.
-  Result:
+  Result: 1 failed: the order test. It first survived (0 failed), because Postgres answers from the key's index, which is already in year order, so the test now reads with index scans off.
 - Take the table off `TENANT_DATA_TABLES`.
-  Result:
+  Result: 14 failed: `test/tenant-deletion-schema.test.ts` and 13 of `delete-tenant-data.test.ts`.
 - Put it after `calendar_days`.
-  Result:
+  Result: 13 failed, all in `delete-tenant-data.test.ts`.
 - Give `repeatYear` the year asked for: the New Year and 2033 cases fail.
-  Result:
+  Result: 7 failed, the New Year and 2033 cases among them.
 
 Every entry ID is unique across tenants, so dropping only the tenant from the join turns no test red; the database rule asks for it in every join.
 

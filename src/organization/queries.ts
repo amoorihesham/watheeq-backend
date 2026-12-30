@@ -1,4 +1,5 @@
-import { sql } from 'kysely';
+import { type ExpressionBuilder, sql } from 'kysely';
+import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import type { BuiltInDay } from '../core/calendar/calendar-day.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
@@ -300,6 +301,22 @@ const CALENDAR_DAY_COLUMNS = [
   'hours_end',
 ] as const;
 
+/** The entry's changed years, in year order, read with the entry so both come from one moment. */
+function changedYearsOf(eb: ExpressionBuilder<DB, 'calendar_days'>) {
+  return jsonArrayFrom(
+    eb
+      .selectFrom('calendar_day_changes as c')
+      .select([
+        'c.repeat_year as repeatYear',
+        'c.start_date as startDate',
+        'c.length_days as lengthDays',
+      ])
+      .whereRef('c.tenant_id', '=', 'calendar_days.tenant_id')
+      .whereRef('c.calendar_day_id', '=', 'calendar_days.id')
+      .orderBy('c.repeat_year'),
+  ).as('changed_years');
+}
+
 /** Every column an entry's writer sets; the built-in mark is set only when the row is made. */
 function calendarDayValues(day: CalendarDayInput) {
   return {
@@ -319,6 +336,7 @@ export async function findCalendarDays(db: Db, tenantId: string) {
   return db
     .selectFrom('calendar_days')
     .select(CALENDAR_DAY_COLUMNS)
+    .select(changedYearsOf)
     .where('tenant_id', '=', tenantId)
     .orderBy('start_date')
     .orderBy('id')
@@ -330,6 +348,7 @@ export async function findCalendarDay(db: Db, tenantId: string, id: string) {
   return db
     .selectFrom('calendar_days')
     .select(CALENDAR_DAY_COLUMNS)
+    .select(changedYearsOf)
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
     .executeTakeFirst();

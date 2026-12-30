@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.28.0
+  version: 0.29.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -3563,11 +3563,18 @@ components:
               items: { $ref: '#/components/schemas/CalendarDayOccurrence' }
     CalendarDayOccurrence:
       type: object
-      required: [startDate, endDate, lengthDays]
+      required: [repeatYear, startDate, endDate, lengthDays, changed]
       properties:
+        repeatYear:
+          type: [integer, 'null']
+          description: |
+            Which year of a yearly entry this period is: the Hijri year for `builtIn` `ramadan`, `eid_al_fitr`, and `eid_al_adha`, and for every other entry the Gregorian year in which it normally starts; null for a one-time entry.
+            It names the period and is not the year asked for: a period from 30 December 2026 is 2026 in the list of 2027 too, and 2033 has two Eid al-Fitrs, 1454 and 1455.
+            Never work it out; use the number given here.
         startDate: { type: string, format: date }
         endDate: { type: string, format: date, description: Inclusive. }
         lengthDays: { type: integer }
+        changed: { type: boolean, description: True when this year has its own start date and length instead of the entry's. }
     SlaPolicy:
       type: object
       required: [serviceType, priority, slaWorkingDays, noticeWorkingHours, updatedAt]

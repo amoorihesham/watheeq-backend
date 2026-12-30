@@ -59,6 +59,7 @@ const SEEDED_DAYS_2026: unknown[] = [];
 // The five days the seed's IT-Admin picks, each with one occurrence in 2027.
 const yearlyDay = (
   builtIn: string,
+  repeatYear: number,
   nameAr: string,
   nameEn: string,
   startDate: string,
@@ -73,18 +74,18 @@ const yearlyDay = (
   lengthDays,
   repeats: 'yearly',
   hours: null,
-  occurrences: [{ startDate, endDate, lengthDays }],
+  occurrences: [{ repeatYear, startDate, endDate, lengthDays, changed: false }],
 });
 const SEEDED_DAYS_2027 = [
   {
-    ...yearlyDay('ramadan', 'رمضان', 'Ramadan', '2027-02-08', '2027-03-09', 30),
+    ...yearlyDay('ramadan', 1448, 'رمضان', 'Ramadan', '2027-02-08', '2027-03-09', 30),
     kind: 'seasonal_hours',
     hours: { start: '10:00', end: '16:00' },
   },
-  yearlyDay('founding_day', 'يوم التأسيس', 'Founding Day', '2027-02-22', '2027-02-22', 1),
-  yearlyDay('eid_al_fitr', 'عيد الفطر', 'Eid al-Fitr', '2027-03-09', '2027-03-12', 4),
-  yearlyDay('eid_al_adha', 'عيد الأضحى', 'Eid al-Adha', '2027-05-16', '2027-05-19', 4),
-  yearlyDay('national_day', 'اليوم الوطني', 'National Day', '2027-09-23', '2027-09-23', 1),
+  yearlyDay('founding_day', 2027, 'يوم التأسيس', 'Founding Day', '2027-02-22', '2027-02-22', 1),
+  yearlyDay('eid_al_fitr', 1448, 'عيد الفطر', 'Eid al-Fitr', '2027-03-09', '2027-03-12', 4),
+  yearlyDay('eid_al_adha', 1448, 'عيد الأضحى', 'Eid al-Adha', '2027-05-16', '2027-05-19', 4),
+  yearlyDay('national_day', 2027, 'اليوم الوطني', 'National Day', '2027-09-23', '2027-09-23', 1),
 ];
 const TOKEN = '[A-Za-z0-9_-]{43}';
 const PINNED_NOW = '2026-11-08T07:00:00.000Z'; // 2026-11-08 10:00 Riyadh, a working Sunday

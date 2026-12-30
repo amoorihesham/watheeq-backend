@@ -90,7 +90,15 @@ describe('addCalendarDay', () => {
       lengthDays: 1,
       repeats: 'once',
       hours: null,
-      occurrences: [{ startDate: '2031-05-04', endDate: '2031-05-04', lengthDays: 1 }],
+      occurrences: [
+        {
+          repeatYear: null,
+          startDate: '2031-05-04',
+          endDate: '2031-05-04',
+          lengthDays: 1,
+          changed: false,
+        },
+      ],
     });
     expect(await dayEvents(own)).toEqual([
       {

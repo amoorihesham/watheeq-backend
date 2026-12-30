@@ -87,7 +87,15 @@ describe('updateCalendarDay', () => {
       nameEn: 'Moved day',
       startDate: '2031-05-05',
       lengthDays: 2,
-      occurrences: [{ startDate: '2031-05-05', endDate: '2031-05-06', lengthDays: 2 }],
+      occurrences: [
+        {
+          repeatYear: null,
+          startDate: '2031-05-05',
+          endDate: '2031-05-06',
+          lengthDays: 2,
+          changed: false,
+        },
+      ],
     });
     expect(await updateEvents(own)).toEqual([
       {

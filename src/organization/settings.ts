@@ -1,5 +1,10 @@
 import type { Actor } from '../core/actor.ts';
-import { BUILT_IN_DAYS, lengthInDays, periodsTouching } from '../core/calendar/calendar-day.ts';
+import {
+  BUILT_IN_DAYS,
+  type CalendarPeriod,
+  lengthInDays,
+  periodsTouching,
+} from '../core/calendar/calendar-day.ts';
 import { dateIn } from '../core/calendar/time-zone.ts';
 import { type HoursRange, toWeekdays, type Weekday } from '../core/calendar/working-calendar.ts';
 import { Refusal } from '../core/refusal.ts';
@@ -69,7 +74,7 @@ export async function getCalendar({ db }: Pick<Deps, 'db'>, actor: Actor): Promi
 export type CalendarDayView = CalendarDayValues;
 
 export type ListedCalendarDayView = CalendarDayView & {
-  occurrences: { startDate: string; endDate: string; lengthDays: number }[];
+  occurrences: (CalendarPeriod & { lengthDays: number })[];
 };
 
 /** A stored entry as the contract's `CalendarDay` and the event builders show it. */
@@ -108,10 +113,9 @@ export async function listCalendarDays(
     const periods = periodsTouching(toCalendarDay(row), year);
     const [first] = periods;
     if (!first) return [];
-    const occurrences = periods.map(({ startDate, endDate }) => ({
-      startDate,
-      endDate,
-      lengthDays: lengthInDays(startDate, endDate),
+    const occurrences = periods.map((period) => ({
+      ...period,
+      lengthDays: lengthInDays(period.startDate, period.endDate),
     }));
     return [{ start: first.startDate, item: { ...toCalendarDayView(row), occurrences } }];
   });

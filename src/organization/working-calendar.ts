@@ -30,7 +30,7 @@ export function toCalendarDay(row: CalendarDayRow): CalendarDay {
     startDate: row.start_date,
     lengthDays: row.length_days,
     repeats: row.repeats,
-    changedYears: [],
+    changedYears: row.changed_years,
   };
   if (row.kind === 'holiday') return { ...entry, kind: 'holiday' };
   // The table's check guarantees seasonal rows carry both hours.

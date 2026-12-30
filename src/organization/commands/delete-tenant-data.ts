@@ -51,6 +51,7 @@ export const TENANT_DATA_TABLES = [
   'role_grants',
   'audit_events',
   'users',
+  'calendar_day_changes',
   'calendar_days',
   'working_calendars',
   'sla_policies',

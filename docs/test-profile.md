@@ -292,3 +292,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-30: the entries of `GET /calendar/days` have names, a length, `repeats`, `builtIn`, and `occurrences`, and no `label` or `endDate`; the kind `ramadan` is now `seasonal_hours`; a start date outside 1970-01-01 to 2200-12-31 is refused, and so is a length over 366 days; National Day is yearly; no deadline moved (issue #112).
 - 2026-12-30: the seeded Acme picks the five known days through the new `GET /calendar/suggestions` and `POST /calendar/suggestions/{builtIn}/accept`, so `GET /calendar/days?year=2026` is now empty, National Day starts in 2027, and the record of changes has five `calendar_day.added` events by `it@acme.sa`; no deadline moved (issue #112).
 - 2026-12-30: an invitation can be sent again, and only its newest link works (issue #113).
+- 2026-12-30: each occurrence of `GET /calendar/days` has `repeatYear` and `changed`; no date and no deadline moved (issue #112).
