@@ -600,3 +600,46 @@ describe('updateCalendarDay on an entry with changed years', () => {
     ]);
   });
 });
+
+describe('the shortest working day, on an edit (FR-1.16)', () => {
+  const entries = [
+    ['a season', 2031, season, (own: Tenant) => addCalendarDay(t.deps, adminOf(own), season)],
+    ['the built-in Ramadan', 2027, ramadan, (own: Tenant) => builtInDay(t.deps, own, 'ramadan')],
+  ] as const;
+
+  it.each(entries)('refuses 59 minutes for %s, writing nothing', async (_, year, entry, make) => {
+    const own = await makeTenant(t.deps);
+    const dayId = await make(own);
+    const before = await rowOf(dayId);
+
+    const refusal = await refusalOf(
+      updateCalendarDay(t.deps, adminOf(own), {
+        dayId,
+        ...entry,
+        hours: { start: '10:00', end: '10:59' },
+      }),
+    );
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'hours', code: 'invalid_value' }]);
+    expect(await rowOf(dayId)).toEqual(before);
+    expect(await updateEvents(own)).toEqual([]);
+    expect((await daysOf(own, year)).map((day) => day.id)).toContain(dayId);
+  });
+
+  it.each(entries)('accepts 60 minutes for %s', async (_, year, entry, make) => {
+    const own = await makeTenant(t.deps);
+    const dayId = await make(own);
+
+    await updateCalendarDay(t.deps, adminOf(own), {
+      dayId,
+      ...entry,
+      hours: { start: '10:00', end: '11:00' },
+    });
+
+    expect((await daysOf(own, year)).find((day) => day.id === dayId)?.hours).toEqual({
+      start: '10:00',
+      end: '11:00',
+    });
+  });
+});

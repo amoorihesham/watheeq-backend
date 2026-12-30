@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.31.0
+  version: 0.32.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1577,11 +1577,12 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendar
+      x-shortest-day-minutes: 60
       summary: Change the working week and hours; applies to every running clock (FR-1.6)
       description: |
         Needs `org.manage`.
         `timezone` is any IANA time zone name; an unknown one is 422 `invalid_value` on `timezone`.
-        `workDays` has no duplicates and is not empty, and `workingHours.end` is after `workingHours.start`; otherwise 422 `invalid_value` on the field.
+        `workDays` has no duplicates and is not empty, and `workingHours` lasts at least 60 minutes (`x-shortest-day-minutes`); otherwise 422 `invalid_value` on the field.
         Every running clock is recomputed on the next read and the next escalation check; an alert already sent is never sent again or taken back, and no notification is written for the change.
         Writes `calendar.updated` to the record of changes.
       requestBody:
@@ -1660,6 +1661,7 @@ paths:
     post:
       tags: [organization]
       operationId: addCalendarDay
+      x-shortest-day-minutes: 60
       summary: Add a holiday or seasonal hours (FR-1.3)
       description: |
         Needs `org.manage`.
@@ -1667,6 +1669,7 @@ paths:
         The record of changes shows who made the change and when, and a change in the past is visible there.
         Send every key; `hours` is required for `seasonal_hours` and null for `holiday`.
         One rule counts per day: a holiday wins, then Ramadan (`builtIn` `ramadan`), then other seasonal hours, then the normal hours.
+        Seasonal hours last at least 60 minutes (`x-shortest-day-minutes`): 422 `invalid_value` on `hours`.
         Two seasonal entries may not share a day in any year, except with the built-in Ramadan: 422 `overlaps` on `startDate`.
         A yearly entry that would reach its own next year is 422 `invalid_value` on `lengthDays`.
         A company may close for as long as it wants, every year too; deadlines then fall after the closure. After 2200-12-31 no entry counts.
@@ -1698,6 +1701,7 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendarDay
+      x-shortest-day-minutes: 60
       summary: Change a holiday or seasonal hours (FR-1.3)
       description: |
         Needs `org.manage`.
@@ -3557,6 +3561,7 @@ components:
           $ref: '#/components/schemas/HoursRange'
     HoursRange:
       type: object
+      description: From `start` to `end` on the same day, 60 minutes or more.
       required: [start, end]
       properties:
         start: { $ref: '#/components/schemas/TimeOfDay' }

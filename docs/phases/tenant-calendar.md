@@ -1,7 +1,7 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a to 1e are built and reviewed; 1f, from Q11, is specified and not built; nothing is merged; every question to the owner is answered.
+Status: approved, 2026-12-30; 1a to 1e are built and reviewed; 1f, from Q11, is built and not yet reviewed; nothing is merged; every question to the owner is answered.
 Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md), [T10](tenant-calendar/T10-no-work-left.md), [T12](tenant-calendar/T12-pause-across-a-season.md), [T15](tenant-calendar/T15-close-as-long-as-you-want.md), [T16](tenant-calendar/T16-shortest-working-day.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 
@@ -607,7 +607,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1f - the shortest working day (contract 0.32.0, breaking)
 
-- [ ] T16 The shortest working day is one hour
+- [x] T16 The shortest working day is one hour
   - What: working hours and seasonal hours under 60 minutes are refused in the rules, the contract, and the database (migration 0052); FR-1.16 in `prd.md`.
   - Done when: a week of one minute, which makes the request pages take 2 seconds and more on the running profile once Ramadan is removed, is refused there; 60 minutes are accepted and 59 refused on every write that takes hours.
   - Test: the edges by hand, each command and constraint, and a request with the largest SLA on a week of one hour.
@@ -625,7 +625,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 | 1d-1. Room for a changed year | `feat/calendar-years` | T7, T9 | Nothing yet: each period in the list names its year | 30 | nothing can change a year yet, and no date or deadline moves |
 | 1d-2. Change one year | `feat/calendar-change-year` | T8 | This year's Eid moves by a day and next year's stays | 24, built | the edits below it already treat a changed year right |
 | 1e. Closing for long | `fix/calendar-without-work` | T10, T12, T15 | The company closes for all of 2028 and the request pages keep working | 25, built | a clock can no longer fail, whatever is stored |
-| 1f. Shortest day | `fix/shortest-working-day` | T16 | A week of one minute is refused | 14 | it only adds a refusal |
+| 1f. Shortest day | `fix/shortest-working-day` | T16 | A week of one minute is refused | 14, built | it only adds a refusal |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
 - **1b-1:** the helper, 10 changed tests, `prd.md`, this plan, and the five specs of 1b.

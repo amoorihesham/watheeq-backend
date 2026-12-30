@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1f, question Q11.
 Needs: [T15](T15-close-as-long-as-you-want.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -150,7 +150,17 @@ The longest working time a request can have is 260 days accepted while the day w
    - Ramadan picked again and edited to 10:00 to 10:59 is 422 on `hours`.
 
    Restart the profile afterwards, because the setup changes the seeded policy and calendar.
-   Seen:
+   Seen (2026-12-30, profile built from the code of commit 2), the new opinion accepted and Ramadan removed, three reads each:
+
+   | Write | Answer | Request detail | `deadlineAt` |
+   |---|---|---|---|
+   | none, normal hours | - | 8 to 10 ms | `2027-11-18T07:00:00.000Z` |
+   | Sunday 08:00 to 08:01 | 422 `invalid_value` on `workingHours` | 7 to 8 ms | unchanged |
+   | Sunday 08:00 to 09:00 | 200 | 44 to 46 ms | `2072-12-18T06:00:00.000Z` |
+   | Ramadan picked, then edited to 10:00 to 10:59 | 201, then 422 `invalid_value` on `hours` | - | - |
+
+   The log had no "unhandled error" and no "firing escalations failed".
+   After a restart, `check-profile.ts before-restart` passed with 129 `ok` lines.
 
 ## Tests
 
@@ -192,20 +202,21 @@ Searched in every test, fixture, and answer key:
 ## Guards and mutations
 
 Write the count of each run here, only from runs that were made.
+Each run was `src/organization`, `test/calendar-entries-migration.test.ts`, and `test/calendar-edits.test.ts`: 819 tests, all passing without a mutation, and no test timed out.
 - Allow 59 minutes: the 59 rows fail.
-  Result:
+  Result: 8 failed: the three 59 rows of the rule, the four command refusals of 59 minutes, and the HTTP refusals.
 - Ask for 61: the 60 rows fail.
-  Result:
+  Result: 11 failed, among them the three 60 rows, "a short day", and the four command cases of 60.
 - Compare hours only, not minutes: 09:59 to 10:58 fails.
-  Result:
+  Result: 1 failed: 09:59 to 10:58.
 - Put "end after start" back in `checkCalendar` alone, then in `checkCalendarDay` alone: that side's rows and its commands fail.
-  Result:
+  Result: in `checkCalendar` 5 failed (three rows, the update of the week, HTTP); in `checkCalendarDay` 7 failed (three rows, the add and both edits, HTTP).
 - Take the `checkCalendar` call out of `update-calendar.ts`, and the `checkCalendarDay` call out of the add and of the update, each in turn: that command's refusal fails.
-  Result:
+  Result: week 7 failed, add 12, edit 15; each includes that command's refusals of 59 minutes.
 - Leave each constraint out of the migration in turn: its schema test fails.
-  Result:
+  Result: 1 failed each: the test of that constraint.
 - Change the number in the contract: the test of `x-shortest-day-minutes` fails.
-  Result:
+  Result: 1 failed, with `addCalendarDay` at 61.
 
 ## Edge cases
 

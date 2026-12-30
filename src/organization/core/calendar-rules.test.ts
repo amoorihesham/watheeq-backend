@@ -35,7 +35,7 @@ describe('checkCalendar', () => {
     },
     {
       name: 'a short day',
-      input: { ...valid, workingHours: { start: '09:00', end: '09:01' } },
+      input: { ...valid, workingHours: { start: '09:00', end: '10:00' } },
       errors: [],
     },
     {
@@ -93,6 +93,38 @@ const RAMADAN: CalendarDay = {
   changedYears: [],
   hours: { start: '10:00', end: '16:00' },
 };
+
+/* The shortest working day is one hour (FR-1.16), for normal and for seasonal hours alike. */
+describe('the shortest working day', () => {
+  const rows = [
+    ['08:00', '09:00', true],
+    ['08:00', '08:59', false],
+    ['09:59', '10:59', true],
+    ['09:59', '10:58', false],
+    ['22:59', '23:59', true],
+    ['23:00', '23:59', false],
+    ['00:00', '23:59', true],
+    ['08:00', '08:00', false],
+    ['17:00', '08:00', false],
+  ] as const;
+
+  it.each(rows)('hours of %s to %s are accepted: %s', (start, end, accepted) => {
+    const hours = { start, end };
+    const { input } = season('2027-07-01', 62, 'yearly');
+    const ramadan = { ...input, startDate: '2027-02-08', lengthDays: 30, hours };
+    const errors = (field: string) => (accepted ? [] : invalid(field));
+
+    expect(checkCalendar({ ...valid, workingHours: hours })).toEqual(errors('workingHours'));
+    expect(checkCalendarDay({ ...input, hours }, null, [])).toEqual(errors('hours'));
+    expect(checkCalendarDay(ramadan, 'ramadan', [])).toEqual(errors('hours'));
+  });
+
+  it('accepts one work day of one hour', () => {
+    const calendar = { ...valid, workingHours: { start: '08:00', end: '09:00' } };
+
+    expect(checkCalendar({ ...calendar, workDays: ['sunday'] })).toEqual([]);
+  });
+});
 
 describe('trimNames', () => {
   it('trims both names and nothing else', () => {

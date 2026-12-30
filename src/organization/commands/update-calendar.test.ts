@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
+import { builtInDay, insertDay } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { addRequester, makeTenant } from '../../../test/support/tenant.ts';
@@ -197,5 +198,36 @@ describe('updateCalendar', () => {
     expect(first).toBeDefined();
     expect(second?.fromEndTime).toBe(first?.toEndTime);
     expect((await getCalendar(t.deps, admin)).workingHours.end).toBe(second?.toEndTime);
+  });
+});
+
+describe('the shortest working day (FR-1.16)', () => {
+  const hours = (end: string) => input({ workingHours: { start: '08:00', end } });
+
+  it('refuses 59 minutes beside a Ramadan of 6 hours, writing nothing', async () => {
+    const own = await makeTenant(t.deps);
+    await builtInDay(t.deps, own, 'ramadan');
+
+    const refusal = await refusalOf(updateCalendar(t.deps, adminOf(own), hours('08:59')));
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'workingHours', code: 'invalid_value' }]);
+    expect(await calendarEvents(own)).toEqual([]);
+    expect(await getCalendar(t.deps, adminOf(own))).toEqual(DEFAULT);
+  });
+
+  it('accepts 60 minutes beside a season of 60', async () => {
+    const own = await makeTenant(t.deps);
+    await insertDay(t.deps.db, own.tenantId, {
+      startDate: '2027-07-01',
+      hours: { start: '10:00', end: '11:00' },
+    });
+
+    await updateCalendar(t.deps, adminOf(own), hours('09:00'));
+
+    expect((await getCalendar(t.deps, adminOf(own))).workingHours).toEqual({
+      start: '08:00',
+      end: '09:00',
+    });
   });
 });

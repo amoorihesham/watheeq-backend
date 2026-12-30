@@ -416,3 +416,62 @@ describe('the constraints of calendar_days', () => {
     await insertRow(await emptyTenant(), row);
   });
 });
+
+describe('the shortest working day in the database (migration 0052)', () => {
+  const t = useTestDeps();
+
+  async function tenantWithWeek(end: string) {
+    const { id } = await t.deps.db
+      .insertInto('tenants')
+      .values({ name: 'Hours', created_at: at })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await t.deps.db
+      .insertInto('working_calendars')
+      .values({
+        tenant_id: id,
+        time_zone: 'Asia/Riyadh',
+        work_days: ['sunday'],
+        working_start: '09:59',
+        working_end: end,
+        updated_at: at,
+      })
+      .execute();
+    return id;
+  }
+
+  const insertEntry = (tenantId: string, hours: { start: string; end: string } | null) =>
+    t.deps.db
+      .insertInto('calendar_days')
+      .values({
+        tenant_id: tenantId,
+        kind: hours ? 'seasonal_hours' : 'holiday',
+        name_ar: 'دوام',
+        name_en: 'Hours',
+        start_date: '2027-05-04',
+        length_days: 1,
+        repeats: 'once',
+        hours_start: hours?.start ?? null,
+        hours_end: hours?.end ?? null,
+      })
+      .execute();
+
+  it('refuses a week of 59 minutes by name and stores one of 60', async () => {
+    await expect(tenantWithWeek('10:58')).rejects.toMatchObject({
+      code: CHECK_VIOLATION,
+      constraint: 'working_calendars_shortest_day',
+    });
+    await tenantWithWeek('10:59');
+  });
+
+  it('refuses seasonal hours of 59 minutes by name, and stores 60 and a holiday', async () => {
+    const tenantId = await tenantWithWeek('10:59');
+
+    await expect(insertEntry(tenantId, { start: '09:59', end: '10:58' })).rejects.toMatchObject({
+      code: CHECK_VIOLATION,
+      constraint: 'calendar_days_shortest_hours',
+    });
+    await insertEntry(tenantId, { start: '09:59', end: '10:59' });
+    await insertEntry(tenantId, null);
+  });
+});

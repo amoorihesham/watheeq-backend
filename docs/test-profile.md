@@ -296,3 +296,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-30: each occurrence of `GET /calendar/days` has `repeatYear` and `changed`; no date and no deadline moved (issue #112).
 - 2026-12-30: one year of a yearly entry can be changed (`PUT /calendar/days/{id}/years/{repeatYear}`) and put back (`DELETE` on the same path), and a test that changes a year puts it back; nothing changes for the seed or its deadlines.
 - 2026-12-30: a holiday may close the company for any number of days up to 2200-12-31, or for 365 days every year; no seeded value and no deadline moved (issue #112).
+- 2026-12-30: working hours and seasonal hours last at least 60 minutes; no seeded value and no deadline moved.
