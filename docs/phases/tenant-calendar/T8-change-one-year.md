@@ -122,7 +122,7 @@ New schema, before `CalendarDayOccurrence`:
 
 Other text:
 - The `organization` tag's table: "`changeCalendarDayYear`, `resetCalendarDayYear` | IT-Admin, Tenant-Admin", and FR-1.11 beside the FR numbers above it.
-- `updateCalendarDay`: "A year that has its own start date and length (`changeCalendarDayYear`) keeps them", and "put that year back or change it first" after the refusal.
+- `updateCalendarDay`: "A year that has its own start date and length (`changeCalendarDayYear`) keeps them"; "put that year back or change it first" after the refusal about the years before and after it, and "put that year back first" after the refusal of a move of more than 183 days.
 - `CalendarDayInput.startDate`: "A yearly entry never falls before it, except a first year changed with `changeCalendarDayYear`."
 - `InvalidTransition`: add "a year of a holiday that cannot go back to its expected date" to the list after `invalid_transition`.
 - `AuditEvent`, after `calendar_day.updated`: "`calendar_day.year_changed`, `calendar_day.year_reset`: `builtIn`, `repeatYear`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`. `targetType` `calendar_day`, `targetId` the day's ID."
@@ -347,13 +347,24 @@ Guards beside this list, over the same set:
 - Take the permission check out of `getCalendarDayYear`.
   Result: 1 failed: "reads one year back only for a caller who may manage the organization", a test added for it.
 
+After the review of 1d-2, in contract text and tests only; the product code did not change.
+- The refusal of a move of more than 183 days is lifted only by putting the year back, so the contract now says so apart from the refusal about the years before and after.
+  `routes.test.ts` shows it: the New Year move stays 422 after 2028 is changed again, and is 200 once 2028 is put back.
+- `calendar-rules.test.ts` has a season's year that runs past New Year onto another season, and `register-operation.test.ts` now tries `1448.5`, `1e3`, and `+1448`.
+- Ask the other seasons in `yearCollides` for the period's first year only (`yearOf(period.startDate)` for its end too).
+  Result: 1 failed of 102 in `calendar-rules.test.ts`: "past New Year".
+- Cut the fraction off a whole number in a path.
+  Result: 1 failed of 20 in `register-operation.test.ts`: the whole number in a path.
+- Read the path number with `Number.parseInt`.
+  Result: 1 failed of 20 in `register-operation.test.ts`: the same case.
+
 ## Edge cases
 
 - **The changed period lands in another Gregorian year:** the list of that year shows it, with the same `repeatYear`.
 - **An alert already sent for a deadline that then moves:** it stays sent (FR-1.6).
 - **A past year:** allowed, as past dates are everywhere in the calendar.
 - **A length up to 366 where the rule stops at 353 or 365:** the neighbours decide, so a year has room only when they leave it.
-- **A changed holiday that leaves more than 366 days without work:** possible until T10, as it is with a new entry today; both ship in one release.
+- **A changed holiday that leaves more than 366 days without work:** allowed for good, as it is with a new entry, since every clock now ends; see [T15](T15-close-as-long-as-you-want.md).
 - **The entry removed right after a successful change, before the reply is read:** the reply is 404, as it is for `updateCalendarDay` today.
 
 ## Acceptance criteria

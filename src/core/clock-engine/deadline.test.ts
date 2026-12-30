@@ -47,7 +47,7 @@ describe('addWorkingMinutes refuses what cannot be a clock', () => {
     expect(() => addWorkingMinutes(start, 60, { ...fr12, workDays: [] })).toThrow(/no work days/);
   });
 
-  it('a calendar whose every day is a holiday', () => {
+  it('counts on after the 1,826 days of a holiday that covers five years', () => {
     const allHoliday: WorkingCalendar = {
       ...fr12,
       days: [
@@ -61,7 +61,8 @@ describe('addWorkingMinutes refuses what cannot be a clock', () => {
         },
       ],
     };
-    expect(() => addWorkingMinutes(start, 60, allHoliday)).toThrow(/no working day/);
+    // To 2030-12-31; Wednesday 1 January 2031 works.
+    expect(addWorkingMinutes(start, 60, allHoliday).toISOString()).toBe('2031-01-01T06:00:00.000Z');
   });
 });
 

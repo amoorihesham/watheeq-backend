@@ -12,6 +12,8 @@ import {
   fireEscalations,
   listEscalationCandidates,
 } from '../src/requests/commands/fire-escalations.ts';
+import { reassignRequest } from '../src/requests/commands/reassign-request.ts';
+import { listRequests } from '../src/requests/list-requests.ts';
 import { getRequestDetail } from '../src/requests/request-detail.ts';
 import { createSweep } from '../src/sweep/sweep.ts';
 import { testActor } from './support/actors.ts';
@@ -372,5 +374,63 @@ describe('calendar edits against running clocks and alerts', () => {
     expect(passes[0]?.fields.requests as number).toBeGreaterThan(0);
     // The pass is the real one: it fired this tenant's moved 70% alert (Tuesday 17 17:00) once.
     expect((await escalationRows(id)).map((row) => row.level)).toEqual(['sla_at_risk']);
+  });
+
+  /*
+   * Closed from Monday 2026-11-09 for 63,605 days, to 2200-12-31. Two requests submitted on Sunday
+   * 8 November at 10:00 have a notice time of 8 hours: 7 on that Sunday, and 1 on Thursday
+   * 1 January 2201, so both are due 2201-01-01T09:00+03:00.
+   */
+  it('pages the triage queue on deadlines in 2201', async () => {
+    const tenant = await newTenant();
+    const sun = '2026-11-08T10:00:00+03:00';
+    await addCalendarDay(depsAt(sun), adminOf(tenant), companyHoliday('2026-11-09', 63605));
+    const first = await submitRequest(depsAt(sun), tenant, 'First');
+    const second = await submitRequest(depsAt(sun), tenant, 'Second');
+    const page = (cursor?: string) =>
+      listRequests(depsAt(sun), gcOf(tenant), {
+        queue: 'triage',
+        limit: 1,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+
+    const one = await page();
+    const two = await page(one.nextCursor ?? 'none');
+
+    const items = [...one.items, ...two.items];
+    expect(items.map((item) => item.id).sort()).toEqual([first.id, second.id].sort());
+    expect(items.map((item) => item.clock?.deadlineAt)).toEqual([
+      '2201-01-01T06:00:00.000Z',
+      '2201-01-01T06:00:00.000Z',
+    ]);
+    expect(two.nextCursor).toBeNull();
+  });
+
+  /*
+   * The same closure over a request accepted on Sunday 8 November at 08:00: only that day ever
+   * counts, 540 of 5400 minutes. Without it the request was due on 19 November 2026.
+   */
+  it('alerts nobody while the company is closed, also on a handover, and catches up once it opens', async () => {
+    const tenant = await newTenant();
+    const june = '2027-06-06T10:00:00+03:00';
+    const id = await openAt(tenant, SUN_8_0800);
+    const dayId = await addCalendarDay(
+      depsAt(SUN_8_1000),
+      adminOf(tenant),
+      companyHoliday('2026-11-09', 63605),
+    );
+
+    expect(await levelsAt(tenant, id, june)).toEqual([]);
+    await reassignRequest(depsAt(june), gcOf(tenant), id, { handlerId: tenant.handlerTwo.id });
+    expect(await escalationRows(id)).toEqual([]);
+    expect(await notificationRows(id, 'sla_at_risk')).toEqual([]);
+
+    await removeCalendarDay(depsAt(june), adminOf(tenant), { dayId });
+    expect(await levelsAt(tenant, id, june)).toEqual([
+      'sla_at_risk',
+      'sla_breached',
+      'sla_breached_escalated',
+    ]);
+    expect(await levelsAt(tenant, id, june)).toEqual([]);
   });
 });

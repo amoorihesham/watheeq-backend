@@ -123,6 +123,16 @@ const winter: Entry = {
   hours: { start: '09:00', end: '15:00' },
 };
 
+/** A closure of the company: one holiday, once. */
+const closed = (startDate: string, lengthDays: number): Entry => ({
+  kind: 'holiday',
+  builtIn: null,
+  startDate,
+  lengthDays,
+  repeats: 'once',
+  changedYears: [],
+});
+
 /** A calendar that holds only the named entries. */
 const only = (...entries: Entry[]): Calendar => ({ holidays: [], ramadan: [], entries });
 
@@ -624,6 +634,17 @@ export const nfr7Cases: readonly DeadlineCase[] = [
     deadlineDayHours: { open: '09:00', close: '15:00' },
   },
   {
+    id: 'Q43',
+    covers: 'a pause across the start of a season',
+    start: '2027-06-30T10:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(summer),
+    pauses: [{ from: '2027-06-30T15:00+03:00', to: '2027-07-01T07:30+03:00' }],
+    // need 9h; Wed 10:00-15:00 = 5h (4); paused until Thu 07:30; Thu (summer) 07:30-11:30 = 4h
+    expectedDeadline: '2027-07-01T11:30+03:00',
+    deadlineDayHours: { open: '07:00', close: '14:00' },
+  },
+  {
     id: 'Q44',
     covers: 'a holiday early in the next year',
     start: '2027-12-30T14:00+03:00',
@@ -632,6 +653,39 @@ export const nfr7Cases: readonly DeadlineCase[] = [
     pauses: [],
     // need 18h; Thu 14:00-17:00 = 3h (15); Fri, Sat weekend; Sun 9h (6); Mon 3 Jan off; Tue 08:00-14:00 = 6h
     expectedDeadline: '2028-01-04T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q45',
+    covers: 'closed for all of one year',
+    start: '2026-12-30T10:00+03:00',
+    durationMinutes: 3 * DAY,
+    calendar: only(closed('2027-01-01', 365)),
+    pauses: [],
+    // need 27h; Wed 10:00-17:00 = 7h (20); Thu 9h (11); 2027 closed; Sun 2 Jan 2028 9h (2); Mon 2h
+    expectedDeadline: '2028-01-03T10:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q46',
+    covers: 'closed for all of a leap year',
+    start: '2027-12-30T10:00+03:00',
+    durationMinutes: 3 * DAY,
+    calendar: only(closed('2028-01-01', 366)),
+    pauses: [],
+    // need 27h; Thu 7h (20); 2028 closed; Mon 1 Jan 2029 9h (11); Tue 9h (2); Wed 2h
+    expectedDeadline: '2029-01-03T10:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q47',
+    covers: 'closed for three years',
+    start: '2026-12-30T10:00+03:00',
+    durationMinutes: 3 * DAY,
+    calendar: only(closed('2027-01-01', 1096)),
+    pauses: [],
+    // need 27h; Wed 7h (20); Thu 9h (11); closed to 31 Dec 2029; Tue 1 Jan 2030 9h (2); Wed 2h
+    expectedDeadline: '2030-01-02T10:00+03:00',
     deadlineDayHours: normalDay,
   },
 ];

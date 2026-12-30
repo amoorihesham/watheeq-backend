@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.30.0
+  version: 0.31.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1669,6 +1669,7 @@ paths:
         One rule counts per day: a holiday wins, then Ramadan (`builtIn` `ramadan`), then other seasonal hours, then the normal hours.
         Two seasonal entries may not share a day in any year, except with the built-in Ramadan: 422 `overlaps` on `startDate`.
         A yearly entry that would reach its own next year is 422 `invalid_value` on `lengthDays`.
+        A company may close for as long as it wants, every year too; deadlines then fall after the closure. After 2200-12-31 no entry counts.
         Writes `calendar_day.added` to the record of changes, without the names.
       requestBody:
         required: true
@@ -1702,7 +1703,8 @@ paths:
         Needs `org.manage`.
         Replaces the entry in every year, past years included; the same rules as `addCalendarDay`, and an entry does not overlap itself.
         A year that has its own start date and length (`changeCalendarDayYear`) keeps them; every other year follows the new values.
-        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts, or when the edit would move that year's expected start by more than 183 days, because its own dates would then belong to another period; put that year back or change it first.
+        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts; put that year back or change it first.
+        422 `overlaps` on `startDate` also when the edit would move that year's expected start by more than 183 days, because its own dates would then belong to another period; put that year back first, since changing its dates does not lift this.
         Such a year is dropped when the entry becomes one-time, now starts in a later year, or would now expect that year to start after 2200-12-31; `droppedYears` in the record of changes lists the years.
         A built-in entry keeps its `builtIn` and its `kind`; another kind is 422 `invalid_value` on `kind`.
         Writes `calendar_day.updated` to the record of changes, without the names.
@@ -1762,7 +1764,7 @@ paths:
         A second call replaces the first, and dates equal to the expected ones are kept as a change too, so a later edit of the entry does not move them.
         The names and hours are the entry's and cannot differ in one year.
         The year must start after the year before it ends, and end before the year after it starts; for the entry's first year, the year before is the one it would have had. It may start before the entry's own `startDate`.
-        422 `overlaps` on `startDate` when it does not, or when a year of seasonal hours shares a day with other seasonal hours that are not the built-in Ramadan.
+        422 `overlaps` on `startDate` when it does not, or when a year of seasonal hours other than the built-in Ramadan shares a day with other such seasonal hours.
         404 for a one-time entry, and for a year before the entry's first or one that would start after 2200-12-31.
         Every running clock recomputes, and an alert already sent stays sent.
         Writes `calendar_day.year_changed` to the record of changes.
@@ -1794,7 +1796,7 @@ paths:
         Needs `org.manage`.
         The year follows the entry's own start date and length again; read the list to see where it falls.
         204 also when the year was not changed; then nothing is written.
-        409 `invalid_transition` when the expected period would now share a day with, or change places with, another changed year of this entry, or share a day with other seasonal hours; change that one first.
+        409 `invalid_transition` when the expected period would now share a day with, or change places with, another changed year of this entry, or, for seasonal hours other than the built-in Ramadan, share a day with other such seasonal hours; change that one first.
         404 as for `changeCalendarDayYear`.
         Every running clock recomputes, and an alert already sent stays sent.
         Writes `calendar_day.year_reset` to the record of changes.
@@ -2623,7 +2625,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     InvalidTransition:
-      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request; a year of a holiday that cannot go back to its expected date), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
+      description: 'The action breaks a state rule. Codes: `invalid_transition` (a refused move, close, withdraw, or message on a closed request; a year of a holiday or seasonal hours that cannot go back to its expected date), `not_in_triage`, `not_in_approval` (approve or send-back outside Approval), `self_approval` (a section manager approving or sending back a request they handle or filed), `question_already_open` (a question while one is open), `already_paused` (a question while the request waits on the court, or a court wait while a question is open: a request has at most one open pause), `tenant_suspended`, `tenant_ended` (the tenant is suspended or read-only, so nothing changes).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -3586,8 +3588,8 @@ components:
         lengthDays:
           type: integer
           minimum: 1
-          maximum: 366
-          description: Calendar days, weekends included. At most 365 for a yearly entry, and 353 for a yearly Ramadan or Eid, so that it ends before its next year.
+          maximum: 84371
+          description: Calendar days, weekends included. A one-time entry may have any length whose last day is not after 2200-12-31. At most 365 for a yearly entry, and 353 for a yearly Ramadan or Eid, so that it ends before its next year. A length from 1 to 84,371 that breaks these limits is 422 `invalid_value`.
         repeats:
           type: string
           enum: [once, yearly]
@@ -3635,7 +3637,7 @@ components:
       required: [startDate, lengthDays]
       properties:
         startDate: { type: string, format: date, description: 'The first day of this year''s period, from 1970-01-01 to 2200-12-31; a date outside is 422 `invalid_value`.' }
-        lengthDays: { type: integer, minimum: 1, maximum: 366, description: 'Calendar days, weekends included.' }
+        lengthDays: { type: integer, minimum: 1, maximum: 84371, description: 'Calendar days, weekends included. The entry''s next year sets the limit, see `changeCalendarDayYear`.' }
     CalendarDayOccurrence:
       type: object
       required: [repeatYear, startDate, endDate, lengthDays, changed]

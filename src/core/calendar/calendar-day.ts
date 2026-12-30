@@ -35,6 +35,11 @@ export type CalendarPeriod = {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * The last date the calendar holds: no entry starts after it, a one-time entry ends by it, and no
+ * clock counts an entry after it.
+ */
+export const LAST_DATE = '2200-12-31';
 /** The built-in entries that repeat by the Hijri calendar; all others repeat by the Gregorian. */
 const HIJRI_DAYS: readonly BuiltInDay[] = ['ramadan', 'eid_al_fitr', 'eid_al_adha'];
 

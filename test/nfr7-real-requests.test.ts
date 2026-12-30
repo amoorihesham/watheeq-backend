@@ -3,6 +3,7 @@ import type { Actor } from '../src/core/actor.ts';
 import { periodsTouching } from '../src/core/calendar/calendar-day.ts';
 import { type DeadlineCase, nfr7Cases } from '../src/core/clock-engine/nfr7-cases.ts';
 import { permissionsOf, type Role } from '../src/core/permissions.ts';
+import { addCalendarDay } from '../src/organization/commands/add-calendar-day.ts';
 import { getWorkingCalendar } from '../src/organization/working-calendar.ts';
 import { fixedNow } from '../src/platform/time/now.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
@@ -27,6 +28,7 @@ import { addRequester, makeTenant } from './support/tenant.ts';
  * - The tenant is provisioned at the case's start instant and the five built-in entries are picked
  *   then, so its calendar starts them at the next date from that day: Ramadan and Eid in March and
  *   May 2026 exist only for a tenant that picked them in 1447.
+ * - A case's own entry, such as a season, is then added with `addCalendarDay` by the Tenant-Admin.
  * - The request is submitted and accepted at `start`, so the SLA clock starts there (FR-4.6).
  * - The key states a duration in minutes, which the SLA table cannot always give (Q21 is one day,
  *   and no row is). So the request's snapshotted `sla_minutes` (FR-1.5) is set to the case's
@@ -56,6 +58,21 @@ async function replay(c: DeadlineCase, way: Way) {
   const at = (instant: string) => ({ ...t.deps, now: fixedNow(new Date(instant)) });
   const tenant = await makeTenant(at(c.start));
   await pickBuiltIns(at(c.start), tenant);
+  const admin = actorOf(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+  for (const entry of c.calendar.entries ?? []) {
+    // No case with a pause has one of these yet; it must not pass by being skipped.
+    if (entry.builtIn !== null || entry.changedYears.length > 0)
+      throw new Error(`${c.id}: a built-in entry or a changed year is not replayed`);
+    await addCalendarDay(at(c.start), admin, {
+      kind: entry.kind,
+      nameAr: 'دوام الصيف',
+      nameEn: 'Summer hours',
+      startDate: entry.startDate,
+      lengthDays: entry.lengthDays,
+      repeats: entry.repeats,
+      hours: entry.kind === 'seasonal_hours' ? entry.hours : null,
+    });
+  }
   const gc = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
   const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, ['handler']);
   const requesterRow = await addRequester(at(c.start), tenant, 'Sara');
@@ -126,7 +143,7 @@ async function replay(c: DeadlineCase, way: Way) {
 
 describe('NFR-7 answer key replayed through the real commands', () => {
   it('replays every answer-key case that has pauses', () => {
-    expect(withPauses.map((c) => c.id)).toEqual(['Q19', 'Q20', 'Q21', 'Q22', 'Q25', 'Q26']);
+    expect(withPauses.map((c) => c.id)).toEqual(['Q19', 'Q20', 'Q21', 'Q22', 'Q25', 'Q26', 'Q43']);
   });
 
   for (const way of WAYS) {
@@ -155,6 +172,12 @@ describe('NFR-7 answer key replayed through the real commands', () => {
           (p) => p.day.builtIn === 'ramadan' && p.startDate === from && p.endDate === to,
         );
         expect(range, `Ramadan ${from} to ${to} is picked`).toBeDefined();
+      }
+
+      for (const entry of c.calendar.entries ?? []) {
+        expect(picked.days, `${entry.kind} from ${entry.startDate} is stored`).toContainEqual(
+          entry,
+        );
       }
 
       expect(deadlineAt).toBe(new Date(c.expectedDeadline).toISOString());

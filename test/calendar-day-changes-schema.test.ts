@@ -65,14 +65,14 @@ describe('calendar_day_changes', () => {
     ['a start on 1969-12-31', { repeatYear: 1450, startDate: '1969-12-31' }, 'start_date'],
     ['a start on 2201-01-01', { repeatYear: 1450, startDate: '2201-01-01' }, 'start_date'],
     ['a length of 0', { repeatYear: 1450, lengthDays: 0 }, 'length'],
-    ['a length of 367', { repeatYear: 1450, lengthDays: 367 }, 'length'],
+    ['a length of 84,372', { repeatYear: 1450, lengthDays: 84_372 }, 'length'],
   ])('refuses %s', async (_name, change, constraint) => {
     await expect(addChange(change)).rejects.toMatchObject(check(constraint));
   });
 
   it('accepts the first and last value of each range', async () => {
     await addChange({ repeatYear: 1389, startDate: '1970-01-01', lengthDays: 1 });
-    await addChange({ repeatYear: 2200, startDate: '2200-12-31', lengthDays: 366 });
+    await addChange({ repeatYear: 2200, startDate: '2200-12-31', lengthDays: 84_371 });
   });
 
   it('refuses to delete an entry that still has a change', async () => {

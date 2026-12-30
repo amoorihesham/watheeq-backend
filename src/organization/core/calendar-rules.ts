@@ -4,6 +4,7 @@ import {
   type CalendarPeriod,
   type ChangedYear,
   expectedPeriod,
+  LAST_DATE,
   lastDayOf,
   lengthInDays,
   periodInYear,
@@ -51,7 +52,6 @@ export type CalendarDayInput = {
 };
 
 const FIRST_DATE = '1970-01-01';
-const LAST_DATE = '2200-12-31';
 /** A yearly period ends before the next one starts; a Hijri year can be 11 days shorter. */
 const YEARLY_MAX_DAYS = 365;
 const HIJRI_YEARLY_MAX_DAYS = 353;
@@ -67,7 +67,8 @@ export function trimNames<T extends CalendarDayInput>(input: T): T {
 
 /**
  * What a holiday or seasonal hours may be (FR-1.3, FR-1.12): a built-in entry keeps its kind, both
- * names are there, the first date is from 1970 to 2200, a yearly entry ends before its next year,
+ * names are there, the first date is from 1970 to 2200, a one-time entry ends by the last date, a
+ * yearly entry ends before its next year,
  * hours go with seasonal hours only, each changed year stays between the years around it and with
  * the period it was made for, and two seasons never share a day, the built-in Ramadan excepted.
  * `builtIn` is the stored entry's mark, null when adding; `others` are the tenant's other entries;
@@ -91,9 +92,14 @@ export function checkCalendarDay(
   if (input.nameEn === '') errors.push({ field: 'nameEn', code: 'required' });
 
   const yearlyMax = repeatsByHijri({ builtIn }) ? HIJRI_YEARLY_MAX_DAYS : YEARLY_MAX_DAYS;
-  const lengthOk = input.repeats === 'once' || input.lengthDays <= yearlyMax;
   // `YYYY-MM-DD` strings of the contract's date format compare in order as text.
-  if (input.startDate < FIRST_DATE || input.startDate > LAST_DATE) {
+  const startOk = input.startDate >= FIRST_DATE && input.startDate <= LAST_DATE;
+  // A one-time entry is judged by its last day, and only from a start date that is accepted.
+  const lengthOk =
+    input.repeats === 'once'
+      ? !startOk || lastDayOf(input.startDate, input.lengthDays) <= LAST_DATE
+      : input.lengthDays <= yearlyMax;
+  if (!startOk) {
     errors.push({ field: 'startDate', code: 'invalid_value' });
   } else if (lengthOk) {
     const asked = { ...input, builtIn, changedYears: stored?.changedYears ?? [] };

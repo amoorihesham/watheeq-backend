@@ -401,6 +401,23 @@ async function checkCalendar() {
     'GET /calendar is the documented working week',
     calendar.body,
   );
+  // A closure of more than a year is accepted (FR-1.15). It is deleted at once, so the lists below
+  // show the seeded calendar again and nothing else in a run meets it.
+  const long = await call('POST', '/calendar/days', {
+    kind: 'holiday',
+    nameAr: 'إجازة طويلة',
+    nameEn: 'Long holiday',
+    startDate: '2026-11-15',
+    lengthDays: 366,
+    repeats: 'once',
+    hours: null,
+  });
+  check(long.status === 201, 'a holiday of 366 days is accepted', {
+    status: long.status,
+    body: long.body,
+  });
+  const removed = await call('DELETE', `/calendar/days/${long.body?.id}`);
+  check(removed.status === 204, 'and is deleted again', removed.status);
   // The seed picked the five on 2026-11-08, so the first is Ramadan 2027: the list of the pinned
   // year is empty. A leftover holiday from an earlier test would show here.
   // Every key but the ID is compared, since the ID is new on each start.

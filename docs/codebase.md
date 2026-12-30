@@ -232,6 +232,9 @@ Why this shape: the transaction boundary is the action, and it is written where 
   Example: login checks the password for a quarter second, then creates the session only `WHERE password_hash = <the hash it checked>`, reading the user row `FOR SHARE`, so a reset in progress makes it wait (phase 2).
 - A call to an outside service made while holding a lock or a transaction has a timeout that throws: S3 calls fail after 5 seconds (`S3_TIMEOUT_MS`, with `throwOnRequestTimeout`, since the SDK's request timeout only warns without it), SMTP after 10.
   Why: the sweep deletes a stored file under a row lock, a transaction, and the sweep lock, and a hung store would hold all three forever (phase 4 T10).
+- Every write of the calendar (`addCalendarDay`, `updateCalendarDay`, `removeCalendarDay`, `changeCalendarDayYear`, `resetCalendarDayYear`, `acceptCalendarSuggestion`, `updateCalendar`) locks the tenant's `working_calendars` row `FOR NO KEY UPDATE` before it writes, and judges only on what it reads after that lock.
+  Update, remove, change a year and put back also read once before it, without a lock, only to refuse early, and read and judge again under it.
+  None locks another row explicitly, and the only other row locks are those its own writes and their foreign keys take.
 - Lock order: users before requests for every command that can wait for a request while holding a user row.
   `changeRequester` and `reassignRequest` read the request unlocked, take the new person's user row first (`FOR SHARE`), then wait for the request lock and judge again on the locked row.
   `acceptRequest` still locks the request first and then reads the handler's user row; it cannot circle, because every transaction holding a user row `FOR NO KEY UPDATE` (`appointGc`, `removeRole`, `deactivateUser`, `grantRole`) waits only for requests in state `open` or claims with `SKIP LOCKED`, and accept holds a request in `waiting_triage`.

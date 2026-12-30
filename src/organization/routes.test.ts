@@ -4,6 +4,7 @@ import { builtInDay } from '../../test/support/calendar-days.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
+import { submitRequest } from '../../test/support/requests.ts';
 import { addRequester, addUser, makeTenant, TEST_PASSWORD } from '../../test/support/tenant.ts';
 import {
   dateOfDay,
@@ -15,7 +16,9 @@ import {
 } from '../../test/support/tenant-lifecycle.ts';
 import { readZip } from '../../test/support/zip-reader.ts';
 import { buildApp } from '../app.ts';
+import { permissionsOf } from '../core/permissions.ts';
 import { fixedNow } from '../platform/time/now.ts';
+import { acceptRequest } from '../requests/commands/accept-request.ts';
 import { buildTenantExport } from './commands/build-tenant-export.ts';
 import { cancelTenantEnd } from './commands/cancel-tenant-end.ts';
 import { addDays, riyadhDate } from './core/tenant-lifecycle.ts';
@@ -399,7 +402,7 @@ describe('calendar day routes', () => {
     ['nameEn', 'Eid\u202eDay', 'invalid_format'],
     ['nameAr', '   ', 'required'],
     ['lengthDays', 0, 'too_small'],
-    ['lengthDays', 367, 'too_large'],
+    ['lengthDays', 84_372, 'too_large'],
     ['kind', 'ramadan', 'invalid_value'],
     ['repeats', 'monthly', 'invalid_value'],
   ])('answers 422 on %s = %j with %s', async (field, value, code) => {
@@ -563,6 +566,8 @@ describe('calendar year routes', () => {
     }
   });
 
+  // The move shifts the expected start of 2028 by more than 183 days, which the year's own dates
+  // have no part in: only putting it back lifts the refusal.
   it('lets a holiday be moved over New Year once the year changed there is put back', async () => {
     const own = await makeTenant(t.deps);
     const admin = own.tenantAdmin.email;
@@ -582,6 +587,11 @@ describe('calendar year routes', () => {
     const refused = await move();
     expect(refused.statusCode).toBe(422);
     expect(refused.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    const again = await changeYear(admin, id, 2028, { startDate: '2027-12-31', lengthDays: 1 });
+    expect(again.statusCode).toBe(200);
+    const stillRefused = await move();
+    expect(stillRefused.statusCode).toBe(422);
+    expect(stillRefused.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
     expect((await resetYear(admin, id, 2028)).statusCode).toBe(204);
     expect((await move()).statusCode).toBe(200);
 
@@ -596,7 +606,7 @@ describe('calendar year routes', () => {
     ['hours', { ...good, hours: null }, 'hours', 'unknown_field'],
     ['a name', { ...good, nameEn: 'Other' }, 'nameEn', 'unknown_field'],
     ['a length of 0', { ...good, lengthDays: 0 }, 'lengthDays', 'too_small'],
-    ['a length of 367', { ...good, lengthDays: 367 }, 'lengthDays', 'too_large'],
+    ['a length of 84,372', { ...good, lengthDays: 84_372 }, 'lengthDays', 'too_large'],
     ['a start before 1970', { ...good, startDate: '1969-12-31' }, 'startDate', 'invalid_value'],
     ['a start after 2200', { ...good, startDate: '2201-01-01' }, 'startDate', 'invalid_value'],
     ['a start past the next year', { ...good, startDate: '2028-05-10' }, 'startDate', 'overlaps'],
@@ -635,6 +645,25 @@ describe('calendar year routes', () => {
     expect(onto.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
     expect(back.statusCode).toBe(409);
     expect(back.json().code).toBe('invalid_transition');
+  });
+
+  // From 2027-01-02, 730 days end on 2028-12-31; one more reaches 1 January 2029.
+  it('lets one year run for longer than a year, up to the year after it', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const newYear = { ...holiday, startDate: '2027-01-01' };
+    const id = (await call('POST', '/calendar/days', admin, newYear)).json().id;
+    const run = (lengthDays: number) =>
+      changeYear(admin, id, 2028, { startDate: '2027-01-02', lengthDays });
+
+    const fits = await run(730);
+    const over = await run(731);
+
+    expect(fits.statusCode).toBe(200);
+    assertMatchesContract('changeCalendarDayYear', fits);
+    expect(over.statusCode).toBe(422);
+    expect(over.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    assertMatchesContract('changeCalendarDayYear', over);
   });
 
   it('answers 403 to the GC and a handler, and 401 without a session', async () => {
@@ -813,6 +842,95 @@ describe('calendar suggestion routes', () => {
         assertMatchesContract(operationId, res);
       }
     }
+  });
+});
+
+/*
+ * A company closes for as long as it wants and every page of its requests keeps answering
+ * (FR-1.15). The request is accepted on Sunday 2026-11-08 at 10:00, the pinned instant; its ten
+ * working days are 90 hours, and 47 are left when the company closes on the 15th. The week is
+ * Sunday to Thursday, 08:00 to 17:00, unless a row says otherwise. Each deadline was counted by
+ * hand.
+ */
+describe('a closure of any length', () => {
+  const closure = (startDate: string, lengthDays: number, repeats: 'once' | 'yearly' = 'once') => ({
+    kind: 'holiday',
+    nameAr: 'إغلاق',
+    nameEn: 'Closure',
+    startDate,
+    lengthDays,
+    repeats,
+    hours: null,
+  });
+  const thursdaysOnly = {
+    timezone: 'Asia/Riyadh',
+    workDays: ['thursday'],
+    workingHours: { start: '08:00', end: '17:00' },
+  };
+
+  it.each([
+    ['366 days once', [closure('2026-11-15', 366)], null, '2027-11-23T07:00:00.000Z'],
+    [
+      '412 days and then all of 2028',
+      [closure('2026-11-15', 412), closure('2028-01-01', 366)],
+      null,
+      '2029-01-08T07:00:00.000Z',
+    ],
+    [
+      '365 days every year',
+      [closure('2026-11-15', 365, 'yearly')],
+      null,
+      '2056-11-14T07:00:00.000Z',
+    ],
+    ['to the end of 2200', [closure('2026-11-15', 63599)], null, '2201-01-08T07:00:00.000Z'],
+    [
+      'every day of every year',
+      [closure('2026-11-15', 365, 'yearly'), closure('2026-11-14', 1, 'yearly')],
+      null,
+      '2201-01-08T07:00:00.000Z',
+    ],
+    [
+      'all but a few days of every year, on a week of one day',
+      [closure('2027-01-01', 360, 'yearly')],
+      thursdaysOnly,
+      '2028-12-28T14:00:00.000Z',
+    ],
+  ])('accepts %s, and the request pages still answer', async (_name, closures, week, deadline) => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const { id } = await submitRequest(t.deps, own, 'Sara');
+    const gc = {
+      tenantId: own.tenantId,
+      userId: own.gc.id,
+      roles: ['gc' as const],
+      permissions: permissionsOf(['gc']),
+    };
+    await acceptRequest(t.deps, gc, id, { handlerId: own.handlerOne.id });
+
+    for (const entry of closures) {
+      const added = await call('POST', '/calendar/days', admin, entry);
+      expect(added.statusCode).toBe(201);
+      assertMatchesContract('addCalendarDay', added);
+    }
+    if (week) {
+      const cut = await call('PUT', '/calendar', admin, week);
+      expect(cut.statusCode).toBe(200);
+      assertMatchesContract('updateCalendar', cut);
+    }
+
+    const open = await call('GET', '/requests?queue=open', own.gc.email);
+    const detail = await call('GET', `/requests/${id}`, own.gc.email);
+    const mine = await call('GET', '/requests', own.handlerOne.email);
+    const oversight = await call('GET', '/oversight', own.gc.email);
+
+    expect([open, detail, mine, oversight].map((res) => res.statusCode)).toEqual([
+      200, 200, 200, 200,
+    ]);
+    expect(detail.json().clock.deadlineAt).toBe(deadline);
+    assertMatchesContract('listRequests', open);
+    assertMatchesContract('getRequest', detail);
+    assertMatchesContract('listRequests', mine);
+    assertMatchesContract('getOversight', oversight);
   });
 });
 

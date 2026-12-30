@@ -201,6 +201,27 @@ describe('checkCalendarDay', () => {
     expect(checkCalendarDay(input, builtIn ?? null, [])).toEqual(errors);
   });
 
+  /* 1970-01-01 to 2200-12-31 is 84,371 days: a one-time entry ends by the last date. */
+  it.each([
+    ['1970-01-01', 84_371, []],
+    ['2200-12-31', 1, []],
+    ['2200-12-31', 2, invalid('lengthDays')],
+    ['1970-01-02', 84_371, invalid('lengthDays')],
+  ])('once from %s for %i days, as a holiday and as seasonal hours', (startDate, days, errors) => {
+    const entry = { startDate, lengthDays: days, repeats: 'once' as const };
+
+    expect(checkCalendarDay({ ...holiday, ...entry }, null, [])).toEqual(errors);
+    expect(checkCalendarDay({ ...summer, ...entry }, null, [])).toEqual(errors);
+  });
+
+  it('judges the last day only of a start date it accepts', () => {
+    const input = { ...holiday, repeats: 'once' as const, startDate: '2201-01-01' };
+
+    expect(checkCalendarDay({ ...input, lengthDays: 84_371 }, null, [])).toEqual(
+      invalid('startDate'),
+    );
+  });
+
   it('asks about shared days only when the start date and the length are good', () => {
     const others = [season('2027-07-01', 62, 'yearly').stored];
     expect(checkCalendarDay({ ...summer, lengthDays: 366 }, null, others)).toEqual(
@@ -264,6 +285,19 @@ describe('checkCalendarDay', () => {
     const errors = shared ? overlaps : [];
     expect(checkCalendarDay(one.input, null, [other.stored])).toEqual(errors);
     expect(checkCalendarDay(other.input, null, [one.stored])).toEqual(errors);
+  });
+
+  // 20 years from 2020-01-01 end on 2039-12-31; 3,834 days end on 2030-06-30.
+  it.each([
+    [7305, true],
+    [3834, false],
+  ])('a yearly season from July 2030 and a once season of %i days from 2020', (days, shared) => {
+    const later = season('2030-07-01', 5, 'yearly');
+    const long = season('2020-01-01', days, 'once');
+    const errors = shared ? overlaps : [];
+
+    expect(checkCalendarDay(later.input, null, [long.stored])).toEqual(errors);
+    expect(checkCalendarDay(long.input, null, [later.stored])).toEqual(errors);
   });
 
   it('lets a season share days with the built-in Ramadan, in both directions', () => {
@@ -489,6 +523,25 @@ describe('checkCalendarDay with changed years', () => {
 });
 
 describe('checkChangedYear', () => {
+  // 730 days from 2027-01-02 of 2028 end on 2028-12-31; one more reaches 1 January 2029.
+  it.each([
+    [730, []],
+    [731, OVERLAPS],
+  ])('lets one year of 1 January run for %i days from 2027-01-02', (lengthDays, errors) => {
+    const newYear: CalendarDay = {
+      kind: 'holiday',
+      builtIn: null,
+      startDate: '2027-01-01',
+      lengthDays: 1,
+      repeats: 'yearly',
+      changedYears: [],
+    };
+    const endDate = lengthDays === 730 ? '2028-12-31' : '2029-01-01';
+    const asked = { repeatYear: 2028, startDate: '2027-01-02', endDate, changed: true };
+
+    expect(checkChangedYear(newYear, asked, [])).toEqual(errors);
+  });
+
   /*
    * The Eid al-Fitr from 2027-03-09, 4 days. By the rule: 1447 is 2026-03-20 to 23, 1449 is
    * 2028-02-26 to 29, 1454 is 2033-01-03 to 06, and 1455 is 2033-12-23 to 26.
@@ -547,10 +600,11 @@ describe('checkChangedYear', () => {
   };
 
   it.each([
-    [period(2028, '2028-09-15', '2028-10-09'), [], '25 days, to 9 October'],
-    [period(2028, '2028-09-15', '2028-10-14'), OVERLAPS, '30 days, to 14 October'],
-  ])('keeps a season off another season: %o %j (%s)', (asked, errors) => {
-    const other = season('2028-10-10', 5, 'once').stored;
+    [period(2028, '2028-09-15', '2028-10-09'), '2028-10-10', [], '25 days, to 9 October'],
+    [period(2028, '2028-09-15', '2028-10-14'), '2028-10-10', OVERLAPS, '30 days, to 14 October'],
+    [period(2028, '2028-12-20', '2029-01-18'), '2029-01-10', OVERLAPS, 'past New Year'],
+  ])('keeps a season off another season: %o from %s %j (%s)', (asked, otherStart, errors) => {
+    const other = season(otherStart, 5, 'once').stored;
     expect(checkChangedYear(summerHours, asked, [other])).toEqual(errors);
   });
 
