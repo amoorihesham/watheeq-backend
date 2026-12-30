@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
-import { lastDayOf } from '../core/calendar/calendar-day.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
+import type { CalendarDayInput } from './core/calendar-rules.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 import type { CalendarSettings } from './core/settings-events.ts';
@@ -112,15 +112,10 @@ export async function insertCalendar(
   await db
     .insertInto('calendar_days')
     .values(
-      // The table still calls seasonal hours `ramadan`, and keeps the built-in mark in `label`.
       calendar.days.map((day) => ({
         tenant_id: tenantId,
-        kind: day.kind === 'seasonal_hours' ? 'ramadan' : day.kind,
-        label: day.builtIn,
-        start_date: day.startDate,
-        end_date: lastDayOf(day.startDate, day.lengthDays),
-        hours_start: day.kind === 'seasonal_hours' ? day.hours.start : null,
-        hours_end: day.kind === 'seasonal_hours' ? day.hours.end : null,
+        built_in: day.builtIn,
+        ...calendarDayValues({ ...day, hours: day.kind === 'seasonal_hours' ? day.hours : null }),
       })),
     )
     .execute();
@@ -303,27 +298,39 @@ export async function updateWorkingCalendar(
     .execute();
 }
 
-/** The tenant's holidays and Ramadan ranges, in date order. */
+const CALENDAR_DAY_COLUMNS = [
+  'id',
+  'kind',
+  'built_in',
+  'name_ar',
+  'name_en',
+  'start_date',
+  'length_days',
+  'repeats',
+  'hours_start',
+  'hours_end',
+] as const;
+
+/** Every column an entry's writer sets; the built-in mark is set only when the row is made. */
+function calendarDayValues(day: CalendarDayInput) {
+  return {
+    kind: day.kind,
+    name_ar: day.nameAr,
+    name_en: day.nameEn,
+    start_date: day.startDate,
+    length_days: day.lengthDays,
+    repeats: day.repeats,
+    hours_start: day.hours?.start ?? null,
+    hours_end: day.hours?.end ?? null,
+  };
+}
+
+/** All of the tenant's entries, by first date. */
 export async function findCalendarDays(db: Db, tenantId: string) {
   return db
     .selectFrom('calendar_days')
-    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .select(CALENDAR_DAY_COLUMNS)
     .where('tenant_id', '=', tenantId)
-    .orderBy('start_date')
-    .orderBy('id')
-    .execute();
-}
-
-/** The ranges that touch the Gregorian year `year` (first and last day inclusive), in date order. */
-export async function findCalendarDaysTouching(db: Db, tenantId: string, year: number) {
-  const first = `${String(year).padStart(4, '0')}-01-01`;
-  const last = `${String(year).padStart(4, '0')}-12-31`;
-  return db
-    .selectFrom('calendar_days')
-    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
-    .where('tenant_id', '=', tenantId)
-    .where('start_date', '<=', last)
-    .where('end_date', '>=', first)
     .orderBy('start_date')
     .orderBy('id')
     .execute();
@@ -333,36 +340,23 @@ export async function findCalendarDaysTouching(db: Db, tenantId: string, year: n
 export async function findCalendarDay(db: Db, tenantId: string, id: string) {
   return db
     .selectFrom('calendar_days')
-    .select(['id', 'kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .select(CALENDAR_DAY_COLUMNS)
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
     .executeTakeFirst();
 }
 
-export type CalendarDayRow = {
-  kind: 'holiday' | 'ramadan';
-  label: string;
-  startDate: string;
-  endDate: string;
-  hours: { start: string; end: string } | null;
-};
+export type CalendarDayRow = Awaited<ReturnType<typeof findCalendarDays>>[number];
 
+/** Inserts an entry of the company's own, which has no built-in mark. */
 export async function insertCalendarDay(
   db: Db,
   tenantId: string,
-  day: CalendarDayRow,
+  day: CalendarDayInput,
 ): Promise<string> {
   const row = await db
     .insertInto('calendar_days')
-    .values({
-      tenant_id: tenantId,
-      kind: day.kind,
-      label: day.label,
-      start_date: day.startDate,
-      end_date: day.endDate,
-      hours_start: day.hours?.start ?? null,
-      hours_end: day.hours?.end ?? null,
-    })
+    .values({ tenant_id: tenantId, ...calendarDayValues(day) })
     .returning('id')
     .executeTakeFirstOrThrow();
   return row.id;
@@ -372,18 +366,11 @@ export async function updateCalendarDayRow(
   db: Db,
   tenantId: string,
   id: string,
-  day: CalendarDayRow,
+  day: CalendarDayInput,
 ) {
   await db
     .updateTable('calendar_days')
-    .set({
-      kind: day.kind,
-      label: day.label,
-      start_date: day.startDate,
-      end_date: day.endDate,
-      hours_start: day.hours?.start ?? null,
-      hours_end: day.hours?.end ?? null,
-    })
+    .set(calendarDayValues(day))
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
     .execute();
@@ -395,17 +382,6 @@ export async function deleteCalendarDay(db: Db, tenantId: string, id: string) {
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
     .execute();
-}
-
-/** The tenant's Ramadan ranges other than `exceptId`, for the overlap rule. */
-export async function findOtherRamadanRanges(db: Db, tenantId: string, exceptId: string | null) {
-  let query = db
-    .selectFrom('calendar_days')
-    .select(['start_date', 'end_date'])
-    .where('tenant_id', '=', tenantId)
-    .where('kind', '=', 'ramadan');
-  if (exceptId) query = query.where('id', '<>', exceptId);
-  return query.execute();
 }
 
 const TENANT_VIEW_COLUMNS = [

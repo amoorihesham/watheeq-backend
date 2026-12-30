@@ -295,6 +295,7 @@ Operator data, contract records, and seat reports follow NFR-1 of prd.md.
 - D8c (2026-12-15): both monthly and annual plans are supported.
 - D10 (2026-12-15): an annual plan has a minimum commitment paid at the start; seats above it are charged per day at the annual day price; unused committed seats are not refunded.
 - Q9 (2026-12-15): (c), the system keeps every tenant's calendar two Hijri years ahead; this is tenant-side and goes into prd.md.
+  Amended 2026-12-30 at the owner's decision: Ramadan and the Eids are now yearly entries that repeat by the Hijri calendar (prd.md FR-1.11), so no year is added ahead.
 - D11 (2026-12-15): the deletion promise changes: live data is deleted within 35 days of the end, and backups holding it expire within 25 days after that; the deletion certificate states both dates.
   FR-8.12c in prd.md follows.
   Amended 2026-12-24 at the owner's decision: the limit for live data moved from 30 to 35 days.

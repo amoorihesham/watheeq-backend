@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1b-2.
 Needs: [T4](T4-entry-commands.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -19,7 +19,7 @@ This is the state only until 1c, where a new tenant starts empty and picks (T14)
 
 - change `src/organization/core/default-calendar.ts`: five yearly entries with names.
 - change `src/organization/queries.ts`: `insertCalendar` writes them through T3's one mapping.
-- change `src/organization/core/default-calendar.test.ts`, `src/organization/working-calendar.test.ts`, and `src/organization/commands/provision-tenant.test.ts`.
+- change `src/organization/core/default-calendar.test.ts`, `src/organization/working-calendar.test.ts`, `src/organization/commands/provision-tenant.test.ts`, and `src/organization/commands/create-tenant.test.ts`.
 
 `build-tenant.ts` does not change, and neither do its two callers, `provisionTenant` and `createTenant`.
 
@@ -53,11 +53,12 @@ This is the state only until 1c, where a new tenant starts empty and picks (T14)
 `working-calendar.test.ts`: what is read back has the five entries with their dates written by hand, not taken from `defaultCalendar`.
 One case over HTTP or `listCalendarDays`: a new tenant's list of 2027 has Eid al-Fitr on 2027-03-09, and its list of 2028 on 2028-02-26, both to the fourth day.
 
-Must pass unedited: `test/nfr7-real-requests.test.ts` and `src/organization/commands/create-tenant.test.ts`.
+`create-tenant.test.ts` also compares `name_ar` and `name_en` of the stored rows of the two tenants, so names are covered on both paths that create one; its assertions of before stay as they are.
+Must pass unedited: `test/nfr7-real-requests.test.ts`.
 
 **Mutation.**
 - Store the entries as `once`: the case of 2028 fails.
-  Result:
+  Result: 2 of 532 unit and 3 of 433 integration tests failed, the case of 2028 among them.
 
 ## Edge cases
 

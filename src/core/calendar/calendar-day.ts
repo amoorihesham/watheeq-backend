@@ -38,8 +38,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The built-in entries that repeat by the Hijri calendar; all others repeat by the Gregorian. */
 const HIJRI_DAYS: readonly BuiltInDay[] = ['ramadan', 'eid_al_fitr', 'eid_al_adha'];
 
-export function isBuiltInDay(value: string): value is BuiltInDay {
-  return BUILT_IN_DAYS.some((day) => day === value);
+export function repeatsByHijri(day: { builtIn: BuiltInDay | null }): boolean {
+  return HIJRI_DAYS.some((builtIn) => builtIn === day.builtIn);
 }
 
 export function lastDayOf(startDate: string, lengthDays: number): string {
@@ -51,8 +51,14 @@ export function lengthInDays(startDate: string, endDate: string): number {
   return (Date.parse(endDate) - Date.parse(startDate)) / DAY_MS + 1;
 }
 
+/** What decides an entry's periods; its kind and hours do not. */
+export type Recurrence = Pick<
+  CalendarDay,
+  'builtIn' | 'startDate' | 'lengthDays' | 'repeats' | 'changedYears'
+>;
+
 /** The entry's periods that touch a Gregorian year, whole, in date order. */
-export function periodsTouching(day: CalendarDay, year: number): CalendarPeriod[] {
+export function periodsTouching(day: Recurrence, year: number): CalendarPeriod[] {
   const periods =
     day.repeats === 'once' ? [periodOf(null, day, false)] : yearlyPeriodsNear(day, year);
   return periods
@@ -61,10 +67,8 @@ export function periodsTouching(day: CalendarDay, year: number): CalendarPeriod[
 }
 
 /** Every period of a yearly entry that could touch a year: the rule's near it, and every change. */
-function yearlyPeriodsNear(day: CalendarDay, year: number): CalendarPeriod[] {
-  const rule = HIJRI_DAYS.some((builtIn) => builtIn === day.builtIn)
-    ? hijriRule(day.startDate)
-    : gregorianRule(day.startDate);
+function yearlyPeriodsNear(day: Recurrence, year: number): CalendarPeriod[] {
+  const rule = repeatsByHijri(day) ? hijriRule(day.startDate) : gregorianRule(day.startDate);
   // A changed year counts wherever it lands, however far from the rule's date.
   const repeatYears = new Set([
     ...rule.yearsNear(year),

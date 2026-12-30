@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { type CalendarDayInput, checkCalendar, checkCalendarDay } from './calendar-rules.ts';
+import type { BuiltInDay, CalendarDay } from '../../core/calendar/calendar-day.ts';
+import {
+  type CalendarDayInput,
+  checkCalendar,
+  checkCalendarDay,
+  trimNames,
+} from './calendar-rules.ts';
 import type { CalendarSettings } from './settings-events.ts';
 
 const valid: CalendarSettings = {
@@ -64,93 +70,216 @@ describe('checkCalendar', () => {
   });
 });
 
+const HOURS = { start: '07:00', end: '14:00' };
+
+/** A season to add, and the same as a stored entry, from a first date, a length, and once or yearly. */
+function season(startDate: string, lengthDays: number, repeats: 'once' | 'yearly') {
+  const entry = { startDate, lengthDays, repeats, hours: HOURS };
+  return {
+    input: { kind: 'seasonal_hours' as const, nameAr: 'دوام', nameEn: 'Season', ...entry },
+    stored: { kind: 'seasonal_hours' as const, builtIn: null, changedYears: [], ...entry },
+  };
+}
+
+const RAMADAN: CalendarDay = {
+  kind: 'seasonal_hours',
+  builtIn: 'ramadan',
+  startDate: '2027-02-08',
+  lengthDays: 30,
+  repeats: 'yearly',
+  changedYears: [],
+  hours: { start: '10:00', end: '16:00' },
+};
+
+describe('trimNames', () => {
+  it('trims both names and nothing else', () => {
+    const { input } = season('2027-07-01', 62, 'yearly');
+    expect(trimNames({ ...input, nameAr: '  دوام الصيف ', nameEn: '\tSummer hours  ' })).toEqual({
+      ...input,
+      nameAr: 'دوام الصيف',
+      nameEn: 'Summer hours',
+    });
+  });
+});
+
 describe('checkCalendarDay', () => {
   const holiday: CalendarDayInput = {
     kind: 'holiday',
-    startDate: '2027-03-10',
-    endDate: '2027-03-13',
+    nameAr: 'ذكرى التأسيس',
+    nameEn: 'Company anniversary',
+    startDate: '2027-02-20',
+    lengthDays: 1,
+    repeats: 'yearly',
     hours: null,
   };
-  const ramadan: CalendarDayInput = {
-    kind: 'ramadan',
-    startDate: '2027-02-08',
-    endDate: '2027-03-09',
-    hours: { start: '10:00', end: '16:00' },
-  };
-  const other = { startDate: '2027-03-09', endDate: '2027-04-01' };
+  const summer = season('2027-07-01', 62, 'yearly').input;
 
   const table: {
     name: string;
     input: CalendarDayInput;
-    others?: { startDate: string; endDate: string }[];
+    builtIn?: BuiltInDay;
     errors: { field: string; code: string }[];
   }[] = [
     { name: 'a holiday', input: holiday, errors: [] },
-    { name: 'a one-day holiday', input: { ...holiday, endDate: '2027-03-10' }, errors: [] },
+    { name: 'seasonal hours', input: summer, errors: [] },
+    { name: 'a built-in Ramadan', input: summer, builtIn: 'ramadan', errors: [] },
+    { name: 'a built-in holiday', input: holiday, builtIn: 'national_day', errors: [] },
+    { name: 'Ramadan as a holiday', input: holiday, builtIn: 'ramadan', errors: invalid('kind') },
     {
-      name: 'a past holiday',
-      input: { ...holiday, startDate: '2001-01-01', endDate: '2001-01-01' },
-      errors: [],
-    },
-    { name: 'a Ramadan range', input: ramadan, errors: [] },
-    {
-      name: 'a holiday with hours',
-      input: { ...holiday, hours: { start: '10:00', end: '16:00' } },
-      errors: invalid('hours'),
+      name: 'a built-in holiday as seasonal hours',
+      input: summer,
+      builtIn: 'founding_day',
+      errors: invalid('kind'),
     },
     {
-      name: 'a Ramadan range without hours',
-      input: { ...ramadan, hours: null },
-      errors: invalid('hours'),
+      name: 'no Arabic name',
+      input: { ...holiday, nameAr: '' },
+      errors: [{ field: 'nameAr', code: 'required' }],
     },
     {
-      name: 'Ramadan hours ending when they start',
-      input: { ...ramadan, hours: { start: '10:00', end: '10:00' } },
-      errors: invalid('hours'),
+      name: 'both names only spaces',
+      input: trimNames({ ...holiday, nameAr: '   ', nameEn: ' ' }),
+      errors: [
+        { field: 'nameAr', code: 'required' },
+        { field: 'nameEn', code: 'required' },
+      ],
     },
     {
-      name: 'an end date before the start date',
-      input: { ...holiday, endDate: '2027-03-09' },
-      errors: invalid('endDate'),
+      name: 'a start on 1969-12-31',
+      input: { ...holiday, startDate: '1969-12-31' },
+      errors: invalid('startDate'),
+    },
+    { name: 'a start on 1970-01-01', input: { ...holiday, startDate: '1970-01-01' }, errors: [] },
+    { name: 'a start on 2200-12-31', input: { ...holiday, startDate: '2200-12-31' }, errors: [] },
+    {
+      name: 'a start on 2201-01-01',
+      input: { ...holiday, startDate: '2201-01-01' },
+      errors: invalid('startDate'),
+    },
+    { name: 'a yearly holiday of 365 days', input: { ...holiday, lengthDays: 365 }, errors: [] },
+    {
+      name: 'a yearly holiday of 366 days',
+      input: { ...holiday, lengthDays: 366 },
+      errors: invalid('lengthDays'),
     },
     {
-      name: 'a Ramadan range sharing one day with another',
-      input: ramadan,
-      others: [other],
-      errors: [{ field: 'startDate', code: 'overlaps' }],
-    },
-    {
-      name: 'a Ramadan range just before another',
-      input: { ...ramadan, endDate: '2027-03-08' },
-      others: [other],
-      errors: [],
-    },
-    {
-      name: 'a Ramadan range inside another',
-      input: { ...ramadan, startDate: '2027-03-15', endDate: '2027-03-16' },
-      others: [other],
-      errors: [{ field: 'startDate', code: 'overlaps' }],
-    },
-    {
-      name: 'a holiday over a Ramadan range',
-      input: { ...holiday, startDate: '2027-03-09' },
-      others: [other],
+      name: 'a yearly Eid al-Fitr of 353 days',
+      input: { ...holiday, lengthDays: 353 },
+      builtIn: 'eid_al_fitr',
       errors: [],
     },
     {
-      name: 'a backwards Ramadan range, judged without the overlap',
-      input: { ...ramadan, startDate: '2027-03-20', endDate: '2027-03-10' },
-      others: [other],
-      errors: invalid('endDate'),
+      name: 'a yearly Eid al-Fitr of 354 days',
+      input: { ...holiday, lengthDays: 354 },
+      builtIn: 'eid_al_fitr',
+      errors: invalid('lengthDays'),
     },
     {
-      name: 'bad hours and a bad range, in field order',
-      input: { ...ramadan, hours: null, endDate: '2027-01-01' },
-      errors: [...invalid('hours'), ...invalid('endDate')],
+      name: 'a holiday of 366 days, once',
+      input: { ...holiday, repeats: 'once', lengthDays: 366 },
+      errors: [],
+    },
+    { name: 'a holiday with hours', input: { ...holiday, hours: HOURS }, errors: invalid('hours') },
+    { name: 'a season without hours', input: { ...summer, hours: null }, errors: invalid('hours') },
+    {
+      name: 'hours ending when they start',
+      input: { ...summer, hours: { start: '10:00', end: '10:00' } },
+      errors: invalid('hours'),
+    },
+    {
+      name: 'a bad kind, a start in 2201, and no hours, in field order',
+      input: { ...summer, startDate: '2201-01-01', hours: null },
+      builtIn: 'national_day',
+      errors: [...invalid('kind'), ...invalid('startDate'), ...invalid('hours')],
     },
   ];
 
-  it.each(table)('$name', ({ input, others, errors }) => {
-    expect(checkCalendarDay(input, others ?? [])).toEqual(errors);
+  it.each(table)('$name', ({ input, builtIn, errors }) => {
+    expect(checkCalendarDay(input, builtIn ?? null, [])).toEqual(errors);
+  });
+
+  it('asks about shared days only when the start date and the length are good', () => {
+    const others = [season('2027-07-01', 62, 'yearly').stored];
+    expect(checkCalendarDay({ ...summer, lengthDays: 366 }, null, others)).toEqual(
+      invalid('lengthDays'),
+    );
+  });
+
+  const overlaps = [{ field: 'startDate', code: 'overlaps' }];
+  const pairs: {
+    name: string;
+    one: ReturnType<typeof season>;
+    other: ReturnType<typeof season>;
+    shared: boolean;
+  }[] = [
+    {
+      name: 'it ends on 31 August',
+      one: season('2027-07-01', 62, 'yearly'),
+      other: season('2027-09-01', 5, 'yearly'),
+      shared: false,
+    },
+    {
+      name: 'from 31 August',
+      one: season('2027-07-01', 62, 'yearly'),
+      other: season('2027-08-31', 5, 'yearly'),
+      shared: true,
+    },
+    {
+      name: 'a once season in 2030',
+      one: season('2027-07-01', 62, 'yearly'),
+      other: season('2030-07-10', 3, 'once'),
+      shared: true,
+    },
+    {
+      name: 'a once season before the first year',
+      one: season('2027-07-01', 62, 'yearly'),
+      other: season('2026-07-10', 3, 'once'),
+      shared: false,
+    },
+    {
+      name: '29 February and 28 February, first in 2029',
+      one: season('2028-02-29', 1, 'yearly'),
+      other: season('2027-02-28', 1, 'yearly'),
+      shared: true,
+    },
+    {
+      name: '29 February and 1 March, in no year',
+      one: season('2028-02-29', 1, 'yearly'),
+      other: season('2027-03-01', 1, 'yearly'),
+      shared: false,
+    },
+    {
+      // The winter ends on 29 February in 2028 and on 1 March in 2029.
+      name: 'a winter of 121 days and 1 March, first in 2029',
+      one: season('2027-11-01', 121, 'yearly'),
+      other: season('2028-03-01', 1, 'yearly'),
+      shared: true,
+    },
+  ];
+
+  it.each(pairs)('two seasons, $name, in both orders', ({ one, other, shared }) => {
+    const errors = shared ? overlaps : [];
+    expect(checkCalendarDay(one.input, null, [other.stored])).toEqual(errors);
+    expect(checkCalendarDay(other.input, null, [one.stored])).toEqual(errors);
+  });
+
+  it('lets a season share days with the built-in Ramadan, in both directions', () => {
+    const long = season('2027-01-01', 90, 'yearly');
+    expect(checkCalendarDay(long.input, null, [RAMADAN])).toEqual([]);
+    const ramadan: CalendarDayInput = {
+      kind: 'seasonal_hours',
+      nameAr: 'رمضان',
+      nameEn: 'Ramadan',
+      startDate: '2027-02-08',
+      lengthDays: 30,
+      repeats: 'yearly',
+      hours: { start: '10:00', end: '16:00' },
+    };
+    expect(checkCalendarDay(ramadan, 'ramadan', [long.stored])).toEqual([]);
+  });
+
+  it('lets a holiday share days with a season', () => {
+    const others = [season('2027-07-01', 62, 'yearly').stored];
+    expect(checkCalendarDay({ ...holiday, startDate: '2027-07-05' }, null, others)).toEqual([]);
   });
 });

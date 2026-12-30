@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1b-2.
 Needs: [T3](T3-entry-table.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -89,7 +89,7 @@ The contract becomes 0.26.0, a breaking change.
             occurrences:
               type: array
               minItems: 1
-              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. Usually one; two when a Hijri date falls twice in the year or a period crosses New Year.
+              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. One or more; more than one when a Hijri date falls twice in the year or a period crosses New Year.
               items: { $ref: '#/components/schemas/CalendarDayOccurrence' }
     CalendarDayOccurrence:
       type: object
@@ -297,23 +297,28 @@ Season pairs; each is asked in both orders with the same answer:
 | the check, overlap and length | the `checkCalendarDay` call in `update-calendar-day.ts` | update: overlap refused; one-time 366 days made yearly refused |
 
 Write the count of each run here, only from runs that were made.
+Each run was the unit tests of `src/organization/core` and `src/core` (532) and the integration tests of `src/organization`, `src/audit`, and `test/calendar-edits.test.ts` (433); a level not named had no failure.
 - Take out the lock in add.
-  Result:
+  Result: 2 of 433 integration tests failed: "two overlapping seasons are added at once" and "a season is moved onto one being added".
 - Take out the lock in update.
-  Result:
+  Result: 1 of 433 integration tests failed: "a season is moved onto one being added".
 - Pass no other entries to the check in add.
-  Result:
+  Result: 4 of 433 integration tests failed: the refused add of a season, both races, and the HTTP overlap case.
 - Pass no other entries to the check in update.
-  Result:
+  Result: 1 of 433 integration tests failed: "refuses a season moved onto another one with 422 overlaps".
 - Take the yearly limit out of the rule: the 366 and 354 cases fail, in the unit table and at both commands.
   T3's constraint would then answer 500, never a wrong clock.
-  Result:
+  Result: 3 of 532 unit and 2 of 433 integration tests failed: the 366 and 354 rows, "asks about shared days only when the start date and the length are good", the refused add of 366 days, and the refused update of 366 days made yearly.
 - Compare only the first year: the pairs marked 2029 fail.
-  Result:
+  Result: 2 of 532 unit tests failed: the two pairs first in 2029.
 - Treat Ramadan as any other season: the allowed pair fails.
-  Result:
+  Result: 1 of 532 unit and 8 of 433 integration tests failed (8 more skipped by the failed setup of `list-audit-events.test.ts`), the allowed pair among them.
 - Put `nameEn` into the event's data: the name-only edit and the value walk fail.
-  Result:
+  Result: with `nameEn` in the data of all three events, 4 of 532 unit and 5 of 433 integration tests failed: the event tables, the value walk, the add, remove, and update cases, the key list, and the name-only edit.
+- Take the `checkCalendarDay` call out of `add-calendar-day.ts`.
+  Result: 9 of 433 integration tests failed, the refused overlap and the refused yearly 366 days among them.
+- Take the `checkCalendarDay` call out of `update-calendar-day.ts`.
+  Result: 5 of 433 integration tests failed, the refused overlap and the refused once entry of 366 days made yearly among them.
 
 ## Edge cases
 

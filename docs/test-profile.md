@@ -129,6 +129,7 @@ When the GC accepts a request (`POST /requests/{id}/accept`), its SLA (the deadl
 It is copied from the tenant's SLA policy for the request's confirmed type and priority, so a triage edit before the accept changes it.
 
 The seeded working calendar: Sunday to Thursday, 08:00 to 17:00, time zone `Asia/Riyadh`.
+Its holidays and Ramadan hours are yearly entries with both names; National Day is the only one in 2026 (`GET /calendar/days?year=2026`), and the next day off is in February 2027.
 No holiday falls before 2026-12-07, so every deadline below counts plain working days.
 
 The seeded SLA policies, as working days, with the notice time in working hours:
@@ -172,8 +173,9 @@ It is seeded open, and `DELETE /requests/{id}` answers 409 `invalid_transition` 
 ### Shared settings: restore them
 
 The Acme tenant is shared by every test of a run, and its settings are editable.
-A test that changes the calendar (working week, hours, time zone), a holiday or Ramadan range, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
+A test that changes the calendar (working week, hours, time zone), a holiday or seasonal hours, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
 A deadline in another test moves with any of them.
+A yearly entry counts in every year, so put back all of its fields, not only its date.
 The same holds for a seeded user's own `timezone`, which `PATCH /me` changes: put it back to `Asia/Riyadh`, or use a fresh sign-up.
 Prefer a test that does not touch them: build the state in a tenant of its own when the suite can, and restart the profile when it cannot.
 
@@ -282,3 +284,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-28: the suite can move the clock forward during a run, what a move does to the rest of the run, and the emails of passed deadlines; nothing changes for a run that never moves it (issue #106).
 - 2026-12-28: attachment downloads work from the host: storage is published on `127.0.0.1:58433` (`E2E_S3_PORT`), and download links point there (issue #101).
 - 2026-12-30: `GET /me` returns `user.timezone`, `Asia/Riyadh` for every seeded account (issue #111).
+- 2026-12-30: the entries of `GET /calendar/days` have names, a length, `repeats`, `builtIn`, and `occurrences`, and no `label` or `endDate`; the kind `ramadan` is now `seasonal_hours`; a start date outside 1970-01-01 to 2200-12-31 is refused, and so is a length over 366 days; National Day is yearly; no deadline moved (issue #112).

@@ -386,7 +386,7 @@ These change `prd.md`; the first two change what was promised.
 - **FR-1.10 does not change.**
   A tenant with a domain and an active GC is ready, picked holidays or not.
 
-FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the code; FR-1.2, FR-1.13, and J1 go in with 1c.
+FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the code; FR-1.2, FR-1.13, J1, and the reworded check of FR-1.11 (T14) go in with 1c.
 
 ## Open questions
 
@@ -484,27 +484,27 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1b-2 - the new entry (contract 0.26.0, breaking)
 
-- [ ] T3 The new shape ([spec](tenant-calendar/T3-entry-table.md))
+- [x] T3 The new shape ([spec](tenant-calendar/T3-entry-table.md))
   - What: migration 0049, the generated types, the erasure list, and the rule of one entry per tenant and mark.
   - Done when: a database filled at 0048 with a moved Eid, a Ramadan, a `company_day`, a `year_end`, a Ramadan range labelled `summer_hours`, and a holiday labelled `ramadan` holds after it the five yearly entries and the last four as one-time entries, and nothing else.
   - Test: a new migration test with hand-written rows before and after, for that tenant, for one that had removed every built-in day, and for a deleted tenant, which gets nothing.
     Each new check refuses one bad row written directly.
   - Needs: T13.
   - Commit: T3, T4, and T5 go in one commit, because the old commands and the old default calendar cannot write the new shape.
-- [ ] T4 Add, change, list, and remove ([spec](tenant-calendar/T4-entry-commands.md))
+- [x] T4 Add, change, list, and remove ([spec](tenant-calendar/T4-entry-commands.md))
   - What: the contract, the commands, the refusals except the 366-day one, `occurrences` with `startDate`, `endDate`, and `lengthDays`, and the event keys.
     This task adds two guards, the season overlap and the yearly length limit, to the add and update commands: for each, take the call out, see its test fail, and put it back.
   - Done when: exit criteria 1, 2, 6, 7, and 8 hold over HTTP, and an entry sent back as the 2028 list returned it changes nothing.
   - Test: one case per row of the refusal table, the season pairs asked in both orders, a name-only edit, two races, and a yearly holiday that moves a deadline in its second year.
   - Needs: T3.
-- [ ] T5 The default entries, yearly ([spec](tenant-calendar/T5-default-entries.md))
+- [x] T5 The default entries, yearly ([spec](tenant-calendar/T5-default-entries.md))
   - What: a new tenant gets the five yearly entries, each first falling in the Hijri year of its creation or right after that year's first day, as today.
     This holds until T14.
   - Done when: a new tenant's lists show Eid al-Fitr on 9 March 2027 and 26 February 2028, and exit criterion 9 holds for a database upgraded by T3.
   - Test: the five entries at the pinned instant, typed by hand: National Day 2026-09-23, Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16.
   - Needs: T4.
-- [ ] T6 Profile and design for the new entry ([spec](tenant-calendar/T6-profile-and-design.md))
-  - What: the new shape and the yearly National Day in `test/profile/check-profile.ts` and `docs/test-profile.md`, with a "Changes" entry; the data model line in `design.md`.
+- [x] T6 Profile and design for the new entry ([spec](tenant-calendar/T6-profile-and-design.md))
+  - What: the new shape and the yearly National Day in `test/profile/check-profile.ts` and `docs/test-profile.md`, with a "Changes" entry; the data model line in `design.md`; the amendment of Q9 in `operator-prd.md`.
   - Done when: `node test/profile/check-profile.ts before-restart` passes on a clean profile, with no deadline of the page moved.
   - Needs: T5.
 
@@ -518,6 +518,8 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Needs: T5.
 - [ ] T14 The empty start
   - What: `buildTenant` writes no entry; the demo seed picks the five as `it@acme.sa` through the real command, only those missing; the tests in the table under "Starting state"; FR-1.2, FR-1.13, and J1 in `prd.md`; the page and check of the profile, with a "Changes" entry.
+    FR-1.11 is among the `prd.md` edits, because its check says a tenant created in 1448 shows the Eid al-Fitr of 1450, which an empty start makes untrue.
+    Its check becomes: a tenant created in 1448 that picked Eid al-Fitr shows the Eid al-Fitr of 1450 on 14 February 2029; moving it by one day leaves the Eid of 1451 on 4 February 2030.
   - Done when: exit criterion 3 holds over HTTP for a tenant made by `provisionTenant` and one made by the operator's endpoint; a second run of the seed changes nothing; `check-profile.ts` passes with no deadline of the page moved.
   - Test: a new tenant has no entry and five suggestions at the pinned instant, dates by hand: Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16, National Day 2027-09-23; a tenant with no entry takes a request to a deadline.
   - Needs: T11.
@@ -561,14 +563,14 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 |---|---|---|---|---|---|
 | 1a. Engine | `feat/tenant-calendar` | T1, T2 | Seventeen new hand-counted deadlines pass | 19, built | nothing creates a yearly entry |
 | 1b-1. Room | `test/calendar-day-helper` | T13 | Nothing: tests and requirements only | 18 | no product code changes |
-| 1b-2. Entries | `feat/calendar-entries` | T3 to T6 | The IT-Admin adds a named yearly holiday and a season | 34 | a new tenant still gets the five days, now every year |
+| 1b-2. Entries | `feat/calendar-entries` | T3 to T6 | The IT-Admin adds a named yearly holiday and a season | 36, built | a new tenant still gets the five days, now every year |
 | 1c. Suggestions | `feat/calendar-suggestions` | T11, T14 | A new company starts empty and picks Eid; a deleted Eid comes back | about 28 | the empty start arrives with the way to pick |
 | 1d. One year | `feat/calendar-years` | T7 to T9 | This year's Eid moves by a day and next year's stays | about 33 | it only adds a way to correct one year |
 | 1e. The 366-day check | `fix/calendar-without-work` | T10, T12 | A holiday that would stop every clock is refused | about 20 | it only adds a refusal |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
 - **1b-1:** the helper, 10 changed tests, `prd.md`, this plan, and the five specs of 1b.
-- **1b-2:** the contract, the migration, 11 source files, 13 tests, the profile check, 3 docs (`test-profile.md`, `design.md`, this plan), and the 4 specs, whose result lines are filled in.
+- **1b-2:** the contract, the migration, 11 source files, 14 tests and test helpers, the profile check, 4 docs (`test-profile.md`, `design.md`, `operator-prd.md`, this plan), and the 4 specs, whose result lines are filled in.
 - **1c:** the contract, 8 source files, 12 tests, the profile check, 4 docs (`prd.md`, `test-profile.md`, this plan, and a comment in `test/support/tenant.ts`), and 2 specs.
 - **1d:** the contract, the migration, 11 source files, 14 tests, 3 docs, and 3 specs.
 - **1e:** the contract, 6 source files, 9 tests or answer-key files, this plan, and 2 specs.

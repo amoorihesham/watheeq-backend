@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.25.0
+  version: 0.26.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -1602,13 +1602,16 @@ paths:
     get:
       tags: [organization]
       operationId: listCalendarDays
-      summary: Holidays and Ramadan hours (FR-1.2, FR-1.3)
+      summary: Holidays and seasonal hours of a year (FR-1.2, FR-1.3, FR-1.12)
+      description: |
+        `startDate` and `lengthDays` of an item are the rule, the same in every year; show `occurrences`, and send back the item's own `startDate` when changing it.
+        Hijri dates come from the Umm al-Qura calendar; the official date can differ by a day, and after November 2174 they are an estimate.
       parameters:
         - name: year
           in: query
           description: |
             Gregorian year; without it, the current year in the tenant's time zone.
-            Lists every range that touches the year, even one that starts in the year before or ends in the year after, ordered by start date, then ID.
+            Lists every entry with a period that touches the year, once each, ordered by the start of its first period in the year, then ID.
           schema: { type: integer, minimum: 1970, maximum: 2200 }
       responses:
         '200':
@@ -1621,21 +1624,31 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: '#/components/schemas/CalendarDay' }
+                    items: { $ref: '#/components/schemas/ListedCalendarDay' }
               example:
                 items:
                   - id: 01933b71-0000-7000-8000-0000000000c1
-                    kind: ramadan
-                    label: ramadan
+                    builtIn: ramadan
+                    kind: seasonal_hours
+                    nameAr: رمضان
+                    nameEn: Ramadan
                     startDate: '2027-02-08'
-                    endDate: '2027-03-09'
+                    lengthDays: 30
+                    repeats: yearly
                     hours: { start: '10:00', end: '16:00' }
+                    occurrences:
+                      - { startDate: '2027-02-08', endDate: '2027-03-09', lengthDays: 30 }
                   - id: 01933b71-0000-7000-8000-0000000000c2
+                    builtIn: eid_al_fitr
                     kind: holiday
-                    label: eid_al_fitr
-                    startDate: '2027-03-10'
-                    endDate: '2027-03-13'
+                    nameAr: عيد الفطر
+                    nameEn: Eid al-Fitr
+                    startDate: '2027-03-09'
+                    lengthDays: 4
+                    repeats: yearly
                     hours: null
+                    occurrences:
+                      - { startDate: '2027-03-09', endDate: '2027-03-12', lengthDays: 4 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1644,20 +1657,22 @@ paths:
     post:
       tags: [organization]
       operationId: addCalendarDay
-      summary: Add a holiday or Ramadan range (FR-1.3)
+      summary: Add a holiday or seasonal hours (FR-1.3)
       description: |
         Needs `org.manage`.
         Any date is allowed, including a past one (a forgotten holiday can be added late): every clock recomputes, a request that was overdue only because of the missing day stops being overdue, and an alert already sent stays sent.
         The record of changes shows who made the change and when, and a change in the past is visible there.
-        `hours` is required for `ramadan` and null for `holiday`; `endDate` is not before `startDate`.
-        Two Ramadan ranges may not overlap: 422 with the field code `overlaps` on `startDate`; a holiday may overlap anything, because a holiday always wins over Ramadan hours.
-        Writes `calendar_day.added` to the record of changes.
+        Send every key; `hours` is required for `seasonal_hours` and null for `holiday`.
+        One rule counts per day: a holiday wins, then Ramadan (`builtIn` `ramadan`), then other seasonal hours, then the normal hours.
+        Two seasonal entries may not share a day in any year, except with the built-in Ramadan: 422 `overlaps` on `startDate`.
+        A yearly entry that would reach its own next year is 422 `invalid_value` on `lengthDays`.
+        Writes `calendar_day.added` to the record of changes, without the names.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CalendarDayInput' }
-            example: { kind: holiday, label: company_day, startDate: '2026-11-19', endDate: '2026-11-19', hours: null }
+            example: { kind: holiday, nameAr: ذكرى التأسيس, nameEn: Company anniversary, startDate: '2027-02-20', lengthDays: 1, repeats: yearly, hours: null }
       responses:
         '201':
           description: Added.
@@ -1679,11 +1694,12 @@ paths:
     put:
       tags: [organization]
       operationId: updateCalendarDay
-      summary: Change a holiday or Ramadan range (FR-1.3)
+      summary: Change a holiday or seasonal hours (FR-1.3)
       description: |
         Needs `org.manage`.
-        The same rules as `addCalendarDay`: past dates are allowed, `hours` goes with `ramadan` only, and a Ramadan range that would overlap another one is 422 `overlaps` on `startDate` (the range does not overlap itself).
-        Writes `calendar_day.updated` to the record of changes.
+        Replaces the entry in every year, past years included; the same rules as `addCalendarDay`, and an entry does not overlap itself.
+        A built-in entry keeps its `builtIn` and its `kind`; another kind is 422 `invalid_value` on `kind`.
+        Writes `calendar_day.updated` to the record of changes, without the names.
       requestBody:
         required: true
         content:
@@ -1705,10 +1721,10 @@ paths:
     delete:
       tags: [organization]
       operationId: removeCalendarDay
-      summary: Remove a holiday or Ramadan range (FR-1.3)
+      summary: Remove a holiday or seasonal hours (FR-1.3)
       description: |
         Needs `org.manage`.
-        A past range may be removed; every clock recomputes, and an alert already sent stays sent.
+        Removes the entry from every year, past years included; every clock recomputes, and an alert already sent stays sent.
         Writes `calendar_day.removed` to the record of changes.
       responses:
         '204': { description: Removed. }
@@ -2721,7 +2737,7 @@ components:
         `handler_not_eligible` (the chosen handler is not an active user who may work requests; on `createSection` and `updateSection`, the manager is not an active `section_manager` or a handler is not an active `handler`, the GC being neither),
         `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`),
         `public_email_domain` (on `addEmailDomain`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain),
-        `overlaps` (on a calendar day's `startDate`: a Ramadan range that overlaps another Ramadan range).
+        `overlaps` (on a calendar entry's `startDate`: seasonal hours that share a day, in any year, with other seasonal hours that are not the built-in Ramadan).
         `domain_not_registered` is also used on `inviteUser`'s `email` when another tenant holds the address's domain.
       enum:
         - required
@@ -3367,27 +3383,71 @@ components:
         end: { $ref: '#/components/schemas/TimeOfDay' }
     CalendarDayInput:
       type: object
-      required: [kind, label, startDate, endDate, hours]
+      required: [kind, nameAr, nameEn, startDate, lengthDays, repeats, hours]
       properties:
-        kind: { type: string, enum: [holiday, ramadan] }
-        label:
+        kind:
           type: string
-          pattern: '^[a-z0-9_]{1,50}$'
-          description: A code the frontend translates (`eid_al_fitr`, `eid_al_adha`, `founding_day`, `national_day`, `ramadan`) or a custom label, which is also a lowercase code (letters, digits, and underscores, 1 to 50), so the record of changes holds codes only (ADR 0005).
-        startDate: { type: string, format: date }
-        endDate: { type: string, format: date, description: Inclusive. }
+          enum: [holiday, seasonal_hours]
+          description: "`holiday` is days off; `seasonal_hours` is a period with its own hours on the same work days."
+        nameAr:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$'
+          description: The Arabic name, stored trimmed; a name of only spaces is 422 `required`; any language is accepted. Never written to the record of changes.
+        nameEn:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$'
+          description: The English name, stored trimmed; a name of only spaces is 422 `required`; any language is accepted. Never written to the record of changes.
+        startDate:
+          type: string
+          format: date
+          description: The first day, from 1970-01-01 to 2200-12-31. A yearly entry never falls before it.
+        lengthDays:
+          type: integer
+          minimum: 1
+          maximum: 366
+          description: Calendar days, weekends included. At most 365 for a yearly entry, and 353 for a yearly Ramadan or Eid, so that it ends before its next year.
+        repeats:
+          type: string
+          enum: [once, yearly]
+          description: "`yearly` repeats on the same Hijri (Umm al-Qura) day and month for `builtIn` `ramadan`, `eid_al_fitr`, and `eid_al_adha`, and on the same Gregorian day and month for every other entry; a yearly 29 February is 28 February in other years."
         hours:
           oneOf:
             - type: 'null'
             - $ref: '#/components/schemas/HoursRange'
-          description: Required for ramadan, null for holiday.
+          description: Required for `seasonal_hours`, null for `holiday`.
     CalendarDay:
       allOf:
         - type: object
-          required: [id]
+          required: [id, builtIn]
           properties:
             id: { $ref: '#/components/schemas/Id' }
+            builtIn:
+              type: [string, 'null']
+              enum: [ramadan, eid_al_fitr, eid_al_adha, founding_day, national_day, null]
+              description: Set by the server for the known entries, null for the company's own. Read only; sent in a request it is 422 `unknown_field`.
         - $ref: '#/components/schemas/CalendarDayInput'
+    ListedCalendarDay:
+      allOf:
+        - $ref: '#/components/schemas/CalendarDay'
+        - type: object
+          required: [occurrences]
+          properties:
+            occurrences:
+              type: array
+              minItems: 1
+              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. One or more; more than one when a Hijri date falls twice in the year or a period crosses New Year.
+              items: { $ref: '#/components/schemas/CalendarDayOccurrence' }
+    CalendarDayOccurrence:
+      type: object
+      required: [startDate, endDate, lengthDays]
+      properties:
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date, description: Inclusive. }
+        lengthDays: { type: integer }
     SlaPolicy:
       type: object
       required: [serviceType, priority, slaWorkingDays, noticeWorkingHours, updatedAt]
@@ -3455,9 +3515,10 @@ components:
         - `email_domain.added`: `domain`. `targetType` `email_domain`, `targetId` the domain's ID.
         - `email_domain.removed`: `domain`. `targetType` `email_domain`, `targetId` the removed domain's ID, which no longer points at a row.
         - `calendar.updated`: `fromTimezone`, `toTimezone`, `fromWorkDays`, `toWorkDays` (arrays of `Weekday`), `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (`HH:MM`). `targetType` `calendar`, `targetId` the tenant's ID, because the calendar has no ID of its own.
-        - `calendar_day.added`: `kind`, `label`, `startDate`, `endDate`, `startTime`, `endTime` (the last two null for a holiday). `targetType` `calendar_day`, `targetId` the day's ID.
+        - `calendar_day.added`: `kind`, `builtIn` (null for the company's own), `repeats`, `startDate`, `lengthDays`, `startTime`, `endTime` (the last two null for a holiday). `targetType` `calendar_day`, `targetId` the day's ID.
         - `calendar_day.removed`: the same keys as `calendar_day.added`, holding the values removed.
-        - `calendar_day.updated`: `fromKind`, `toKind`, `fromLabel`, `toLabel`, `fromStartDate`, `toStartDate`, `fromEndDate`, `toEndDate`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from ramadan to holiday has non-null `from` times and null `to` times).
+        - `calendar_day.updated`: `builtIn`, `fromKind`, `toKind`, `fromRepeats`, `toRepeats`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from seasonal hours to holiday has non-null `from` times and null `to` times), and `namesChanged` (true when either name changed; the names are never in the record).
+        - Calendar events written before 0.26.0 keep their keys: `label` and `endDate` (with `from` and `to` in an update) in place of `builtIn`, `repeats`, `lengthDays`, and `namesChanged`, and the kind `ramadan`.
         - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
         - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID. Also written by Watheeq (tenant creation, invite resend).
         - `role.granted`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user already held the role.

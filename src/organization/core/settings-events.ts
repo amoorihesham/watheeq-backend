@@ -1,3 +1,4 @@
+import type { BuiltInDay } from '../../core/calendar/calendar-day.ts';
 import type { HoursRange, Weekday } from '../../core/calendar/working-calendar.ts';
 import type { SlaPolicy } from './default-sla-policies.ts';
 
@@ -25,10 +26,14 @@ export type CalendarSettings = {
 
 export type CalendarDayValues = {
   id: string;
-  kind: 'holiday' | 'ramadan';
-  label: string;
+  /** Null for the company's own entry. */
+  builtIn: BuiltInDay | null;
+  kind: 'holiday' | 'seasonal_hours';
+  nameAr: string;
+  nameEn: string;
   startDate: string;
-  endDate: string;
+  lengthDays: number;
+  repeats: 'once' | 'yearly';
   /** Null for a holiday. */
   hours: HoursRange | null;
 };
@@ -78,12 +83,14 @@ export function calendarUpdated(
   };
 }
 
+/** An entry without its names, which never enter the record (ADR 0005). */
 function dayData(day: CalendarDayValues) {
   return {
     kind: day.kind,
-    label: day.label,
+    builtIn: day.builtIn,
+    repeats: day.repeats,
     startDate: day.startDate,
-    endDate: day.endDate,
+    lengthDays: day.lengthDays,
     startTime: day.hours?.start ?? null,
     endTime: day.hours?.end ?? null,
   };
@@ -108,6 +115,7 @@ export function calendarDayRemoved(day: CalendarDayValues): SettingsEvent {
   };
 }
 
+/** The names are read only to say whether they changed. */
 export function calendarDayUpdated(
   before: CalendarDayValues,
   after: CalendarDayValues,
@@ -119,18 +127,20 @@ export function calendarDayUpdated(
     targetType: 'calendar_day',
     targetId: after.id,
     data: {
+      builtIn: to.builtIn,
       fromKind: from.kind,
       toKind: to.kind,
-      fromLabel: from.label,
-      toLabel: to.label,
+      fromRepeats: from.repeats,
+      toRepeats: to.repeats,
       fromStartDate: from.startDate,
       toStartDate: to.startDate,
-      fromEndDate: from.endDate,
-      toEndDate: to.endDate,
+      fromLengthDays: from.lengthDays,
+      toLengthDays: to.lengthDays,
       fromStartTime: from.startTime,
       toStartTime: to.startTime,
       fromEndTime: from.endTime,
       toEndTime: to.endTime,
+      namesChanged: before.nameAr !== after.nameAr || before.nameEn !== after.nameEn,
     },
   };
 }
