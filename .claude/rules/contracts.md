@@ -22,4 +22,6 @@ How the two repos share the contract, and what a `handoff` issue is, is in docs/
 - Every number, string, and array in a request has a bound in the contract (`maximum`, `maxLength`, `maxItems`, and `uniqueItems` where a repeat is meaningless), and text that reaches a stored record or an audit event has a `pattern`.
   Out-of-range input is a 422, never a 500 or a stored value that breaks a later call.
   Why: Watheeq accepted any SLA length, and a big one made every later request of that type fail.
+- When the contract says who holds a permission, name the roles that have it, never the exceptions.
+  Why: the contract named an exception for who may submit a request, and issue #114 had to ask whether a Tenant-Admin alone could.
 - A promise to the other side (a test profile, seeded accounts, a pinned clock) has a check that fails when the promise breaks.
