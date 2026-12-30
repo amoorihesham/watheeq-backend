@@ -97,6 +97,9 @@ If another test fails, find what it leaned on and give it its own entry; do not 
 
 **The operator's tenant, `create-tenant.test.ts`:** no entry, the same five suggestions, and no `calendar_day.added` event.
 
+**The operator's endpoint, `operator-routes.test.ts`:** after the 201 of `POST /op/tenants`, the tenant has no `calendar_days` row and is offered the five suggestions.
+Added after the review of 1c-2.
+
 **A deadline in an empty calendar, `calendar-edits.test.ts`.**
 A normal legal_opinion of 5,400 minutes, submitted and accepted Sunday 2027-03-07 08:00 in Riyadh, in a tenant that picked nothing:
 - Sun 7 to Thu 11 March (5), Sun 14 to Thu 18 (10): due Thursday 18 March 17:00, `2027-03-18T14:00:00.000Z`.
@@ -161,6 +164,8 @@ Write the count of each run here, only from runs that were made.
   Result: `seed-demo.test.ts` 1 failed of 1: the second run of the script exits with `Refusal: not_found`.
 - Skip the picks in `nfr7-real-requests.test.ts`: Q22, Q25, and Q26 fail in both ways, and Q19, Q20, and Q21 pass, because no day off falls in them.
   Result: 6 failed, 7 passed: Q22, Q25, and Q26 by question and by court.
+- Let the route of `POST /op/tenants` (`operator-routes.ts`) give the new tenant one entry: the 201 case of `operator-routes.test.ts` fails.
+  Result: 1 failed, 20 passed: the 201 case, on the `calendar_days` rows.
 
 ## Edge cases
 

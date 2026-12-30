@@ -9,7 +9,7 @@ import type { HoursRange } from '../../core/calendar/working-calendar.ts';
 import type { CalendarDayInput } from './calendar-rules.ts';
 
 /** A day of a year: a Hijri month and day, or a Gregorian `MM-DD`. */
-export type DayOfYear = { hijri: { month: number; day: number } } | { gregorian: string };
+type DayOfYear = { hijri: { month: number; day: number } } | { gregorian: string };
 
 export type BuiltInEntry = {
   builtIn: BuiltInDay;
@@ -67,8 +67,6 @@ const DEFINITIONS: { [K in BuiltInDay]: BuiltInEntry & { builtIn: K } } = {
     day: { gregorian: '09-23' },
   },
 };
-
-export const BUILT_IN_ENTRIES: readonly BuiltInEntry[] = Object.values(DEFINITIONS);
 
 export function builtInEntry(builtIn: BuiltInDay): BuiltInEntry {
   return DEFINITIONS[builtIn];
