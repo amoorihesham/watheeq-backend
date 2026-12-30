@@ -178,6 +178,8 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
   Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
   `appointGc` has a second 403, the caller being the outgoing GC (whoever she names), and `endOutgoingGc` has the same one (she may not end her own month); each comes right after the permission check, because it needs only the caller, so it too reveals nothing.
   Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
+- `acceptCalendarSuggestion` answers 403, then 404 when the tenant already holds the entry.
+  Why: the permission (`org.manage`) depends only on the caller, and a 403 first hides whether the company holds the entry.
 - `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
   Why: the permission (`privacy.erasure`, `users.status`) does not depend on the body or on the subject's state, so a 403 first reveals nothing; and `decideErasureRequest` judges the user's state (409) before the body (422), as every command does.
 - A body the server cannot read (malformed JSON, wrong content type) is also 400, with the code `bad_request`; Fastify raises it before our code runs, and the error handler answers it from the same table.
