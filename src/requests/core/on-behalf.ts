@@ -45,8 +45,8 @@ export type OnBehalfAddress =
  * `GET /requesters/lookup` answers with it, and `POST /requests` applies it when logging on
  * behalf, through `onBehalfErrors`, so the check and the submit cannot disagree.
  * - An account of the tenant can be the requester if it is not deactivated and may submit
- *   requests through a live role (FR-R2: by permission, never by role name); an IT-Admin who is
- *   nothing else cannot.
+ *   requests through a live role (FR-R2: by permission, never by role name); one that is only an
+ *   IT-Admin, a Tenant-Admin, or an outgoing GC cannot.
  * - A new address gets a prepared account only on one of the tenant's registered domains.
  * - An address another tenant holds can never be prepared here, since email is unique
  *   system-wide; in the common case its domain is not this tenant's either, so the answer is the

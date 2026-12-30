@@ -122,6 +122,7 @@ Each one shapes the system; the owner writes the resolution under each.
   The invited account is `invited`, holds the `Invitation` row phase 5 built, and completes through the existing `POST /auth/accept-invite`, which already completes `invited` accounts (`completeInvitedUser`); a new `user_invited` email carries the link.
 - An invitation with `roles: []` grants `requester`; an invitation with roles grants exactly those.
   Why: the contract says "empty for a requester", and every role but IT-Admin already includes `request.submit`.
+  Correction (2026-12-30, issue #114): `tenant_admin` does not include `request.submit` either, so an invitation with only `it_admin`, `tenant_admin`, or both makes an account that cannot submit; the default itself stands.
 - An invitation to an address on another tenant's registered domain is 422 with field code `domain_not_registered` on `email`.
   Why: the same rule log on behalf already applies (`FieldErrorCode` description), so people on tenant B's domain never land in tenant A.
 - The invitation email goes out in Arabic, the `users.locale` column default, since `InviteInput` has no language; the person picks their language on accept.
