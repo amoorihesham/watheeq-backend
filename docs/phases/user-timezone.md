@@ -1,7 +1,7 @@
 # Save each user's time zone (backend)
 
 Inputs: issue [#111](https://github.com/amoorihesham/watheeq-backend/issues/111), contract [openapi.yaml](../../contracts/openapi.yaml) v0.24.1, [ADR 0006](../decisions/0006-command-endpoints-and-uuid-ids.md), [ADR 0013](../decisions/0013-erasure-scope.md).
-Status: ready to build, 2026-12-30.
+Status: built, 2026-12-30.
 Plan: none, this is one small change.
 Needs: branch `docs/tenant-admin-submit` (contract 0.24.1); this branch, `feat/user-timezone`, is stacked on it.
 
@@ -226,8 +226,8 @@ The guard is `isTimeZone` in `src/core/calendar/time-zone.ts`, with two callers.
 Remove the call from one caller at a time, run its tests, see them fail, and put it back.
 Write here which tests failed, only from runs that were made:
 
-- `updateMe` (`src/auth/commands/update-me.ts`): the four `invalid_value` cases in `src/auth/routes.test.ts` should fail. Result:
-- `checkCalendar` (`src/organization/core/calendar-rules.ts`): the zone cases in `calendar-rules.test.ts` should fail. Result:
+- `updateMe` (`src/auth/commands/update-me.ts`): the four `invalid_value` cases in `src/auth/routes.test.ts` should fail. Result: with the check removed, 4 of 47 failed (200 instead of 422): the unknown name, the empty string, the bare offset, and the Unicode minus offset.
+- `checkCalendar` (`src/organization/core/calendar-rules.ts`): the zone cases in `calendar-rules.test.ts` should fail. Result: with the call removed, 4 of 28 failed: "an unknown zone", "an empty zone", "a bare offset", and "all three wrong, in field order"; `src/organization/routes.test.ts` also failed 1 of 32, "answers 422 with the field code".
 
 ## Acceptance criteria
 
