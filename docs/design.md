@@ -91,6 +91,7 @@ Tenant ─┬─< EmailDomain              (domain unique system-wide)
 - One open pause per request is a partial unique index on `ClockPause` where `ended_at` is null; a requester pause must point at a question message of its own request, used by one pause only (phase 4).
 - A prepared account (made when a handler logs a request for a new address) holds at most one live invite: `Invitation` is keyed by user, like the email verification, a newer logging replaces it, and accepting deletes it (phase 5).
   An `invited` account (made by `inviteUser`, with its roles) holds one the same way; accepting the invite deletes it, and so does sign-up on that address, which turns the account into a pending one like a prepared account (phase 7).
+  `resendInvitation` replaces that invite with a new one, valid 7 days, and drops an invitation email not sent yet.
   `requester_was_active` is kept at logging because users keep no activation date, and it is null exactly when `logged_by` is null.
 - Fire-once escalation is a unique rule on `Escalation (request, level)`, so a repeated sweep cannot double-alert (FR-6.5).
   The row is the receipt: only the transaction that inserted it writes the notification and email, and the recipient is the handler for `sla_at_risk`, the manager of the request's stored section for `sla_breached` (the GC when the request has no stored section, its section has no manager, or the manager is the handler), and the GC for the other three (FR-6.7 skips a self-alert).

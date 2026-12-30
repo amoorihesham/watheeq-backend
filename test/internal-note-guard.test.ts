@@ -1126,6 +1126,8 @@ describe('internal note guard', () => {
       ...['deleteSection', 'listUsers', 'getUser'],
       // Makes an account and replies with its `User`; the data is not about a request.
       'inviteUser',
+      // Sends an invitation again and replies with the person's `User`; the data is not about a request.
+      'resendInvitation',
       // Changes a user's role and replies with their `User`; the data is not about a request.
       'grantRole',
       // Likewise: takes a role away and replies with the user's `User`.

@@ -5,6 +5,7 @@ import {
   canAppointGc,
   canChangeUserStatus,
   canInvite,
+  canInviteSomeone,
   canListUsers,
 } from './policies.ts';
 
@@ -73,6 +74,22 @@ describe('alertsGc', () => {
     [[], false],
   ] as [Role[], boolean][])('roles %j alert the GC: %s', (roles, expected) => {
     expect(alertsGc(roles)).toBe(expected);
+  });
+});
+
+describe('canInviteSomeone', () => {
+  const allowed: Record<Role, boolean> = {
+    requester: false,
+    handler: false,
+    section_manager: false,
+    gc: true,
+    it_admin: true,
+    tenant_admin: true,
+    outgoing_gc: false,
+  };
+
+  it.each(Object.entries(allowed))('%s may invite someone: %s', (role, expected) => {
+    expect(canInviteSomeone(permissionsOf([role as Role]))).toBe(expected);
   });
 });
 
