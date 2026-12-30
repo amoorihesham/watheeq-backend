@@ -1121,6 +1121,7 @@ describe('internal note guard', () => {
         'updateCalendar',
       ],
       ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
+      ...['listCalendarSuggestions', 'acceptCalendarSuggestion'],
       ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
       ...['deleteSection', 'listUsers', 'getUser'],
       // Makes an account and replies with its `User`; the data is not about a request.

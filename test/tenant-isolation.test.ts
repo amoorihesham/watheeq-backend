@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { recordAuditEvent } from '../src/audit/commands/record-audit-event.ts';
 import { permissionsOf } from '../src/core/permissions.ts';
+import { acceptCalendarSuggestion } from '../src/organization/commands/accept-calendar-suggestion.ts';
 import { buildTenantExport } from '../src/organization/commands/build-tenant-export.ts';
+import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
 import { riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
 import { loadContract } from '../src/platform/contract/contract.ts';
 import { decideErasureRequest } from '../src/privacy/commands/decide-erasure-request.ts';
@@ -13,7 +15,7 @@ import { createRequest } from '../src/requests/commands/create-request.ts';
 import { withdrawRequest } from '../src/requests/commands/withdraw-request.ts';
 import { appointGc } from '../src/users/commands/appoint-gc.ts';
 import { testActor } from './support/actors.ts';
-import { companyHoliday, insertDay } from './support/calendar-days.ts';
+import { builtInDay, companyHoliday, insertDay } from './support/calendar-days.ts';
 import { useTestDeps } from './support/deps.ts';
 import { NOT_BUILT } from './support/operations.ts';
 import { submitRequest } from './support/requests.ts';
@@ -924,6 +926,68 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(res.status).toBe(404);
     expect(res.body.code).toBe('not_found');
     expect(await dayRow(theirs)).toEqual(before);
+  },
+
+  // A has every built-in entry but Founding Day, which B holds: A is still offered it. Once A
+  // holds it and B does not, A is offered nothing of it.
+  async listCalendarSuggestions() {
+    const offered = async () => {
+      const res = await call('GET', '/calendar/suggestions', {
+        cookie: await sessionOf(a.tenantAdmin),
+      });
+      expect(res.status).toBe(200);
+      return res.body.items.map((item: { builtIn: string }) => item.builtIn);
+    };
+    const drop = async (of: Side) => {
+      const dayId = await builtInDay(t.deps.db, of.tenantId, 'founding_day');
+      const actor = testActor(of.tenantId, of.tenantAdmin.id, ['tenant_admin']);
+      await removeCalendarDay(t.deps, actor, { dayId });
+    };
+
+    await drop(a);
+    await builtInDay(t.deps.db, b.tenantId, 'founding_day');
+    expect(await offered()).toEqual(['founding_day']);
+
+    const actor = testActor(a.tenantId, a.tenantAdmin.id, ['tenant_admin']);
+    await acceptCalendarSuggestion(t.deps, actor, { builtIn: 'founding_day' });
+    await drop(b);
+    expect(await offered()).toEqual([]);
+  },
+
+  // B holds National Day and A does not: A's pick makes A's row and leaves B's rows and events.
+  async acceptCalendarSuggestion() {
+    const dayId = await builtInDay(t.deps.db, a.tenantId, 'national_day');
+    const actor = testActor(a.tenantId, a.tenantAdmin.id, ['tenant_admin']);
+    await removeCalendarDay(t.deps, actor, { dayId });
+    await builtInDay(t.deps.db, b.tenantId, 'national_day');
+    const theirs = async () => ({
+      days: await t.deps.db
+        .selectFrom('calendar_days')
+        .selectAll()
+        .where('tenant_id', '=', b.tenantId)
+        .orderBy('id')
+        .execute(),
+      events: await t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', b.tenantId)
+        .orderBy('id')
+        .execute(),
+    });
+    const before = await theirs();
+
+    const res = await call('POST', '/calendar/suggestions/national_day/accept', {
+      cookie: await sessionOf(a.tenantAdmin),
+    });
+
+    expect(res.status).toBe(201);
+    const rows = await t.deps.db
+      .selectFrom('calendar_days')
+      .select('tenant_id')
+      .where('id', '=', res.body.id)
+      .execute();
+    expect(rows).toEqual([{ tenant_id: a.tenantId }]);
+    expect(await theirs()).toEqual(before);
   },
 
   async withdrawRequest() {

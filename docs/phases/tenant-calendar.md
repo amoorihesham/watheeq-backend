@@ -511,7 +511,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1c-1 - suggestions (contract 0.27.0, minor)
 
-- [ ] T11 Suggestions ([spec](tenant-calendar/T11-suggestions.md))
+- [x] T11 Suggestions ([spec](tenant-calendar/T11-suggestions.md))
   - What: the two operations under "Suggestions"; the five definitions and their next expected date in `core/built-in-days.ts`.
     This task adds the calendar lock to the pick: take it out, see the race test fail, and put it back.
   - Done when: exit criterion 11 holds over HTTP.

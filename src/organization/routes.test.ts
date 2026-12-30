@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { builtInDay } from '../../test/support/calendar-days.ts';
+import { builtInDay, removeBuiltIns } from '../../test/support/calendar-days.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
@@ -393,6 +393,108 @@ describe('calendar day routes', () => {
     const anon = await call('GET', '/calendar/days', null);
     expect(anon.statusCode).toBe(401);
     assertMatchesContract('listCalendarDays', anon);
+  });
+});
+
+describe('calendar suggestion routes', () => {
+  const eid = {
+    builtIn: 'eid_al_adha',
+    kind: 'holiday',
+    nameAr: 'عيد الأضحى',
+    nameEn: 'Eid al-Adha',
+    startDate: '2027-05-16',
+    lengthDays: 4,
+    repeats: 'yearly',
+    hours: null,
+  };
+  const marks = (res: { json(): { items: { builtIn: string }[] } }) =>
+    res.json().items.map((item) => item.builtIn);
+
+  it('lists and picks as the Tenant-Admin, each reply valid to the contract', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    await removeBuiltIns(t.deps, own);
+
+    const listed = await call('GET', '/calendar/suggestions', admin);
+    expect(listed.statusCode).toBe(200);
+    expect(marks(listed)).toEqual([
+      'ramadan',
+      'founding_day',
+      'eid_al_fitr',
+      'eid_al_adha',
+      'national_day',
+    ]);
+    expect(listed.json().items[3]).toEqual(eid);
+    assertMatchesContract('listCalendarSuggestions', listed);
+
+    const picked = await call('POST', '/calendar/suggestions/eid_al_adha/accept', admin);
+    expect(picked.statusCode).toBe(201);
+    expect(picked.json()).toEqual({ id: expect.any(String), ...eid });
+    assertMatchesContract('acceptCalendarSuggestion', picked);
+
+    const again = await call('POST', '/calendar/suggestions/eid_al_adha/accept', admin);
+    expect(again.statusCode).toBe(404);
+    expect(again.json().code).toBe('not_found');
+    assertMatchesContract('acceptCalendarSuggestion', again);
+
+    const after = await call('GET', '/calendar/suggestions', admin);
+    expect(marks(after)).toEqual(['ramadan', 'founding_day', 'eid_al_fitr', 'national_day']);
+    assertMatchesContract('listCalendarSuggestions', after);
+  });
+
+  // Exit criterion 11 of the calendar plan; the deadline part is in test/calendar-edits.test.ts.
+  it('offers the Eid al-Adha the IT-Admin deleted and brings back its Hijri dates on a pick', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.itAdmin.email;
+    const id = await builtInDay(t.deps.db, own.tenantId, 'eid_al_adha');
+
+    expect((await call('DELETE', `/calendar/days/${id}`, admin)).statusCode).toBe(204);
+    expect((await call('GET', '/calendar/suggestions', admin)).json().items).toEqual([eid]);
+    expect((await call('POST', '/calendar/suggestions/eid_al_adha/accept', admin)).statusCode).toBe(
+      201,
+    );
+
+    for (const [year, startDate, endDate] of [
+      [2027, '2027-05-16', '2027-05-19'],
+      [2028, '2028-05-05', '2028-05-08'],
+    ]) {
+      const listed = await call('GET', `/calendar/days?year=${year}`, admin);
+      const items: { builtIn: string | null; occurrences: object[] }[] = listed.json().items;
+      expect(items.find((item) => item.builtIn === 'eid_al_adha')?.occurrences).toEqual([
+        { startDate, endDate, lengthDays: 4 },
+      ]);
+    }
+  });
+
+  it.each(['eid', 'Ramadan', '01933b71-0000-7000-8000-0000000000c1'])(
+    'answers 404 to a pick of %s, for the Tenant-Admin and for the GC',
+    async (code) => {
+      for (const email of [tenant.tenantAdmin.email, tenant.gc.email]) {
+        const res = await call('POST', `/calendar/suggestions/${code}/accept`, email);
+        expect(res.statusCode).toBe(404);
+        expect(res.json().code).toBe('not_found');
+        assertMatchesContract('acceptCalendarSuggestion', res);
+      }
+    },
+  );
+
+  it('answers 403 to the GC and a handler, and 401 without a session', async () => {
+    const calls = [
+      ['listCalendarSuggestions', 'GET', '/calendar/suggestions'],
+      ['acceptCalendarSuggestion', 'POST', '/calendar/suggestions/national_day/accept'],
+    ] as const;
+    for (const [operationId, method, url] of calls) {
+      for (const [email, status, code] of [
+        [tenant.gc.email, 403, 'forbidden'],
+        [tenant.handlerOne.email, 403, 'forbidden'],
+        [null, 401, 'unauthenticated'],
+      ] as const) {
+        const res = await call(method, url, email);
+        expect(res.statusCode).toBe(status);
+        expect(res.json().code).toBe(code);
+        assertMatchesContract(operationId, res);
+      }
+    }
   });
 });
 

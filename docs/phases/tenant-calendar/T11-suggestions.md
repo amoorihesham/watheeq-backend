@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1c-1.
 Needs: [T5](T5-default-entries.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -298,22 +298,23 @@ A normal legal_opinion (10 working days, 5,400 minutes), accepted Thursday 2027-
 | permission | `canManageOrg` in `listCalendarSuggestions` | 403 on the list |
 
 Write the count of each run here, only from runs that were made.
+Each run was `pnpm vitest run src/organization src/core/calendar test/calendar-edits.test.ts test/tenant-isolation.test.ts`, 755 tests in 42 files.
 - Take out the lock in the pick (read the row without it).
-  Result:
+  Result: 1 failed, 754 passed: two picks at once.
 - Take out the check of the mark.
-  Result:
+  Result: 3 failed, 752 passed: the second pick, two picks at once, and the HTTP list and pick.
 - Take out the permission check of the pick.
-  Result:
+  Result: 3 failed, 752 passed: the GC, the handler, and the HTTP 403.
 - Take out the permission check of the list.
-  Result:
+  Result: 3 failed, 752 passed: the GC, the handler, and the HTTP 403.
 - Compare the first day, not the last, with today: the "during it" and "last day" rows fail.
-  Result:
+  Result: 7 failed, 748 passed: "during it", the last day of Ramadan, Eid al-Fitr, and Eid al-Adha, the Ramadan over New Year, the pick of a running Ramadan, and the London zone case.
 - Use Riyadh instead of the tenant's zone in the pick, then in the list: the zone case fails each time.
-  Result:
+  Result: in the pick 1 failed, 754 passed, and in the list 1 failed, 754 passed: the London zone case both times.
 - Insert a null mark: the pick and the second pick fail.
-  Result:
+  Result: 10 failed, 745 passed, the pick and the second pick among them.
 - Drop the tenant filter of `findCalendarDays`: the isolation case of the list fails.
-  Result:
+  Result: 30 failed, 725 passed, the isolation case of the list among them.
 
 ## Edge cases
 

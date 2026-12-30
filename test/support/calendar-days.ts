@@ -1,4 +1,7 @@
+import type { Deps } from '../../src/deps.ts';
+import { removeCalendarDay } from '../../src/organization/commands/remove-calendar-day.ts';
 import type { Db } from '../../src/platform/db/db.ts';
+import { testActor } from './actors.ts';
 
 /*
  * Days for tests that only need "some day off", so only this file names the shape of a day.
@@ -59,4 +62,20 @@ export async function builtInDay(
     .where('built_in', '=', builtIn)
     .executeTakeFirstOrThrow();
   return row.id;
+}
+
+/** Removes every built-in entry as the Tenant-Admin, so that all five are suggestions. */
+export async function removeBuiltIns(
+  deps: Pick<Deps, 'db' | 'now'>,
+  tenant: { tenantId: string; tenantAdmin: { id: string } },
+): Promise<void> {
+  const actor = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+  const rows = await deps.db
+    .selectFrom('calendar_days')
+    .select('id')
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('built_in', 'is not', null)
+    .orderBy('id')
+    .execute();
+  for (const { id } of rows) await removeCalendarDay(deps, actor, { dayId: id });
 }

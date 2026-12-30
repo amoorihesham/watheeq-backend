@@ -1,6 +1,7 @@
 import type { BuiltInDay, CalendarDay } from '../../core/calendar/calendar-day.ts';
 import { gregorianDateOf, hijriDateOf } from '../../core/calendar/hijri-date.ts';
-import type { HoursRange, WorkingCalendar } from '../../core/calendar/working-calendar.ts';
+import type { WorkingCalendar } from '../../core/calendar/working-calendar.ts';
+import { BUILT_IN_ENTRIES, type DayOfYear } from './built-in-days.ts';
 
 /**
  * The working calendar every tenant starts with (FR-1.2), editable later by the IT-Admin.
@@ -16,66 +17,6 @@ export type DefaultCalendar = Omit<WorkingCalendar, 'days'> & {
 };
 
 const TIME_ZONE = 'Asia/Riyadh';
-
-/** A day of a year: a Hijri month and day, or a Gregorian `MM-DD`. */
-type DayOfYear = { hijri: { month: number; day: number } } | { gregorian: string };
-
-type BuiltInEntry = {
-  builtIn: BuiltInDay;
-  nameAr: string;
-  nameEn: string;
-  lengthDays: number;
-  day: DayOfYear;
-} & ({ kind: 'holiday' } | { kind: 'seasonal_hours'; hours: HoursRange });
-
-/**
- * The five built-in entries. Ramadan has 30 days: in a year of 29 the last is the first day of
- * Eid al-Fitr, which wins. Eid al-Fitr is 1 to 4 Shawwal and Eid al-Adha 10 to 13 Dhu al-Hijjah,
- * as in the T5 answer key.
- */
-const BUILT_IN_ENTRIES: readonly BuiltInEntry[] = [
-  {
-    builtIn: 'ramadan',
-    kind: 'seasonal_hours',
-    nameAr: 'رمضان',
-    nameEn: 'Ramadan',
-    lengthDays: 30,
-    hours: { start: '10:00', end: '16:00' },
-    day: { hijri: { month: 9, day: 1 } },
-  },
-  {
-    builtIn: 'eid_al_fitr',
-    kind: 'holiday',
-    nameAr: 'عيد الفطر',
-    nameEn: 'Eid al-Fitr',
-    lengthDays: 4,
-    day: { hijri: { month: 10, day: 1 } },
-  },
-  {
-    builtIn: 'eid_al_adha',
-    kind: 'holiday',
-    nameAr: 'عيد الأضحى',
-    nameEn: 'Eid al-Adha',
-    lengthDays: 4,
-    day: { hijri: { month: 12, day: 10 } },
-  },
-  {
-    builtIn: 'founding_day',
-    kind: 'holiday',
-    nameAr: 'يوم التأسيس',
-    nameEn: 'Founding Day',
-    lengthDays: 1,
-    day: { gregorian: '02-22' },
-  },
-  {
-    builtIn: 'national_day',
-    kind: 'holiday',
-    nameAr: 'اليوم الوطني',
-    nameEn: 'National Day',
-    lengthDays: 1,
-    day: { gregorian: '09-23' },
-  },
-];
 
 /**
  * The FR-1.2 calendar with the five built-in entries, yearly. Ramadan and both Eids start in the

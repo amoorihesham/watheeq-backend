@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { acceptCalendarSuggestion } from '../src/organization/commands/accept-calendar-suggestion.ts';
 import { addCalendarDay } from '../src/organization/commands/add-calendar-day.ts';
 import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
 import { updateCalendarDay } from '../src/organization/commands/update-calendar-day.ts';
+import { listCalendarSuggestions } from '../src/organization/settings.ts';
 import { fixedNow } from '../src/platform/time/now.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import {
@@ -11,7 +13,7 @@ import {
 import { getRequestDetail } from '../src/requests/request-detail.ts';
 import { createSweep } from '../src/sweep/sweep.ts';
 import { testActor } from './support/actors.ts';
-import { companyHoliday } from './support/calendar-days.ts';
+import { builtInDay, companyHoliday, removeBuiltIns } from './support/calendar-days.ts';
 import { useTestDeps } from './support/deps.ts';
 import { submitRequest } from './support/requests.ts';
 import { makeTenant } from './support/tenant.ts';
@@ -59,6 +61,7 @@ const THU_19_1701 = '2026-11-19T17:01:00+03:00'; // one minute after the old dea
 const FRI_20_1200 = '2026-11-20T12:00:00+03:00'; // a weekend day, after the old deadline
 const SUN_22_1659 = '2026-11-22T16:59:00+03:00'; // one minute before the deadline with Sunday 15 off
 const SUN_22_1701 = '2026-11-22T17:01:00+03:00'; // one minute after it
+const THU_13_MAY_1000 = '2027-05-13T10:00:00+03:00'; // a reading beside the Eid al-Adha of 2027
 
 const t = useTestDeps();
 
@@ -269,6 +272,32 @@ describe('calendar edits against running clocks and alerts', () => {
     });
 
     expect((await clockOf(tenant, id, wed))?.deadlineAt).toBe('2027-07-19T07:00:00.000Z');
+  });
+
+  /*
+   * A normal legal_opinion (10 working days, 5400 minutes), accepted Thursday 2027-05-13 08:00.
+   *   Suggested: Thu 13 May (1), Sun 16 to Thu 20 (6), Sun 23 to Wed 26 (10): 26 May 17:00.
+   *   Picked, Eid al-Adha takes Sun 16 to Wed 19: Thu 13 (1), Thu 20 (2), Sun 23 to Thu 27 (7),
+   *   Sun 30, Mon 31, Tue 1 June (10): 1 June 17:00.
+   */
+  it('a suggested Eid moves no deadline until it is picked', async () => {
+    const tenant = await newTenant();
+    await removeBuiltIns(depsAt(SUN_8_0800), tenant);
+    const id = await openAt(tenant, '2027-05-13T08:00:00+03:00');
+    const deadline = async () => (await clockOf(tenant, id, THU_13_MAY_1000))?.deadlineAt;
+
+    expect(await deadline()).toBe('2027-05-26T14:00:00.000Z');
+
+    await acceptCalendarSuggestion(depsAt(SUN_8_1000), adminOf(tenant), {
+      builtIn: 'eid_al_adha',
+    });
+    expect(await deadline()).toBe('2027-06-01T14:00:00.000Z');
+
+    const dayId = await builtInDay(t.deps.db, tenant.tenantId, 'eid_al_adha');
+    await removeCalendarDay(depsAt(SUN_8_1000), adminOf(tenant), { dayId });
+    expect(await deadline()).toBe('2027-05-26T14:00:00.000Z');
+    const { items } = await listCalendarSuggestions(depsAt(SUN_8_1000), adminOf(tenant));
+    expect(items.map((item) => item.builtIn)).toContain('eid_al_adha');
   });
 
   it('the sweep pass after a calendar edit logs info under one second, with no warning', async () => {
