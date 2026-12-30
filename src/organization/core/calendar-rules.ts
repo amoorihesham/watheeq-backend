@@ -7,7 +7,7 @@ import {
   lastDayOf,
   lengthInDays,
   periodInYear,
-  periodsTouching,
+  periodsBetween,
   type Recurrence,
   repeatsByHijri,
 } from '../../core/calendar/calendar-day.ts';
@@ -182,12 +182,20 @@ function shareADay(one: Recurrence, other: Recurrence): boolean {
       Math.max(repeatYear, yearOf(lastDayOf(startDate, lengthDays))) + 1,
   );
   const to = Math.max(later, ...afterChanges) + YEARS_COMPARED - 1;
-  return Array.from({ length: to - from + 1 }, (_, i) => from + i).some((year) => {
-    const theirs = periodsTouching(other, year);
-    return periodsTouching(one, year).some((mine) =>
-      theirs.some((p) => mine.startDate <= p.endDate && p.startDate <= mine.endDate),
-    );
-  });
+  return anyShared(periodsBetween(one, from, to), periodsBetween(other, from, to));
+}
+
+/** Whether a period of one list has a day of a period of the other; both lists are in date order. */
+function anyShared(one: readonly CalendarPeriod[], other: readonly CalendarPeriod[]): boolean {
+  let i = 0;
+  let j = 0;
+  for (let mine = one[i], theirs = other[j]; mine && theirs; mine = one[i], theirs = other[j]) {
+    // The one that ends before the other starts can meet none that starts later either.
+    if (mine.endDate < theirs.startDate) i += 1;
+    else if (theirs.endDate < mine.startDate) j += 1;
+    else return true;
+  }
+  return false;
 }
 
 function yearOf(date: string): number {

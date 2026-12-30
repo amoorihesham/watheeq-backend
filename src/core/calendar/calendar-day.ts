@@ -59,10 +59,24 @@ export type Recurrence = Pick<
 
 /** The entry's periods that touch a Gregorian year, whole, in date order. */
 export function periodsTouching(day: Recurrence, year: number): CalendarPeriod[] {
+  return periodsBetween(day, year, year);
+}
+
+/**
+ * The entry's periods that touch any Gregorian year of a range, each once, whole, in date order.
+ * For a caller that compares many years, so it builds them once and not once for each year.
+ */
+export function periodsBetween(
+  day: Recurrence,
+  fromYear: number,
+  toYear: number,
+): CalendarPeriod[] {
   const periods =
-    day.repeats === 'once' ? [periodOf(null, day, false)] : yearlyPeriodsNear(day, year);
+    day.repeats === 'once'
+      ? [periodOf(null, day, false)]
+      : yearlyPeriodsNear(day, fromYear, toYear);
   return periods
-    .filter((p) => yearOf(p.startDate) <= year && year <= yearOf(p.endDate))
+    .filter((p) => yearOf(p.startDate) <= toYear && fromYear <= yearOf(p.endDate))
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
@@ -89,11 +103,13 @@ function ruleOf(day: Recurrence): YearlyRule {
   return repeatsByHijri(day) ? hijriRule(day.startDate) : gregorianRule(day.startDate);
 }
 
-/** Every period of a yearly entry that could touch a year: the rule's near it, and every change. */
-function yearlyPeriodsNear(day: Recurrence, year: number): CalendarPeriod[] {
+/** Every period of a yearly entry that could touch the years: the rule's near them, and every change. */
+function yearlyPeriodsNear(day: Recurrence, fromYear: number, toYear: number): CalendarPeriod[] {
+  const { yearsNear } = ruleOf(day);
+  const years = Array.from({ length: toYear - fromYear + 1 }, (_, i) => fromYear + i);
   // A changed year counts wherever it lands, however far from the rule's date.
   const repeatYears = new Set([
-    ...ruleOf(day).yearsNear(year),
+    ...years.flatMap(yearsNear),
     ...day.changedYears.map((change) => change.repeatYear),
   ]);
   return [...repeatYears].flatMap((repeatYear) => periodInYear(day, repeatYear) ?? []);
