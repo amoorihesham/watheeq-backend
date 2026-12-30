@@ -328,4 +328,4 @@ Stage the files by name, with this spec's results and the tick of T15.
 ## Out of scope
 
 - A warning before a very long closure: it belongs to the form; the server only knows that the number is valid.
-- A working day of a minute or so, which makes a clock slow with or without a closure; it is in the plan under "Deferred".
+- A working day of a minute or so, which makes a clock slow with or without a closure; see [T16](T16-shortest-working-day.md).
