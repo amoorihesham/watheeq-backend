@@ -1,7 +1,7 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a to 1e are built and reviewed, except T15 of 1e, from Q10, which is specified and not built; nothing is merged; every question to the owner is answered.
+Status: approved, 2026-12-30; 1a to 1e are built and reviewed, except T15 of 1e, from Q10, which is built and not yet reviewed; nothing is merged; every question to the owner is answered.
 Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md), [T10](tenant-calendar/T10-no-work-left.md), [T12](tenant-calendar/T12-pause-across-a-season.md), [T15](tenant-calendar/T15-close-as-long-as-you-want.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 
@@ -589,7 +589,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - What: Q43 through the real commands, in the key and the replay test.
   - Done when: Q43 matches both on the engine and in the replay.
   - Needs: T14.
-- [ ] T15 A company may close for as long as it wants
+- [x] T15 A company may close for as long as it wants
   - What: it replaces T10. The walk skips a holiday whole and counts no entry after 2200, so every clock ends; then the check goes from the six commands, and the limits of 366 days from the contract and the database (migration 0051).
   - Done when: closing for all of 2028, refused today on the running profile, is accepted there, the request pages answer 200, and the deadline that crosses it is the hand-counted one.
   - Test: six closures over HTTP, each with a deadline counted by hand, two of them in January 2201; Q45 to Q47; the triage cursor and the sweep with a deadline in 2201.
@@ -606,7 +606,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 | 1c-2. Empty start | `feat/calendar-empty-start` | T14 | A new company starts empty and picks Eid | 23 | the way to pick is already below it |
 | 1d-1. Room for a changed year | `feat/calendar-years` | T7, T9 | Nothing yet: each period in the list names its year | 30 | nothing can change a year yet, and no date or deadline moves |
 | 1d-2. Change one year | `feat/calendar-change-year` | T8 | This year's Eid moves by a day and next year's stays | 24, built | the edits below it already treat a changed year right |
-| 1e. Closing for long | `fix/calendar-without-work` | T10, T12, T15 | The company closes for all of 2028 and the request pages keep working | 25 | a clock can no longer fail, whatever is stored |
+| 1e. Closing for long | `fix/calendar-without-work` | T10, T12, T15 | The company closes for all of 2028 and the request pages keep working | 25, built | a clock can no longer fail, whatever is stored |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
 - **1b-1:** the helper, 10 changed tests, `prd.md`, this plan, and the five specs of 1b.

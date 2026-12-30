@@ -402,7 +402,7 @@ describe('calendar day routes', () => {
     ['nameEn', 'Eid\u202eDay', 'invalid_format'],
     ['nameAr', '   ', 'required'],
     ['lengthDays', 0, 'too_small'],
-    ['lengthDays', 367, 'too_large'],
+    ['lengthDays', 84_372, 'too_large'],
     ['kind', 'ramadan', 'invalid_value'],
     ['repeats', 'monthly', 'invalid_value'],
   ])('answers 422 on %s = %j with %s', async (field, value, code) => {
@@ -606,7 +606,7 @@ describe('calendar year routes', () => {
     ['hours', { ...good, hours: null }, 'hours', 'unknown_field'],
     ['a name', { ...good, nameEn: 'Other' }, 'nameEn', 'unknown_field'],
     ['a length of 0', { ...good, lengthDays: 0 }, 'lengthDays', 'too_small'],
-    ['a length of 367', { ...good, lengthDays: 367 }, 'lengthDays', 'too_large'],
+    ['a length of 84,372', { ...good, lengthDays: 84_372 }, 'lengthDays', 'too_large'],
     ['a start before 1970', { ...good, startDate: '1969-12-31' }, 'startDate', 'invalid_value'],
     ['a start after 2200', { ...good, startDate: '2201-01-01' }, 'startDate', 'invalid_value'],
     ['a start past the next year', { ...good, startDate: '2028-05-10' }, 'startDate', 'overlaps'],
@@ -826,20 +826,59 @@ describe('calendar suggestion routes', () => {
   });
 });
 
-describe('a calendar with no work left', () => {
-  /** 13 November 2026 to 15 November 2027 without a working day, the weekend before counted: 368. */
-  const longHoliday = {
+/*
+ * A company closes for as long as it wants and every page of its requests keeps answering
+ * (FR-1.15). The request is accepted on Sunday 2026-11-08 at 10:00, the pinned instant; its ten
+ * working days are 90 hours, and 47 are left when the company closes on the 15th. The week is
+ * Sunday to Thursday, 08:00 to 17:00, unless a row says otherwise. Each deadline was counted by
+ * hand.
+ */
+describe('a closure of any length', () => {
+  const closure = (startDate: string, lengthDays: number, repeats: 'once' | 'yearly' = 'once') => ({
     kind: 'holiday',
-    nameAr: 'إجازة طويلة',
-    nameEn: 'Long holiday',
-    startDate: '2026-11-15',
-    lengthDays: 366,
-    repeats: 'once',
+    nameAr: 'إغلاق',
+    nameEn: 'Closure',
+    startDate,
+    lengthDays,
+    repeats,
     hours: null,
+  });
+  const thursdaysOnly = {
+    timezone: 'Asia/Riyadh',
+    workDays: ['thursday'],
+    workingHours: { start: '08:00', end: '17:00' },
   };
 
-  it('refuses the holiday with 422 on lengthDays, and the request lists still open', async () => {
+  it.each([
+    ['366 days once', [closure('2026-11-15', 366)], null, '2027-11-23T07:00:00.000Z'],
+    [
+      '412 days and then all of 2028',
+      [closure('2026-11-15', 412), closure('2028-01-01', 366)],
+      null,
+      '2029-01-08T07:00:00.000Z',
+    ],
+    [
+      '365 days every year',
+      [closure('2026-11-15', 365, 'yearly')],
+      null,
+      '2056-11-14T07:00:00.000Z',
+    ],
+    ['to the end of 2200', [closure('2026-11-15', 63599)], null, '2201-01-08T07:00:00.000Z'],
+    [
+      'every day of every year',
+      [closure('2026-11-15', 365, 'yearly'), closure('2026-11-14', 1, 'yearly')],
+      null,
+      '2201-01-08T07:00:00.000Z',
+    ],
+    [
+      'all but a few days of every year, on a week of one day',
+      [closure('2027-01-01', 360, 'yearly')],
+      thursdaysOnly,
+      '2028-12-28T14:00:00.000Z',
+    ],
+  ])('accepts %s, and the request pages still answer', async (_name, closures, week, deadline) => {
     const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
     const { id } = await submitRequest(t.deps, own, 'Sara');
     const gc = {
       tenantId: own.tenantId,
@@ -849,71 +888,30 @@ describe('a calendar with no work left', () => {
     };
     await acceptRequest(t.deps, gc, id, { handlerId: own.handlerOne.id });
 
-    const added = await call('POST', '/calendar/days', own.tenantAdmin.email, longHoliday);
-    const list = await call('GET', '/requests', own.gc.email);
+    for (const entry of closures) {
+      const added = await call('POST', '/calendar/days', admin, entry);
+      expect(added.statusCode).toBe(201);
+      assertMatchesContract('addCalendarDay', added);
+    }
+    if (week) {
+      const cut = await call('PUT', '/calendar', admin, week);
+      expect(cut.statusCode).toBe(200);
+      assertMatchesContract('updateCalendar', cut);
+    }
+
+    const open = await call('GET', '/requests?queue=open', own.gc.email);
     const detail = await call('GET', `/requests/${id}`, own.gc.email);
+    const mine = await call('GET', '/requests', own.handlerOne.email);
+    const oversight = await call('GET', '/oversight', own.gc.email);
 
-    expect([added.statusCode, list.statusCode, detail.statusCode]).toEqual([422, 200, 200]);
-    expect(added.json().errors).toEqual([{ field: 'lengthDays', code: 'invalid_value' }]);
-    assertMatchesContract('addCalendarDay', added);
-    assertMatchesContract('listRequests', list);
+    expect([open, detail, mine, oversight].map((res) => res.statusCode)).toEqual([
+      200, 200, 200, 200,
+    ]);
+    expect(detail.json().clock.deadlineAt).toBe(deadline);
+    assertMatchesContract('listRequests', open);
     assertMatchesContract('getRequest', detail);
-  });
-
-  it('answers 422 on workDays when taking work days away would leave no work', async () => {
-    const own = await makeTenant(t.deps);
-    const admin = own.tenantAdmin.email;
-    const yearly = { ...longHoliday, startDate: '2027-01-01', lengthDays: 360, repeats: 'yearly' };
-    expect((await call('POST', '/calendar/days', admin, yearly)).statusCode).toBe(201);
-
-    const res = await call('PUT', '/calendar', admin, {
-      timezone: 'Asia/Riyadh',
-      workDays: ['monday'],
-      workingHours: { start: '08:00', end: '17:00' },
-    });
-
-    expect(res.statusCode).toBe(422);
-    expect(res.json().errors).toEqual([{ field: 'workDays', code: 'invalid_value' }]);
-    assertMatchesContract('updateCalendar', res);
-  });
-
-  it('answers 409 to a pick that would leave no work', async () => {
-    const own = await makeTenant(t.deps);
-    const admin = own.tenantAdmin.email;
-    const week = {
-      timezone: 'Asia/Riyadh',
-      workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
-      workingHours: { start: '08:00', end: '17:00' },
-    };
-    const yearly = { ...longHoliday, startDate: '2027-02-23', lengthDays: 364, repeats: 'yearly' };
-    expect((await call('PUT', '/calendar', admin, week)).statusCode).toBe(200);
-    expect((await call('POST', '/calendar/days', admin, yearly)).statusCode).toBe(201);
-
-    const res = await call('POST', '/calendar/suggestions/founding_day/accept', admin);
-
-    expect(res.statusCode).toBe(409);
-    expect(res.json().code).toBe('invalid_transition');
-    assertMatchesContract('acceptCalendarSuggestion', res);
-  });
-
-  it('answers 409 to a put-back that would leave no work', async () => {
-    const own = await makeTenant(t.deps);
-    const admin = own.tenantAdmin.email;
-    const yearly = { ...longHoliday, startDate: '2027-01-01', lengthDays: 200, repeats: 'yearly' };
-    const id = (await call('POST', '/calendar/days', admin, yearly)).json().id;
-    const moved = await call('PUT', `/calendar/days/${id}/years/2028`, admin, {
-      startDate: '2028-01-03',
-      lengthDays: 10,
-    });
-    const rest = { ...longHoliday, startDate: '2027-07-20', lengthDays: 165 };
-    expect(moved.statusCode).toBe(200);
-    expect((await call('POST', '/calendar/days', admin, rest)).statusCode).toBe(201);
-
-    const res = await call('DELETE', `/calendar/days/${id}/years/2028`, admin);
-
-    expect(res.statusCode).toBe(409);
-    expect(res.json().code).toBe('invalid_transition');
-    assertMatchesContract('resetCalendarDayYear', res);
+    assertMatchesContract('listRequests', mine);
+    assertMatchesContract('getOversight', oversight);
   });
 });
 

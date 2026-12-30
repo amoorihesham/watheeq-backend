@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1e, question Q10.
 Needs: [T10](T10-no-work-left.md), which it replaces, and [T12](T12-pause-across-a-season.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -132,7 +132,8 @@ Compared with 0.30.0 it only accepts more, so it is a minor version, and the fro
 
 ### Migration `0051_calendar_lengths.sql`
 
-- `calendar_days`: replace `calendar_days_length` with `length_days >= 1`, and add `calendar_days_last_day`: `repeats <> 'once' OR start_date + length_days - 1 <= DATE '2200-12-31'`.
+- `calendar_days`: replace `calendar_days_length` with `length_days >= 1`, and add `calendar_days_last_day`: `repeats <> 'once' OR start_date > DATE '2200-12-31' OR start_date + length_days - 1 <= DATE '2200-12-31'`.
+  The middle part leaves a start after 2200 to `calendar_days_start_date`: Postgres reports the first check by name, and the kept test of that start expects it.
   `calendar_days_yearly_length` stays.
 - `calendar_day_changes`: replace `calendar_day_changes_length` with `length_days BETWEEN 1 AND 84371`.
   Its real limit depends on other rows, so the commands hold it, as 0050 says.
@@ -173,7 +174,10 @@ Compared with 0.30.0 it only accepts more, so it is a minor version, and the fro
    the `POST` is 201; as `gc@acme.sa`, `GET /requests`, `GET /requests/{id}` of `2026-0001`, and `GET /oversight` are 200; `clock.deadlineAt` is the one in the table; the log has no "unhandled error" and no "firing escalations failed" over a minute of sweeps.
    The five seeded entries move none of the six deadlines, and the week goes back to Sunday to Thursday after the last row.
    After the last delete the deadline is `2026-11-22T07:00:00.000Z` again, and `check-profile.ts before-restart` passes.
-   Seen:
+   Seen (2026-12-30, profile built from the code of commit 3):
+   for each of the six closures every `POST` was 201, the four reads (`/requests`, `?queue=open`, `2026-0001`, `/oversight`) were 200, the deadline was the one in the table, the log had neither line in 65 seconds, every `DELETE` was 204, and the deadline was `2026-11-22T07:00:00.000Z` again.
+   The `PUT /calendar` of the last row and the one putting the week back were 200.
+   `check-profile.ts before-restart` then passed, 129 `ok` lines.
 
 ## Tests
 
@@ -264,21 +268,24 @@ The 366-day stop of 0049 stays too: its test runs that file alone.
 
 The guard of the bug is the walk, and its callers are every clock: the lists, the detail, oversight, the sweep, the reassignment, and the handover.
 Write the count of each run here, only from runs that were made.
+Each run was `src/core`, `src/organization`, `test/calendar-edits.test.ts`, the two schema files, and `test/nfr7-real-requests.test.ts`: 1,230 tests, all passing without a mutation.
 - Let entries count after 2200: "every day of every year" fails, over HTTP and on the engine.
-  The walk then runs to the year 10000 and throws there, so the run ends.
-  Result:
+  This takes both halves of the rule out: the condition on the covering entries, and the stop of the skip at 2201-01-01.
+  The walk then does not throw: it answers a day in the year 9999, and the run ends.
+  With only the condition out it never ends, because a holiday that runs past New Year 2200 sends the walk back to 1 January 2201 each time; no test timeout stops a synchronous loop, so that form was stopped by killing its two workers.
+  Result: 3 failed, the two cases of every day of every year and the engine case of the 4 days from 30 December.
 - Do not stop the skip at 2201-01-01: the yearly 4 days from 30 December fail.
-  Result:
+  Result: 3 failed: the 4 days from 30 December, and every day of every year on the engine and over HTTP.
 - End the range a year early, after 2199-12-31: the 63,551 days and the whole range fail.
-  Result:
+  Result: 6 failed: the 63,551 days, the triage cursor, the two cases of every day of every year, the engine case of the 4 days from 30 December, and the HTTP row to the end of 2200.
 - Skip one day too many: Q45 to Q47 and the older holiday cases fail.
-  Result:
+  Result: 56 failed, among them Q45 to Q47.
 - Put the limit of 366 days back into the walk: every row of the proof but the last fails with a 500.
-  Result:
+  Result: 16 failed; the first five rows of the proof answer 500 on all four pages, and the last passes.
 - Drop the last-day rule in `checkCalendarDay`: its rows fail.
-  Result:
+  Result: 2 failed: once from 2200-12-31 for 2 days, and from 1970-01-02 for 84,371 days.
 - Drop `calendar_days_last_day`: its schema test fails.
-  Result:
+  Result: 2 failed: the same two entries in `test/calendar-entries-migration.test.ts`.
 
 Walking day by day instead of skipping changes no deadline, so no test fails for it; the times above are its proof.
 

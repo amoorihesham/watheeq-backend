@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { builtInDay, insertChangedYear, insertDay } from '../../../test/support/calendar-days.ts';
+import { builtInDay, insertChangedYear } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -598,94 +598,5 @@ describe('updateCalendarDay on an entry with changed years', () => {
     expect(await changedRows(own)).toEqual([
       { calendar_day_id: adha, repeat_year: 1448, start_date: '2027-05-17', length_days: 4 },
     ]);
-  });
-});
-
-// Guard: the leavesNoWork call in update-calendar-day.ts.
-describe('updateCalendarDay, when the holiday would leave no work', () => {
-  const yearly = (change: object) => ({ ...holiday, repeats: 'yearly' as const, ...change });
-  const once = (change: object) => ({ ...holiday, ...change });
-
-  /** The rows, the changed years, and the events of an update: what a refusal may not touch. */
-  const stateOf = async (tenant: Tenant) => ({
-    rows: await t.deps.db
-      .selectFrom('calendar_days')
-      .selectAll()
-      .where('tenant_id', '=', tenant.tenantId)
-      .orderBy('id')
-      .execute(),
-    changes: await t.deps.db
-      .selectFrom('calendar_day_changes')
-      .selectAll()
-      .where('tenant_id', '=', tenant.tenantId)
-      .execute(),
-    events: await updateEvents(tenant),
-  });
-
-  async function refused(tenant: Tenant, input: Parameters<typeof updateCalendarDay>[2]) {
-    const before = await stateOf(tenant);
-
-    const refusal = await refusalOf(updateCalendarDay(t.deps, adminOf(tenant), input));
-
-    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
-    expect(refusal.errors).toEqual([{ field: 'lengthDays', code: 'invalid_value' }]);
-    expect(await stateOf(tenant)).toEqual(before);
-  }
-
-  // 365 days from 1 March 2027 leave only 29 February 2028 free before the years run together.
-  it('refuses a yearly holiday of 300 days given 365', async () => {
-    const own = await makeTenant(t.deps);
-    const entry = yearly({ startDate: '2027-03-01', lengthDays: 300 });
-    const dayId = await addCalendarDay(t.deps, adminOf(own), entry);
-
-    await refused(own, { dayId, ...entry, lengthDays: 365 });
-  });
-
-  it('refuses the second of two holidays side by side given a day more', async () => {
-    const own = await makeTenant(t.deps);
-    await addCalendarDay(t.deps, adminOf(own), once({ startDate: '2026-11-15', lengthDays: 182 }));
-    const second = once({ startDate: '2027-05-16', lengthDays: 182 });
-    const dayId = await addCalendarDay(t.deps, adminOf(own), second);
-
-    await refused(own, { dayId, ...second, lengthDays: 183 });
-  });
-
-  it('refuses a new name of a stored holiday that leaves no work', async () => {
-    const own = await makeTenant(t.deps);
-    const stored = yearly({ startDate: '2027-01-01', lengthDays: 364 });
-    const dayId = await insertDay(t.deps.db, own.tenantId, {
-      startDate: stored.startDate,
-      lengthDays: stored.lengthDays,
-    });
-    await t.deps.db
-      .updateTable('calendar_days')
-      .set({ repeats: 'yearly' })
-      .where('id', '=', dayId)
-      .execute();
-
-    await refused(own, { dayId, ...stored, nameEn: 'Renamed' });
-  });
-
-  // The new values alone would pass: 30 days a year. With 2028 kept at 350 days, to 16 May 2029,
-  // the 2029 period starts the next day, and 2028-06-01 to 2029-06-15 is 380 days.
-  it('judges the new values with the changed years the entry keeps', async () => {
-    const own = await makeTenant(t.deps);
-    const entry = yearly({ startDate: '2027-06-01', lengthDays: 10 });
-    const dayId = await addCalendarDay(t.deps, adminOf(own), entry);
-    await insertChangedYear(t.deps.db, own.tenantId, dayId, {
-      repeatYear: 2028,
-      startDate: '2028-06-01',
-      lengthDays: 350,
-    });
-
-    await refused(own, { dayId, ...entry, startDate: '2027-05-17', lengthDays: 30 });
-  });
-
-  it('refuses seasonal hours of 366 days made a holiday', async () => {
-    const own = await makeTenant(t.deps);
-    const entry = { ...season, startDate: '2026-11-15', lengthDays: 366 };
-    const dayId = await addCalendarDay(t.deps, adminOf(own), entry);
-
-    await refused(own, { dayId, ...entry, kind: 'holiday', hours: null });
   });
 });

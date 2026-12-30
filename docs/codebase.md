@@ -179,7 +179,7 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
   `appointGc` has a second 403, the caller being the outgoing GC (whoever she names), and `endOutgoingGc` has the same one (she may not end her own month); each comes right after the permission check, because it needs only the caller, so it too reveals nothing.
   Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
 - `resendInvitation` answers 403 before any read to a caller who may invite nobody, then 404, 409, and 403 for a caller who may not invite this person; the last one depends on the roles the person holds, so it comes after the state.
-- `acceptCalendarSuggestion` answers 403, then 404 when the tenant already holds the entry, then 409 when the entry would leave no working day in more than 366 days.
+- `acceptCalendarSuggestion` answers 403, then 404 when the tenant already holds the entry.
   Why: the permission (`org.manage`) depends only on the caller, and a 403 first hides whether the company holds the entry.
 - `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
   Why: the permission (`privacy.erasure`, `users.status`) does not depend on the body or on the subject's state, so a 403 first reveals nothing; and `decideErasureRequest` judges the user's state (409) before the body (422), as every command does.
@@ -234,7 +234,6 @@ Why this shape: the transaction boundary is the action, and it is written where 
   Why: the sweep deletes a stored file under a row lock, a transaction, and the sweep lock, and a hung store would hold all three forever (phase 4 T10).
 - Every write of the calendar (`addCalendarDay`, `updateCalendarDay`, `removeCalendarDay`, `changeCalendarDayYear`, `resetCalendarDayYear`, `acceptCalendarSuggestion`, `updateCalendar`) locks the tenant's `working_calendars` row `FOR NO KEY UPDATE` before it writes, and judges only on what it reads after that lock.
   Update, remove, change a year and put back also read once before it, without a lock, only to refuse early, and read and judge again under it.
-  `updateCalendar` reads the entries only when a work day is taken away.
   None locks another row explicitly, and the only other row locks are those its own writes and their foreign keys take.
 - Lock order: users before requests for every command that can wait for a request while holding a user row.
   `changeRequester` and `reassignRequest` read the request unlocked, take the new person's user row first (`FOR SHARE`), then wait for the request lock and judge again on the locked row.

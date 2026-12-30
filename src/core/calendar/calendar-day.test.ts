@@ -112,6 +112,17 @@ describe('periodsTouching', () => {
     expect(periodsTouching(day, year)).toEqual(periodsOf(periods));
   });
 
+  // 1,096 days from 2027-01-01 end on 2029-12-31.
+  it.each<[number, Period[]]>([
+    [2026, []],
+    [2027, [['2027-01-01', '2029-12-31', null]]],
+    [2028, [['2027-01-01', '2029-12-31', null]]],
+    [2029, [['2027-01-01', '2029-12-31', null]]],
+    [2030, []],
+  ])('gives a once entry of three years whole in %i', (year, periods) => {
+    expect(periodsTouching(holiday('2027-01-01', 1096, 'once'), year)).toEqual(periodsOf(periods));
+  });
+
   it.each<[string, CalendarDay, number, Period[]]>([
     [
       "twice in 2033, by Node's table",

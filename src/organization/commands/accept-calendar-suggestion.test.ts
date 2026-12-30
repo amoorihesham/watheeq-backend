@@ -10,7 +10,6 @@ import { listCalendarSuggestions } from '../settings.ts';
 import { acceptCalendarSuggestion } from './accept-calendar-suggestion.ts';
 import { addCalendarDay } from './add-calendar-day.ts';
 import { removeCalendarDay } from './remove-calendar-day.ts';
-import { updateCalendar } from './update-calendar.ts';
 
 /** Every date is typed by hand. The pinned instant is Sunday 2026-11-08. */
 const t = useTestDeps();
@@ -295,42 +294,5 @@ describe('acceptCalendarSuggestion', () => {
     });
     expect(await storedRows(own)).toHaveLength(1);
     expect(await addedEvents(own)).toHaveLength(1);
-  });
-});
-
-// Guard: the leavesNoWork call in accept-calendar-suggestion.ts.
-describe('acceptCalendarSuggestion, when the entry would leave no work', () => {
-  it('refuses Founding Day with 409 and keeps it a suggestion, while National Day is picked', async () => {
-    const own = await emptyTenant();
-    await updateCalendar(t.deps, adminOf(own), {
-      timezone: 'Asia/Riyadh',
-      workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
-      workingHours: { start: '08:00', end: '17:00' },
-    });
-    // 364 days from 2027-02-23 leave 22 February 2027 free, which is Founding Day.
-    await addCalendarDay(t.deps, adminOf(own), {
-      kind: 'holiday',
-      nameAr: 'إجازة طويلة',
-      nameEn: 'Long holiday',
-      startDate: '2027-02-23',
-      lengthDays: 364,
-      repeats: 'yearly',
-      hours: null,
-    });
-    const before = { rows: await storedRows(own), events: await addedEvents(own) };
-
-    const refusal = await refusalOf(pick(own, 'founding_day'));
-
-    expect(refusal).toMatchObject({ kind: 'conflict', code: 'invalid_transition' });
-    expect({ rows: await storedRows(own), events: await addedEvents(own) }).toEqual(before);
-    expect((await suggested(own)).map(([builtIn]) => builtIn)).toContain('founding_day');
-    const gc = testActor(own.tenantId, own.gc.id, ['gc']);
-    expect(
-      await refusalOf(acceptCalendarSuggestion(t.deps, gc, { builtIn: 'founding_day' })),
-    ).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
-
-    // 23 September is inside the holiday, so it takes nothing more away.
-    await pick(own, 'national_day');
-    expect(await storedRows(own)).toHaveLength(2);
   });
 });

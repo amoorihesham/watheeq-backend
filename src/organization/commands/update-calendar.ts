@@ -1,30 +1,18 @@
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
-import {
-  type HoursRange,
-  hasWorkLeft,
-  toWeekdays,
-  type Weekday,
-} from '../../core/calendar/working-calendar.ts';
+import { type HoursRange, toWeekdays, type Weekday } from '../../core/calendar/working-calendar.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
 import { checkCalendar } from '../core/calendar-rules.ts';
 import { canManageOrg } from '../core/policies.ts';
 import { calendarUpdated } from '../core/settings-events.ts';
-import {
-  findCalendarDays,
-  findWorkingCalendarForUpdate,
-  updateWorkingCalendar,
-} from '../queries.ts';
-import { toCalendarDay } from '../working-calendar.ts';
+import { findWorkingCalendarForUpdate, updateWorkingCalendar } from '../queries.ts';
 
 /**
  * Changes the tenant's time zone, work days, and working hours (FR-1.2). Every running clock
  * reads the calendar live, so deadlines and the next escalation check move at once (FR-1.6);
  * nothing is notified.
- * Refuses in the order of codebase.md section 5: 403, then the field errors (422), then writes;
- * taking a work day away is also refused when it would leave no work beside the holidays (FR-1.15),
- * judged on the entries read after the lock.
+ * Refuses in the order of codebase.md section 5: 403, then the field errors (422), then writes.
  * The calendar row is locked `FOR NO KEY UPDATE` before its "before" values are read, so two updates at
  * once write two events that chain: the second one's before equals the first one's after.
  */
@@ -51,14 +39,6 @@ export async function updateCalendar(
       workDays: toWeekdays(row.work_days),
       workingHours: { start: row.working_start, end: row.working_end },
     };
-    if (before.workDays.some((day) => !after.workDays.includes(day))) {
-      const days = (await findCalendarDays(tx, actor.tenantId)).map(toCalendarDay);
-      if (!hasWorkLeft({ workDays: after.workDays, days })) {
-        throw new Refusal('invalid', 'validation_failed', {
-          errors: [{ field: 'workDays', code: 'invalid_value' }],
-        });
-      }
-    }
     await updateWorkingCalendar(tx, actor.tenantId, after, now());
     await recordAuditEvent(
       { db: tx, now },

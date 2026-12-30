@@ -7,7 +7,6 @@ import {
   type CalendarDay,
   type CalendarPeriod,
   LAST_DATE,
-  periodsBetween,
   periodsTouching,
 } from './calendar-day.ts';
 
@@ -58,10 +57,6 @@ export function toWeekdays(values: readonly string[]): Weekday[] {
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-/** A walk that finds no working day in this many days means the calendar has none left. */
-const MAX_DAYS_WITHOUT_WORK = 366;
-/** Two years on from 2200: a run from 2200-12-31 reaches its 367th day on 2202-01-01. */
-const LAST_YEAR_LOOKED_AT = 2202;
 
 /** Minutes since midnight of an `HH:MM` time. */
 export function minuteOfDay(time: string): number {
@@ -124,62 +119,6 @@ export function* workingWindows(
     }
     day += DAY_MS;
   }
-}
-
-/**
- * Whether the calendar never has more than `MAX_DAYS_WITHOUT_WORK` days in a row without work, so
- * the walk above can always cross it. A day has work when its weekday is a work day and no holiday
- * covers it, as `hoursOn` decides.
- * It looks from the first year with a holiday to the end of 2202, since a Hijri holiday moves
- * through the Gregorian year and two entries can meet decades later. It compares whole periods and
- * does not visit every day, because a write asks it while it holds the calendar row.
- */
-export function hasWorkLeft({
-  workDays,
-  days,
-}: Pick<WorkingCalendar, 'workDays' | 'days'>): boolean {
-  if (workDays.length === 0) throw new Error('The working calendar has no work days');
-  const holidays = days.filter((day) => day.kind === 'holiday');
-  if (holidays.length === 0) return true;
-  const firstYear = Math.min(
-    ...holidays
-      .flatMap((day) => [day.startDate, ...day.changedYears.map((change) => change.startDate)])
-      .map((date) => Number(date.slice(0, 4))),
-  );
-  // Days are counted from 1970-01-01.
-  const periods = holidays
-    .flatMap((day) => periodsBetween(day, firstYear, LAST_YEAR_LOOKED_AT))
-    .map((p) => ({ start: Date.parse(p.startDate) / DAY_MS, end: Date.parse(p.endDate) / DAY_MS }))
-    .sort((a, b) => a.start - b.start);
-  // Periods that overlap or touch are one block of days off.
-  const blocks: typeof periods = [];
-  for (const period of periods) {
-    const last = blocks.at(-1);
-    if (last && period.start <= last.end + 1) last.end = Math.max(last.end, period.end);
-    else blocks.push(period);
-  }
-
-  const isWorkDay = (day: number) => {
-    const weekday = WEEKDAYS[new Date(day * DAY_MS).getUTCDay()];
-    return weekday !== undefined && workDays.includes(weekday);
-  };
-  // The first day of the run being measured; null when work was done since the last block.
-  let runStart: number | null = null;
-  for (const [i, block] of blocks.entries()) {
-    if (runStart === null) {
-      let before = block.start - 1;
-      while (!isWorkDay(before)) before -= 1;
-      runStart = before + 1;
-    }
-    let after = block.end + 1;
-    while (!isWorkDay(after)) after += 1;
-    const next = blocks[i + 1];
-    // The next block takes the first work day after this one, so the run goes on.
-    if (next && next.start <= after) continue;
-    if (after - runStart > MAX_DAYS_WITHOUT_WORK) return false;
-    runStart = null;
-  }
-  return true;
 }
 
 type EntryPeriod = CalendarPeriod & { entry: CalendarDay };

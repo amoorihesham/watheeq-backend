@@ -344,7 +344,16 @@ describe('the constraints of calendar_days', () => {
     ['a start on 1969-12-31', { start_date: '1969-12-31' }, 'calendar_days_start_date'],
     ['a start on 2201-01-01', { start_date: '2201-01-01' }, 'calendar_days_start_date'],
     ['a length of 0', { length_days: 0 }, 'calendar_days_length'],
-    ['a length of 367', { length_days: 367 }, 'calendar_days_length'],
+    [
+      'a once entry of 2 days from 2200-12-31',
+      { start_date: '2200-12-31', length_days: 2 },
+      'calendar_days_last_day',
+    ],
+    [
+      'a once entry of 84,371 days from 1970-01-02',
+      { start_date: '1970-01-02', length_days: 84_371 },
+      'calendar_days_last_day',
+    ],
     [
       'a yearly entry of 366 days',
       { repeats: 'yearly', length_days: 366 },
@@ -396,7 +405,12 @@ describe('the constraints of calendar_days', () => {
       'a yearly Eid al-Fitr of 353 days',
       { built_in: 'eid_al_fitr', repeats: 'yearly', length_days: 353 },
     ],
-    ['a once entry of 366 days', { length_days: 366 }],
+    ['a once entry of 367 days', { length_days: 367 }],
+    ['a once entry up to 2200-12-31', { start_date: '1970-01-01', length_days: 84_371 }],
+    [
+      'a yearly entry of 4 days from 2200-12-30',
+      { start_date: '2200-12-30', length_days: 4, repeats: 'yearly' },
+    ],
     ['a name of 100 characters', { name_en: 'a'.repeat(100) }],
   ] as const)('accepts %s', async (_name, row) => {
     await insertRow(await emptyTenant(), row);

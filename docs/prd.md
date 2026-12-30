@@ -179,8 +179,8 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-1.14.** The system must remind the IT-Admin 7 days before the expected first day of Ramadan, Eid al-Fitr, and Eid al-Adha to check it against the official announcement.
 *Check:* 7 days before 9 March 2027 the IT-Admin is notified once, and a tenant that removed Eid al-Fitr is not.
 
-**FR-1.15.** The system must refuse a change of the calendar that would leave more than 366 days in a row without a working day.
-*Check:* with a work week of Sunday to Thursday, a one-time holiday of 366 days from Sunday 15 November 2026 is refused, and the request lists still open.
+**FR-1.15.** The system must let a company close for as long as it wants, once or every year, and its request pages must keep working.
+*Check:* with a one-time holiday for all of 2028, the request lists open, and a request accepted at 10:00 on Thursday 30 December 2027 with three working days is due at 10:00 on Wednesday 3 January 2029; a yearly holiday of 365 days is accepted too, and the lists still open.
 
 ### 4.3 J2. Requester joins and submits
 

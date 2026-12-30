@@ -1,15 +1,9 @@
 import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { lastDayOf, lengthInDays, periodInYear } from '../../core/calendar/calendar-day.ts';
-import { toWeekdays } from '../../core/calendar/working-calendar.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
-import {
-  checkChangedYear,
-  leavesNoWork,
-  NO_WORK_LEFT,
-  yearExists,
-} from '../core/calendar-rules.ts';
+import { checkChangedYear, yearExists } from '../core/calendar-rules.ts';
 import { canManageOrg } from '../core/policies.ts';
 import { calendarDayYearChanged } from '../core/settings-events.ts';
 import {
@@ -26,7 +20,7 @@ import { toCalendarDay } from '../working-calendar.ts';
  * year had; every other year stays. Another tenant's ID is `not_found`, like an entry without
  * that year. Refuses in the order of codebase.md section 5: 404, 403 (both before any lock), then
  * the field errors (422) after the calendar row lock, so the neighbouring years and the other
- * entries cannot move; after them, a holiday that would leave no work (FR-1.15).
+ * entries cannot move.
  */
 export async function changeCalendarDayYear(
   { db, now }: Pick<Deps, 'db' | 'now'>,
@@ -59,13 +53,6 @@ export async function changeCalendarDayYear(
     const others = rows.filter((other) => other.id !== row.id).map(toCalendarDay);
     const errors = checkChangedYear(day, period, others);
     if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
-    const changedYears = [
-      ...day.changedYears.filter((other) => other.repeatYear !== repeatYear),
-      { repeatYear, startDate, lengthDays },
-    ];
-    if (leavesNoWork(toWeekdays(calendar.work_days), { ...day, changedYears }, others)) {
-      throw new Refusal('invalid', 'validation_failed', { errors: [NO_WORK_LEFT] });
-    }
 
     await upsertChangedYear(tx, actor.tenantId, row.id, { repeatYear, startDate, lengthDays });
     await recordAuditEvent(
