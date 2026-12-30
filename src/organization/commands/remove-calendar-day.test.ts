@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
+import { insertChangedYear } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -64,6 +65,41 @@ describe('removeCalendarDay', () => {
           endTime: null,
         },
       },
+    ]);
+  });
+
+  it('removes an entry with its changed years, and only those', async () => {
+    const own = await makeTenant(t.deps);
+    const yearly = { ...past, repeats: 'yearly' as const };
+    const dayId = await addCalendarDay(t.deps, adminOf(own), yearly);
+    const kept = await addCalendarDay(t.deps, adminOf(own), yearly);
+    const change = (id: string, repeatYear: number) =>
+      insertChangedYear(t.deps.db, own.tenantId, id, {
+        repeatYear,
+        startDate: `${repeatYear}-03-07`,
+        lengthDays: 2,
+      });
+    await change(dayId, 2002);
+    await change(dayId, 2003);
+    await change(kept, 2002);
+
+    await removeCalendarDay(t.deps, adminOf(own), { dayId });
+
+    const left = await t.deps.db
+      .selectFrom('calendar_day_changes')
+      .select(['calendar_day_id', 'repeat_year'])
+      .where('tenant_id', '=', own.tenantId)
+      .execute();
+    expect(left).toEqual([{ calendar_day_id: kept, repeat_year: 2002 }]);
+    const [event] = await removedEvents(own);
+    expect(Object.keys(event?.data ?? {}).sort()).toEqual([
+      'builtIn',
+      'endTime',
+      'kind',
+      'lengthDays',
+      'repeats',
+      'startDate',
+      'startTime',
     ]);
   });
 

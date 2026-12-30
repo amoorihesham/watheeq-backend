@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { BuiltInDay, CalendarDay } from '../../core/calendar/calendar-day.ts';
+import type { BuiltInDay, CalendarDay, ChangedYear } from '../../core/calendar/calendar-day.ts';
 import {
   type CalendarDayInput,
   checkCalendar,
   checkCalendarDay,
+  splitChangedYears,
   trimNames,
 } from './calendar-rules.ts';
 import type { CalendarSettings } from './settings-events.ts';
@@ -281,5 +282,138 @@ describe('checkCalendarDay', () => {
   it('lets a holiday share days with a season', () => {
     const others = [season('2027-07-01', 62, 'yearly').stored];
     expect(checkCalendarDay({ ...holiday, startDate: '2027-07-05' }, null, others)).toEqual([]);
+  });
+});
+
+const OVERLAPS = [{ field: 'startDate', code: 'overlaps' }];
+
+const changedYear = (repeatYear: number, startDate: string, lengthDays = 1): ChangedYear => ({
+  repeatYear,
+  startDate,
+  lengthDays,
+});
+
+describe('splitChangedYears', () => {
+  const eid: CalendarDay = {
+    kind: 'holiday',
+    builtIn: 'eid_al_fitr',
+    startDate: '2027-03-09',
+    lengthDays: 4,
+    repeats: 'yearly',
+    changedYears: [changedYear(1448, '2027-03-10', 4), changedYear(1455, '2033-12-24', 4)],
+  };
+  const [first, later] = eid.changedYears;
+
+  it('keeps every change under another length', () => {
+    expect(splitChangedYears({ ...eid, lengthDays: 6 })).toEqual({
+      kept: [first, later],
+      dropped: [],
+    });
+  });
+
+  it('drops the years before a new first year', () => {
+    // 2028-02-26 is in the Hijri year 1449.
+    expect(splitChangedYears({ ...eid, startDate: '2028-02-26' })).toEqual({
+      kept: [later],
+      dropped: [1448],
+    });
+  });
+
+  it('keeps none of a one-time entry, and names them in ascending order', () => {
+    const once = {
+      ...eid,
+      repeats: 'once' as const,
+      changedYears: [...eid.changedYears].reverse(),
+    };
+    expect(splitChangedYears(once)).toEqual({ kept: [], dropped: [1448, 1455] });
+  });
+});
+
+describe('checkCalendarDay with changed years', () => {
+  const holiday = (startDate: string, lengthDays = 1): CalendarDayInput => ({
+    kind: 'holiday',
+    nameAr: 'إجازة',
+    nameEn: 'Holiday',
+    startDate,
+    lengthDays,
+    repeats: 'yearly',
+    hours: null,
+  });
+
+  it.each([
+    ['2027-05-02', 1, changedYear(2027, '2028-05-01'), [], '2028 starts the day after'],
+    ['2027-05-01', 1, changedYear(2027, '2028-05-01'), OVERLAPS, 'the same day as 2028'],
+    ['2027-04-20', 1, changedYear(2027, '2028-05-01'), OVERLAPS, '2028 would come before 2027'],
+    ['2027-05-10', 10, changedYear(2028, '2027-05-20'), [], '2027 ends on 19 May'],
+    ['2027-05-10', 11, changedYear(2028, '2027-05-20'), OVERLAPS, '2027 ends on 20 May'],
+    ['2027-05-10', 1, changedYear(2027, '2026-05-11'), [], 'the day after 2026 would have ended'],
+    ['2027-05-11', 1, changedYear(2027, '2026-05-11'), OVERLAPS, 'the day of 2026 itself'],
+  ])('from %s for %i days with %o', (startDate, lengthDays, change, errors) => {
+    expect(checkCalendarDay(holiday(startDate, lengthDays), null, [], [change])).toEqual(errors);
+  });
+
+  it.each([
+    ['2028-06-01', []],
+    ['2028-05-15', OVERLAPS],
+  ])('takes two changed neighbours as they are, 2028 on %s', (secondStart, errors) => {
+    const changes = [changedYear(2027, '2028-05-20'), changedYear(2028, secondStart)];
+    expect(checkCalendarDay(holiday('2027-05-10'), null, [], changes)).toEqual(errors);
+  });
+
+  /** Summer from 2027-07-01 for 62 days, with these years changed: as an input and as stored. */
+  const summer = (changedYears: ChangedYear[]) => {
+    const { input, stored } = season('2027-07-01', 62, 'yearly');
+    return { input, changedYears, stored: { ...stored, changedYears } };
+  };
+  const tenToOctober = Array.from({ length: 10 }, (_, i) =>
+    changedYear(2027 + i, `${2027 + i}-10-01`, 30),
+  );
+  const moved2028 = [changedYear(2028, '2028-10-01', 30)];
+  const overNewYear = [changedYear(2028, '2028-12-20', 30)];
+
+  it.each([
+    ['to 30 October', moved2028, season('2028-10-30', 3, 'once'), true],
+    ['the day after', moved2028, season('2028-10-31', 3, 'once'), false],
+    ['July 2028 is free', moved2028, season('2028-07-10', 3, 'once'), false],
+    ['July 2029 follows the rule', moved2028, season('2029-07-10', 3, 'once'), true],
+    ['on the last day, past New Year', overNewYear, season('2029-01-18', 1, 'once'), true],
+    ['the day after, past New Year', overNewYear, season('2029-01-19', 1, 'once'), false],
+    [
+      'moved before the first year',
+      [changedYear(2027, '2026-12-20', 10)],
+      season('2026-12-25', 2, 'once'),
+      true,
+    ],
+    ['first in 2037', tenToOctober, season('2027-07-10', 3, 'yearly'), true],
+  ])('compares changed seasons in both orders: %s', (_name, changes, other, shared) => {
+    const changed = summer(changes);
+    const errors = shared ? OVERLAPS : [];
+    expect(checkCalendarDay(changed.input, null, [other.stored], changed.changedYears)).toEqual(
+      errors,
+    );
+    expect(checkCalendarDay(other.input, null, [changed.stored])).toEqual(errors);
+  });
+
+  it('lets a changed Ramadan share days with a season, in both directions', () => {
+    const changes = [changedYear(1448, '2027-02-09', 30)];
+    const long = season('2027-01-01', 90, 'yearly');
+    const ramadan: CalendarDayInput = {
+      kind: 'seasonal_hours',
+      nameAr: 'رمضان',
+      nameEn: 'Ramadan',
+      startDate: '2027-02-08',
+      lengthDays: 30,
+      repeats: 'yearly',
+      hours: { start: '10:00', end: '16:00' },
+    };
+    expect(checkCalendarDay(ramadan, 'ramadan', [long.stored], changes)).toEqual([]);
+    expect(checkCalendarDay(long.input, null, [{ ...RAMADAN, changedYears: changes }])).toEqual([]);
+  });
+
+  it('judges nothing about changed years while the start date is refused', () => {
+    const changes = [changedYear(2027, '2028-05-01')];
+    expect(checkCalendarDay(holiday('0001-01-01'), null, [], changes)).toEqual(
+      invalid('startDate'),
+    );
   });
 });

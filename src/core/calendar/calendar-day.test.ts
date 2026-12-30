@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { type CalendarDay, type ChangedYear, periodsTouching } from './calendar-day.ts';
+import {
+  type CalendarDay,
+  type ChangedYear,
+  expectedPeriod,
+  periodInYear,
+  periodsTouching,
+} from './calendar-day.ts';
 
 type Repeats = CalendarDay['repeats'];
 type Period = [first: string, last: string, repeatYear: number | null, changed?: 'changed'];
@@ -185,5 +191,41 @@ describe('periodsTouching', () => {
     ['a change before the first year', tooEarly, 2026, []],
   ])('with a changed year: %s', (_, day, year, periods) => {
     expect(periodsTouching(day, year)).toEqual(periodsOf(periods));
+  });
+});
+
+describe('one named year of an entry', () => {
+  const moved: ChangedYear = { repeatYear: 1448, startDate: '2027-03-10', lengthDays: 4 };
+  const yearly = eid('2027-03-09', 4);
+  const changed = eid('2027-03-09', 4, 'yearly', [moved]);
+  const byTheRule = (repeatYear: number, startDate: string, endDate: string) => ({
+    repeatYear,
+    startDate,
+    endDate,
+    changed: false,
+  });
+
+  it.each([
+    [1447, '2026-03-20', '2026-03-23'],
+    [1448, '2027-03-09', '2027-03-12'],
+    [1449, '2028-02-26', '2028-02-29'],
+  ])('expects %i by the rule alone, started or not, changed or not', (year, start, end) => {
+    expect(expectedPeriod(yearly, year)).toEqual(byTheRule(year, start, end));
+    expect(expectedPeriod(changed, year)).toEqual(byTheRule(year, start, end));
+  });
+
+  it('gives the changed period of a changed year and the rule for every other', () => {
+    expect(periodInYear(changed, 1448)).toEqual({
+      repeatYear: 1448,
+      startDate: '2027-03-10',
+      endDate: '2027-03-13',
+      changed: true,
+    });
+    expect(periodInYear(changed, 1449)).toEqual(byTheRule(1449, '2028-02-26', '2028-02-29'));
+  });
+
+  it('has no year before the first, and no year of a one-time entry', () => {
+    expect(periodInYear(changed, 1447)).toBeNull();
+    expect(periodInYear(eid('2027-03-09', 4, 'once'), 1448)).toBeNull();
   });
 });

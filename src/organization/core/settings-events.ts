@@ -13,7 +13,7 @@ export type SettingsEvent = {
   action: string;
   targetType: 'email_domain' | 'calendar' | 'calendar_day' | 'sla_policy';
   targetId: string;
-  data: { [key: string]: string | number | boolean | null | string[] };
+  data: { [key: string]: string | number | boolean | null | string[] | number[] };
 };
 
 export type EmailDomainValues = { id: string; domain: string };
@@ -115,10 +115,14 @@ export function calendarDayRemoved(day: CalendarDayValues): SettingsEvent {
   };
 }
 
-/** The names are read only to say whether they changed. */
+/**
+ * The names are read only to say whether they changed. `droppedYears` are the years whose own
+ * dates the edit dropped, empty when none.
+ */
 export function calendarDayUpdated(
   before: CalendarDayValues,
   after: CalendarDayValues,
+  droppedYears: readonly number[],
 ): SettingsEvent {
   const from = dayData(before);
   const to = dayData(after);
@@ -141,6 +145,7 @@ export function calendarDayUpdated(
       fromEndTime: from.endTime,
       toEndTime: to.endTime,
       namesChanged: before.nameAr !== after.nameAr || before.nameEn !== after.nameEn,
+      droppedYears: [...droppedYears],
     },
   };
 }

@@ -2,10 +2,16 @@ import { recordAuditEvent } from '../../audit/commands/record-audit-event.ts';
 import type { Actor } from '../../core/actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Deps } from '../../deps.ts';
-import { type CalendarDayInput, checkCalendarDay, trimNames } from '../core/calendar-rules.ts';
+import {
+  type CalendarDayInput,
+  checkCalendarDay,
+  splitChangedYears,
+  trimNames,
+} from '../core/calendar-rules.ts';
 import { canManageOrg } from '../core/policies.ts';
 import { calendarDayUpdated } from '../core/settings-events.ts';
 import {
+  deleteChangedYears,
   findCalendarDay,
   findCalendarDays,
   findWorkingCalendarForUpdate,
@@ -16,7 +22,9 @@ import { toCalendarDay } from '../working-calendar.ts';
 
 /**
  * Changes a holiday or seasonal hours (FR-1.3) in every year, under the rules of `addCalendarDay`;
- * the entry does not overlap itself, and keeps its built-in mark. Another tenant's ID is
+ * the entry does not overlap itself, and keeps its built-in mark. A year changed on its own keeps
+ * its start date and length, or the edit is refused; one that no longer exists is dropped, and the
+ * event names it. Another tenant's ID is
  * `not_found`, like an ID that does not exist.
  * Refuses in the order of codebase.md section 5: 404, 403 (both before any lock), then the field
  * errors (422) after the calendar row lock, so the "before" values and the other entries cannot move.
@@ -39,20 +47,26 @@ export async function updateCalendarDay(
 
     const day = trimNames(input);
     const others = rows.filter((other) => other.id !== row.id).map(toCalendarDay);
-    const errors = checkCalendarDay(day, row.built_in, others);
+    const { kept, dropped } = splitChangedYears({
+      ...day,
+      builtIn: row.built_in,
+      changedYears: row.changed_years,
+    });
+    const errors = checkCalendarDay(day, row.built_in, others, kept);
     if (errors.length > 0) throw new Refusal('invalid', 'validation_failed', { errors });
 
     await updateCalendarDayRow(tx, actor.tenantId, row.id, day);
+    if (dropped.length > 0) await deleteChangedYears(tx, actor.tenantId, row.id, dropped);
     await recordAuditEvent(
       { db: tx, now },
       {
         tenantId: actor.tenantId,
         actorId: actor.userId,
-        ...calendarDayUpdated(toCalendarDayView(row), {
-          ...day,
-          id: row.id,
-          builtIn: row.built_in,
-        }),
+        ...calendarDayUpdated(
+          toCalendarDayView(row),
+          { ...day, id: row.id, builtIn: row.built_in },
+          dropped,
+        ),
       },
     );
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { builtInDay, insertDay } from '../../../test/support/calendar-days.ts';
+import { builtInDay, insertChangedYear, insertDay } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -239,6 +239,34 @@ describe('addCalendarDay', () => {
     expect(refusal.errors).toEqual([{ field, code }]);
     expect(await dayEvents(own)).toEqual([]);
     expect(await daysOf(own, 2031)).toEqual(before);
+  });
+
+  it('judges a season against the changed year of the one there', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = adminOf(own);
+    const summer = await addCalendarDay(
+      t.deps,
+      admin,
+      season({ startDate: '2027-07-01', lengthDays: 62, repeats: 'yearly' }),
+    );
+    await insertChangedYear(t.deps.db, own.tenantId, summer, {
+      repeatYear: 2028,
+      startDate: '2028-10-01',
+      lengthDays: 30,
+    });
+
+    const refusal = await refusalOf(
+      addCalendarDay(t.deps, admin, season({ startDate: '2028-10-30', lengthDays: 3 })),
+    );
+    const free = await addCalendarDay(
+      t.deps,
+      admin,
+      season({ startDate: '2028-07-10', lengthDays: 3 }),
+    );
+
+    expect(refusal.errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    expect(await occurrencesOf(own, free, 2028)).toEqual([['2028-07-10', '2028-07-12', 3]]);
+    expect(await dayEvents(own)).toHaveLength(2);
   });
 
   it('lets a holiday and a season share days with the built-in Ramadan', async () => {

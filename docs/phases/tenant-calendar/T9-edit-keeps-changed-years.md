@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1d-1.
 Needs: [T7](T7-changed-years.md).
-Status: not built.
+Status: built.
 Built before T8, although its number is higher: no changed year can be made until every edit treats one right.
 
 ## Goal
@@ -217,25 +217,27 @@ The races of an edit with a change of a year need the operation, so they are in 
 | season check with changed years, in `checkCalendarDay` | `addCalendarDay`, by `others` | the added season on 2028-10-30 |
 | the same | `updateCalendarDay`, by its own changes | the unit pairs with changes on the input side |
 
-Write the count of each run here, only from runs that were made.
+Each run was over `src/core/calendar`, `src/organization`, `src/audit`, `test/calendar-edits.test.ts`, and `test/nfr7-real-requests.test.ts`, 765 tests.
 - Pass no changes from `updateCalendarDay` to the check.
-  Result:
+  Result: 2 failed: the refused edit, and a holiday with a changed year made into a season, a test added so the season check is proven at this caller too.
 - Compare only for a shared day, not for order: the 2027-04-20 row fails.
-  Result:
+  Result: 3 failed: that row, the refused edit, and "two changed neighbours" on 2028-05-15.
 - Take the expected period of a neighbour that was changed: "two changed neighbours" fails.
-  Result:
+  Result: 1 failed: "two changed neighbours" on 2028-06-01.
 - Give the first year no year before it.
-  Result:
+  Result: 1 failed: the row from 2027-05-11 with 2027 on 2026-05-11.
 - Compare nine years only: the 2026 and the 2037 cases fail.
-  Result:
+  Result: 2 failed: those two.
 - Compare nine years and the changed ones: the 2037 case fails.
-  Result:
+  Result: 2 failed: the 2037 case, and the 2026 case too, because the year added is the change's `repeatYear`, 2027.
 - Do not delete the dropped rows: "made yearly again" fails.
-  Result:
+  Result: 3 failed: "made yearly again", the later start, and "another entry's changes stay".
 - Delete the changes of every entry in the update: "another entry's changes stay" fails.
-  Result:
+  Result: 1 failed: that one.
 - Delete only the entry on removal: the foreign key fails the removal.
-  Result:
+  Result: 1 failed: the removal of an entry with two changed years.
+
+The season check also has its two `others` sides proven: with the other entry's changes ignored, 5 failed (the added season on 2028-10-30 among them); with the entry's own changes ignored, 5 failed (the unit pairs and the holiday made into a season).
 
 ## Edge cases
 

@@ -66,7 +66,7 @@ const BUILT: { name: string; event: SettingsEvent }[] = [
   { name: 'calendar.updated', event: calendarUpdated(TENANT, weekBefore, weekAfter) },
   { name: 'calendar_day.added', event: calendarDayAdded(holiday) },
   { name: 'calendar_day.removed', event: calendarDayRemoved(ramadan) },
-  { name: 'calendar_day.updated', event: calendarDayUpdated(ramadan, holiday) },
+  { name: 'calendar_day.updated', event: calendarDayUpdated(ramadan, holiday, [1448, 1455]) },
   { name: 'sla_policy.updated', event: slaPolicyUpdated(TENANT, policyBefore, policyAfter) },
 ];
 
@@ -162,6 +162,7 @@ const TABLE: [string, SettingsEvent][] = [
         fromEndTime: '16:00',
         toEndTime: null,
         namesChanged: true,
+        droppedYears: [1448, 1455],
       },
     },
   ],
@@ -192,16 +193,20 @@ describe('settings events', () => {
   );
 
   it('builds the day events from the same shape on both sides', () => {
-    expect(calendarDayUpdated(holiday, holiday).data).toMatchObject({
+    expect(calendarDayUpdated(holiday, holiday, []).data).toMatchObject({
       fromStartTime: null,
       toStartTime: null,
     });
   });
 
   it('says that the names changed when either one did', () => {
-    expect(calendarDayUpdated(holiday, holiday).data.namesChanged).toBe(false);
-    expect(calendarDayUpdated(holiday, { ...holiday, nameAr: 'عيد' }).data.namesChanged).toBe(true);
-    expect(calendarDayUpdated(holiday, { ...holiday, nameEn: 'Eid' }).data.namesChanged).toBe(true);
+    expect(calendarDayUpdated(holiday, holiday, []).data.namesChanged).toBe(false);
+    expect(calendarDayUpdated(holiday, { ...holiday, nameAr: 'عيد' }, []).data.namesChanged).toBe(
+      true,
+    );
+    expect(calendarDayUpdated(holiday, { ...holiday, nameEn: 'Eid' }, []).data.namesChanged).toBe(
+      true,
+    );
   });
 
   it('refuses to compare two different SLA policy rows', () => {
@@ -239,7 +244,10 @@ describe('settings events', () => {
     ]);
     const isAllowed = (key: string, value: unknown): boolean => {
       if (value === null || typeof value === 'number' || typeof value === 'boolean') return true;
-      if (Array.isArray(value)) return value.every((v) => KNOWN.has(v));
+      if (Array.isArray(value)) {
+        if (key === 'droppedYears') return value.every((v) => Number.isInteger(v));
+        return value.every((v) => KNOWN.has(v));
+      }
       if (typeof value !== 'string') return false;
       if (key === 'domain') return DOMAIN.test(value);
       if (key.endsWith('Timezone')) return ZONE.test(value);
@@ -261,6 +269,9 @@ describe('settings events', () => {
       for (const key of ['kind', 'builtIn', 'repeats', 'nameEn', 'label']) {
         expect(isAllowed(key, 'Company anniversary'), key).toBe(false);
       }
+      expect(isAllowed('droppedYears', ['Sara Ali'])).toBe(false);
+      expect(isAllowed('fromWorkDays', ['Sara Ali'])).toBe(false);
+      expect(isAllowed('fromWorkDays', [1448])).toBe(false);
     });
   });
 });

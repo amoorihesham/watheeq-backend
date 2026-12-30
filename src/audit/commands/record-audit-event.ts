@@ -20,7 +20,7 @@ type AuditEventBase = {
     | 'tenant';
   targetId: string;
   /** IDs, codes, numbers, dates, and a section or tenant name (not personal data, operator-design.md section 4); never a person's name, an email, or free text (ADR 0005). */
-  data: { [key: string]: string | number | boolean | null | string[] };
+  data: { [key: string]: string | number | boolean | null | string[] | number[] };
 };
 
 /** `user` when a person acted; only an operator action passes `watheeq`, with no actor; otherwise `system`. */

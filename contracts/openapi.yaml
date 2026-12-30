@@ -1700,6 +1700,9 @@ paths:
       description: |
         Needs `org.manage`.
         Replaces the entry in every year, past years included; the same rules as `addCalendarDay`, and an entry does not overlap itself.
+        A year that has its own start date and length keeps them; every other year follows the new values.
+        422 `overlaps` on `startDate` when such a year would no longer start after the year before it ends and end before the year after it starts.
+        Such a year is dropped when the entry becomes one-time or now starts in a later year; `droppedYears` in the record of changes lists the years.
         A built-in entry keeps its `builtIn` and its `kind`; another kind is 422 `invalid_value` on `kind`.
         Writes `calendar_day.updated` to the record of changes, without the names.
       requestBody:
@@ -1726,7 +1729,7 @@ paths:
       summary: Remove a holiday or seasonal hours (FR-1.3)
       description: |
         Needs `org.manage`.
-        Removes the entry from every year, past years included; every clock recomputes, and an alert already sent stays sent.
+        Removes the entry from every year, past years and years with their own dates included; every clock recomputes, and an alert already sent stays sent.
         A built-in entry that is removed is offered again by `listCalendarSuggestions`.
         Writes `calendar_day.removed` to the record of changes.
       responses:
@@ -2846,7 +2849,7 @@ components:
         `handler_not_eligible` (the chosen handler is not an active user who may work requests; on `createSection` and `updateSection`, the manager is not an active `section_manager` or a handler is not an active `handler`, the GC being neither),
         `requester_not_eligible` (logging on behalf for an account of the tenant that is deactivated or may not submit requests; an address on an unregistered domain, or one another tenant holds, is `domain_not_registered`),
         `public_email_domain` (on `addEmailDomain`'s `domain`: a public email provider such as gmail.com cannot be a tenant's domain),
-        `overlaps` (on a calendar entry's `startDate`: seasonal hours that share a day, in any year, with other seasonal hours that are not the built-in Ramadan).
+        `overlaps` (on a calendar entry's `startDate`: seasonal hours that share a day, in any year, with other seasonal hours that are not the built-in Ramadan, or a year with its own dates that would no longer lie between the years before and after it).
         `domain_not_registered` is also used on `inviteUser`'s `email` when another tenant holds the address's domain.
       enum:
         - required
@@ -3644,7 +3647,7 @@ components:
         - `calendar.updated`: `fromTimezone`, `toTimezone`, `fromWorkDays`, `toWorkDays` (arrays of `Weekday`), `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (`HH:MM`). `targetType` `calendar`, `targetId` the tenant's ID, because the calendar has no ID of its own.
         - `calendar_day.added`: `kind`, `builtIn` (null for the company's own), `repeats`, `startDate`, `lengthDays`, `startTime`, `endTime` (the last two null for a holiday). `targetType` `calendar_day`, `targetId` the day's ID.
         - `calendar_day.removed`: the same keys as `calendar_day.added`, holding the values removed.
-        - `calendar_day.updated`: `builtIn`, `fromKind`, `toKind`, `fromRepeats`, `toRepeats`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from seasonal hours to holiday has non-null `from` times and null `to` times), and `namesChanged` (true when either name changed; the names are never in the record).
+        - `calendar_day.updated`: `builtIn`, `fromKind`, `toKind`, `fromRepeats`, `toRepeats`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from seasonal hours to holiday has non-null `from` times and null `to` times), `namesChanged` (true when either name changed; the names are never in the record), and `droppedYears` (the `repeatYear` of each year whose own dates the edit dropped, empty when none; events written before 0.29.0 do not have it).
         - Calendar events written before 0.26.0 keep their keys: `label` and `endDate` (with `from` and `to` in an update) in place of `builtIn`, `repeats`, `lengthDays`, and `namesChanged`, and the kind `ramadan`.
         - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
         - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID. Written again by `resendInvitation`, where `actor` is who sent it again and `roles` are the roles the person holds then (a requester is `[requester]`). Also written by Watheeq (tenant creation, invite resend).

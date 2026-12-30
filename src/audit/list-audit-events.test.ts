@@ -143,6 +143,7 @@ describe('listAuditEvents', () => {
       'calendar_day.updated': [
         'builtIn',
         'namesChanged',
+        'droppedYears',
         ...pair(['Kind', 'Repeats', 'StartDate', 'LengthDays', 'StartTime', 'EndTime']),
       ],
       'sla_policy.updated': [

@@ -66,22 +66,37 @@ export function periodsTouching(day: Recurrence, year: number): CalendarPeriod[]
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
+/**
+ * What the rule alone gives for one year of a yearly entry, whether or not the year was changed
+ * or the entry had started. A one-time entry has no years, so it may not be asked about.
+ */
+export function expectedPeriod(day: Recurrence, repeatYear: number): CalendarPeriod {
+  const startDate = ruleOf(day).startIn(repeatYear);
+  return periodOf(repeatYear, { startDate, lengthDays: day.lengthDays }, false);
+}
+
+/**
+ * One year of a yearly entry: its changed period when there is one, else the expected one.
+ * Null for a one-time entry and for a year before the first.
+ */
+export function periodInYear(day: Recurrence, repeatYear: number): CalendarPeriod | null {
+  if (day.repeats === 'once' || repeatYear < ruleOf(day).firstYear) return null;
+  const change = day.changedYears.find((c) => c.repeatYear === repeatYear);
+  return change ? periodOf(repeatYear, change, true) : expectedPeriod(day, repeatYear);
+}
+
+function ruleOf(day: Recurrence): YearlyRule {
+  return repeatsByHijri(day) ? hijriRule(day.startDate) : gregorianRule(day.startDate);
+}
+
 /** Every period of a yearly entry that could touch a year: the rule's near it, and every change. */
 function yearlyPeriodsNear(day: Recurrence, year: number): CalendarPeriod[] {
-  const rule = repeatsByHijri(day) ? hijriRule(day.startDate) : gregorianRule(day.startDate);
   // A changed year counts wherever it lands, however far from the rule's date.
   const repeatYears = new Set([
-    ...rule.yearsNear(year),
+    ...ruleOf(day).yearsNear(year),
     ...day.changedYears.map((change) => change.repeatYear),
   ]);
-  return [...repeatYears]
-    .filter((repeatYear) => repeatYear >= rule.firstYear)
-    .map((repeatYear) => {
-      const change = day.changedYears.find((c) => c.repeatYear === repeatYear);
-      if (change) return periodOf(repeatYear, change, true);
-      const startDate = rule.startIn(repeatYear);
-      return periodOf(repeatYear, { startDate, lengthDays: day.lengthDays }, false);
-    });
+  return [...repeatYears].flatMap((repeatYear) => periodInYear(day, repeatYear) ?? []);
 }
 
 /**

@@ -545,7 +545,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Done when: a changed year written directly to the table moves the deadline and shows in the list as changed, and deleting the tenant removes it.
   - Test: the loader and list tests, with 2030 and 2033 written by hand.
   - Needs: T14.
-- [ ] T9 Edits of an entry that has changed years ([spec](tenant-calendar/T9-edit-keeps-changed-years.md))
+- [x] T9 Edits of an entry that has changed years ([spec](tenant-calendar/T9-edit-keeps-changed-years.md))
   - What: the rules under "When the whole entry is edited later", for update and remove, with `droppedYears` in the event, the season check with changed years, and the data model line in `design.md`.
     This task adds the order of years to the update command, and extends the season check of the add and update commands.
   - Done when: a longer Eid keeps the length of the changed year, an entry made one-time lists the dropped years in its event, and an edit that would run into a changed year is refused.

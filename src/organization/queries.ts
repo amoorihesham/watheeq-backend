@@ -385,7 +385,24 @@ export async function updateCalendarDayRow(
     .execute();
 }
 
+/** Removes these changed years of one entry, or all of them when no years are given. */
+export async function deleteChangedYears(
+  db: Db,
+  tenantId: string,
+  dayId: string,
+  repeatYears?: readonly number[],
+) {
+  await db
+    .deleteFrom('calendar_day_changes')
+    .where('tenant_id', '=', tenantId)
+    .where('calendar_day_id', '=', dayId)
+    .$if(repeatYears !== undefined, (query) => query.where('repeat_year', 'in', repeatYears ?? []))
+    .execute();
+}
+
+/** Removes the entry and its changed years. */
 export async function deleteCalendarDay(db: Db, tenantId: string, id: string) {
+  await deleteChangedYears(db, tenantId, id);
   await db
     .deleteFrom('calendar_days')
     .where('tenant_id', '=', tenantId)
