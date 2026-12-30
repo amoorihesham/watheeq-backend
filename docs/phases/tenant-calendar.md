@@ -1,7 +1,9 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a to 1f are built and reviewed; nothing is merged; every question to the owner is answered.
+Status: done, merged 2026-12-30 as #117 to #121 and #123 to #126.
+No `handoff` issues: the owner chose one comment on #112 for all contract versions up to 0.32.0 (2026-12-30).
+The reminder of FR-1.14 is not built and has no issue; the comment on #112 says so.
 Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md), [T10](tenant-calendar/T10-no-work-left.md), [T12](tenant-calendar/T12-pause-across-a-season.md), [T15](tenant-calendar/T15-close-as-long-as-you-want.md), [T16](tenant-calendar/T16-shortest-working-day.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 

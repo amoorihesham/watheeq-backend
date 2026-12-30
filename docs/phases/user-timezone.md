@@ -1,7 +1,8 @@
 # Save each user's time zone (backend)
 
 Inputs: issue [#111](https://github.com/amoorihesham/watheeq-backend/issues/111), contract [openapi.yaml](../../contracts/openapi.yaml) v0.24.1, [ADR 0006](../decisions/0006-command-endpoints-and-uuid-ids.md), [ADR 0013](../decisions/0013-erasure-scope.md).
-Status: built, 2026-12-30.
+Status: done, merged 2026-12-30 (#116).
+No `handoff` issue: the owner chose a comment on #111 instead.
 Plan: none, this is one small change.
 Needs: branch `docs/tenant-admin-submit` (contract 0.24.1); this branch, `feat/user-timezone`, is stacked on it.
 

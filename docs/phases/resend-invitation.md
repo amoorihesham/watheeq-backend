@@ -1,7 +1,8 @@
 # Send an invitation again (backend)
 
 Inputs: issue [#113](https://github.com/amoorihesham/watheeq-backend/issues/113), contract [openapi.yaml](../../contracts/openapi.yaml) v0.27.0, [ADR 0005](../decisions/0005-audit-ids-only.md), [ADR 0006](../decisions/0006-command-endpoints-and-uuid-ids.md), [ADR 0017](../decisions/0017-tenant-read-only-gate-export-and-deletion-run.md).
-Status: approved, 2026-12-30.
+Status: done, merged 2026-12-30 (#122).
+No `handoff` issue: the owner chose a comment on #113 instead.
 Plan: none, this is one small change.
 Needs: branch `feat/calendar-empty-start` (contract 0.27.0); this one, `feat/resend-invitation`, is stacked on it.
 
