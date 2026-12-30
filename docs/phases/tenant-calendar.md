@@ -580,7 +580,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Done when: the reproduction is refused and the request lists answer 200; a yearly holiday of 365 days, two that fill the year together, and work days cut to one that is always off are each refused; the five built-in entries together pass.
   - Test: those, and two races, each write fine alone: a holiday added while `PUT /calendar` cuts the work days, and a year put back while a holiday is added.
   - Needs: T8, T11.
-- [ ] T12 The last case
+- [x] T12 The last case
   - What: Q43 through the real commands, in the key and the replay test.
   - Done when: Q43 matches both on the engine and in the replay.
   - Needs: T14.

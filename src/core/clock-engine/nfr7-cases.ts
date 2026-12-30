@@ -624,6 +624,17 @@ export const nfr7Cases: readonly DeadlineCase[] = [
     deadlineDayHours: { open: '09:00', close: '15:00' },
   },
   {
+    id: 'Q43',
+    covers: 'a pause across the start of a season',
+    start: '2027-06-30T10:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(summer),
+    pauses: [{ from: '2027-06-30T15:00+03:00', to: '2027-07-01T07:30+03:00' }],
+    // need 9h; Wed 10:00-15:00 = 5h (4); paused until Thu 07:30; Thu (summer) 07:30-11:30 = 4h
+    expectedDeadline: '2027-07-01T11:30+03:00',
+    deadlineDayHours: { open: '07:00', close: '14:00' },
+  },
+  {
     id: 'Q44',
     covers: 'a holiday early in the next year',
     start: '2027-12-30T14:00+03:00',

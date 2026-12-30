@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1e.
 Needs: [T14](T14-empty-start.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -72,12 +72,13 @@ The five picked entries do not touch 30 June or 1 July 2027, so they change noth
 ## Guards and mutations
 
 Write the count of each run here, only from runs that were made.
+Each mutation ran `src/core/clock-engine` (242 tests) and `test/nfr7-real-requests.test.ts` (15 tests), with none failing unmutated.
 - Do not add the entries in the replay: Q43 fails both ways.
-  Result:
+  Result: 2 failed in the replay: Q43 by question and by court. The engine tests, which do not use the replay, passed.
 - Give every season the normal hours in `hoursOn`: Q43 fails on the engine and in the replay.
-  Result:
+  Result: 34 failed on the engine, the two of Q43 among them, and 6 in the replay: Q22, Q26, and Q43, each both ways.
 - Drop the pause of Q43 from the engine's input: Q43 fails.
-  Result:
+  Result: with `pausesOf` in `test/support/answer-key.ts` giving Q43 no pause, 2 failed on the engine, both of Q43, due at 09:00 on Thursday. The replay passed, since it reads the pauses from the key.
 
 ## Acceptance criteria
 
