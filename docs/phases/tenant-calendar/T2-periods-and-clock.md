@@ -226,6 +226,14 @@ Write the counts here, only from runs that were made.
 - Look only at repeats that start in the year asked for: the 2027 row of the New Year entry fails.
   Result: 6 of 369 failed: "across New Year, twice in one year", "120 days across New Year", Q29, and Q42 (each case twice).
 
+Added by the review of 1a, each run on 372 `src/core` tests:
+- Leave `eid_al_adha` out of the Hijri entries: the Eid al-Adha row of 2028 fails.
+  Result: 1 of 372 failed: "an Eid al-Adha in 2028" (repeat year 2028 instead of 1449).
+- Take the walk's year from the UTC instant of local midnight: the New Year's night case in `deadline.test.ts` fails.
+  Result: 1 of 372 failed: that case (due 2029-01-01 09:00 instead of 2029-01-02 09:00).
+- Delete the sort in `periodsTouching`: the changed year moved ahead of this year's fails.
+  Result: 1 of 372 failed: "a later year moved ahead of this year's".
+
 ## Edge cases
 
 - A stored one-time holiday longer than 366 days still throws the 366-day error, as today; T10 refuses it at the door.

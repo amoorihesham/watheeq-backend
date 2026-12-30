@@ -21,7 +21,9 @@
  * 11. Ramadan and the two Eids repeat by the Hijri calendar, everything else by the Gregorian.
  *
  * Scope: every pause here is closed. While a pause is open there is no deadline; that is T7's status.
- * The calendar is written out in full, not computed from Umm al-Qura, so the key does not depend on Intl.
+ * `holidays` and `ramadan` are written out in full, not computed from Umm al-Qura, so those cases do
+ * not depend on Intl. An entry of `entries` gives only its first date: the engine works out its later
+ * years, through Intl for Ramadan and the Eids, so there only the expected deadlines are independent.
  */
 
 export type Calendar = {

@@ -65,6 +65,28 @@ describe('addWorkingMinutes refuses what cannot be a clock', () => {
   });
 });
 
+describe("addWorkingMinutes on New Year's night", () => {
+  it("takes the year from the zone's date: a holiday on 1 January counts at 01:00 local", () => {
+    const newYearsDay: WorkingCalendar = {
+      ...fr12,
+      days: [
+        {
+          kind: 'holiday',
+          builtIn: null,
+          startDate: '2029-01-01',
+          lengthDays: 1,
+          repeats: 'once',
+          changedYears: [],
+        },
+      ],
+    };
+    // 22:00Z on 31 December is 01:00 on Monday 1 January in Riyadh, the holiday, so the hour is
+    // Tuesday 08:00 to 09:00.
+    const deadline = addWorkingMinutes(new Date('2028-12-31T22:00Z'), 60, newYearsDay);
+    expect(deadline.toISOString()).toBe(new Date('2029-01-02T09:00+03:00').toISOString());
+  });
+});
+
 describe('addWorkingMinutes in a zone with daylight saving', () => {
   // Europe/London moves from +00:00 to +01:00 on Sun 2026-03-29 at 01:00 UTC.
   const london: WorkingCalendar = {

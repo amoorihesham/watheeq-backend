@@ -87,6 +87,12 @@ describe('periodsTouching', () => {
     ['an Eid in 2027', eid('2027-03-09', 4), 2027, [['2027-03-09', '2027-03-12', 1448]]],
     ['an Eid in 2028', eid('2027-03-09', 4), 2028, [['2028-02-26', '2028-02-29', 1449]]],
     ['an Eid in 2029', eid('2027-03-09', 4), 2029, [['2029-02-14', '2029-02-17', 1450]]],
+    [
+      'an Eid al-Adha in 2028',
+      { ...holiday('2027-05-16', 4, 'yearly'), builtIn: 'eid_al_adha' },
+      2028,
+      [['2028-05-05', '2028-05-08', 1449]],
+    ],
     ['Ramadan in 2028', ramadan, 2028, [['2028-01-28', '2028-02-26', 1449]]],
     ['from 29 Ramadan', eid('2027-03-08', 5), 2028, [['2028-02-25', '2028-02-29', 1449]]],
     [
@@ -132,6 +138,9 @@ describe('periodsTouching', () => {
   const movedBack = holiday('2027-01-02', 1, 'yearly', [
     { repeatYear: 2028, startDate: '2027-12-31', lengthDays: 1 },
   ]);
+  const movedAhead = holiday('2027-02-20', 1, 'yearly', [
+    { repeatYear: 2030, startDate: '2029-01-05', lengthDays: 1 },
+  ]);
   const movedEid = eid('2027-03-09', 4, 'yearly', [
     { repeatYear: 1448, startDate: '2027-03-10', lengthDays: 4 },
   ]);
@@ -162,6 +171,15 @@ describe('periodsTouching', () => {
       ],
     ],
     ['the year it was moved out of', movedBack, 2028, []],
+    [
+      "a later year moved ahead of this year's",
+      movedAhead,
+      2029,
+      [
+        ['2029-01-05', '2029-01-05', 2030, 'changed'],
+        ['2029-02-20', '2029-02-20', 2029],
+      ],
+    ],
     ['a changed Eid', movedEid, 2027, [['2027-03-10', '2027-03-13', 1448, 'changed']]],
     ['the Eid after a changed one', movedEid, 2028, [['2028-02-26', '2028-02-29', 1449]]],
     ['a change before the first year', tooEarly, 2026, []],
