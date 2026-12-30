@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { testActor } from '../../../test/support/actors.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../../test/support/deps.ts';
 import { blockedOrSettled, heldOpen } from '../../../test/support/lock-waiters.ts';
 import {
@@ -11,6 +12,7 @@ import { makeBareTenant, makeTenant } from '../../../test/support/tenant.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Db } from '../../platform/db/db.ts';
+import { listCalendarSuggestions } from '../settings.ts';
 import { getWorkingCalendar } from '../working-calendar.ts';
 import { type CreateTenantInput, createTenant } from './create-tenant.ts';
 
@@ -66,6 +68,42 @@ const tenantsNamed = (name: string) =>
   t.deps.db.selectFrom('tenants').select('id').where('name', '=', name).execute();
 
 describe('createTenant', () => {
+  it('starts the tenant with no entry, all five suggestions, and no calendar_day.added event', async () => {
+    const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
+
+    const tenantId = await createTenant(
+      t.deps,
+      asSupport(operator.operatorId),
+      input({ name: 'Yasmin', adminEmail: 'admin@yasmin.sa', domain: 'yasmin.sa' }),
+    );
+
+    expect((await getWorkingCalendar(t.deps.db, tenantId)).days).toEqual([]);
+    const admin = await t.deps.db
+      .selectFrom('users')
+      .select('id')
+      .where('tenant_id', '=', tenantId)
+      .executeTakeFirstOrThrow();
+    const { items } = await listCalendarSuggestions(
+      t.deps,
+      testActor(tenantId, admin.id, ['tenant_admin']),
+    );
+    expect(items.map((item) => [item.builtIn, item.startDate])).toEqual([
+      ['ramadan', '2027-02-08'],
+      ['founding_day', '2027-02-22'],
+      ['eid_al_fitr', '2027-03-09'],
+      ['eid_al_adha', '2027-05-16'],
+      ['national_day', '2027-09-23'],
+    ]);
+    expect(
+      await t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .where('action', '=', 'calendar_day.added')
+        .execute(),
+    ).toEqual([]);
+  });
+
   it('builds the defaults and one invited Tenant-Admin, and writes the three events and the email', async () => {
     const operator = await addActiveOperator(t.deps, { at: DEMO_INSTANT, role: 'support' });
     const reference = await makeBareTenant(t.deps);
@@ -96,6 +134,7 @@ describe('createTenant', () => {
         working_end: expect.anything(),
       },
     ]);
+    expect(created.days).toEqual([]);
     expect(created.sla).toHaveLength(10);
     expect(created.sla[0]).toEqual({
       service_type: 'contract_review',
@@ -105,17 +144,6 @@ describe('createTenant', () => {
     });
     // The same rows a provisioned tenant holds: both come from one builder.
     expect(created).toEqual(await rowsOf(reference.tenantId));
-    // The working calendar carries no names, so the stored rows are compared for them.
-    const namesOf = (id: string) =>
-      t.deps.db
-        .selectFrom('calendar_days')
-        .select(['built_in', 'name_ar', 'name_en'])
-        .where('tenant_id', '=', id)
-        .orderBy('built_in')
-        .execute();
-    const names = await namesOf(tenantId);
-    expect(names).toHaveLength(5);
-    expect(names).toEqual(await namesOf(reference.tenantId));
 
     expect(
       await t.deps.db.selectFrom('tenants').select('name').where('id', '=', tenantId).execute(),

@@ -13,7 +13,7 @@ import {
 import { getRequestDetail } from '../src/requests/request-detail.ts';
 import { createSweep } from '../src/sweep/sweep.ts';
 import { testActor } from './support/actors.ts';
-import { builtInDay, companyHoliday, removeBuiltIns } from './support/calendar-days.ts';
+import { companyHoliday } from './support/calendar-days.ts';
 import { useTestDeps } from './support/deps.ts';
 import { submitRequest } from './support/requests.ts';
 import { makeTenant } from './support/tenant.ts';
@@ -282,22 +282,40 @@ describe('calendar edits against running clocks and alerts', () => {
    */
   it('a suggested Eid moves no deadline until it is picked', async () => {
     const tenant = await newTenant();
-    await removeBuiltIns(depsAt(SUN_8_0800), tenant);
     const id = await openAt(tenant, '2027-05-13T08:00:00+03:00');
     const deadline = async () => (await clockOf(tenant, id, THU_13_MAY_1000))?.deadlineAt;
 
     expect(await deadline()).toBe('2027-05-26T14:00:00.000Z');
 
-    await acceptCalendarSuggestion(depsAt(SUN_8_1000), adminOf(tenant), {
+    const dayId = await acceptCalendarSuggestion(depsAt(SUN_8_1000), adminOf(tenant), {
       builtIn: 'eid_al_adha',
     });
     expect(await deadline()).toBe('2027-06-01T14:00:00.000Z');
 
-    const dayId = await builtInDay(t.deps.db, tenant.tenantId, 'eid_al_adha');
     await removeCalendarDay(depsAt(SUN_8_1000), adminOf(tenant), { dayId });
     expect(await deadline()).toBe('2027-05-26T14:00:00.000Z');
     const { items } = await listCalendarSuggestions(depsAt(SUN_8_1000), adminOf(tenant));
     expect(items.map((item) => item.builtIn)).toContain('eid_al_adha');
+  });
+
+  /*
+   * A normal legal_opinion (5400 minutes), accepted Sunday 2027-03-07 08:00 in a tenant that
+   * picked nothing.
+   *   Empty: Sun 7 to Thu 11 March (5), Sun 14 to Thu 18 (10): 18 March 17:00. Ramadan would
+   *   shorten Sunday and Monday, and Eid would take Tuesday to Friday, but neither is picked.
+   *   Eid al-Fitr picked: Sun 7, Mon 8 (2), Sun 14 to Thu 18 (7), Sun 21 to Tue 23 (10):
+   *   23 March 17:00.
+   */
+  it('a new tenant counts Eid as working days until Eid al-Fitr is picked', async () => {
+    const tenant = await newTenant();
+    const sun = '2027-03-07T08:00:00+03:00';
+    const id = await openAt(tenant, sun);
+
+    expect((await clockOf(tenant, id, sun))?.deadlineAt).toBe('2027-03-18T14:00:00.000Z');
+
+    await acceptCalendarSuggestion(depsAt(sun), adminOf(tenant), { builtIn: 'eid_al_fitr' });
+
+    expect((await clockOf(tenant, id, sun))?.deadlineAt).toBe('2027-03-23T14:00:00.000Z');
   });
 
   it('the sweep pass after a calendar edit logs info under one second, with no warning', async () => {

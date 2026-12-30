@@ -55,18 +55,36 @@ const CALENDAR = {
   workDays: ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'],
   workingHours: { start: '08:00', end: '17:00' },
 };
-const SEEDED_DAYS_2026 = [
+const SEEDED_DAYS_2026: unknown[] = [];
+// The five days the seed's IT-Admin picks, each with one occurrence in 2027.
+const yearlyDay = (
+  builtIn: string,
+  nameAr: string,
+  nameEn: string,
+  startDate: string,
+  endDate: string,
+  lengthDays: number,
+) => ({
+  kind: 'holiday',
+  builtIn,
+  nameAr,
+  nameEn,
+  startDate,
+  lengthDays,
+  repeats: 'yearly',
+  hours: null,
+  occurrences: [{ startDate, endDate, lengthDays }],
+});
+const SEEDED_DAYS_2027 = [
   {
-    kind: 'holiday',
-    builtIn: 'national_day',
-    nameAr: 'اليوم الوطني',
-    nameEn: 'National Day',
-    startDate: '2026-09-23',
-    lengthDays: 1,
-    repeats: 'yearly',
-    hours: null,
-    occurrences: [{ startDate: '2026-09-23', endDate: '2026-09-23', lengthDays: 1 }],
+    ...yearlyDay('ramadan', 'رمضان', 'Ramadan', '2027-02-08', '2027-03-09', 30),
+    kind: 'seasonal_hours',
+    hours: { start: '10:00', end: '16:00' },
   },
+  yearlyDay('founding_day', 'يوم التأسيس', 'Founding Day', '2027-02-22', '2027-02-22', 1),
+  yearlyDay('eid_al_fitr', 'عيد الفطر', 'Eid al-Fitr', '2027-03-09', '2027-03-12', 4),
+  yearlyDay('eid_al_adha', 'عيد الأضحى', 'Eid al-Adha', '2027-05-16', '2027-05-19', 4),
+  yearlyDay('national_day', 'اليوم الوطني', 'National Day', '2027-09-23', '2027-09-23', 1),
 ];
 const TOKEN = '[A-Za-z0-9_-]{43}';
 const PINNED_NOW = '2026-11-08T07:00:00.000Z'; // 2026-11-08 10:00 Riyadh, a working Sunday
@@ -363,9 +381,9 @@ function checkLink(link: string | null, path: RegExp, what: string) {
 }
 
 /**
- * The IT-Admin holds `org.manage` and reads the calendar and its days, which match the page (National
- * Day is the only seeded day of 2026). The SLA policies need `team.manage` or `request.triage`, which the IT-Admin
- * lacks, so it gets 403 and the GC reads those.
+ * The IT-Admin holds `org.manage` and reads the calendar, its days, and the suggestions, which match
+ * the page (no day off in 2026, all five in 2027, nothing left to pick). The SLA policies need
+ * `team.manage` or `request.triage`, which the IT-Admin lacks, so it gets 403 and the GC reads those.
  */
 async function checkCalendar() {
   const signedIn = await login(IT.password, IT.email);
@@ -382,15 +400,26 @@ async function checkCalendar() {
     'GET /calendar is the documented working week',
     calendar.body,
   );
-  // The seeded days of 2026 (the pinned year): only National Day (2026-09-23); Ramadan and both
-  // Eids of Hijri 1448 fall in 2027. A leftover holiday from an earlier test would show here.
+  // The seed picked the five on 2026-11-08, so the first is Ramadan 2027: the list of the pinned
+  // year is empty. A leftover holiday from an earlier test would show here.
   // Every key but the ID is compared, since the ID is new on each start.
-  const days = await call('GET', '/calendar/days?year=2026');
-  const shown = (days.body?.items ?? []).map(({ id: _, ...rest }: { id: string }) => rest);
+  for (const [year, seeded, what] of [
+    [2026, SEEDED_DAYS_2026, 'lists no day off'],
+    [2027, SEEDED_DAYS_2027, 'lists the five picked days'],
+  ] as const) {
+    const days = await call('GET', `/calendar/days?year=${year}`);
+    const shown = (days.body?.items ?? []).map(({ id: _, ...rest }: { id: string }) => rest);
+    check(
+      days.status === 200 && isDeepStrictEqual(shown, seeded),
+      `GET /calendar/days?year=${year} ${what}`,
+      days.body,
+    );
+  }
+  const suggestions = await call('GET', '/calendar/suggestions');
   check(
-    days.status === 200 && isDeepStrictEqual(shown, SEEDED_DAYS_2026),
-    'GET /calendar/days?year=2026 lists only the seeded National Day',
-    days.body,
+    suggestions.status === 200 && isDeepStrictEqual(suggestions.body?.items, []),
+    'GET /calendar/suggestions is empty',
+    suggestions.body,
   );
   const policies = await call('GET', '/sla-policies');
   check(policies.status === 403, 'the IT-Admin gets 403 on GET /sla-policies', policies.status);

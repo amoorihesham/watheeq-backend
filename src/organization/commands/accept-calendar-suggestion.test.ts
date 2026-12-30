@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { builtInDay, removeBuiltIns } from '../../../test/support/calendar-days.ts';
+import { type builtInDay, pickBuiltIns } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -19,12 +19,8 @@ const adminOf = (tenant: Tenant) =>
   testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
 const depsAt = (at: string) => ({ ...t.deps, now: fixedNow(new Date(at)) });
 
-/** A tenant of its own with no built-in entry, so all five are suggestions. */
-async function emptyTenant() {
-  const tenant = await makeTenant(t.deps);
-  await removeBuiltIns(t.deps, tenant);
-  return tenant;
-}
+/** A tenant of its own with no built-in entry, as every new one is, so all five are suggestions. */
+const emptyTenant = () => makeTenant(t.deps);
 
 const suggested = async (tenant: Tenant, deps = t.deps) =>
   (await listCalendarSuggestions(deps, adminOf(tenant))).items.map((item) => [
@@ -87,9 +83,11 @@ describe('listCalendarSuggestions', () => {
 
   it('is empty with all five, and holds only the one removed', async () => {
     const own = await makeTenant(t.deps);
+    await pickBuiltIns(t.deps, own);
     expect(await suggested(own)).toEqual([]);
 
-    const dayId = await builtInDay(t.deps.db, own.tenantId, 'eid_al_adha');
+    const row = (await storedRows(own)).find((day) => day.built_in === 'eid_al_adha');
+    const dayId = row?.id ?? '';
     await removeCalendarDay(t.deps, adminOf(own), { dayId });
 
     expect(await suggested(own)).toEqual([['eid_al_adha', '2027-05-16']]);

@@ -13,6 +13,7 @@ import { postMessage } from '../src/requests/commands/post-message.ts';
 import { startCourtWait } from '../src/requests/commands/start-court-wait.ts';
 import { riyadhToday } from '../src/requests/core/hearing-date.ts';
 import { getRequestDetail } from '../src/requests/request-detail.ts';
+import { pickBuiltIns } from './support/calendar-days.ts';
 import { useTestDeps } from './support/deps.ts';
 import { addRequester, makeTenant } from './support/tenant.ts';
 
@@ -23,8 +24,9 @@ import { addRequester, makeTenant } from './support/tenant.ts';
  * deadline is read the way the handler's screen reads it, from `getRequestDetail`.
  *
  * How a case becomes a real request:
- * - The tenant is provisioned at the case's start instant, so its seeded calendar holds the Hijri
- *   year of that day: Ramadan and Eid in March and May 2026 exist only for a tenant seeded in 1447.
+ * - The tenant is provisioned at the case's start instant and the five built-in entries are picked
+ *   then, so its calendar starts them at the next date from that day: Ramadan and Eid in March and
+ *   May 2026 exist only for a tenant that picked them in 1447.
  * - The request is submitted and accepted at `start`, so the SLA clock starts there (FR-4.6).
  * - The key states a duration in minutes, which the SLA table cannot always give (Q21 is one day,
  *   and no row is). So the request's snapshotted `sla_minutes` (FR-1.5) is set to the case's
@@ -53,6 +55,7 @@ const withPauses = nfr7Cases.filter((c) => c.pauses.length > 0);
 async function replay(c: DeadlineCase, way: Way) {
   const at = (instant: string) => ({ ...t.deps, now: fixedNow(new Date(instant)) });
   const tenant = await makeTenant(at(c.start));
+  await pickBuiltIns(at(c.start), tenant);
   const gc = actorOf(tenant.tenantId, tenant.gc.id, ['gc']);
   const handler = actorOf(tenant.tenantId, tenant.handlerOne.id, ['handler']);
   const requesterRow = await addRequester(at(c.start), tenant, 'Sara');
@@ -130,28 +133,28 @@ describe('NFR-7 answer key replayed through the real commands', () => {
     it.each(withPauses)(`$id by ${way}: $covers`, async (c) => {
       const { tenant, deadlineAt } = await replay(c, way);
 
-      // The seeded calendar must be the key's calendar for the days this case touches, or the
+      // The picked calendar must be the key's calendar for the days this case touches, or the
       // match below would be luck. Every key holiday and Ramadan range that overlaps the days
       // from the start to the expected deadline has to be in it, with the same dates.
-      const seeded = await getWorkingCalendar(t.deps.db, tenant.tenantId);
+      const picked = await getWorkingCalendar(t.deps.db, tenant.tenantId);
       const first = c.start.slice(0, 10);
       const last = c.expectedDeadline.slice(0, 10);
       const touched = (from: string, to: string) => from <= last && first <= to;
       const years = [...new Set([first, last].map((date) => Number(date.slice(0, 4))))];
-      const periods = seeded.days.flatMap((day) =>
+      const periods = picked.days.flatMap((day) =>
         years.flatMap((year) => periodsTouching(day, year).map((period) => ({ ...period, day }))),
       );
       for (const date of c.calendar.holidays.filter((d) => touched(d, d))) {
         const day = periods.find(
           (p) => p.day.kind === 'holiday' && p.startDate <= date && date <= p.endDate,
         );
-        expect(day, `holiday ${date} is seeded`).toBeDefined();
+        expect(day, `holiday ${date} is picked`).toBeDefined();
       }
       for (const { from, to } of c.calendar.ramadan.filter((r) => touched(r.from, r.to))) {
         const range = periods.find(
           (p) => p.day.builtIn === 'ramadan' && p.startDate === from && p.endDate === to,
         );
-        expect(range, `Ramadan ${from} to ${to} is seeded`).toBeDefined();
+        expect(range, `Ramadan ${from} to ${to} is picked`).toBeDefined();
       }
 
       expect(deadlineAt).toBe(new Date(c.expectedDeadline).toISOString());

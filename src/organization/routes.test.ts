@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { builtInDay, removeBuiltIns } from '../../test/support/calendar-days.ts';
+import { builtInDay } from '../../test/support/calendar-days.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
@@ -313,7 +313,7 @@ describe('calendar day routes', () => {
     assertMatchesContract('addCalendarDay', overlap);
 
     // The built-in Ramadan starts on 2027-02-08, and a season may run over it.
-    await builtInDay(t.deps.db, own.tenantId, 'ramadan');
+    await builtInDay(t.deps, own, 'ramadan');
     const over = await call('POST', '/calendar/days', admin, {
       ...season,
       startDate: '2027-02-01',
@@ -410,10 +410,48 @@ describe('calendar suggestion routes', () => {
   const marks = (res: { json(): { items: { builtIn: string }[] } }) =>
     res.json().items.map((item) => item.builtIn);
 
+  // Exit criterion 3 of the calendar plan; the deadline part is in test/calendar-edits.test.ts.
+  it('starts a new tenant with no entry and five suggestions, and lists Eid al-Fitr every year once picked', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.itAdmin.email;
+    const occurrencesOf = async (year: number) => {
+      const listed = await call('GET', `/calendar/days?year=${year}`, admin);
+      expect(listed.statusCode).toBe(200);
+      assertMatchesContract('listCalendarDays', listed);
+      return listed.json().items.map((item: { occurrences: object[] }) => item.occurrences);
+    };
+
+    for (const year of [2026, 2027, 2028]) expect(await occurrencesOf(year)).toEqual([]);
+    const suggestions = await call('GET', '/calendar/suggestions', admin);
+    expect(
+      suggestions
+        .json()
+        .items.map((item: { builtIn: string; startDate: string }) => [
+          item.builtIn,
+          item.startDate,
+        ]),
+    ).toEqual([
+      ['ramadan', '2027-02-08'],
+      ['founding_day', '2027-02-22'],
+      ['eid_al_fitr', '2027-03-09'],
+      ['eid_al_adha', '2027-05-16'],
+      ['national_day', '2027-09-23'],
+    ]);
+
+    const picked = await call('POST', '/calendar/suggestions/eid_al_fitr/accept', admin);
+    expect(picked.statusCode).toBe(201);
+
+    expect(await occurrencesOf(2027)).toEqual([
+      [{ startDate: '2027-03-09', endDate: '2027-03-12', lengthDays: 4 }],
+    ]);
+    expect(await occurrencesOf(2028)).toEqual([
+      [{ startDate: '2028-02-26', endDate: '2028-02-29', lengthDays: 4 }],
+    ]);
+  });
+
   it('lists and picks as the Tenant-Admin, each reply valid to the contract', async () => {
     const own = await makeTenant(t.deps);
     const admin = own.tenantAdmin.email;
-    await removeBuiltIns(t.deps, own);
 
     const listed = await call('GET', '/calendar/suggestions', admin);
     expect(listed.statusCode).toBe(200);
@@ -446,7 +484,10 @@ describe('calendar suggestion routes', () => {
   it('offers the Eid al-Adha the IT-Admin deleted and brings back its Hijri dates on a pick', async () => {
     const own = await makeTenant(t.deps);
     const admin = own.itAdmin.email;
-    const id = await builtInDay(t.deps.db, own.tenantId, 'eid_al_adha');
+    for (const builtIn of ['ramadan', 'founding_day', 'eid_al_fitr', 'national_day'] as const) {
+      await builtInDay(t.deps, own, builtIn);
+    }
+    const id = await builtInDay(t.deps, own, 'eid_al_adha');
 
     expect((await call('DELETE', `/calendar/days/${id}`, admin)).statusCode).toBe(204);
     expect((await call('GET', '/calendar/suggestions', admin)).json().items).toEqual([eid]);

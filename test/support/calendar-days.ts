@@ -1,5 +1,5 @@
 import type { Deps } from '../../src/deps.ts';
-import { removeCalendarDay } from '../../src/organization/commands/remove-calendar-day.ts';
+import { acceptCalendarSuggestion } from '../../src/organization/commands/accept-calendar-suggestion.ts';
 import type { Db } from '../../src/platform/db/db.ts';
 import { testActor } from './actors.ts';
 
@@ -49,33 +49,31 @@ export async function insertDay(
   return row.id;
 }
 
-/** The ID of the tenant's stored entry with that built-in mark. */
-export async function builtInDay(
-  db: Db,
-  tenantId: string,
-  builtIn: 'ramadan' | 'eid_al_fitr' | 'eid_al_adha' | 'founding_day' | 'national_day',
+type BuiltIn = 'ramadan' | 'eid_al_fitr' | 'eid_al_adha' | 'founding_day' | 'national_day';
+type Tenant = { tenantId: string; tenantAdmin: { id: string } };
+
+/**
+ * Picks the built-in entry as the Tenant-Admin and returns its ID. The clock of `deps` decides
+ * the date it starts on.
+ */
+export function builtInDay(
+  deps: Pick<Deps, 'db' | 'now'>,
+  tenant: Tenant,
+  builtIn: BuiltIn,
 ): Promise<string> {
-  const row = await db
-    .selectFrom('calendar_days')
-    .select('id')
-    .where('tenant_id', '=', tenantId)
-    .where('built_in', '=', builtIn)
-    .executeTakeFirstOrThrow();
-  return row.id;
+  const actor = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
+  return acceptCalendarSuggestion(deps, actor, { builtIn });
 }
 
-/** Removes every built-in entry as the Tenant-Admin, so that all five are suggestions. */
-export async function removeBuiltIns(
-  deps: Pick<Deps, 'db' | 'now'>,
-  tenant: { tenantId: string; tenantAdmin: { id: string } },
-): Promise<void> {
-  const actor = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
-  const rows = await deps.db
-    .selectFrom('calendar_days')
-    .select('id')
-    .where('tenant_id', '=', tenant.tenantId)
-    .where('built_in', 'is not', null)
-    .orderBy('id')
-    .execute();
-  for (const { id } of rows) await removeCalendarDay(deps, actor, { dayId: id });
+/** Picks all five built-in entries, for a test that needs a calendar with every one of them. */
+export async function pickBuiltIns(deps: Pick<Deps, 'db' | 'now'>, tenant: Tenant): Promise<void> {
+  for (const builtIn of [
+    'ramadan',
+    'founding_day',
+    'eid_al_fitr',
+    'eid_al_adha',
+    'national_day',
+  ] as const) {
+    await builtInDay(deps, tenant, builtIn);
+  }
 }

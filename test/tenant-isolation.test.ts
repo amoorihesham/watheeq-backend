@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { recordAuditEvent } from '../src/audit/commands/record-audit-event.ts';
 import { permissionsOf } from '../src/core/permissions.ts';
-import { acceptCalendarSuggestion } from '../src/organization/commands/accept-calendar-suggestion.ts';
 import { buildTenantExport } from '../src/organization/commands/build-tenant-export.ts';
 import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
 import { riyadhDate } from '../src/organization/core/tenant-lifecycle.ts';
@@ -938,28 +937,27 @@ const CASES: Record<string, () => Promise<void>> = {
       expect(res.status).toBe(200);
       return res.body.items.map((item: { builtIn: string }) => item.builtIn);
     };
-    const drop = async (of: Side) => {
-      const dayId = await builtInDay(t.deps.db, of.tenantId, 'founding_day');
+    const drop = async (of: Side, dayId: string) => {
       const actor = testActor(of.tenantId, of.tenantAdmin.id, ['tenant_admin']);
       await removeCalendarDay(t.deps, actor, { dayId });
     };
-
-    await drop(a);
-    await builtInDay(t.deps.db, b.tenantId, 'founding_day');
+    const mine: string[] = [];
+    for (const builtIn of ['ramadan', 'eid_al_fitr', 'eid_al_adha', 'national_day'] as const) {
+      mine.push(await builtInDay(t.deps, a, builtIn));
+    }
+    const theirs = await builtInDay(t.deps, b, 'founding_day');
     expect(await offered()).toEqual(['founding_day']);
 
-    const actor = testActor(a.tenantId, a.tenantAdmin.id, ['tenant_admin']);
-    await acceptCalendarSuggestion(t.deps, actor, { builtIn: 'founding_day' });
-    await drop(b);
+    mine.push(await builtInDay(t.deps, a, 'founding_day'));
+    await drop(b, theirs);
     expect(await offered()).toEqual([]);
+    // Leave A with no built-in entry, as the next case needs.
+    for (const dayId of mine) await drop(a, dayId);
   },
 
   // B holds National Day and A does not: A's pick makes A's row and leaves B's rows and events.
   async acceptCalendarSuggestion() {
-    const dayId = await builtInDay(t.deps.db, a.tenantId, 'national_day');
-    const actor = testActor(a.tenantId, a.tenantAdmin.id, ['tenant_admin']);
-    await removeCalendarDay(t.deps, actor, { dayId });
-    await builtInDay(t.deps.db, b.tenantId, 'national_day');
+    await builtInDay(t.deps, b, 'national_day');
     const theirs = async () => ({
       days: await t.deps.db
         .selectFrom('calendar_days')

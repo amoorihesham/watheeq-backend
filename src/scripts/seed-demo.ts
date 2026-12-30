@@ -1,7 +1,9 @@
 import { hashPassword } from '../auth/password.ts';
 import type { Actor } from '../core/actor.ts';
 import { permissionsOf, type Role } from '../core/permissions.ts';
+import { acceptCalendarSuggestion } from '../organization/commands/accept-calendar-suggestion.ts';
 import { provisionTenant } from '../organization/commands/provision-tenant.ts';
+import { listCalendarSuggestions } from '../organization/settings.ts';
 import { loadConfig } from '../platform/config/config.ts';
 import { createDb } from '../platform/db/db.ts';
 import { clockFor } from '../platform/time/now.ts';
@@ -11,7 +13,7 @@ import { deactivateUser } from '../users/commands/deactivate-user.ts';
 import { acme, DEMO_PASSWORD } from './demo-tenant.ts';
 
 // An operator script builds the parts it needs itself. The clock honours WATHEEQ_NOW, so a
-// pinned demo seeds the Hijri years around the pinned date.
+// pinned demo picks each holiday at its next date from the pinned one.
 const config = loadConfig();
 if (!config.devShortcutsAllowed) {
   console.error('The demo seed runs only when NODE_ENV is development or test.');
@@ -43,10 +45,11 @@ function actorOf(tenantId: string, userId: string, roles: Role[]): Actor {
 }
 
 /**
- * Real commands, so the state is the state the API produces: `commercial@acme.sa` submits a
- * request, the GC accepts it for the leaver (so it is open and the leaver handles it), and the IT
- * Admin deactivates the former. Each step runs only if its result is missing, so a rerun after a
- * failure in the middle finishes the work and a rerun on a complete tenant changes nothing.
+ * Real commands, so the state is the state the API produces: the IT Admin picks every holiday and
+ * Ramadan still suggested (FR-1.13), `commercial@acme.sa` submits a request, the GC accepts it for
+ * the leaver (so it is open and the leaver handles it), and the IT Admin deactivates the former.
+ * Each step runs only if its result is missing, so a rerun after a failure in the middle finishes
+ * the work and a rerun on a complete tenant changes nothing.
  * Returns whether it changed anything.
  */
 async function seedProfileState(tenantId: string, ids: Map<string, string>): Promise<boolean> {
@@ -60,6 +63,11 @@ async function seedProfileState(tenantId: string, ids: Map<string, string>): Pro
   const gc = actorOf(tenantId, idOf('gc@acme.sa'), ['gc']);
   const it = actorOf(tenantId, idOf('it@acme.sa'), ['it_admin']);
   let changed = false;
+
+  for (const { builtIn } of (await listCalendarSuggestions(deps, it)).items) {
+    await acceptCalendarSuggestion(deps, it, { builtIn });
+    changed = true;
+  }
 
   const existing = await db
     .selectFrom('requests')

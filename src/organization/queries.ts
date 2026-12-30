@@ -3,7 +3,6 @@ import type { BuiltInDay } from '../core/calendar/calendar-day.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { CalendarDayInput } from './core/calendar-rules.ts';
-import type { DefaultCalendar } from './core/default-calendar.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 import type { CalendarSettings } from './core/settings-events.ts';
 
@@ -95,7 +94,7 @@ export async function deleteEmailDomain(db: Db, tenantId: string, id: string) {
 export async function insertCalendar(
   db: Db,
   tenantId: string,
-  calendar: DefaultCalendar,
+  calendar: CalendarSettings,
   at: Date,
 ) {
   await db
@@ -108,17 +107,6 @@ export async function insertCalendar(
       working_end: calendar.workingHours.end,
       updated_at: at,
     })
-    .execute();
-  if (calendar.days.length === 0) return;
-  await db
-    .insertInto('calendar_days')
-    .values(
-      calendar.days.map((day) => ({
-        tenant_id: tenantId,
-        built_in: day.builtIn,
-        ...calendarDayValues({ ...day, hours: day.kind === 'seasonal_hours' ? day.hours : null }),
-      })),
-    )
     .execute();
 }
 

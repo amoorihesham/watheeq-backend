@@ -43,7 +43,7 @@ const anniversary = (repeats: 'once' | 'yearly') =>
     repeats,
   });
 
-/** The tenant's entries of `year`; a fresh tenant already holds the default calendar's. */
+/** The tenant's entries of `year`; a fresh tenant holds none. */
 const daysOf = async (tenant: Tenant, year: number) =>
   (await listCalendarDays(t.deps, adminOf(tenant), { year })).items;
 
@@ -236,7 +236,7 @@ describe('addCalendarDay', () => {
   it('lets a holiday and a season share days with the built-in Ramadan', async () => {
     const own = await makeTenant(t.deps);
     // The built-in Ramadan runs from 2027-02-08 for 30 days.
-    await builtInDay(t.deps.db, own.tenantId, 'ramadan');
+    await builtInDay(t.deps, own, 'ramadan');
 
     await addCalendarDay(
       t.deps,
@@ -249,7 +249,10 @@ describe('addCalendarDay', () => {
       season({ startDate: '2027-01-01', lengthDays: 90, repeats: 'yearly' }),
     );
 
-    expect(await dayEvents(own)).toHaveLength(2);
+    // The pick of Ramadan wrote the first of them.
+    const events = await dayEvents(own);
+    expect(events).toHaveLength(3);
+    expect(events[0]?.data).toMatchObject({ builtIn: 'ramadan' });
   });
 
   it('refuses the GC and a handler with 403', async () => {
