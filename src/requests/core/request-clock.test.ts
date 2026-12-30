@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { defaultCalendar } from '../../organization/core/default-calendar.ts';
+import { fr12, fromAnswerKey } from '../../../test/support/answer-key.ts';
 import { requestClock } from './request-clock.ts';
 
 // Sunday 2026-11-08 10:00 Riyadh, an urgent request with a 2-hour notice.
 const submittedAt = new Date('2026-11-08T07:00:00Z');
-const calendar = defaultCalendar(submittedAt);
+const calendar = fr12;
 const facts = {
   state: 'waiting_triage' as const,
   submittedAt,
@@ -88,7 +88,10 @@ describe('requestClock once accepted', () => {
       acceptedAt,
       slaMinutes: URGENT_CONTRACT_REVIEW,
     };
-    const ramadanCalendar = defaultCalendar(acceptedAt);
+    const ramadanCalendar = fromAnswerKey({
+      holidays: [],
+      ramadan: [{ from: '2027-02-08', to: '2027-03-08' }],
+    });
 
     // Sun 10:00-17:00 = 420, Mon (Ramadan) 10:00-16:00 = 360 (780), Tue 10:00-15:00 = 300 (1080).
     // Outside Ramadan the same SLA would end Tuesday 10:00.

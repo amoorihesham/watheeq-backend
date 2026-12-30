@@ -136,8 +136,8 @@ Each requirement is written as "the system must", followed by its acceptance che
 
 *Check:* a new tenant shows exactly these values, and the IT-Admin can change each one.
 
-**FR-1.3.** The system must let the IT-Admin add, change, and remove holidays and Ramadan dates.
-*Check:* moving Eid by one day shifts the affected deadlines accordingly.
+**FR-1.3.** The system must let the IT-Admin add, change, and remove holidays and seasonal hours, Ramadan included, each with an Arabic and an English name, a first date, a length in days, and whether it happens once or every year.
+*Check:* moving Eid by one day shifts the affected deadlines accordingly; a company holiday on 20 February 2027 added as yearly moves a deadline that crosses 20 February 2028, a Sunday, and the same one added as once does not.
 
 **FR-1.4.** The system must start every tenant with these deadlines per service type, editable by the GC:
 
@@ -169,8 +169,14 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-1.10.** The system must consider a tenant ready to receive requests once it has at least one email domain and an active GC.
 *Check:* with these two in place and nothing else configured, a requester can sign up and submit.
 
-**FR-1.11.** The system must keep every tenant's calendar two Hijri years ahead: on 1 Muharram it adds the expected Umm al-Qura dates of Ramadan, Eid al-Fitr, and Eid al-Adha for any year the tenant lacks, never changes dates the tenant entered, never adds a year again once it added it, and notifies the IT-Admin to check the added dates.
-*Check:* a tenant created in 1448 holds 1450's Ramadan and both Eids on 1 Muharram 1449, and the IT-Admin is notified; a year the IT-Admin already entered is left as it is.
+**FR-1.11.** The system must work out the expected Umm al-Qura dates of Ramadan, Eid al-Fitr, and Eid al-Adha for every year, without anyone adding a year, and must let the IT-Admin change one year without changing the others.
+*Check:* a tenant created in 1448 shows the Eid al-Fitr of 1450 on 14 February 2029; moving it by one day leaves the Eid of 1451 on 4 February 2030.
+
+**FR-1.12.** The system must count seasonal hours on the same work days, where a holiday wins over Ramadan hours, Ramadan hours win over other seasonal hours, and no two other seasons share a day.
+*Check:* with summer hours of 07:00 to 14:00 from 1 July, a request accepted at 14:00 on Wednesday 30 June 2027 with one working day (9 hours) is due at 13:00 on Thursday 1 July.
+
+**FR-1.14.** The system must remind the IT-Admin 7 days before the expected first day of Ramadan, Eid al-Fitr, and Eid al-Adha to check it against the official announcement.
+*Check:* 7 days before 9 March 2027 the IT-Admin is notified once, and a tenant that removed Eid al-Fitr is not.
 
 ### 4.3 J2. Requester joins and submits
 

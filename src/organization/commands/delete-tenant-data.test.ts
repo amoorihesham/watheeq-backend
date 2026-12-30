@@ -3,6 +3,7 @@ import { ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { type KyselyPlugin, type RootOperationNode, sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
+import { insertDay } from '../../../test/support/calendar-days.ts';
 import { columnsHolding, rowCountsOf } from '../../../test/support/column-walk.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../../test/support/deps.ts';
 import {
@@ -126,6 +127,9 @@ async function seed(label: string) {
   const itAdmin = testActor(tn.tenantId, tn.itAdmin.id, ['it_admin']);
   const tenantAdmin = testActor(tn.tenantId, tn.tenantAdmin.id, ['tenant_admin']);
   const at = t.deps.now();
+
+  // A day of its own, so the calendar days do not depend on what a new tenant starts with.
+  await insertDay(t.deps.db, tn.tenantId, { startDate: '2031-05-04' });
 
   // A person who signs up, asks for a resend, and logs in; one failed sign-in is last.
   const zainabName = `Zainab ${mark}`;

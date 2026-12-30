@@ -11,6 +11,7 @@ import { makeBareTenant, makeTenant } from '../../../test/support/tenant.ts';
 import type { OperatorActor } from '../../core/operator-actor.ts';
 import { Refusal } from '../../core/refusal.ts';
 import type { Db } from '../../platform/db/db.ts';
+import { getWorkingCalendar } from '../working-calendar.ts';
 import { type CreateTenantInput, createTenant } from './create-tenant.ts';
 
 const t = useTestDeps();
@@ -77,13 +78,7 @@ describe('createTenant', () => {
         .select(['time_zone', 'work_days', 'working_start', 'working_end'])
         .where('tenant_id', '=', id)
         .execute(),
-      days: await t.deps.db
-        .selectFrom('calendar_days')
-        .select(['kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
-        .where('tenant_id', '=', id)
-        .orderBy('start_date')
-        .orderBy('label')
-        .execute(),
+      days: (await getWorkingCalendar(t.deps.db, id)).days,
       sla: await t.deps.db
         .selectFrom('sla_policies')
         .select(['service_type', 'priority', 'sla_working_days', 'notice_working_hours'])

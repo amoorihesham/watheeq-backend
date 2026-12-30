@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { insertDay } from '../../test/support/calendar-days.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
@@ -130,7 +131,7 @@ describe('the at_risk and overdue queues', () => {
     expect(paused.clock).toMatchObject({ status: 'overdue', deadlineAt: null });
   });
 
-  it('count a Ramadan day by its shorter hours', async () => {
+  it('count a day with shorter hours', async () => {
     const tenant = await makeTenant(t.deps);
     const gc = actorOf(tenant.tenantId, tenant.gc.id, 'gc');
     const request = await openWith(tenant, 100);
@@ -138,19 +139,11 @@ describe('the at_risk and overdue queues', () => {
     // 12:10 on a normal 08:00 to 17:00 day, 130 counted minutes in: overdue.
     expect(await idsOf(gc, 'overdue', now)).toEqual([request]);
 
-    // The same day as Ramadan with hours from 11:00: only 70 minutes count, so exactly at risk.
-    await t.deps.db
-      .insertInto('calendar_days')
-      .values({
-        tenant_id: tenant.tenantId,
-        kind: 'ramadan',
-        label: 'ramadan',
-        start_date: '2026-11-08',
-        end_date: '2026-11-08',
-        hours_start: '11:00',
-        hours_end: '15:00',
-      })
-      .execute();
+    // The same day with hours from 11:00: only 70 minutes count, so exactly at risk.
+    await insertDay(t.deps.db, tenant.tenantId, {
+      startDate: '2026-11-08',
+      hours: { start: '11:00', end: '15:00' },
+    });
     expect(await idsOf(gc, 'overdue', now)).toEqual([]);
     expect(await idsOf(gc, 'at_risk', now)).toEqual([request]);
   });

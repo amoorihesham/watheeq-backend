@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { fr12, fromAnswerKey } from '../../../test/support/answer-key.ts';
 import { clockAt } from '../../core/clock-engine/clock.ts';
-import { defaultCalendar } from '../../organization/core/default-calendar.ts';
 import {
   type DueEscalation,
   dueEscalations,
@@ -21,7 +21,11 @@ const at = (iso: string) => new Date(`${iso}+03:00`);
 //   deadline (100%)           = Tuesday 10:00
 //   deadline + one working day (540 more counted minutes) = Wednesday 10:00
 const acceptedAt = at('2026-11-08T10:00');
-const calendar = defaultCalendar(acceptedAt);
+const calendar = fr12;
+const ramadanCalendar = fromAnswerKey({
+  holidays: [],
+  ramadan: [{ from: '2027-02-08', to: '2027-03-08' }],
+});
 const open: ClockFacts = {
   state: 'open',
   submittedAt: at('2026-11-08T09:00'),
@@ -212,7 +216,6 @@ describe('dueEscalations across a Ramadan day (FR-1.7)', () => {
   //   one working day (540, the normal day length) later: Tue 15:00-16:00 = 60, Wed 360 (420),
   //   Thu 10:00-12:00 = 120 (540) = Thursday 12:00
   const accepted = at('2027-02-07T10:00');
-  const ramadan = defaultCalendar(accepted);
   const facts: ClockFacts = { ...open, submittedAt: accepted, acceptedAt: accepted };
 
   it.each([
@@ -223,7 +226,7 @@ describe('dueEscalations across a Ramadan day (FR-1.7)', () => {
     ['one working day later minus a minute', '2027-02-11T11:59', [atRisk, breached]],
     ['one working day later', '2027-02-11T12:00', [atRisk, breached, escalated]],
   ] as [string, string, DueEscalation[]][])('%s', (_name, now, expected) => {
-    expect(run(facts, at(now), { cal: ramadan }).due).toEqual(expected);
+    expect(run(facts, at(now), { cal: ramadanCalendar }).due).toEqual(expected);
   });
 });
 
@@ -372,7 +375,7 @@ describe('nextDueAt is the instant the next level fires', () => {
     [
       'an SLA clock over Ramadan',
       { ...open, submittedAt: at('2027-02-07T10:00'), acceptedAt: at('2027-02-07T10:00') },
-      defaultCalendar(at('2027-02-07T10:00')),
+      ramadanCalendar,
       HANDLER,
     ],
     ['a notice clock', waiting, calendar, null],

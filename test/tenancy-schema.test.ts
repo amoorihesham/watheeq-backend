@@ -14,6 +14,7 @@ import { grantRole } from '../src/users/commands/grant-role.ts';
 import { inviteUser } from '../src/users/commands/invite-user.ts';
 import { removeRole } from '../src/users/commands/remove-role.ts';
 import { testActor } from './support/actors.ts';
+import { companyHoliday } from './support/calendar-days.ts';
 import { DEMO_INSTANT, useTestDeps } from './support/deps.ts';
 import { addUser, makeTenantWithoutGc } from './support/tenant.ts';
 
@@ -267,13 +268,7 @@ describe('audit events are append-only', () => {
     const tenant = await makeTenantWithoutGc(t.deps);
     const admin = testActor(tenant.tenantId, tenant.tenantAdmin.id, ['tenant_admin']);
     const person = await addUser(t.deps, tenant, 'Appended', 'requester');
-    const day = {
-      kind: 'holiday' as const,
-      label: 'day',
-      startDate: '2031-05-04',
-      endDate: '2031-05-04',
-      hours: null,
-    };
+    const day = companyHoliday('2031-05-04');
     const rows = () =>
       t.deps.db
         .selectFrom('audit_events')
@@ -298,7 +293,7 @@ describe('audit events are append-only', () => {
       async () => {
         dayId = await addCalendarDay(t.deps, admin, day);
       },
-      () => updateCalendarDay(t.deps, admin, { dayId, ...day, label: 'moved' }),
+      () => updateCalendarDay(t.deps, admin, { dayId, ...companyHoliday('2031-05-05') }),
       () => removeCalendarDay(t.deps, admin, { dayId }),
       () =>
         updateSlaPolicy(t.deps, admin, {
