@@ -1,3 +1,4 @@
+import { isTimeZone } from '../../core/calendar/time-zone.ts';
 import type { HoursRange, Weekday } from '../../core/calendar/working-calendar.ts';
 import type { FieldError } from '../../core/refusal.ts';
 import type { CalendarSettings } from './settings-events.ts';
@@ -23,20 +24,6 @@ export function checkCalendar(input: CalendarSettings): FieldError[] {
 
 function hasDistinctWorkDays(days: readonly Weekday[]): boolean {
   return days.length > 0 && new Set(days).size === days.length;
-}
-
-/**
- * An IANA name such as `Asia/Riyadh`. `Intl` also takes a bare offset like `+03:00`, which is
- * not a name and has no daylight-saving rules, so it is refused here.
- */
-function isTimeZone(name: string): boolean {
-  if (name === '' || /^[+-]/.test(name)) return false;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: name });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** What `POST /calendar/days` and `PUT /calendar/days/{id}` carry; the shapes are the schema's job. */
