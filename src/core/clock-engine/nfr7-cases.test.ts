@@ -15,6 +15,11 @@ function riyadhParts(iso: string) {
   };
 }
 
+function minutesOf(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  return Number(hours) * 60 + Number(minutes);
+}
+
 function inRamadan(c: DeadlineCase, date: string) {
   return c.calendar.ramadan.some((r) => r.from <= date && date <= r.to);
 }
@@ -47,8 +52,19 @@ describe('NFR-7 answer key', () => {
     const { date, weekday, minuteOfDay } = riyadhParts(c.expectedDeadline);
     expect(weekday === 5 || weekday === 6).toBe(false);
     expect(c.calendar.holidays).not.toContain(date);
-    const [open, close] = inRamadan(c, date) ? [10 * 60, 16 * 60] : [8 * 60, 17 * 60];
+    const hours = c.deadlineDayHours;
+    const [open, close] = hours
+      ? [minutesOf(hours.open), minutesOf(hours.close)]
+      : inRamadan(c, date)
+        ? [10 * 60, 16 * 60]
+        : [8 * 60, 17 * 60];
     expect(minuteOfDay).toBeGreaterThan(open);
     expect(minuteOfDay).toBeLessThanOrEqual(close);
+  });
+
+  it('writes the hours of the deadline day on every case with entries', () => {
+    const withEntries = nfr7Cases.filter((c) => c.calendar.entries);
+    expect(withEntries.length).toBeGreaterThan(0);
+    for (const c of withEntries) expect(c.deadlineDayHours, c.id).toBeDefined();
   });
 });

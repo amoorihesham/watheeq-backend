@@ -1,8 +1,9 @@
 /**
- * A tenant's working calendar (FR-1.2, FR-1.3), shaped like the contract's `Calendar` and
- * `CalendarDayInput`, and the walk over its working windows as real instants.
+ * A tenant's working calendar (FR-1.2, FR-1.3): the contract's `Calendar` and the entries of
+ * `calendar-day.ts`, and the walk over its working windows as real instants.
  * Pure: the time zone is read through `Intl`, which depends on no I/O and no current time.
  */
+import { type CalendarDay, type CalendarPeriod, periodsTouching } from './calendar-day.ts';
 
 export type Weekday =
   | 'sunday'
@@ -15,11 +16,6 @@ export type Weekday =
 
 /** Wall-clock hours, `HH:MM` to `HH:MM`, end after start, same day. */
 export type HoursRange = { start: string; end: string };
-
-/** A holiday (whole days off) or a Ramadan range (other hours), both inclusive `YYYY-MM-DD`. */
-export type CalendarDay =
-  | { kind: 'holiday'; startDate: string; endDate: string }
-  | { kind: 'ramadan'; startDate: string; endDate: string; hours: HoursRange };
 
 export type WorkingCalendar = {
   /** IANA time zone, such as `Asia/Riyadh`. */
@@ -87,8 +83,16 @@ export function* workingWindows(
   // Days are counted as UTC midnights of the local date: plain date arithmetic, no zone.
   let day = Date.parse(new Date(from + offsetOf(from)).toISOString().slice(0, 10));
   let daysWithoutWork = 0;
+  // The periods of the calendar year the walk is in, worked out again only when it enters another.
+  let year: number | null = null;
+  let periods: EntryPeriod[] = [];
   for (;;) {
-    const hours = hoursOn(calendar, day);
+    const dayYear = new Date(day).getUTCFullYear();
+    if (dayYear !== year) {
+      year = dayYear;
+      periods = periodsOfYear(calendar.days, year);
+    }
+    const hours = hoursOn(calendar, periods, day);
     if (hours) {
       daysWithoutWork = 0;
       yield {
@@ -102,15 +106,33 @@ export function* workingWindows(
   }
 }
 
-/** The working hours of a local date, or null when it is not a working day. */
-function hoursOn(calendar: WorkingCalendar, day: number): HoursRange | null {
+type EntryPeriod = CalendarPeriod & { entry: CalendarDay };
+
+function periodsOfYear(days: readonly CalendarDay[], year: number): EntryPeriod[] {
+  return days.flatMap((entry) =>
+    periodsTouching(entry, year).map((period) => ({ ...period, entry })),
+  );
+}
+
+/**
+ * The working hours of a local date, or null when it is not a working day.
+ * One winner per day: a holiday, then Ramadan, then other seasonal hours, then normal hours.
+ */
+function hoursOn(
+  calendar: WorkingCalendar,
+  periods: readonly EntryPeriod[],
+  day: number,
+): HoursRange | null {
   const weekday = WEEKDAYS[new Date(day).getUTCDay()];
   if (!weekday || !calendar.workDays.includes(weekday)) return null;
   const date = new Date(day).toISOString().slice(0, 10);
-  const covering = calendar.days.filter((d) => d.startDate <= date && date <= d.endDate);
-  if (covering.some((d) => d.kind === 'holiday')) return null;
-  const ramadan = covering.find((d) => d.kind === 'ramadan');
-  return ramadan ? ramadan.hours : calendar.workingHours;
+  const covering = periods
+    .filter((p) => p.startDate <= date && date <= p.endDate)
+    .map((p) => p.entry);
+  if (covering.some((entry) => entry.kind === 'holiday')) return null;
+  const seasons = covering.filter((entry) => entry.kind === 'seasonal_hours');
+  const season = seasons.find((entry) => entry.builtIn === 'ramadan') ?? seasons[0];
+  return season ? season.hours : calendar.workingHours;
 }
 
 /**

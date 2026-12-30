@@ -1,0 +1,573 @@
+# Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
+
+Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
+Status: approved for 1a, 2026-12-30; the rest waits for the starting-state answer (see "Starting state").
+Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md).
+Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
+
+## Goal
+
+A company keeps its own calendar of holidays and seasonal working hours, each with an Arabic and an English name, a start date, a length in days, and "once" or "every year".
+Ramadan and the two Eids find their own date each year, and every running deadline follows the calendar.
+
+## Decided by the owner
+
+2026-12-30, verbatim, in order:
+- "we must solve that from the root the pre-defined list (2 Eid, National days, etc) with the ability for each tenant to defined the custom off days"
+- "the server generates a random codes for each holiday and the client send the arabic and english name for the custom holiday ?"
+  Answered: the two names yes; no random code, because `id` already is one.
+- "also we want the calender to support the seasonal working hours"
+- "no also the tenant choose how the dates work say a holiday at 20 feb tenant-annivarsary he choose is that one time holiday or reapeat each year at the same time"
+- "Write the plan", said to an earlier design.
+- "let's simplify that the admin provide the holiday name in both locles, repeat one time or yearly, and the holliday length in days, that's also apply for the pre-defined list and seasonal hours."
+- "Ramadan is a seasonal working hours, eids is a yearly holidays."
+
+- "built-ins are offered as suggestions to every tenant who didn't pick them", on how a tenant gets a built-in entry back after deleting it.
+- "b", on the calendars that already exist, put to the owner as: replace the built-in rows with the new yearly ones; the company's own days stay; edits to built-in days are lost.
+  It is right because the roadmap says nothing is deployed, so only development and test data is affected, and it would switch if any real customer had a calendar.
+
+Also decided, on the question how a yearly Ramadan or Eid repeats: (b), it follows the Hijri (Umm al-Qura) calendar, and the server works out each year's date.
+
+The design, settled:
+
+1. There are two kinds: a holiday (days off), and seasonal hours (a period with its own hours; the work days do not change).
+   Ramadan is a seasonal-hours entry.
+2. Every entry has `nameAr`, `nameEn`, a start date, a length in calendar days (weekends included), and `repeats`: once or yearly.
+   Seasonal hours also have hours.
+   The client sends no label and no end date.
+3. Five entries are built in: Ramadan, Eid al-Fitr, Eid al-Adha, Founding Day, and National Day.
+   They arrive with both names filled in, the tenant may edit them, and the server marks them itself.
+4. Yearly means the same Hijri day and month for Ramadan and the two Eids, and the same Gregorian day and month for everything else.
+5. One year of a yearly entry can be moved or given another length without touching the other years.
+   This is needed because the official Eid follows the moon sighting and can move by a day.
+6. One winner per day: holiday, then Ramadan, then other seasonal hours, then normal hours.
+   Two seasons may not share a day in any year, but Ramadan may overlap a season, since it moves through the year.
+7. An edit or a delete covers every year, and a yearly entry starts at its first date, never earlier.
+   A period may cross New Year, and a yearly 29 February falls on 28 February in other years.
+8. Each tenant has its own calendar; there is no shared Watheeq list.
+9. FR-1.7 stays: one SLA working day is the normal day's length, so a season never cuts real working time.
+   A calendar change moves open and waiting requests only, because closed and rejected ones have no clock.
+10. Names stay out of the record of changes.
+11. A built-in entry the tenant does not have is offered as a suggestion, and picking it adds the yearly entry with the server's mark.
+    A tenant has each built-in entry at most once.
+
+## In scope
+
+- The new entry in the contract, the database, the commands, and the clock.
+- The Hijri repeat, and the change of one year.
+- Replacing the stored built-in rows of existing tenants, keeping their own days, and the default calendar of a new tenant.
+- Built-in entries as suggestions.
+- The wording of `prd.md`, `design.md`, and `test-profile.md`.
+
+## Out of scope
+
+- Skipping a year; see "Deferred".
+- The reminder to check the expected dates (FR-1.14 below), which is its own task.
+- Half days, other work days in a season, and holidays for one section or one person.
+- Issues #113 and #114, and every screen.
+
+## Exit criteria
+
+1. The IT-Admin adds "ذكرى التأسيس" / "Company anniversary", 20 February, 1 day, yearly, and sees it in the lists of 2027, 2028, and 2040, but not of 2026.
+2. The same entry added as once shows in its own year only.
+3. A new tenant has five entries, and its list shows Eid al-Fitr on 9 March 2027 and on 26 February 2028 without anyone adding a year.
+4. The IT-Admin moves the Eid al-Fitr of 2027 by one day: deadlines crossing it move, and the Eid of 2028 stays on 26 February.
+5. The list of 2030 shows two Ramadans and the list of 2033 two Eid al-Fitrs, and either one can be changed alone.
+6. The IT-Admin adds summer hours of 07:00 to 14:00 from 1 July for 62 days, and a request crossing 1 July gets the hand-counted deadline.
+7. A second season sharing a day with the first in any year is refused, and one that meets only Ramadan is accepted.
+8. An entry without one of its names, or a label or end date sent by a client, is refused with an error on the right field.
+9. After the upgrade an existing tenant has the five built-in entries, yearly, and every day of its own with the same first day, last day, and hours.
+   What it had changed or removed among the built-in days is lost on purpose.
+10. The record of changes shows who added, changed, or removed an entry or one of its years, and never shows a name.
+11. The IT-Admin deletes Eid al-Adha, sees it among the suggestions, picks it, and it is back with its Hijri dates; until it is picked, no deadline counts it.
+
+## Root cause
+
+`label` does two jobs: a translation key for the built-in days, and a makeshift name for a company's own day.
+Its pattern takes any lowercase code, so the server cannot tell the two apart.
+Reproduced earlier on the e2e profile: `POST /calendar/days` with `name` is 422 `unknown_field`, and Arabic text in `label` is 422 `invalid_format`.
+
+## What exists today
+
+- `calendar_days` (`migrations/0001_tenancy.sql`) holds a kind (`holiday` or `ramadan`), a free `label`, a date range, and optional hours.
+- `src/core/calendar/working-calendar.ts` walks the calendar day by day and compares each date with every stored range.
+  The walk has no end date, and throws after 366 days with no working day.
+- `getWorkingCalendar` loads every stored day on each clock read; no deadline is stored.
+- `src/organization/core/default-calendar.ts` works out Umm al-Qura dates through `Intl`, for the two Hijri years around the tenant's creation, by converting every day of both years.
+- Every calendar write locks the tenant's `working_calendars` row before it reads or writes a day.
+- Section names are the precedent for short text: trimmed, 1 to 100 characters, no control or text-direction override characters, checked in the contract, in code, and in the database (migration 0025).
+- Nothing is deployed yet: the roadmap puts the first deployment after the build, so the rows to move are in development and test databases.
+
+Found while reading: a one-time holiday of more than 366 days, such as a typed 2036 instead of 2026, is accepted today, and every clock read of that tenant then throws.
+A yearly holiday would make that permanent, so T10 closes it.
+
+### What Node's Hijri calendar covers
+
+Checked by running Node 26.14 (ICU 78.3), the version this repo uses:
+- `Intl` has its own Umm al-Qura table for the Hijri years 1300 to 1600, that is up to 25 November 2174.
+  Outside it, `Intl` silently answers with the arithmetic Hijri calendar.
+- From 1965 to 2205 every month it gives has 29 or 30 days, with no gap.
+- Finding one Hijri date takes about 7 microseconds: an arithmetic estimate was never more than 2 days off.
+- 2030 holds two Ramadans (5 January and 26 December), 2033 two Eid al-Fitrs (3 January and 23 December), and 2039 two Eid al-Adhas (5 January and 26 December).
+  No year from 1970 to 2200 is without one of the three.
+- Ramadan has 29 days in 1448, 1449, and 1450, and 30 in 1451.
+
+## Approach
+
+### One entry, one rule
+
+One row holds the start date, the length, and `repeats`.
+One pure function in `src/core/calendar/` answers "which periods of this entry touch Gregorian year Y", and both the clock and the year list call it, so a list and a deadline cannot disagree.
+- **Once:** the one period.
+- **Yearly, Gregorian:** the start date's day and month in each year from the first.
+- **Yearly, Hijri:** the start date turned into its Hijri day and month, then turned back in each Hijri year from the first.
+  A 30th falls on the 29th in a month that has only 29 days.
+- A changed year replaces the period the rule gives for that year.
+
+A company that starts its Eid on 29 Ramadan therefore moves the entry's start date once, and gets that every year.
+
+**Cost.**
+Each walk keeps the periods of the calendar year it is in, and works them out again only when it enters another year.
+A Hijri date never changes, so each one is worked out once per process and kept; all three days over 230 years took 5 ms.
+
+**The years covered.**
+Dates stay limited to 1970 to 2200, the years the list already takes.
+After November 2174 the Hijri dates are arithmetic and may be a day or two off the official calendar, which the contract says; no running deadline reaches that far.
+
+Rejected: one row per future year, which needs a job to add years and makes one edit change many rows.
+
+### Naming one year
+
+Each period of a yearly entry has a `repeatYear`: the Hijri year for Ramadan and the Eids, and the Gregorian year in which it normally starts for everything else.
+Why not the Gregorian year for all: 2033 holds two Eid al-Fitrs, but 1454 and 1455 name one each.
+The client never works it out; it sends back the number the list gave.
+
+One mechanism serves every yearly entry.
+It costs no more than a Hijri-only one, since only the number's meaning differs, and limiting it would add a refusal.
+
+### Changing one year
+
+- `PUT /calendar/days/{id}/years/{repeatYear}` with `startDate` and `lengthDays`: 200 with that year's period.
+- `DELETE` on the same path: 204, and the year follows the rule again.
+- Both need `org.manage`, like the other calendar writes, and are refused in a read-only tenant.
+- 404 when the entry is not the tenant's, is one-time, or has no such year.
+- The new period may not touch the same entry's year before or after it, so a year can never be mixed up with its neighbour, and a season's year may not touch another season: 422 `overlaps` on `startDate`.
+- Names and hours are the entry's and cannot differ in one year.
+
+The changes live in a new table, `calendar_day_changes`: tenant, entry, repeat year, start date, and length, with the first three as its key.
+
+**When the whole entry is edited later:**
+- A changed year keeps its own start date and length, because the tenant decided that year on its own.
+- A change is dropped when its year no longer exists: the entry became one-time, or now starts later.
+  The event lists the dropped years.
+- When the new rule would touch a year the tenant changed, the edit is refused with `overlaps` on `startDate`, so a correction never disappears silently.
+- Deleting the entry deletes its changes.
+
+### What the year list returns
+
+This is where the two sides are most likely to disagree, so it is settled here.
+
+```json
+{
+  "id": "01933b71-0000-7000-8000-0000000000c2",
+  "kind": "holiday",
+  "builtIn": "eid_al_fitr",
+  "nameAr": "عيد الفطر",
+  "nameEn": "Eid al-Fitr",
+  "repeats": "yearly",
+  "startDate": "2027-03-09",
+  "lengthDays": 4,
+  "hours": null,
+  "occurrences": [
+    { "repeatYear": 1454, "startDate": "2033-01-03", "endDate": "2033-01-06", "lengthDays": 4, "changed": false },
+    { "repeatYear": 1455, "startDate": "2033-12-24", "endDate": "2033-12-27", "lengthDays": 4, "changed": true }
+  ]
+}
+```
+
+- `startDate` and `lengthDays` of the entry are the rule, the same in every year; `PUT /calendar/days/{id}` takes them back.
+- `occurrences` are the periods touching the year asked for, whole and not cut at New Year; the client shows these, and changes one through its `repeatYear`.
+- `endDate` is there to read only.
+- `changed` says that the year was moved or given another length.
+- A one-time entry has one occurrence with `repeatYear` null.
+- An entry is listed once, ordered by its first occurrence's start, then its ID.
+- The replies of `POST` and `PUT` on an entry have no `occurrences`, because no year was asked for.
+
+**The built-in mark** is readable as `builtIn`: one of `ramadan`, `eid_al_fitr`, `eid_al_adha`, `founding_day`, `national_day`, or null.
+Why: a client must know which entries repeat by the Hijri calendar and which one is Ramadan, and a name the tenant may edit cannot tell it.
+Sent by a client it is 422 `unknown_field`.
+
+### Ramadan's length
+
+The built-in Ramadan is 30 days from 1 Ramadan.
+In a 29-day year the 30th day is the first day of Eid, and a holiday wins, so nothing changes.
+Why 30 and not 29: with 29, the last day of a 30-day Ramadan would count 9 hours instead of 6, and the deadline would come too early.
+It also means that when the moon sighting makes Ramadan a day longer, moving the Eid alone is enough.
+If the tenant removed Eid al-Fitr or moved it later, 1 Shawwal has Ramadan hours in a 29-day year; the IT-Admin can give that year 29 days.
+
+### Refusals
+
+All are 422 `validation_failed`, with codes the contract already has.
+
+| Case | Field | Code |
+|---|---|---|
+| `label`, `endDate`, or `builtIn` sent | that field | `unknown_field` |
+| A name missing or only spaces | the name | `required` |
+| A name empty, over 100 characters, or with a control or text-direction override character | the name | `too_short`, `too_long`, `invalid_format` |
+| A length under 1 or over 366 | `lengthDays` | `too_small`, `too_large` |
+| A yearly length that reaches the entry's own next year | `lengthDays` | `invalid_value` |
+| Hours on a holiday, none on seasonal hours, or ending before they start | `hours` | `invalid_value` |
+| Another kind for a built-in entry | `kind` | `invalid_value` |
+| A date outside 1970 to 2200 | `startDate` | `invalid_value` |
+| Two seasons on one day in any year, Ramadan excepted | `startDate` | `overlaps` |
+| A holiday that leaves more than 366 days in a row without work | `lengthDays` | `invalid_value` |
+| Work days that do the same, on `PUT /calendar` | `workDays` | `invalid_value` |
+
+Every key is required in `POST` and `PUT`, with `hours` null for a holiday.
+Why: `PUT` replaces the entry, so a forgotten `repeats` would silently turn a yearly holiday into a one-time one.
+
+**Seasons in any year.**
+Both seasons repeat by the Gregorian calendar, so nine years from the later of the two first years are compared, plus every changed year.
+Any nine years hold a leap and a common year, even around 2100, and a clash can depend on 29 February.
+
+**The 366-day check** walks every day from the first holiday to the end of 2200, because Hijri holidays have no short cycle to stop at.
+A rough walk of all 84,371 days from 1970 took about 70 ms; it runs only on writes that can remove working days, never on a delete, so a broken calendar can always be repaired.
+
+### Record of changes
+
+Names never enter an event (ADR 0005).
+
+| Event | Keys |
+|---|---|
+| `calendar_day.added`, `calendar_day.removed` | `kind`, `builtIn`, `repeats`, `startDate`, `lengthDays`, `startTime`, `endTime` |
+| `calendar_day.updated` | `builtIn`, the from and to pair of each other key above, `namesChanged` (true or false), `droppedYears` |
+| `calendar_day.year_changed`, `calendar_day.year_reset` (new) | `builtIn`, `repeatYear`, and the from and to pairs of the start date and the length |
+
+Older events keep `label`, `endDate`, and the kind `ramadan`, because the table is append-only; the contract says so.
+
+### Locks
+
+There is no new lock order.
+Every write, the two new ones included, takes the calendar row first, then reads the entry and its changes again under it.
+Two writes on one entry, or two seasons added at once, therefore run one after the other, and a change to a deleted entry is 404.
+
+### Suggestions
+
+A suggestion is worked out, never stored: it is a built-in entry of the server's list that the tenant has no entry for.
+So a deleted built-in entry is a suggestion again at once, and one added to the product later is a suggestion for every tenant.
+The clock reads stored entries only, so a suggestion can never count.
+
+- `GET /calendar/suggestions` lists them by next expected date, then by `builtIn`.
+  Each has `builtIn`, `kind`, `nameAr`, `nameEn`, `repeats` (`yearly`), `startDate`, `lengthDays`, and `hours`.
+- `startDate` is the first expected period whose last day is today or later in the tenant's time zone, so a Ramadan already running is offered from its first day.
+- `POST /calendar/suggestions/{builtIn}/accept`, with no body, adds exactly that entry: 201 with the entry.
+  To change its names, length, or hours, the tenant edits it afterwards.
+- Both need `org.manage`.
+  In a read-only tenant the list answers and the pick is refused.
+- 403 without the permission; 422 `invalid_value` for a code that is not on the server's list; 404 when the tenant already has the entry, because it is then no longer a suggestion.
+  Why 404 and not a new 409 code: a second delete of one entry also answers 404, and the client does the same thing in both cases, which is to read the list again.
+- 422 `invalid_value` on the field `""` when the entry would leave more than 366 days without work.
+- The event is `calendar_day.added` with its `builtIn`.
+- Two picks at once wait on the calendar row: the first gets 201, the second 404.
+  A unique rule on tenant and mark in the database backs this up.
+
+An entry deleted by mistake after this year's date comes back from next year on.
+An open request that crossed this year's date then lost that day off; the IT-Admin gets it back by setting the entry's start date to this year's.
+
+### Starting state
+
+**Default, awaiting the owner's confirmation:** a new tenant starts with all five built-in entries in its calendar, as FR-1.2 says today.
+The owner's words could also mean that a new tenant starts with none and picks.
+Nothing after 1a is built before the answer.
+
+If the answer is "starts with none", these change and nothing else:
+- **T5:** the default calendar has no entries, and the tests that need Ramadan or an Eid (`test/nfr7-real-requests.test.ts` among them) add it themselves.
+- **T3:** the new yearly rows of 0049 stay, because the owner's "b" replaces them for existing tenants; the owner confirms that too.
+- **T6:** the seeded Acme tenant has no National Day, so the profile's list of 2026 is empty; no deadline on the page moves, because no holiday falls before 7 December 2026.
+- **T11:** suggestions become the only way to a holiday, so T11 moves up, directly after 1b.
+- **FR-1.2:** its three holiday and Ramadan lines become "no holidays and no Ramadan hours; the known ones are offered as suggestions (FR-1.13)".
+- **Exit criteria 3 and 9** follow.
+
+### Existing rows
+
+**The condition:** no real tenant exists.
+If any does before this is released, stop and ask the owner; what follows would lose its edits.
+No column needs the two-release removal rule, for the same reason.
+
+**0049, one file for the new shape and the replacement.**
+- Every row whose label is a built-in code of its own kind is deleted: `ramadan` on a Ramadan range, and the four holiday codes on a holiday.
+- Every other row is the tenant's own and becomes a one-time entry with the same first day, last day, and hours.
+  A Ramadan range with another code becomes seasonal hours.
+- Its names come from its old code: `year_end` becomes "Year end" in English and "إجازة الشركة" in Arabic, or "ساعات عمل موسمية" for seasonal hours; `company_day` becomes "Company holiday".
+- Each tenant that has a working calendar gets the five yearly entries, written in the file as literal values: National Day 2026-09-23, Ramadan 2027-02-08 (30 days, 10:00 to 16:00), Founding Day 2027-02-22, Eid al-Fitr 2027-03-09 (4 days), and Eid al-Adha 2027-05-16 (4 days).
+  These are the dates a tenant created in 1448 has today.
+- A row of the tenant's own longer than 366 days stops the migration with nothing changed.
+  Why: that tenant's clocks already fail, and only development data can hold one.
+- The migration writes no event, because no person changed a setting.
+
+**Lost on purpose:** a moved or longer Eid, other Ramadan hours, a removed built-in day (it comes back), and any built-in day before the first dates above.
+A deadline of an open request in development data may therefore move.
+
+**0050** adds the table of changed years.
+
+### What does not need work
+
+- **Tenant export:** it holds no settings (FR-8.12b); only the new event keys appear in it.
+- **Erasure:** the two name columns are `never_personal`, like section names, and `calendar_days.label` leaves the list.
+  The table of changed years has no text column.
+- **Tenant deletion** needs one line: the new table goes on the list before `calendar_days`.
+
+## Requirement changes for the owner to see
+
+These change `prd.md`; the first two change what was promised.
+
+- **FR-1.11 is replaced.**
+  Adding years on 1 Muharram is no longer needed, because every year's date is worked out.
+  > **FR-1.11.** The system must work out the expected Umm al-Qura dates of Ramadan, Eid al-Fitr, and Eid al-Adha for every year, without anyone adding a year, and must let the IT-Admin change one year without changing the others.
+  > *Check:* a tenant created in 1448 shows the Eid al-Fitr of 1450 on 14 February 2029; moving it by one day leaves the Eid of 1451 on 4 February 2030.
+- **FR-1.14, new, not built here:** the reminder that was part of FR-1.11.
+  It moves from 1 Muharram, about eight months before Ramadan, to a week before each date, when the IT-Admin can act on it.
+  > **FR-1.14.** The system must remind the IT-Admin 7 days before the expected first day of Ramadan, Eid al-Fitr, and Eid al-Adha to check it against the official announcement.
+  > *Check:* 7 days before 9 March 2027 the IT-Admin is notified once, and a tenant that removed Eid al-Fitr is not.
+- **FR-1.2, three lines changed.**
+  > - Ramadan working hours 10:00 to 16:00 every year, for 30 days from 1 Ramadan,
+  > - Founding Day (22 February) and National Day (23 September) as holidays every year,
+  > - Eid al-Fitr and Eid al-Adha as 4-day holidays every year, at their expected Umm al-Qura dates.
+- **FR-1.13, new.**
+  > **FR-1.13.** The system must offer the IT-Admin every known holiday and Ramadan that the tenant's calendar does not have as a suggestion with its next expected date, and must count it only once it is picked.
+  > *Check:* after Eid al-Adha is removed it is offered as a suggestion and moves no deadline; picking it brings back its date in every year from the next one on.
+- **FR-1.3, widened.**
+  > **FR-1.3.** The system must let the IT-Admin add, change, and remove holidays and seasonal hours, Ramadan included, each with an Arabic and an English name, a first date, a length in days, and whether it happens once or every year.
+  > *Check:* moving Eid by one day shifts the affected deadlines accordingly; a company holiday on 20 February 2027 added as yearly moves a deadline that crosses 20 February 2028, a Sunday, and the same one added as once does not.
+- **FR-1.12, new.**
+  > **FR-1.12.** The system must count seasonal hours on the same work days, where a holiday wins over Ramadan hours, Ramadan hours win over other seasonal hours, and no two other seasons share a day.
+  > *Check:* with summer hours of 07:00 to 14:00 from 1 July, a request accepted at 14:00 on Wednesday 30 June 2027 with one working day (9 hours) is due at 13:00 on Thursday 1 July.
+
+## Open questions
+
+- **Q1. How a tenant gets a built-in entry back after removing it.**
+  Resolution (owner, 2026-12-30): "built-ins are offered as suggestions to every tenant who didn't pick them".
+  See "Suggestions".
+
+The starting state of a new tenant is a default that waits for the owner's confirmation; see "Starting state".
+
+## Defaults taken
+
+- **The kinds are written `holiday` and `seasonal_hours`, and `repeats` is `once` or `yearly`.**
+  Why: the owner's words.
+- **A pick has no body.**
+  Why: the server knows the entry, and one way to edit an entry is enough.
+- **The entry's length is at most 366 days.**
+  Why: a longer holiday breaks every clock, and a longer season is the normal week.
+- **A built-in entry may be set to once.**
+  Why: the owner gave the choice to the pre-defined list too.
+- **Both names take any language.**
+  Why: a brand name may be Latin in both, and a script check would refuse it.
+- **Two holidays may share a day,** and season hours may be longer than the normal day.
+  Why: both are allowed today, and a day off twice is one day off.
+- **Changing a year to the date it already had is stored as a change.**
+  Why: it keeps that year in place if the entry is edited later.
+- **The two year operations are not in the contract before they are built.**
+  Why: a planned operation already has to be classified in the permission walks, which would push 1b further over 30 files.
+- **No decision record.**
+  Why: nothing is deployed, and yearly entries can be turned back into dated rows by one migration.
+
+## The answer key
+
+`src/core/clock-engine/nfr7-cases.ts` is the hand-counted key of NFR-7, so it changes before the engine does.
+Q1 to Q26 keep their deadlines.
+The new deadlines were counted by hand, and all but Q37 were also checked with throwaway scripts that share no code with the engine.
+The builder counts each one again on paper and writes the working beside it.
+The normal day is 08:00 to 17:00, one working day is 9 hours, and each case holds only the entries named in it.
+
+| Case | Entry | Start and duration | Expected |
+|---|---|---|---|
+| Q27 the second year counts | 23 Sep, 1 day, yearly from 2026 | Wed 2027-09-22 14:00, 1 day | Sun 2027-09-26 14:00 |
+| Q28 the year before the first does not | 22 Feb, 1 day, yearly from 2027 | Thu 2026-02-19 14:00, 1 day | Sun 2026-02-22 14:00 |
+| Q29 across New Year | 30 Dec, 4 days, yearly from 2026 | Wed 2027-12-29 14:00, 1 day | Mon 2028-01-03 14:00 |
+| Q30 29 February in a common year | 29 Feb, 1 day, yearly from 2028 | Tue 2029-02-27 14:00, 1 day | Thu 2029-03-01 14:00 |
+| Q31 29 February in the next leap year | the same | Thu 2032-02-26 14:00, 1 day | Mon 2032-03-01 14:00 |
+| Q32 an Eid follows the Hijri year | Eid al-Fitr, 4 days, yearly from 2027-03-09 | Thu 2028-02-24 14:00, 1 day | Wed 2028-03-01 14:00 |
+| Q33 the second Ramadan of 2030 | Ramadan, 30 days, yearly from 2027-02-08 | Wed 2030-12-25 14:00, 1 day | Thu 2030-12-26 16:00 |
+| Q34 a 29-day Ramadan, then Eid | Ramadan and Eid al-Fitr as above | Mon 2027-03-08 14:00, 1 day | Sun 2027-03-14 15:00 |
+| Q35 the same without Eid | Ramadan as above | Mon 2027-03-08 14:00, 1 day | Wed 2027-03-10 09:00 |
+| Q36 one year moved by a day | as Q34, with the Eid of 1448 on 2027-03-10 | Mon 2027-03-08 14:00, 1 day | Sun 2027-03-14 09:00 |
+| Q37 the year after it is not moved | as Q36 without Ramadan | Thu 2028-02-24 14:00, 1 day | Wed 2028-03-01 14:00 |
+| Q38 entering a season | summer, 1 Jul 2027, 62 days, 07:00 to 14:00 | Wed 2027-06-30 14:00, 1 day | Thu 2027-07-01 13:00 |
+| Q39 wholly inside, FR-1.7 | summer | Sun 2027-07-04 07:00, 2 days | Tue 2027-07-06 11:00 |
+| Q40 leaving a season | summer | Tue 2027-08-31 10:00, 1 day | Wed 2027-09-01 13:00 |
+| Q41 holiday over Ramadan over season | winter, 1 Nov, 120 days, 09:00 to 15:00, yearly from 2026; Ramadan; Founding Day | Mon 2028-02-21 13:00, 1 day | Wed 2028-02-23 16:00 |
+| Q42 a season's second year, past New Year | winter | Thu 2027-12-30 14:00, 1 day | Mon 2028-01-03 11:00 |
+| Q44 a holiday early in the next year | 3 Jan, 1 day, yearly from 2026 | Thu 2027-12-30 14:00, 2 days | Tue 2028-01-04 14:00 |
+| Q43 a pause across the season's start | summer; pause from Wed 30 Jun 15:00 to Thu 1 Jul 09:00 | Wed 2027-06-30 10:00, 1 day | Thu 2027-07-01 13:00 |
+
+`test/nfr7-real-requests.test.ts` replays every case with a pause through the real commands, so Q43 waits for T12, after a season can be added by a command.
+
+## Tasks
+
+Each task is done only when `pnpm check` passes, run outside VS Code's process tree as AGENTS.md says.
+
+### 1a - the engine, no contract change
+
+- [x] T1 Hijri dates ([spec](tenant-calendar/T1-hijri-dates.md))
+  - What: a pure module in `src/core/calendar/` that turns a date into its Hijri date and back, keeping what it worked out; the default calendar uses it instead of its own copy.
+  - Done when: the default calendar's stored rows are unchanged.
+  - Test: the first day of Ramadan and both Eids for 1447 to 1450, typed from a published Umm al-Qura calendar and not from Node; and a 30th in a 29-day month.
+  - Needs: nothing.
+- [x] T2 Periods of a year, and the clock ([spec](tenant-calendar/T2-periods-and-clock.md))
+  - What: add Q27 to Q42 and Q44 to the key and see them fail, then build the function described in "One entry, one rule", changed years included, and use it in the walk with the order of winners.
+    Stored rows load as one-time entries for now.
+  - Done when: Q1 to Q42 and Q44 match to the minute.
+  - Test: the key, and a unit table: before the first year, twice in one year, 29 February in 2029, 2032, and 2100, a changed year, and a changed year that crosses New Year.
+    Mutations that must turn a test red: repeat an Eid by its Gregorian date, drop the first-year limit, ignore a changed year, swap Ramadan and season, and keep the first year's periods for the whole walk.
+  - Needs: T1.
+
+### 1b - the new entry (contract 0.26.0, breaking), waits for the starting state
+
+- [ ] T3 The new shape
+  - What: migration 0049, the generated types, the erasure list, and the rule of one entry per tenant and mark.
+  - Done when: a database filled at 0048 with a moved Eid, a Ramadan, a `company_day`, a `year_end`, a Ramadan range labelled `summer_hours`, and a holiday labelled `ramadan` holds after it the five yearly entries and the last four as one-time entries, and nothing else.
+  - Test: a new migration test with hand-written rows before and after, for that tenant, for one that had removed every built-in day, and for a deleted tenant, which gets nothing.
+    Each new check refuses one bad row written directly.
+  - Needs: T2, and the owner's confirmation.
+  - Commit: T3, T4, and T5 go in one commit, because the old commands and the old default calendar cannot write the new shape.
+- [ ] T4 Add, change, list, and remove
+  - What: the contract, the commands, the refusals except the 366-day one, `occurrences` with `startDate`, `endDate`, and `lengthDays`, and the event keys.
+    This task adds a guard, the season overlap, to the add and update commands: for each, take the call out, see its test fail, and put it back.
+  - Done when: exit criteria 1, 2, 6, 7, and 8 hold over HTTP, and an entry sent back as the 2028 list returned it changes nothing.
+  - Test:
+    - Unit: one case per row of the refusal table; the season pairs, asked in both orders, with the 28 and 29 February pair and two that only touch end to start.
+    - Commands: a name-only edit writes one event with `namesChanged` true and neither name in its data.
+    - Race: two overlapping seasons added at once, and one added while another is changed, each end with one success and one 422.
+    - `test/calendar-edits.test.ts`: a yearly holiday moves a deadline in its second year, making it one-time moves it back, and an alert already sent is neither sent again nor taken back.
+  - Needs: T3.
+- [ ] T5 The default calendar
+  - What: a new tenant gets the five yearly entries, each first falling in the Hijri year of its creation or right after its first day, as today.
+  - Done when: exit criterion 3 holds, and exit criterion 9 holds for a database upgraded by T3.
+  - Test: the five entries at the pinned instant, typed by hand: National Day 2026-09-23, Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16.
+  - Needs: T4, and the owner's confirmation.
+- [ ] T6 Docs and profile for 1b
+  - What: FR-1.2, FR-1.3, FR-1.11, FR-1.12, and FR-1.14 in `prd.md`; the new shape and the yearly National Day in `test/profile/check-profile.ts` and `docs/test-profile.md`, with a "Changes" entry.
+  - Done when: `node test/profile/check-profile.ts before-restart` passes on a clean profile, with no deadline of the page moved.
+  - Needs: T5.
+
+### 1c - change one year (contract 0.27.0, minor)
+
+- [ ] T7 Store changed years
+  - What: migration 0050, the loader, the deletion list, and `repeatYear` and `changed` in the list.
+  - Done when: a changed year written directly to the table moves the deadline and shows in the list as changed, and deleting the tenant removes it.
+  - Test: the loader and list tests, with 2030 and 2033 written by hand.
+  - Needs: T5.
+- [ ] T8 The two operations
+  - What: change and reset a year, with their events.
+    This task adds a guard, the neighbour and season check, to the new command, and the calendar lock to both.
+  - Done when: exit criteria 4 and 5 hold over HTTP, and a reset gives the expected date back.
+  - Test: one case per refusal and each 404; the walks for tenant isolation, the read-only tenant, and the outgoing GC; a year changed while its entry is deleted ends in one success and one 404, or two successes with no row left, never a 500.
+  - Needs: T7.
+- [ ] T9 Edits of an entry that has changed years
+  - What: the rules under "When the whole entry is edited later", for update and remove, and the data model line in `design.md`.
+  - Done when: a longer Eid keeps the length of the changed year, an entry made one-time lists the dropped years in its event, and an edit that would run into a changed year is refused.
+  - Test: those cases; and a year changed while the entry's start is moved, where the loser is judged on what the winner stored.
+  - Needs: T8.
+
+### 1d - suggestions and the 366-day check (contract 0.28.0, minor)
+
+- [ ] T10 The 366-day check
+  - What: the check in the add, update, change-a-year, and `PUT /calendar` commands, and its sentence in the contract.
+    This is a guard: take the call out of each of the four in turn and see its test fail.
+  - Done when: a yearly holiday of 365 days, two that fill the year together, and work days cut to one that is always off are each refused, and the default calendar passes.
+    The time of the longest walk is written here.
+  - Test: those cases, and a holiday added while `PUT /calendar` cuts the work days, each fine alone, which ends with one success and one 422.
+  - Needs: T8.
+- [ ] T11 Suggestions
+  - What: the two operations under "Suggestions", with the 366-day check as a guard in the pick too; FR-1.13 in `prd.md`.
+  - Done when: exit criterion 11 holds over HTTP, and a new tenant's list of suggestions is empty.
+  - Test: at the pinned instant (8 November 2026), a deleted National Day is offered on 2027-09-23 and a deleted Eid al-Adha on 2027-05-16; on 20 February 2027 a deleted Ramadan is offered from 2027-02-08; one case per refusal; a deadline that is the same with the entry suggested and moves once it is picked; the permission, isolation, and read-only walks; and two picks at once, which leave one entry, one 201, and one 404.
+  - Needs: T10.
+- [ ] T12 The last case
+  - What: Q43 through the real commands, in the key and the replay test.
+  - Done when: Q43 matches both on the engine and in the replay.
+  - Needs: T4.
+
+## Pull requests
+
+| Pull request | Branch | Tasks | Shown to someone | Files |
+|---|---|---|---|---|
+| 1a. Engine | `feat/tenant-calendar` | T1, T2 | Seventeen new hand-counted deadlines pass | 19 |
+| 1b. Entries | `feat/calendar-entries` | T3 to T6 | A new tenant has every Eid from now on, and the IT-Admin adds a named yearly holiday and a season | about 33 |
+| 1c. One year | `feat/calendar-years` | T7 to T9 | This year's Eid moves by a day and next year's stays | about 30 |
+| 1d. Suggestions | `feat/calendar-suggestions` | T10 to T12 | A deleted Eid is offered and comes back | about 29 |
+
+The generated `src/platform/db/schema.ts` is not counted.
+- **1a:** listed file by file in the two specs: 6 source files, 10 tests or answer-key files, this plan, and the specs.
+- **1b:** the contract, the migration, 9 source files, 18 tests, the profile check, and 3 docs.
+  The tests are 10 in the organization feature, `src/audit/list-audit-events.test.ts`, `src/requests/derived-queues.test.ts`, `src/platform/db/db.test.ts`, `test/calendar-edits.test.ts`, `test/tenancy-schema.test.ts`, `test/tenant-isolation.test.ts`, `test/demo/phase-7.test.ts`, and the new migration test.
+- **1c:** the contract, the migration, 11 source files, 14 tests, and 3 docs.
+- **1d:** the contract, 8 source files, 17 tests or answer-key files, and 3 docs.
+
+The simple replacement of old rows let the yearly defaults and their migration move into 1b, which changes those same files anyway, so there are four pull requests instead of five.
+1b is over the 30 where the rule says to cut, and it stays whole: the table, the contract, and the commands change shape together, and half of it would not pass `pnpm check`.
+Its files were counted by searching for every use of the old shape.
+Stop at 38 and report before going on.
+
+## Commits
+
+Every commit passes `pnpm check`, and the plan's ticks go in with the task.
+1. 1a: `docs(plan): plan the tenant calendar` (this file and the two specs), `refactor(calendar): share the Umm al-Qura dates from core`, `feat(calendar): repeat entries yearly in the clock`.
+2. 1b: `feat(calendar)!: name, length, and repeats per entry (contract 0.26.0)` with T3, T4, and T5, `docs: describe calendar entries and the yearly profile days`.
+3. 1c: `feat(calendar): store changed years`, `feat(calendar): change one year of an entry (contract 0.27.0)`, `feat(calendar): keep changed years when an entry is edited`.
+4. 1d: `fix(calendar): refuse a calendar with no work left`, `feat(calendar): suggest missing built-in entries (contract 0.28.0)`, `test(calendar): replay a pause across a season's start`.
+
+Each branch is stacked on the one before it, and 1a on `feat/user-timezone`.
+Each pull request opens against the branch below it and moves to `dev` when that one is merged.
+If a migration number is taken by then, use the next free one.
+1b to 1d ship in one release: before 1c one year of an Eid cannot be corrected, and before 1d a deleted one cannot come back.
+
+## What the frontend is told, and when
+
+Each of these waits for the owner's explicit ask, as do every push, pull request, and issue comment.
+- **Before 1b is built, a comment on #112:** the entry's new shape, the year list above, and the year and suggestion operations to come.
+  Why early: the holiday form waits on this issue, and a disagreement is cheapest now.
+- **After the review of 1b, a `handoff` for 0.26.0, breaking:** no `label` and no `endDate` in a request, the new keys, the kind `ramadan` gone, `builtIn` to read, the refusals, and the event keys, old events included.
+  It says in bold: show `occurrences`, send back the entry's own `startDate`.
+  It also says that National Day is yearly in the test profile, and that no deadline there moved.
+  The name of a built-in day now comes from the API, not from the frontend's translations.
+- **After the review of 1c, a `handoff` for 0.27.0:** the two operations, `repeatYear`, `changed`, and two new events.
+- **After the review of 1d, a `handoff` for 0.28.0:** the two suggestion operations, that a suggestion counts nowhere until it is picked, and the 366-day refusal.
+- **After each merge that changed the contract, once CI is green:** `contract_sha` in `.product-sync`.
+- #112 is closed after 1d is merged, with a comment that says what differs from the proposal.
+
+## Risks
+
+- **The IT-Admin moves the whole Eid instead of this year's.**
+  Every later Eid then moves by a day too, and the server cannot tell this from a real wish.
+  The list and the handoff keep the two actions apart, and the frontend should ask "this year or every year".
+- **A client sends an occurrence's date back as the entry's start date.**
+  The entry then loses its earlier years.
+  The contract says which date to send, and T4 tests the round trip.
+- **The expected date is not the official one.**
+  Deadlines around an Eid are a day off until the IT-Admin changes that year; FR-1.14 is the reminder, and it is not built here.
+- **A Node upgrade changes its Hijri table.**
+  Deadlines would move without a code change; T1's dates fail first, but only for the years they cover.
+- **Hijri years after 1450 were not checked against a published calendar.**
+  The one found, R.H. van Gent's at Utrecht University, covers 1447 to 1450 of the years needed here, and all twelve of its dates match Node's.
+  Every later year rests on Node's own table, the two Ramadans of 2030 and the two Eid al-Fitrs of 2033 included.
+  A wrong date there would show as a deadline a day off, years from now; check again when the next years are published.
+- **A real tenant exists when 0049 runs.**
+  Its edits to built-in days would be lost and could move its deadlines.
+  Check before the release, and stop and ask the owner if there is one.
+- **The starting state is not confirmed.**
+  1b waits for it; "Starting state" lists what changes.
+- **Editing or deleting a yearly entry changes its past years too,** so an open request that crossed one gets another deadline at once.
+  That is the settled rule and follows FR-1.6.
+- **A long stack:** four pull requests wait on two that are not merged yet.
+  Merging the two below first keeps the later moves small.
+
+## Deferred
+
+- **Skip one year:** when a tenant asks.
+  It is not free: a skipped year has no date, so the list would need a way to show it and undo it.
+- **End a yearly entry from some year on, keeping its past years:** when a tenant drops a yearly holiday while open requests have already crossed it.
+- **The reminder of FR-1.14:** before the first customer's first Ramadan.
+- **Other hours in one year, or other work days in a season:** when a tenant asks.
+- **Hijri repeats for a company's own entry:** when a tenant asks; the engine can already do it, and the entry would need one more field.

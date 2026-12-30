@@ -16,9 +16,14 @@
  * 7. Paused time does not count. A pause outside working hours changes nothing.
  * 8. The engine reads the current calendar only, so a holiday added while a request runs is the
  *    same request counted against a calendar that has the holiday (FR-1.6).
+ * 9. A yearly entry comes back every year from its first date's year on, never earlier.
+ * 10. One winner per day: a holiday, then Ramadan hours, then other seasonal hours, then normal.
+ * 11. Ramadan and the two Eids repeat by the Hijri calendar, everything else by the Gregorian.
  *
  * Scope: every pause here is closed. While a pause is open there is no deadline; that is T7's status.
- * The calendar is written out in full, not computed from Umm al-Qura, so the key does not depend on Intl.
+ * `holidays` and `ramadan` are written out in full, not computed from Umm al-Qura, so those cases do
+ * not depend on Intl. An entry of `entries` gives only its first date: the engine works out its later
+ * years, through Intl for Ramadan and the Eids, so there only the expected deadlines are independent.
  */
 
 export type Calendar = {
@@ -26,7 +31,17 @@ export type Calendar = {
   holidays: readonly string[];
   /** Inclusive Ramadan date range, as `YYYY-MM-DD` in Riyadh. */
   ramadan: readonly { from: string; to: string }[];
+  /** Entries with a length that may repeat, counted besides `holidays` and `ramadan`. */
+  entries?: readonly Entry[];
 };
+
+export type Entry = {
+  builtIn: 'ramadan' | 'eid_al_fitr' | 'eid_al_adha' | 'founding_day' | 'national_day' | null;
+  startDate: string;
+  lengthDays: number;
+  repeats: 'once' | 'yearly';
+  changedYears: readonly { repeatYear: number; startDate: string; lengthDays: number }[];
+} & ({ kind: 'holiday' } | { kind: 'seasonal_hours'; hours: { start: string; end: string } });
 
 export type Pause = { from: string; to: string };
 
@@ -38,6 +53,8 @@ export type DeadlineCase = {
   calendar: Calendar;
   pauses: readonly Pause[];
   expectedDeadline: string;
+  /** For a case with `entries`: opening and closing time of the day its deadline falls on. */
+  deadlineDayHours?: { open: string; close: string };
 };
 
 /** The FR-1.2 calendar for 2026, with Ramadan 1447 and both Eids at their Umm al-Qura dates. */
@@ -59,6 +76,57 @@ export const calendar2026: Calendar = {
 
 const HOUR = 60;
 const DAY = 540;
+
+const holiday = (builtIn: Entry['builtIn'], startDate: string, lengthDays: number): Entry => ({
+  kind: 'holiday',
+  builtIn,
+  startDate,
+  lengthDays,
+  repeats: 'yearly',
+  changedYears: [],
+});
+const national = holiday('national_day', '2026-09-23', 1);
+const founding = holiday('founding_day', '2027-02-22', 1);
+const newYear = holiday(null, '2026-12-30', 4);
+const leap = holiday(null, '2028-02-29', 1);
+const january = holiday(null, '2026-01-03', 1);
+const eid = holiday('eid_al_fitr', '2027-03-09', 4);
+const movedEid: Entry = {
+  ...eid,
+  changedYears: [{ repeatYear: 1448, startDate: '2027-03-10', lengthDays: 4 }],
+};
+const ramadan: Entry = {
+  kind: 'seasonal_hours',
+  builtIn: 'ramadan',
+  startDate: '2027-02-08',
+  lengthDays: 30,
+  repeats: 'yearly',
+  changedYears: [],
+  hours: { start: '10:00', end: '16:00' },
+};
+const summer: Entry = {
+  kind: 'seasonal_hours',
+  builtIn: null,
+  startDate: '2027-07-01',
+  lengthDays: 62,
+  repeats: 'once',
+  changedYears: [],
+  hours: { start: '07:00', end: '14:00' },
+};
+const winter: Entry = {
+  kind: 'seasonal_hours',
+  builtIn: null,
+  startDate: '2026-11-01',
+  lengthDays: 120,
+  repeats: 'yearly',
+  changedYears: [],
+  hours: { start: '09:00', end: '15:00' },
+};
+
+/** A calendar that holds only the named entries. */
+const only = (...entries: Entry[]): Calendar => ({ holidays: [], ramadan: [], entries });
+
+const normalDay = { open: '08:00', close: '17:00' };
 
 export const nfr7Cases: readonly DeadlineCase[] = [
   // --- Normal weeks ---
@@ -371,5 +439,199 @@ export const nfr7Cases: readonly DeadlineCase[] = [
     pauses: [],
     // need 27h; Sun 7 (20), Mon 9 (11); Tue added holiday; Wed 9 (2); Thu 08:00-10:00 = 2h
     expectedDeadline: '2026-12-10T10:00+03:00',
+  },
+
+  // --- Entries with a length, once or yearly ---
+  {
+    id: 'Q27',
+    covers: 'the second year of a yearly holiday counts',
+    start: '2027-09-22T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(national),
+    pauses: [],
+    // need 9h; Wed 14:00-17:00 = 3h (6); Thu 23 Sep holiday; Fri, Sat weekend; Sun 08:00-14:00 = 6h
+    expectedDeadline: '2027-09-26T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q28',
+    covers: 'the year before the first does not count',
+    start: '2026-02-19T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(founding),
+    pauses: [],
+    // need 9h; Thu 14:00-17:00 = 3h (6); Fri, Sat weekend; Sun 22 Feb 2026 is a normal day, 6h
+    expectedDeadline: '2026-02-22T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q29',
+    covers: 'a yearly holiday across New Year',
+    start: '2027-12-29T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(newYear),
+    pauses: [],
+    // need 9h; Wed 14:00-17:00 = 3h (6); Thu 30 Dec to Sun 2 Jan off; Mon 08:00-14:00 = 6h
+    expectedDeadline: '2028-01-03T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q30',
+    covers: '29 February in a common year is 28 February',
+    start: '2029-02-27T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(leap),
+    pauses: [],
+    // need 9h; Tue 14:00-17:00 = 3h (6); Wed 28 Feb off; Thu 08:00-14:00 = 6h
+    expectedDeadline: '2029-03-01T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q31',
+    covers: '29 February in the next leap year',
+    start: '2032-02-26T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(leap),
+    pauses: [],
+    // need 9h; Thu 14:00-17:00 = 3h (6); Fri, Sat weekend; Sun 29 Feb off; Mon 08:00-14:00 = 6h
+    expectedDeadline: '2032-03-01T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q32',
+    covers: 'an Eid follows the Hijri year',
+    start: '2028-02-24T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(eid),
+    pauses: [],
+    // need 9h; Thu 14:00-17:00 = 3h (6); Fri weekend; Sat 26 to Tue 29 Feb Eid; Wed 08:00-14:00 = 6h
+    expectedDeadline: '2028-03-01T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q33',
+    covers: 'the second Ramadan of 2030',
+    start: '2030-12-25T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(ramadan),
+    pauses: [],
+    // 1 Ramadan 1452 as 26 Dec 2030 rests on Node's Umm al-Qura table, not on a published date.
+    // need 9h; Wed 14:00-17:00 = 3h (6); Thu 26 Dec (Ramadan) 10:00-16:00 = 6h, done at closing
+    expectedDeadline: '2030-12-26T16:00+03:00',
+    deadlineDayHours: { open: '10:00', close: '16:00' },
+  },
+  {
+    id: 'Q34',
+    covers: 'a 29-day Ramadan, then Eid',
+    start: '2027-03-08T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(ramadan, eid),
+    pauses: [],
+    // need 9h; Mon (29 Ramadan) 14:00-16:00 = 2h (7); Tue 9 to Fri 12 Eid; Sat weekend;
+    // Sun 08:00-15:00 = 7h
+    expectedDeadline: '2027-03-14T15:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q35',
+    covers: 'the 30th day of Ramadan, without Eid',
+    start: '2027-03-08T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(ramadan),
+    pauses: [],
+    // need 9h; Mon (Ramadan) 14:00-16:00 = 2h (7); Tue, the 30th day, 10:00-16:00 = 6h (1);
+    // Wed 08:00-09:00 = 1h
+    expectedDeadline: '2027-03-10T09:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q36',
+    covers: 'one year of an Eid moved by a day',
+    start: '2027-03-08T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(ramadan, movedEid),
+    pauses: [],
+    // need 9h; Mon (Ramadan) 14:00-16:00 = 2h (7); Tue, the 30th day, 6h (1); Wed 10 to Sat 13 Eid;
+    // Sun 08:00-09:00 = 1h
+    expectedDeadline: '2027-03-14T09:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q37',
+    covers: 'the year after a moved one is not moved',
+    start: '2028-02-24T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(movedEid),
+    pauses: [],
+    // need 9h; Thu 14:00-17:00 = 3h (6); Fri weekend; Sat 26 to Tue 29 Feb Eid; Wed 08:00-14:00 = 6h
+    expectedDeadline: '2028-03-01T14:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q38',
+    covers: 'entering a season',
+    start: '2027-06-30T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(summer),
+    pauses: [],
+    // need 9h; Wed 14:00-17:00 = 3h (6); Thu (summer) 07:00-13:00 = 6h
+    expectedDeadline: '2027-07-01T13:00+03:00',
+    deadlineDayHours: { open: '07:00', close: '14:00' },
+  },
+  {
+    id: 'Q39',
+    covers: 'wholly inside a season, which never cuts a working day (FR-1.7)',
+    start: '2027-07-04T07:00+03:00',
+    durationMinutes: 2 * DAY,
+    calendar: only(summer),
+    pauses: [],
+    // need 18h; Sun 07:00-14:00 = 7h (11); Mon 7h (4); Tue 07:00-11:00 = 4h
+    expectedDeadline: '2027-07-06T11:00+03:00',
+    deadlineDayHours: { open: '07:00', close: '14:00' },
+  },
+  {
+    id: 'Q40',
+    covers: 'leaving a season',
+    start: '2027-08-31T10:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(summer),
+    pauses: [],
+    // need 9h; Tue (summer) 10:00-14:00 = 4h (5); Wed (normal) 08:00-13:00 = 5h
+    expectedDeadline: '2027-09-01T13:00+03:00',
+    deadlineDayHours: normalDay,
+  },
+  {
+    id: 'Q41',
+    covers: 'a holiday over Ramadan over a season',
+    start: '2028-02-21T13:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(winter, ramadan, founding),
+    pauses: [],
+    // need 9h; Mon (Ramadan) 13:00-16:00 = 3h (6); Tue 22 Feb holiday; Wed (Ramadan) 10:00-16:00 = 6h
+    expectedDeadline: '2028-02-23T16:00+03:00',
+    deadlineDayHours: { open: '10:00', close: '16:00' },
+  },
+  {
+    id: 'Q42',
+    covers: "a season's second year, past New Year",
+    start: '2027-12-30T14:00+03:00',
+    durationMinutes: 1 * DAY,
+    calendar: only(winter),
+    pauses: [],
+    // need 9h; Thu 14:00-15:00 = 1h (8); Fri, Sat weekend; Sun 09:00-15:00 = 6h (2);
+    // Mon 09:00-11:00 = 2h
+    expectedDeadline: '2028-01-03T11:00+03:00',
+    deadlineDayHours: { open: '09:00', close: '15:00' },
+  },
+  {
+    id: 'Q44',
+    covers: 'a holiday early in the next year',
+    start: '2027-12-30T14:00+03:00',
+    durationMinutes: 2 * DAY,
+    calendar: only(january),
+    pauses: [],
+    // need 18h; Thu 14:00-17:00 = 3h (15); Fri, Sat weekend; Sun 9h (6); Mon 3 Jan off; Tue 08:00-14:00 = 6h
+    expectedDeadline: '2028-01-04T14:00+03:00',
+    deadlineDayHours: normalDay,
   },
 ];

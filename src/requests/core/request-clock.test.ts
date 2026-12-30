@@ -37,7 +37,14 @@ describe('requestClock while waiting for triage', () => {
   });
 
   it('moves with the calendar it is given, not the one at submission', () => {
-    const holiday = { kind: 'holiday' as const, startDate: '2026-11-08', endDate: '2026-11-08' };
+    const holiday = {
+      kind: 'holiday' as const,
+      builtIn: null,
+      startDate: '2026-11-08',
+      lengthDays: 1,
+      repeats: 'once' as const,
+      changedYears: [],
+    };
     const clock = requestClock(
       facts,
       { ...calendar, days: [...calendar.days, holiday] },

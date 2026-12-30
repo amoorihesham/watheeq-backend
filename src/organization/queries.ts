@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { lastDayOf } from '../core/calendar/calendar-day.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { DefaultCalendar } from './core/default-calendar.ts';
@@ -111,14 +112,15 @@ export async function insertCalendar(
   await db
     .insertInto('calendar_days')
     .values(
+      // The table still calls seasonal hours `ramadan`, and keeps the built-in mark in `label`.
       calendar.days.map((day) => ({
         tenant_id: tenantId,
-        kind: day.kind,
-        label: day.label,
+        kind: day.kind === 'seasonal_hours' ? 'ramadan' : day.kind,
+        label: day.builtIn,
         start_date: day.startDate,
-        end_date: day.endDate,
-        hours_start: day.kind === 'ramadan' ? day.hours.start : null,
-        hours_end: day.kind === 'ramadan' ? day.hours.end : null,
+        end_date: lastDayOf(day.startDate, day.lengthDays),
+        hours_start: day.kind === 'seasonal_hours' ? day.hours.start : null,
+        hours_end: day.kind === 'seasonal_hours' ? day.hours.end : null,
       })),
     )
     .execute();
