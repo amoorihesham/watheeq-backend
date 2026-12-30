@@ -1,7 +1,7 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a, 1b-1, and 1b-2 are built and reviewed; 1c-1 and 1c-2 are built; every question to the owner is answered.
+Status: approved, 2026-12-30; 1a, 1b-1, and 1b-2 are built and reviewed; 1c-1, 1c-2, 1d-1, and 1d-2 are built; every question to the owner is answered.
 Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 
@@ -555,7 +555,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1d-2 - change one year (contract 0.30.0, minor)
 
-- [ ] T8 The two operations ([spec](tenant-calendar/T8-change-one-year.md))
+- [x] T8 The two operations ([spec](tenant-calendar/T8-change-one-year.md))
   - What: change a year and put it back, with their events, and whole numbers in a path, which the server cannot read yet.
     This task adds a guard, the neighbour and season check, to both new commands, and the calendar lock to both.
   - Done when: exit criteria 4 and 5 hold over HTTP, and putting a year back gives the expected date.
@@ -586,7 +586,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 | 1c-1. Suggestions | `feat/calendar-suggestions` | T11 | A deleted Eid is offered again and comes back | 21 | a new tenant still gets the five days, and a removed one can be picked |
 | 1c-2. Empty start | `feat/calendar-empty-start` | T14 | A new company starts empty and picks Eid | 23 | the way to pick is already below it |
 | 1d-1. Room for a changed year | `feat/calendar-years` | T7, T9 | Nothing yet: each period in the list names its year | 30 | nothing can change a year yet, and no date or deadline moves |
-| 1d-2. Change one year | `feat/calendar-change-year` | T8 | This year's Eid moves by a day and next year's stays | 24 | the edits below it already treat a changed year right |
+| 1d-2. Change one year | `feat/calendar-change-year` | T8 | This year's Eid moves by a day and next year's stays | 24, built | the edits below it already treat a changed year right |
 | 1e. The 366-day check | `fix/calendar-without-work` | T10, T12 | A holiday that would stop every clock is refused | about 20 | it only adds a refusal |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.

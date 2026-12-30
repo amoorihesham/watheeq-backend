@@ -137,6 +137,8 @@ const OUT_OF_SCOPE: Record<string, string> = {
       'addCalendarDay',
       'updateCalendarDay',
       'removeCalendarDay',
+      'changeCalendarDayYear',
+      'resetCalendarDayYear',
       'listCalendarSuggestions',
       'acceptCalendarSuggestion',
       'listSlaPolicies',

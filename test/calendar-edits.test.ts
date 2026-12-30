@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { acceptCalendarSuggestion } from '../src/organization/commands/accept-calendar-suggestion.ts';
 import { addCalendarDay } from '../src/organization/commands/add-calendar-day.ts';
+import { changeCalendarDayYear } from '../src/organization/commands/change-calendar-day-year.ts';
 import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
+import { resetCalendarDayYear } from '../src/organization/commands/reset-calendar-day-year.ts';
 import { updateCalendarDay } from '../src/organization/commands/update-calendar-day.ts';
 import { listCalendarSuggestions } from '../src/organization/settings.ts';
 import { fixedNow } from '../src/platform/time/now.ts';
@@ -316,6 +318,36 @@ describe('calendar edits against running clocks and alerts', () => {
     await acceptCalendarSuggestion(depsAt(sun), adminOf(tenant), { builtIn: 'eid_al_fitr' });
 
     expect((await clockOf(tenant, id, sun))?.deadlineAt).toBe('2027-03-23T14:00:00.000Z');
+  });
+
+  /*
+   * The same request and tenant, Eid al-Fitr picked, and the Eid of 1448 changed. The days counted:
+   *   expected, 9 to 12 March: 7, 8; 14 to 18; 21 to 23 = 23 March 17:00.
+   *   from 10 March, 4 days: 7 to 9; 14 to 18; 21, 22 = 22 March 17:00.
+   *   from 8 March, 4 days: 7; 14 to 18; 21 to 24 = 24 March 17:00.
+   */
+  it('a change of one year of Eid moves the deadline, and putting it back restores it', async () => {
+    const tenant = await newTenant();
+    const sun = '2027-03-07T08:00:00+03:00';
+    const id = await openAt(tenant, sun);
+    const deadline = async () => (await clockOf(tenant, id, sun))?.deadlineAt;
+    const admin = adminOf(tenant);
+    const dayId = await acceptCalendarSuggestion(depsAt(sun), admin, { builtIn: 'eid_al_fitr' });
+    const move = (startDate: string) =>
+      changeCalendarDayYear(depsAt(sun), admin, {
+        dayId,
+        repeatYear: 1448,
+        startDate,
+        lengthDays: 4,
+      });
+
+    expect(await deadline()).toBe('2027-03-23T14:00:00.000Z');
+    await move('2027-03-10');
+    expect(await deadline()).toBe('2027-03-22T14:00:00.000Z');
+    await move('2027-03-08');
+    expect(await deadline()).toBe('2027-03-24T14:00:00.000Z');
+    await resetCalendarDayYear(depsAt(sun), admin, { dayId, repeatYear: 1448 });
+    expect(await deadline()).toBe('2027-03-23T14:00:00.000Z');
   });
 
   it('the sweep pass after a calendar edit logs info under one second, with no warning', async () => {

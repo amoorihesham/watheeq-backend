@@ -178,6 +178,7 @@ The Acme tenant is shared by every test of a run, and its settings are editable.
 A test that changes the calendar (working week, hours, time zone), a holiday or seasonal hours, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
 A deadline in another test moves with any of them.
 A yearly entry counts in every year, so put back all of its fields, not only its date.
+Put a changed year back with `DELETE /calendar/days/{id}/years/{repeatYear}`.
 Put a removed built-in day back with `POST /calendar/suggestions/{builtIn}/accept`; `POST /calendar/days` cannot, because only the server sets `builtIn`.
 After the clock was moved past the day, the pick starts a year later, so restart the profile instead.
 The same holds for a seeded user's own `timezone`, which `PATCH /me` changes: put it back to `Asia/Riyadh`, or use a fresh sign-up.
@@ -293,3 +294,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-30: the seeded Acme picks the five known days through the new `GET /calendar/suggestions` and `POST /calendar/suggestions/{builtIn}/accept`, so `GET /calendar/days?year=2026` is now empty, National Day starts in 2027, and the record of changes has five `calendar_day.added` events by `it@acme.sa`; no deadline moved (issue #112).
 - 2026-12-30: an invitation can be sent again, and only its newest link works (issue #113).
 - 2026-12-30: each occurrence of `GET /calendar/days` has `repeatYear` and `changed`; no date and no deadline moved (issue #112).
+- 2026-12-30: one year of a yearly entry can be changed (`PUT /calendar/days/{id}/years/{repeatYear}`) and put back (`DELETE` on the same path), and a test that changes a year puts it back; nothing changes for the seed or its deadlines.

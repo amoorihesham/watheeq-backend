@@ -34,7 +34,7 @@ export function registerOperation(
   contract: Contract = app.contract,
 ): void {
   const operation = contract.operation(operationId);
-  const coerce = queryCoercion(operation.input.querystring);
+  const coerce = textCoercion(operation.input);
   app.route({
     method: operation.method,
     url: operation.url,
@@ -54,23 +54,34 @@ const PARSERS: Record<string, (raw: string) => unknown> = {
 };
 
 /**
- * A query string carries only text, so `?limit=25` must become the number 25 before validation.
- * Ajv's own coercion is off because it would also turn a JSON body's `"25"` into 25 and hide an
- * `invalid_type`; this converts only declared non-text query values, and leaves anything
- * unparseable as text so Ajv reports it.
+ * A query string and a path carry only text, so `?limit=25` and `/years/1448` must become numbers
+ * before validation. Ajv's own coercion is off because it would also turn a JSON body's `"25"`
+ * into 25 and hide an `invalid_type`; this converts only declared non-text query and path values,
+ * and leaves anything unparseable as text so Ajv reports it.
  */
-function queryCoercion(schema: Schema | undefined): preValidationHookHandler | undefined {
-  const properties = (schema?.properties ?? {}) as Record<string, Schema>;
-  const typed = Object.entries(properties).flatMap(([name, prop]) => {
-    const parse = typeof prop.type === 'string' ? PARSERS[prop.type] : undefined;
-    return parse ? [[name, parse] as const] : [];
+function textCoercion(input: {
+  params?: Schema;
+  querystring?: Schema;
+}): preValidationHookHandler | undefined {
+  const parts = (['params', 'querystring'] as const).flatMap((part) => {
+    const properties = (input[part]?.properties ?? {}) as Record<string, Schema>;
+    const typed = Object.entries(properties).flatMap(([name, prop]) => {
+      const parse = typeof prop.type === 'string' ? PARSERS[prop.type] : undefined;
+      return parse ? [[name, parse] as const] : [];
+    });
+    return typed.length > 0 ? [{ part, typed }] : [];
   });
-  if (typed.length === 0) return undefined;
+  if (parts.length === 0) return undefined;
   return (request, _reply, done) => {
-    const query = request.query as Record<string, unknown>;
-    for (const [name, parse] of typed) {
-      const raw = query[name];
-      if (typeof raw === 'string') query[name] = parse(raw);
+    for (const { part, typed } of parts) {
+      const values = (part === 'params' ? request.params : request.query) as Record<
+        string,
+        unknown
+      >;
+      for (const [name, parse] of typed) {
+        const raw = values[name];
+        if (typeof raw === 'string') values[name] = parse(raw);
+      }
     }
     done();
   };

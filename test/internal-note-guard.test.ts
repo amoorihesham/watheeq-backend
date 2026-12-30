@@ -1121,6 +1121,7 @@ describe('internal note guard', () => {
         'updateCalendar',
       ],
       ...['listCalendarDays', 'addCalendarDay', 'updateCalendarDay', 'removeCalendarDay'],
+      ...['changeCalendarDayYear', 'resetCalendarDayYear'],
       ...['listCalendarSuggestions', 'acceptCalendarSuggestion'],
       ...['listSlaPolicies', 'updateSlaPolicy', 'listSections', 'createSection', 'updateSection'],
       ...['deleteSection', 'listUsers', 'getUser'],

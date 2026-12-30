@@ -4,6 +4,7 @@ import {
   type CalendarDayInput,
   checkCalendar,
   checkCalendarDay,
+  checkChangedYear,
   splitChangedYears,
   trimNames,
   yearExists,
@@ -484,5 +485,86 @@ describe('checkCalendarDay with changed years', () => {
   it('judges nothing about changed years while the start date is refused', () => {
     const stored = storedAs(holiday('2027-05-10'), [changedYear(2027, '2028-05-01')]);
     expect(checkCalendarDay(holiday('0001-01-01'), null, [], stored)).toEqual(invalid('startDate'));
+  });
+});
+
+describe('checkChangedYear', () => {
+  /*
+   * The Eid al-Fitr from 2027-03-09, 4 days. By the rule: 1447 is 2026-03-20 to 23, 1449 is
+   * 2028-02-26 to 29, 1454 is 2033-01-03 to 06, and 1455 is 2033-12-23 to 26.
+   */
+  const eid = (changedYears: ChangedYear[] = []): CalendarDay => ({
+    kind: 'holiday',
+    builtIn: 'eid_al_fitr',
+    startDate: '2027-03-09',
+    lengthDays: 4,
+    repeats: 'yearly',
+    changedYears,
+  });
+  /** A period of one year, both of its dates typed. */
+  const period = (repeatYear: number, startDate: string, endDate: string) => ({
+    repeatYear,
+    startDate,
+    endDate,
+    changed: true,
+  });
+  const OUTSIDE = invalid('startDate');
+
+  it.each([
+    [period(1448, '2027-03-10', '2027-03-13'), [], 'a day later'],
+    [period(1448, '2027-03-08', '2027-03-12'), [], 'before the entry its own first date'],
+    [period(1448, '2026-03-24', '2026-03-24'), [], 'the day after 1447 would have ended'],
+    [period(1448, '2026-03-23', '2026-03-23'), OVERLAPS, 'the last day of 1447'],
+    [period(1448, '2028-02-24', '2028-02-25'), [], 'ends the day before 1449'],
+    [period(1448, '2028-02-24', '2028-02-26'), OVERLAPS, 'ends on the first day of 1449'],
+    [period(1448, '2028-03-05', '2028-03-05'), OVERLAPS, 'past 1449, with no shared day'],
+    [period(1454, '2033-12-22', '2033-12-22'), [], 'the day before 1455'],
+    [period(1454, '2033-12-23', '2033-12-23'), OVERLAPS, 'the first day of 1455'],
+    [period(1455, '2033-01-07', '2033-01-07'), [], 'the day after 1454'],
+    [period(1455, '2033-01-06', '2033-01-06'), OVERLAPS, 'the last day of 1454'],
+    [period(1448, '1969-12-31', '1969-12-31'), OUTSIDE, 'before 1970'],
+    [period(1448, '2201-01-01', '2201-01-01'), OUTSIDE, 'after 2200'],
+  ])('%o against the rule: %j (%s)', (asked, errors) => {
+    expect(checkChangedYear(eid(), asked, [])).toEqual(errors);
+  });
+
+  it.each([
+    [period(1448, '2028-02-20', '2028-02-20'), OVERLAPS],
+    [period(1448, '2028-02-19', '2028-02-19'), []],
+  ])('takes a changed neighbour as it is: %o', (asked, errors) => {
+    const day = eid([changedYear(1449, '2028-02-20', 4)]);
+    expect(checkChangedYear(day, asked, [])).toEqual(errors);
+  });
+
+  const summerHours: CalendarDay = {
+    kind: 'seasonal_hours',
+    builtIn: null,
+    startDate: '2027-07-01',
+    lengthDays: 62,
+    repeats: 'yearly',
+    hours: HOURS,
+    changedYears: [],
+  };
+
+  it.each([
+    [period(2028, '2028-09-15', '2028-10-09'), [], '25 days, to 9 October'],
+    [period(2028, '2028-09-15', '2028-10-14'), OVERLAPS, '30 days, to 14 October'],
+  ])('keeps a season off another season: %o %j (%s)', (asked, errors) => {
+    const other = season('2028-10-10', 5, 'once').stored;
+    expect(checkChangedYear(summerHours, asked, [other])).toEqual(errors);
+  });
+
+  it('lets Ramadan move over a season, and a holiday onto one', () => {
+    const long = season('2027-01-01', 90, 'yearly').stored;
+
+    expect(checkChangedYear(RAMADAN, period(1448, '2027-02-09', '2027-03-10'), [long])).toEqual([]);
+    expect(checkChangedYear(eid(), period(1448, '2027-03-10', '2027-03-13'), [long])).toEqual([]);
+  });
+
+  it('does not count Ramadan or a holiday against a season', () => {
+    const others = [RAMADAN, eid()];
+    expect(checkChangedYear(summerHours, period(2027, '2027-03-01', '2027-03-20'), others)).toEqual(
+      [],
+    );
   });
 });

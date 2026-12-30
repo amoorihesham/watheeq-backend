@@ -2,7 +2,7 @@
 
 Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1d-2.
 Needs: [T9](T9-edit-keeps-changed-years.md).
-Status: not built.
+Status: built.
 
 ## Goal
 
@@ -257,6 +257,7 @@ The expected periods are 1447 on 2026-03-20 to 23, 1449 on 2028-02-26 to 29, 145
 ### Races
 
 Each holds the calendar row, starts both real commands, waits for two lock waiters, and releases.
+The second is started only once the first is waiting, so the row goes to them in a known order, and each order is run and judged on its own; the race of two changes of one year has one order.
 The entry is a yearly holiday from 2027-05-10, 1 day; alone, each call would succeed.
 The first three and the last are in `change-calendar-day-year.test.ts`, the fourth in `reset-calendar-day-year.test.ts`.
 
@@ -314,26 +315,37 @@ A normal legal_opinion (5,400 minutes), accepted Sunday 2027-03-07 08:00 in Riya
 | the tenant in each query | `queries.ts` | `tenant-isolation` |
 
 Write the count of each run here, only from runs that were made.
+Each run was over `src/organization`, `src/audit`, `src/platform/contract`, `src/core/calendar`, `test/calendar-edits.test.ts`, the four walks, and `test/lock-order.test.ts`: 1104 tests, one of them a todo, none failing before a mutation.
 - Take out the lock in the change (read the row without it).
-  Result:
+  Result: 9 failed: the seven races of the change and the two of a reset with a change; all but one by the 5 second time limit, since the command never waits on the row.
 - Take out the lock in the reset.
-  Result:
+  Result: 2 failed: the two races of a reset with a change, both by the 5 second time limit.
 - Take out the call of `checkChangedYear`.
-  Result:
+  Result: 13 failed: among them the 422s of a neighbour, a season, and a date outside 1970 to 2200.
 - Skip the season part for the change only.
-  Result:
+  Result: 2 failed: the 422 of a season, through the command and over HTTP.
 - Skip `yearCollides` in the reset.
-  Result:
+  Result: 5 failed: both refused resets, 409 before 403, the race with the change first, and the 409 over HTTP.
 - Judge the reset's 409 only before the lock: the race of a reset with a change fails.
-  Result:
+  Result: 1 failed: the race with the change queued first.
 - Take out the permission check of the change, then of the reset.
-  Result:
+  Result: the change 1 failed: its 403 while the row is held (the read of the reply still answers 403 over HTTP); the reset 2 failed: its 403 while the row is held and the 403 over HTTP.
 - Take out `yearExists` in the change, then in the reset.
-  Result:
+  Result: the change 1 failed: its 404s, at 1628; the reset 2 failed: its 404s and 1447 over HTTP.
 - Take "from" of the event from the expected period, not from the year as it was: the second change fails.
-  Result:
+  Result: 2 failed: the second change, and the race of two changes of one year.
 - Convert no path values: every HTTP case fails.
-  Result:
+  Result: 17 failed: all 16 cases of `calendar year routes` and the case of `register-operation.test.ts`.
+
+Guards beside this list, over the same set:
+- Take the tenant out of `findCalendarDay` and `findCalendarDays`.
+  Result: 85 failed, among them `changeCalendarDayYear` and `resetCalendarDayYear` in `tenant-isolation`.
+- Count the entry's own kind out of `yearCollides`, so a holiday is judged against seasons.
+  Result: 1 failed: "lets Ramadan move over a season, and a holiday onto one".
+- Count every other entry in `yearCollides`, holidays and Ramadan included.
+  Result: 1 failed: "does not count Ramadan or a holiday against a season".
+- Take the permission check out of `getCalendarDayYear`.
+  Result: 1 failed: "reads one year back only for a caller who may manage the organization", a test added for it.
 
 ## Edge cases
 

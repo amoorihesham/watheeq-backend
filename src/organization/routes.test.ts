@@ -440,6 +440,223 @@ describe('calendar day routes', () => {
   });
 });
 
+describe('calendar year routes', () => {
+  const holiday = {
+    kind: 'holiday',
+    nameAr: 'إجازة الشركة',
+    nameEn: 'Company holiday',
+    startDate: '2027-05-10',
+    lengthDays: 1,
+    repeats: 'yearly',
+    hours: null,
+  };
+
+  async function changeYear(
+    email: string | null,
+    id: string,
+    repeatYear: number | string,
+    body: object,
+  ) {
+    const res = await call('PUT', `/calendar/days/${id}/years/${repeatYear}`, email, body);
+    assertMatchesContract('changeCalendarDayYear', res);
+    return res;
+  }
+  async function resetYear(email: string | null, id: string, repeatYear: number | string) {
+    const res = await call('DELETE', `/calendar/days/${id}/years/${repeatYear}`, email);
+    assertMatchesContract('resetCalendarDayYear', res);
+    return res;
+  }
+  /** The entry's periods in the list of one year. */
+  async function periodsOf(email: string, id: string, year: number) {
+    const res = await call('GET', `/calendar/days?year=${year}`, email);
+    assertMatchesContract('listCalendarDays', res);
+    const items: { id: string; occurrences: { repeatYear: number; startDate: string }[] }[] =
+      res.json().items;
+    return items.find((item) => item.id === id)?.occurrences;
+  }
+  const period = (
+    repeatYear: number,
+    startDate: string,
+    endDate: string,
+    lengthDays: number,
+    changed = false,
+  ) => ({ repeatYear, startDate, endDate, lengthDays, changed });
+
+  // Exit criterion 4 of the calendar plan; the deadline part is in test/calendar-edits.test.ts.
+  it('moves the Eid of 2027 by one day and leaves the Eid of 2028, and puts it back', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.itAdmin.email;
+    const id = await builtInDay(t.deps, own, 'eid_al_fitr');
+
+    const put = await changeYear(admin, id, 1448, { startDate: '2027-03-10', lengthDays: 4 });
+
+    expect(put.statusCode).toBe(200);
+    expect(put.json()).toEqual(period(1448, '2027-03-10', '2027-03-13', 4, true));
+    expect(await periodsOf(admin, id, 2027)).toEqual([put.json()]);
+    expect(await periodsOf(admin, id, 2028)).toEqual([period(1449, '2028-02-26', '2028-02-29', 4)]);
+
+    const removed = await resetYear(admin, id, 1448);
+
+    expect(removed.statusCode).toBe(204);
+    expect(await periodsOf(admin, id, 2027)).toEqual([period(1448, '2027-03-09', '2027-03-12', 4)]);
+  });
+
+  // Exit criterion 5 of the calendar plan.
+  it('changes either Ramadan of 2030 and either Eid al-Fitr of 2033 alone', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const ramadan = await builtInDay(t.deps, own, 'ramadan');
+    const eid = await builtInDay(t.deps, own, 'eid_al_fitr');
+    const change = async (id: string, repeatYear: number, startDate: string, lengthDays: number) =>
+      expect((await changeYear(admin, id, repeatYear, { startDate, lengthDays })).statusCode).toBe(
+        200,
+      );
+
+    await change(ramadan, 1452, '2030-12-27', 29);
+    await change(eid, 1455, '2033-12-24', 4);
+
+    expect(await periodsOf(admin, ramadan, 2030)).toEqual([
+      period(1451, '2030-01-05', '2030-02-03', 30),
+      period(1452, '2030-12-27', '2031-01-24', 29, true),
+    ]);
+    expect(await periodsOf(admin, eid, 2033)).toEqual([
+      period(1454, '2033-01-03', '2033-01-06', 4),
+      period(1455, '2033-12-24', '2033-12-27', 4, true),
+    ]);
+
+    await change(ramadan, 1451, '2030-01-06', 30);
+    await change(eid, 1454, '2033-01-04', 4);
+
+    expect(await periodsOf(admin, ramadan, 2030)).toEqual([
+      period(1451, '2030-01-06', '2030-02-04', 30, true),
+      period(1452, '2030-12-27', '2031-01-24', 29, true),
+    ]);
+    expect(await periodsOf(admin, eid, 2033)).toEqual([
+      period(1454, '2033-01-04', '2033-01-07', 4, true),
+      period(1455, '2033-12-24', '2033-12-27', 4, true),
+    ]);
+  });
+
+  it('takes the repeatYear the list gave, and answers 404 to any other', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const id = await builtInDay(t.deps, own, 'eid_al_fitr');
+    const [listed] = (await periodsOf(admin, id, 2028)) ?? [];
+    const body = { startDate: '2028-02-27', lengthDays: 4 };
+
+    expect((await changeYear(admin, id, listed?.repeatYear ?? 'none', body)).statusCode).toBe(200);
+    expect((await resetYear(admin, id, listed?.repeatYear ?? 'none')).statusCode).toBe(204);
+
+    for (const [email, years] of [
+      [admin, ['1447', '1388', '2201', 'abc']],
+      [own.gc.email, ['1388', '2201', 'abc']],
+    ] as const) {
+      for (const year of years) {
+        for (const res of [
+          await changeYear(email, id, year, body),
+          await resetYear(email, id, year),
+        ]) {
+          expect(res.statusCode, year).toBe(404);
+          expect(res.json().code).toBe('not_found');
+        }
+      }
+    }
+  });
+
+  it('lets a holiday be moved over New Year once the year changed there is put back', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const entry = { ...holiday, startDate: '2028-01-01' };
+    const id = (await call('POST', '/calendar/days', admin, entry)).json().id;
+    const changed = await changeYear(admin, id, 2028, { startDate: '2028-01-02', lengthDays: 1 });
+    expect(changed.statusCode).toBe(200);
+    const move = async () => {
+      const res = await call('PUT', `/calendar/days/${id}`, admin, {
+        ...entry,
+        startDate: '2027-12-30',
+      });
+      assertMatchesContract('updateCalendarDay', res);
+      return res;
+    };
+
+    const refused = await move();
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    expect((await resetYear(admin, id, 2028)).statusCode).toBe(204);
+    expect((await move()).statusCode).toBe(200);
+
+    expect(await periodsOf(admin, id, 2028)).toEqual([period(2028, '2028-12-30', '2028-12-30', 1)]);
+  });
+
+  const good = { startDate: '2027-05-11', lengthDays: 1 };
+  it.each([
+    ['no startDate', { lengthDays: 1 }, 'startDate', 'required'],
+    ['no lengthDays', { startDate: '2027-05-11' }, 'lengthDays', 'required'],
+    ['an endDate', { ...good, endDate: '2027-05-11' }, 'endDate', 'unknown_field'],
+    ['hours', { ...good, hours: null }, 'hours', 'unknown_field'],
+    ['a name', { ...good, nameEn: 'Other' }, 'nameEn', 'unknown_field'],
+    ['a length of 0', { ...good, lengthDays: 0 }, 'lengthDays', 'too_small'],
+    ['a length of 367', { ...good, lengthDays: 367 }, 'lengthDays', 'too_large'],
+    ['a start before 1970', { ...good, startDate: '1969-12-31' }, 'startDate', 'invalid_value'],
+    ['a start after 2200', { ...good, startDate: '2201-01-01' }, 'startDate', 'invalid_value'],
+    ['a start past the next year', { ...good, startDate: '2028-05-10' }, 'startDate', 'overlaps'],
+  ])('refuses %s with 422 on the field', async (_name, body, field, code) => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const id = (await call('POST', '/calendar/days', admin, holiday)).json().id;
+
+    const res = await changeYear(admin, id, 2027, body);
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().errors).toEqual([{ field, code }]);
+    expect(await periodsOf(admin, id, 2027)).toEqual([period(2027, '2027-05-10', '2027-05-10', 1)]);
+  });
+
+  it('answers 422 to a season on another season, and 409 to a reset onto one', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const summer = {
+      ...holiday,
+      kind: 'seasonal_hours',
+      startDate: '2027-07-01',
+      lengthDays: 62,
+      hours: { start: '07:00', end: '14:00' },
+    };
+    const id = (await call('POST', '/calendar/days', admin, summer)).json().id;
+    const moved = await changeYear(admin, id, 2028, { startDate: '2028-10-01', lengthDays: 30 });
+    expect(moved.statusCode).toBe(200);
+    const other = { ...summer, startDate: '2028-07-10', lengthDays: 3, repeats: 'once' };
+    expect((await call('POST', '/calendar/days', admin, other)).statusCode).toBe(201);
+
+    const onto = await changeYear(admin, id, 2028, { startDate: '2028-07-12', lengthDays: 3 });
+    const back = await resetYear(admin, id, 2028);
+
+    expect(onto.statusCode).toBe(422);
+    expect(onto.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    expect(back.statusCode).toBe(409);
+    expect(back.json().code).toBe('invalid_transition');
+  });
+
+  it('answers 403 to the GC and a handler, and 401 without a session', async () => {
+    const own = await makeTenant(t.deps);
+    const id = (await call('POST', '/calendar/days', own.tenantAdmin.email, holiday)).json().id;
+
+    for (const [email, status, code] of [
+      [own.gc.email, 403, 'forbidden'],
+      [own.handlerOne.email, 403, 'forbidden'],
+      [null, 401, 'unauthenticated'],
+    ] as const) {
+      for (const res of [
+        await changeYear(email, id, 2027, good),
+        await resetYear(email, id, 2027),
+      ]) {
+        expect(res.statusCode).toBe(status);
+        expect(res.json().code).toBe(code);
+      }
+    }
+  });
+});
+
 describe('calendar suggestion routes', () => {
   const eid = {
     builtIn: 'eid_al_adha',

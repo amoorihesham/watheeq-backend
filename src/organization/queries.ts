@@ -1,6 +1,6 @@
 import { type ExpressionBuilder, sql } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
-import type { BuiltInDay } from '../core/calendar/calendar-day.ts';
+import type { BuiltInDay, ChangedYear } from '../core/calendar/calendar-day.ts';
 import type { Db } from '../platform/db/db.ts';
 import type { DB, Priority, Role, ServiceType } from '../platform/db/schema.ts';
 import type { CalendarDayInput } from './core/calendar-rules.ts';
@@ -382,6 +382,28 @@ export async function updateCalendarDayRow(
     .set(calendarDayValues(day))
     .where('tenant_id', '=', tenantId)
     .where('id', '=', id)
+    .execute();
+}
+
+/** Stores one changed year of an entry, replacing the one the year had. */
+export async function upsertChangedYear(
+  db: Db,
+  tenantId: string,
+  dayId: string,
+  change: ChangedYear,
+) {
+  const values = { start_date: change.startDate, length_days: change.lengthDays };
+  await db
+    .insertInto('calendar_day_changes')
+    .values({
+      tenant_id: tenantId,
+      calendar_day_id: dayId,
+      repeat_year: change.repeatYear,
+      ...values,
+    })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'calendar_day_id', 'repeat_year']).doUpdateSet(values),
+    )
     .execute();
 }
 
