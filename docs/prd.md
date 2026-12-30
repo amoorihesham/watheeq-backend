@@ -187,6 +187,9 @@ Each requirement is written as "the system must", followed by its acceptance che
 **FR-2.2.** The system must let the IT-Admin invite a requester whose address is outside the registered domains.
 *Check:* an invited contractor on another domain can complete sign-up.
 
+**FR-2.2a.** The system must let anyone who may invite a person send that person's invitation again until it is accepted, with a new link that works for 7 days and replaces the earlier one, and must record who sent it.
+*Check:* on day 9 the IT-Admin sends a contractor's invitation again; the new link completes sign-up, and the earlier link is refused.
+
 **FR-2.3.** The system must require email verification before a new account can log in, and must let the user resend the verification email.
 *Check:* an unverified account cannot log in, and a resend delivers a new working link.
 
