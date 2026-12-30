@@ -284,4 +284,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-28: the suite can move the clock forward during a run, what a move does to the rest of the run, and the emails of passed deadlines; nothing changes for a run that never moves it (issue #106).
 - 2026-12-28: attachment downloads work from the host: storage is published on `127.0.0.1:58433` (`E2E_S3_PORT`), and download links point there (issue #101).
 - 2026-12-30: `GET /me` returns `user.timezone`, `Asia/Riyadh` for every seeded account (issue #111).
-- 2026-12-30: the entries of `GET /calendar/days` have names, a length, `repeats`, `builtIn`, and `occurrences`, and no `label` or `endDate`; National Day is yearly; no deadline moved (issue #112).
+- 2026-12-30: the entries of `GET /calendar/days` have names, a length, `repeats`, `builtIn`, and `occurrences`, and no `label` or `endDate`; the kind `ramadan` is now `seasonal_hours`; a start date outside 1970-01-01 to 2200-12-31 is refused, and so is a length over 366 days; National Day is yearly; no deadline moved (issue #112).

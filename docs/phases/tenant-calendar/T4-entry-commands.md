@@ -89,7 +89,7 @@ The contract becomes 0.26.0, a breaking change.
             occurrences:
               type: array
               minItems: 1
-              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. Usually one; two when a Hijri date falls twice in the year or a period crosses New Year.
+              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. One or more; more than one when a Hijri date falls twice in the year or a period crosses New Year.
               items: { $ref: '#/components/schemas/CalendarDayOccurrence' }
     CalendarDayOccurrence:
       type: object

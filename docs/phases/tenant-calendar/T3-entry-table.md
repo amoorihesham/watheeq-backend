@@ -124,8 +124,8 @@ One refused row for each constraint, inserted directly, matching the constraint'
 - a second `ramadan` for one tenant, while a second tenant may have one;
 - `start_date` 1969-12-31 and 2201-01-01, and 1970-01-01 and 2200-12-31 accepted;
 - `length_days` 0 and 367;
-- yearly, 366 days with no mark; yearly, 354 days with `eid_al_fitr`; and 365 and 353 accepted;
-- `eid_al_fitr` as seasonal hours;
+- yearly, 366 days with no mark; yearly, 354 days with `eid_al_fitr`, `eid_al_adha`, and `ramadan`; and 365 and 353 accepted;
+- `eid_al_fitr` as seasonal hours, and `ramadan` as a holiday;
 - a name with a space in front, one of 101 characters, and one holding U+202E.
 
 `erasure-columns` has its own walk over the real columns: it fails if a column is missing from the list or gone from the table.
@@ -139,6 +139,14 @@ One refused row for each constraint, inserted directly, matching the constraint'
   Result: 1 of 25 failed: "puts the five yearly entries in place of the built-in rows and keeps its own days once".
 - Drop `calendar_days_start_date`: its two refused rows and its two stopped migrations fail.
   Result: 4 of 25 failed: the starts on 1969-12-31 and 2201-01-01, and both "stops on calendar_days_start_date" cases.
+
+The three rows added after the review were each proved in a scratch copy of the repo with one constraint altered in its copy of 0049, run against throwaway test databases; the migration on disk was not edited.
+- Take `eid_al_adha` out of the 353-day list of `calendar_days_yearly_length`.
+  Result: 1 of 28 failed: "refuses a yearly Eid al-Adha of 354 days".
+- Take `ramadan` out of that list.
+  Result: 1 of 28 failed: "refuses a yearly Ramadan of 354 days".
+- Let `calendar_days_built_in_kind` accept `ramadan` as a holiday.
+  Result: 1 of 28 failed: "refuses a Ramadan as a holiday".
 
 ## Edge cases
 

@@ -3394,13 +3394,13 @@ components:
           minLength: 1
           maxLength: 100
           pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$'
-          description: The Arabic name, stored trimmed; any language is accepted. Never written to the record of changes.
+          description: The Arabic name, stored trimmed; a name of only spaces is 422 `required`; any language is accepted. Never written to the record of changes.
         nameEn:
           type: string
           minLength: 1
           maxLength: 100
           pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$'
-          description: The English name, stored trimmed; any language is accepted. Never written to the record of changes.
+          description: The English name, stored trimmed; a name of only spaces is 422 `required`; any language is accepted. Never written to the record of changes.
         startDate:
           type: string
           format: date
@@ -3439,7 +3439,7 @@ components:
             occurrences:
               type: array
               minItems: 1
-              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. Usually one; two when a Hijri date falls twice in the year or a period crosses New Year.
+              description: The entry's periods that touch the year asked for, in date order, whole and never cut at New Year. One or more; more than one when a Hijri date falls twice in the year or a period crosses New Year.
               items: { $ref: '#/components/schemas/CalendarDayOccurrence' }
     CalendarDayOccurrence:
       type: object

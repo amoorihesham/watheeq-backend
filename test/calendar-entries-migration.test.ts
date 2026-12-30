@@ -300,7 +300,7 @@ describe('the constraints of calendar_days', () => {
 
   type Row = {
     kind?: 'holiday' | 'seasonal_hours';
-    built_in?: 'ramadan' | 'eid_al_fitr' | null;
+    built_in?: 'ramadan' | 'eid_al_fitr' | 'eid_al_adha' | null;
     name_ar?: string;
     name_en?: string;
     start_date?: string;
@@ -355,6 +355,17 @@ describe('the constraints of calendar_days', () => {
       { built_in: 'eid_al_fitr', repeats: 'yearly', length_days: 354 },
       'calendar_days_yearly_length',
     ],
+    [
+      'a yearly Eid al-Adha of 354 days',
+      { built_in: 'eid_al_adha', repeats: 'yearly', length_days: 354 },
+      'calendar_days_yearly_length',
+    ],
+    [
+      'a yearly Ramadan of 354 days',
+      { kind: 'seasonal_hours', built_in: 'ramadan', repeats: 'yearly', length_days: 354 },
+      'calendar_days_yearly_length',
+    ],
+    ['a Ramadan as a holiday', { built_in: 'ramadan' }, 'calendar_days_built_in_kind'],
     [
       'an Eid al-Fitr as seasonal hours',
       { kind: 'seasonal_hours', built_in: 'eid_al_fitr' },
