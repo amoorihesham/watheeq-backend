@@ -137,7 +137,7 @@ No new event, no new key, and nothing is recorded for a refused write.
 
 Set `info.version` to `0.31.0`.
 - `addCalendarDay`, after the line about a yearly entry:
-  "No holiday may leave more than 366 days in a row without a working day, weekends and the other holidays counted, in any year up to 2200: 422 `invalid_value` on `lengthDays`. A yearly holiday that leaves only a day or two of the year free is refused for this reason."
+  "No holiday may leave more than 366 days in a row without a working day, weekends and the other holidays counted, in any year up to 2200: 422 `invalid_value` on `lengthDays`. With a work week of Sunday to Thursday, a yearly holiday that leaves only a day or two of the year free is refused for this reason."
 - `updateCalendarDay` and `changeCalendarDayYear`: "422 `invalid_value` on `lengthDays` when it would leave more than 366 days in a row without a working day, as in `addCalendarDay`."
 - `removeCalendarDay`: "Never refused for what it leaves, so a calendar can always be repaired."
 - `resetCalendarDayYear`, in its 409 line: "or when the expected period would leave more than 366 days in a row without a working day."
@@ -156,7 +156,11 @@ After FR-1.14:
 ### `docs/codebase.md`
 
 - Section 5, the line of `acceptCalendarSuggestion`: "answers 403, then 404 when the tenant already holds the entry, then 409 when the entry would leave no working day in more than 366 days".
-- Section 7, beside the other lock orders: "Every write of the calendar (`addCalendarDay`, `updateCalendarDay`, `removeCalendarDay`, `changeCalendarDayYear`, `resetCalendarDayYear`, `acceptCalendarSuggestion`, `updateCalendar`) locks the tenant's `working_calendars` row `FOR NO KEY UPDATE` first, reads the entries after it, and takes no other row lock."
+- Section 7, beside the other lock orders (reworded after the review of 1e):
+  > Every write of the calendar (`addCalendarDay`, `updateCalendarDay`, `removeCalendarDay`, `changeCalendarDayYear`, `resetCalendarDayYear`, `acceptCalendarSuggestion`, `updateCalendar`) locks the tenant's `working_calendars` row `FOR NO KEY UPDATE` before it writes, and judges only on what it reads after that lock.
+  > Update, remove, change a year and put back also read once before it, without a lock, only to refuse early, and read and judge again under it.
+  > `updateCalendar` reads the entries only when a work day is taken away.
+  > None locks another row explicitly, and the only other row locks are those its own writes and their foreign keys take.
   The rule is in the plan and in no lasting document today.
 
 ## Steps

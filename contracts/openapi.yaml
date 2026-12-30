@@ -1670,7 +1670,7 @@ paths:
         One rule counts per day: a holiday wins, then Ramadan (`builtIn` `ramadan`), then other seasonal hours, then the normal hours.
         Two seasonal entries may not share a day in any year, except with the built-in Ramadan: 422 `overlaps` on `startDate`.
         A yearly entry that would reach its own next year is 422 `invalid_value` on `lengthDays`.
-        No holiday may leave more than 366 days in a row without a working day, weekends and the other holidays counted, in any year up to 2200: 422 `invalid_value` on `lengthDays`. A yearly holiday that leaves only a day or two of the year free is refused for this reason.
+        No holiday may leave more than 366 days in a row without a working day, weekends and the other holidays counted, in any year up to 2200: 422 `invalid_value` on `lengthDays`. With a work week of Sunday to Thursday, a yearly holiday that leaves only a day or two of the year free is refused for this reason.
         Writes `calendar_day.added` to the record of changes, without the names.
       requestBody:
         required: true
