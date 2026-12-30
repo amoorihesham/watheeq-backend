@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.27.0
+  version: 0.28.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -39,7 +39,7 @@ info:
     Links in emails point at these frontend pages; the first three carry a single-use token:
     - `/verify-email?token=<token>`: verify a new account's email and choose its password (FR-2.3); the page asks for the password and calls `POST /auth/verify-email` with both.
     - `/accept-invite?token=<token>`: complete an invited or prepared account (FR-2.2, FR-3.4); the page calls `POST /auth/accept-invite`.
-      The "request logged for you" email carries this link when the account is `prepared`, and so does the invitation email (`user_invited`) sent by `POST /users/invitations` for an `invited` account; it is in Arabic and names only the event.
+      The "request logged for you" email carries this link when the account is `prepared`, and so does the invitation email (`user_invited`) sent by `POST /users/invitations` and `POST /users/{id}/invitation/resend` for an `invited` account; it is in Arabic and names only the event.
     - `/reset-password?token=<token>`: set a new password, valid 60 minutes; the page calls `POST /auth/password-reset/confirm`.
     - `/login`: the sign-in page; the "you already have an account" email sent by `POST /auth/signup` links here.
     - `/requests/<id>`: one request, with the ID of `GET /requests/{id}`; the "request accepted", "request rejected", "request closed", "question asked", and "request logged for you" emails link here; the last one does so when the requester's account is in any status other than `prepared`.
@@ -137,6 +137,7 @@ tags:
       |---|---|
       | `listUsers` | `team.manage`, `users.status`, or `roles.manage_admin` |
       | `inviteUser` | by the roles it carries (table above); no roles is a requester invite and needs `team.manage` or `org.manage`; an address off every registered domain needs `org.manage` |
+      | `resendInvitation` | what `inviteUser` needs for the roles the person holds now; a person with `outsideDomains: true` needs `org.manage` as well (the value stored at the invitation; the domain list is not judged again) |
       | `grantRole`, `removeRole` | by the role (table above) |
       | `appointGc`, `endOutgoingGc` | `roles.manage_admin` (Tenant-Admin) |
       | `deactivateUser`, `reactivateUser` | `users.status` (IT-Admin, Tenant-Admin) |
@@ -191,10 +192,10 @@ paths:
       summary: Complete an invited or prepared account (FR-2.2, FR-3.4, J3)
       description: |
         Completes an account that has a live invitation and is `prepared` or `invited`; any other status is 400 `token_invalid`.
-        The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` (for an invited account).
-        An account has one live invitation at a time, valid 7 days; each newer logging for the same address replaces it, so only the newest email's link works.
+        The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` or `POST /users/{id}/invitation/resend` (for an invited account).
+        An account has one live invitation at a time, valid 7 days; each newer logging for the same address, and each `resendInvitation`, replaces it, so only the newest email's link works.
         Newer means the later submit instant: when two loggings overlap, the earlier one never replaces the later one's invitation, and its email links to `/requests/<id>` instead of a token.
-        A link that has been replaced, expired, or used, an unknown token, and a token whose account is neither `prepared` nor `invited` any more (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead.
+        A link that has been replaced, expired, or used, an unknown token, and a token whose account is neither `prepared` nor `invited` any more (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead, or, while the account is still `invited`, gets a new link through `resendInvitation`.
         The call sets the name, language, and password, makes the account `active` with its email verified, and opens no session: the page then sends the person to log in.
         A password on the common-password list is refused with 422 and the field code `password_too_common` on `password`, and the link stays usable.
       security: []
@@ -2058,6 +2059,9 @@ paths:
         An address on no registered domain (FR-2.2) needs `org.manage` in addition to the permission of the roles it carries, and the user is returned with `outsideDomains: true`.
         An address on a domain another tenant registered is 422 with the field code `domain_not_registered` on `email`, so people of tenant B never land in tenant A; the same rule as logging on behalf.
         When someone other than the GC invites a person with `handler` or `section_manager`, the GC is told as for `grantRole` (FR-R7).
+        409 `email_taken` means the address already has an account.
+        If that person is `invited` in this tenant, `resendInvitation` sends them a new link.
+        The same 409 also covers an account in another status or in another tenant, where a resend does not help; the answer does not say which it is.
         Writes `user.invited` to the record of changes.
       requestBody:
         required: true
@@ -2154,6 +2158,35 @@ paths:
       responses:
         '200':
           description: Reactivated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /users/{id}/invitation/resend:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [users]
+      operationId: resendInvitation
+      summary: Send a person's invitation again, with a new link (FR-2.2a)
+      description: |
+        For a user whose status is `invited`, whether or not the earlier invitation has run out.
+        The `user_invited` email goes out again with a new link, valid 7 days from now, and the earlier link stops working (400 `token_invalid`).
+        The name, the email, the roles, and `outsideDomains` stay as they are.
+        The `outsideDomains` that decides is the value stored at the invitation; the domain list is not judged again.
+        The caller needs the permission to invite this person now, by the roles the user holds at this moment (see the table on the `users` tag); a user with no role counts as a requester, and one with `outsideDomains: true` needs `org.manage` as well.
+        Refusals come in this order: 403 for a caller who may invite nobody (whether or not the user exists), 404 (the user is not in the caller's tenant), 409 `invalid_transition` for a user who is not `invited` (`prepared`, `pending_verification`, `active`, or `deactivated`), then 403 for a caller who may not invite someone with these roles or this address.
+        There is no limit on how often it is called: each call queues a new email, an earlier one not sent yet is dropped, and only the newest link opens.
+        The GC is not told, since no role is given.
+        Writes `user.invited` to the record of changes again, with the caller as the actor.
+      responses:
+        '200':
+          description: Sent again; an invitation email is queued.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
@@ -3607,7 +3640,7 @@ components:
         - `calendar_day.updated`: `builtIn`, `fromKind`, `toKind`, `fromRepeats`, `toRepeats`, `fromStartDate`, `toStartDate`, `fromLengthDays`, `toLengthDays`, `fromStartTime`, `toStartTime`, `fromEndTime`, `toEndTime` (each side's time keys are null when that side's `kind` is `holiday`, so a change from seasonal hours to holiday has non-null `from` times and null `to` times), and `namesChanged` (true when either name changed; the names are never in the record).
         - Calendar events written before 0.26.0 keep their keys: `label` and `endDate` (with `from` and `to` in an update) in place of `builtIn`, `repeats`, `lengthDays`, and `namesChanged`, and the kind `ramadan`.
         - `sla_policy.updated`: `serviceType`, `priority`, `fromSlaWorkingDays`, `toSlaWorkingDays`, `fromNoticeWorkingHours`, `toNoticeWorkingHours`. `targetType` `sla_policy`, `targetId` the tenant's ID, because the policy row has no ID of its own.
-        - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID. Also written by Watheeq (tenant creation, invite resend).
+        - `user.invited`: `user` (a `PersonRef`, the invited person), `roles` (the roles given, an array of `GrantableRole`; empty means a requester), `outsideDomains` (true when the address is on no registered domain). `targetType` `user`, `targetId` the user's ID. Written again by `resendInvitation`, where `actor` is who sent it again and `roles` are the roles the person holds then (a requester is `[requester]`). Also written by Watheeq (tenant creation, invite resend).
         - `role.granted`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user already held the role.
         - `role.removed`: `user` (a `PersonRef`), `role`. `targetType` `user`, `targetId` the user's ID. Not written when the user did not hold the role. The `request.reassigned` events of a handover are request events, read through `GET /requests/{id}/history`.
         - `gc.appointed`: `user` (a `PersonRef`, the new GC), `previousGc` (a `PersonRef`, the GC replaced, null for a first appointment). `targetType` `user`, `targetId` the new GC's ID. Written instead of `role.granted`. Example `data`: `{ user: { id: 01933b6e-0000-7000-8000-00000000a00a, name: Khalid Al-Mutairi, erased: false }, previousGc: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, erased: false } }`.

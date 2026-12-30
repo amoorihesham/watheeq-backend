@@ -1,4 +1,4 @@
-import type { Permission, Role } from '../../core/permissions.ts';
+import { type Permission, ROLES, type Role } from '../../core/permissions.ts';
 
 /**
  * Who may list the tenant's users (`GET /users`): whoever manages people in some way, the GC and
@@ -53,6 +53,11 @@ export function canInvite(
   const carried: readonly Role[] = roles.length === 0 ? ['requester'] : roles;
   const rolesAllowed = carried.every((role) => canGrantRole(permissions, role));
   return rolesAllowed && (domain === 'registered' || permissions.includes('org.manage'));
+}
+
+/** May the holder of these permissions invite anyone at all, that is, give some role? */
+export function canInviteSomeone(permissions: readonly Permission[]): boolean {
+  return ROLES.some((role) => canGrantRole(permissions, role));
 }
 
 /** The roles that do request work. An outgoing GC is given none of them (Q14, FR-8.9). */

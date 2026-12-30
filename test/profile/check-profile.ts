@@ -821,6 +821,7 @@ async function moveClock(to: string) {
  * A question and a court wait that last 3 working days, by moving the clock twice (issue #106):
  * the requests outlive the moves, and each deadline moves by exactly the paused working time.
  * A last move makes the seeded request late, which shows the sweep reads the moved clock too.
+ * By then an invitation sent before the first move has run out, and is sent again (issue #113).
  */
 async function clockMove() {
   const signIn = async (email: string) => {
@@ -843,6 +844,25 @@ async function clockMove() {
       clock,
     );
   };
+
+  // Invited before the first move, so the link is past its 7 days after the last one.
+  await signIn(IT.email);
+  const contractor = `e2e-${randomUUID()}@lawpartners.sa`;
+  const invited = await call('POST', '/users/invitations', {
+    email: contractor,
+    name: 'E2E Contractor',
+    roles: [],
+  });
+  check(invited.status === 201, 'the IT-Admin invites a contractor', invited.status);
+  const expired = await latestLink(contractor, 5_000);
+  checkLink(expired, new RegExp(`/accept-invite\\?token=${TOKEN}`), "the contractor's invitation");
+  const acceptInvite = (link: string) =>
+    call('POST', '/auth/accept-invite', {
+      token: new URL(link).searchParams.get('token'),
+      name: 'E2E Contractor',
+      password: PASSWORD,
+      locale: 'en',
+    });
 
   await signIn(COMMERCIAL.email);
   const submitted = {
@@ -915,6 +935,18 @@ async function clockMove() {
     new RegExp(`/requests/${seeded}`),
     'the overdue email to the GC for the seeded request',
   );
+
+  const late = await acceptInvite(expired ?? '');
+  check(late.status === 400, 'on day 15 the invitation link has run out', late.status);
+  await signIn(IT.email);
+  const resent = await call('POST', `/users/${invited.body?.id}/invitation/resend`);
+  check(resent.status === 200, 'the IT-Admin sends the invitation again', resent.status);
+  const [newest] = await links(contractor, 5_000, 2);
+  checkLink(newest ?? null, new RegExp(`/accept-invite\\?token=${TOKEN}`), 'the new invitation');
+  const accepted = await acceptInvite(newest ?? '');
+  check(accepted.status === 204, 'the new invitation link works', accepted.status);
+  const old = await acceptInvite(expired ?? '');
+  check(old.status === 400, 'the first invitation link stays refused', old.status);
 }
 
 async function afterRestart() {

@@ -147,6 +147,7 @@ const OUT_OF_SCOPE: Record<string, string> = {
       'deleteSection',
       'listUsers',
       'inviteUser',
+      'resendInvitation',
       'getUser',
       'deactivateUser',
       'reactivateUser',

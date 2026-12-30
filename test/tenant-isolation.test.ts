@@ -1527,6 +1527,45 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(events).toEqual([]);
   },
 
+  async resendInvitation() {
+    const invited = await call('POST', '/users/invitations', {
+      cookie: await sessionOf(b.tenantAdmin),
+      json: { email: `invited-${randomUUID()}@${b.domain}`, name: 'Omar', roles: [] },
+    });
+    expect(invited.status).toBe(201);
+    const written = async () => ({
+      invitations: await t.deps.db
+        .selectFrom('invitations')
+        .select('token_hash')
+        .where('user_id', '=', invited.body.id)
+        .execute(),
+      events: await t.deps.db
+        .selectFrom('audit_events')
+        .select('id')
+        .where('target_id', '=', invited.body.id)
+        .orderBy('id')
+        .execute(),
+      emails: await t.deps.db
+        .selectFrom('outbox_emails')
+        .select('id')
+        .where('user_id', '=', invited.body.id)
+        .orderBy('id')
+        .execute(),
+    });
+    const before = await written();
+    expect([before.invitations.length, before.events.length, before.emails.length]).toEqual([
+      1, 1, 1,
+    ]);
+    const cookie = await sessionOf(a.tenantAdmin);
+
+    const theirs = await call('POST', `/users/${invited.body.id}/invitation/resend`, { cookie });
+
+    // Another tenant's user is 404, and their link, record, and emails are untouched.
+    expect(theirs.status).toBe(404);
+    expect(theirs.body.code).toBe('not_found');
+    expect(await written()).toEqual(before);
+  },
+
   async appointGc() {
     const cookie = await sessionOf(a.tenantAdmin);
 

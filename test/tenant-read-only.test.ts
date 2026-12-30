@@ -322,6 +322,7 @@ const REFUSED = [
   'updateSection',
   'deleteSection',
   'inviteUser',
+  'resendInvitation',
   'deactivateUser',
   'reactivateUser',
   'grantRole',

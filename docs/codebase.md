@@ -178,6 +178,7 @@ Why this shape: commands stay free of HTTP, and a refusal halfway through a comm
   Their permission depends only on the body or the path (the role, the address's domain), never on the user the call is about.
   `appointGc` has a second 403, the caller being the outgoing GC (whoever she names), and `endOutgoingGc` has the same one (she may not end her own month); each comes right after the permission check, because it needs only the caller, so it too reveals nothing.
   Why: a 403 before any read reveals nothing about whether that user exists or what state they are in.
+- `resendInvitation` answers 403 before any read to a caller who may invite nobody, then 404, 409, and 403 for a caller who may not invite this person; the last one depends on the roles the person holds, so it comes after the state.
 - `acceptCalendarSuggestion` answers 403, then 404 when the tenant already holds the entry.
   Why: the permission (`org.manage`) depends only on the caller, and a 403 first hides whether the company holds the entry.
 - `decideErasureRequest` answers 403, 404, 409, then 422, and `deactivateUser` and `reactivateUser` answer 403, 404, then 409.
@@ -251,6 +252,7 @@ Why this shape: the transaction boundary is the action, and it is written where 
   Carrying out an erasure (`decideErasureRequest`) locks the user row and nothing after it: the person is already not active, so there is no work to hand over, and the clearing touches only the person's own links, rate-limit rows with `SKIP LOCKED`, and their messages and attachment names.
   A call that turns a link into a change on an account locks the user row before it takes its link, the order deactivation takes them in; the other order meets it in a circle.
   The calls: `acceptInvite`, `verifyEmail`, and `confirmPasswordReset` (each finds the link's owner without a lock, locks the user, then takes the link), sign-up on an unfinished address and on a pending one, `requestPasswordReset`, and `resendVerification`.
+  `resendInvitation` replaces the link under the same user row lock and reads the person's roles after it, so an accept, a deactivation, or a role change is seen.
   The resend-slot callers (`resendVerification`, `requestPasswordReset`, sign-up) take the email's advisory lock and prune old `verification_resends` rows before the user row, so a clearing must never wait on those rows: it deletes resend and login-failure rows with `id IN (SELECT ... FOR UPDATE SKIP LOCKED)` (a skipped row is one a prune is already deleting).
   Sign-up spends its slot only after it has locked the user row and judged the account (`checkResendSlot`, then `insertResend`), so a row cleared meanwhile costs the address nothing.
   An active user's tenant-admin guard counts only active admins, in a second statement after the grant locks.

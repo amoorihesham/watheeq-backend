@@ -728,3 +728,75 @@ describe('POST /users/{id}/reactivate', () => {
     expect((await reactivate(requester.id, null)).statusCode).toBe(401);
   });
 });
+
+describe('POST /users/{id}/invitation/resend', () => {
+  const resend = async (id: string, email: string | null) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/users/${id}/invitation/resend`,
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        ...(email ? { cookie: await cookieFor(email) } : {}),
+      },
+    });
+
+  const invitedPerson = async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/users/invitations',
+      headers: {
+        origin: t.deps.config.APP_BASE_URL,
+        cookie: await cookieFor(tenant.itAdmin.email),
+      },
+      payload: { email: `again-${randomUUID()}@${tenant.domain}`, name: 'Omar', roles: [] },
+    });
+    return res.json().id as string;
+  };
+
+  it('answers 200 with the user as before, still invited', async () => {
+    const id = await invitedPerson();
+    const before = await app.inject({
+      method: 'GET',
+      url: `/api/users/${id}`,
+      headers: { cookie: await cookieFor(tenant.itAdmin.email) },
+    });
+
+    const res = await resend(id, tenant.itAdmin.email);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe('invited');
+    expect(res.json()).toEqual(before.json());
+    assertMatchesContract('resendInvitation', res);
+  });
+
+  it('answers 401 with no session', async () => {
+    const res = await resend(requester.id, null);
+
+    expect(res.statusCode).toBe(401);
+    assertMatchesContract('resendInvitation', res);
+  });
+
+  it('answers 403 for a handler', async () => {
+    const res = await resend(await invitedPerson(), tenant.handlerOne.email);
+
+    expect([res.statusCode, res.json().code]).toEqual([403, 'forbidden']);
+    assertMatchesContract('resendInvitation', res);
+  });
+
+  it('answers 404 for an unknown ID and for one that is not a UUID', async () => {
+    const unknown = await resend(randomUUID(), tenant.itAdmin.email);
+    const malformed = await resend('nope', tenant.itAdmin.email);
+
+    expect([unknown.statusCode, unknown.json().code]).toEqual([404, 'not_found']);
+    expect([malformed.statusCode, malformed.json().code]).toEqual([404, 'not_found']);
+    assertMatchesContract('resendInvitation', unknown);
+    assertMatchesContract('resendInvitation', malformed);
+  });
+
+  it('answers 409 invalid_transition for an active person', async () => {
+    const res = await resend(requester.id, tenant.itAdmin.email);
+
+    expect([res.statusCode, res.json().code]).toEqual([409, 'invalid_transition']);
+    assertMatchesContract('resendInvitation', res);
+  });
+});
