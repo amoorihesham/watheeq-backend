@@ -315,6 +315,16 @@ After the review of 1e, each run below over the same files, with two more unit r
 - Look to the end of 2200 only.
   Result: 2 failed: that row and the run that begins in 2200.
 
+Also after that review, what each command hands to the check (974 tests, one new test each, all passing on the code as it was).
+- Give the put-back the work days read before the lock.
+  Result: 1 failed: the put-back queued behind the cut of Friday.
+- Judge an edit without the changed years it keeps (`changedYears: []`).
+  Result: 1 failed: the edit beside the kept 350 days of 2028.
+- Keep the year's old change beside the new one.
+  Result: 1 failed: 366 days over an earlier change of the same year.
+- Drop the entry's other changed years.
+  Result: 1 failed: the 337 days that meet the moved 2028.
+
 ## Edge cases
 
 - **Work on only a few days a year** is allowed, so a deadline can lie many years ahead.

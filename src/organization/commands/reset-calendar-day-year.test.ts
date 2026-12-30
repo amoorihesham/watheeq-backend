@@ -4,12 +4,14 @@ import { builtInDay } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
+import type { Weekday } from '../../core/calendar/working-calendar.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { listCalendarDays } from '../settings.ts';
 import { addCalendarDay } from './add-calendar-day.ts';
 import { changeCalendarDayYear } from './change-calendar-day-year.ts';
 import { removeCalendarDay } from './remove-calendar-day.ts';
 import { resetCalendarDayYear } from './reset-calendar-day-year.ts';
+import { updateCalendar } from './update-calendar.ts';
 
 const t = useTestDeps();
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
@@ -377,5 +379,37 @@ describe('resetCalendarDayYear beside an added holiday', () => {
     expect(results?.[0]?.status).toBe('fulfilled');
     expect(results?.[1]).toMatchObject({ status: 'rejected', reason: refused });
     expect(await changedRows(own)).toHaveLength(addFirst ? 1 : 0);
+  });
+});
+
+/*
+ * Guard: the work days judgeReset is given under the lock. Friday 31 December 2027 is what parts
+ * the two years, so the put-back is fine in the week read before the lock and not in the one the
+ * cut queued first leaves.
+ */
+describe('resetCalendarDayYear beside a cut of the work days', () => {
+  const week = (workDays: Weekday[]) => ({
+    timezone: 'Asia/Riyadh',
+    workDays,
+    workingHours: { start: '08:00', end: '17:00' },
+  });
+  const SUNDAY_TO_THURSDAY: Weekday[] = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'];
+
+  it('judges the put-back with the week of the locked row, and refuses it with 409', async () => {
+    const own = await makeTenant(t.deps);
+    await updateCalendar(t.deps, adminOf(own), week([...SUNDAY_TO_THURSDAY, 'friday']));
+    const dayId = await addCalendarDay(t.deps, adminOf(own), longYearly);
+    await change(own, dayId, 2028, '2028-01-03', 10);
+    // To Thursday 2027-12-30.
+    await addCalendarDay(t.deps, adminOf(own), { ...restOf2027, lengthDays: 164 });
+    // Alone, either call would succeed.
+    const cut = () => updateCalendar(t.deps, adminOf(own), week(SUNDAY_TO_THURSDAY));
+    const putBack = () => reset(own, dayId, 2028);
+
+    const results = await inTurn(own, cut, putBack);
+
+    expect(results?.[0]?.status).toBe('fulfilled');
+    expect(results?.[1]).toMatchObject({ status: 'rejected', reason: taken });
+    expect(await changedRows(own)).toEqual([{ repeat_year: 2028, start_date: '2028-01-03' }]);
   });
 });

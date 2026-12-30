@@ -666,6 +666,21 @@ describe('updateCalendarDay, when the holiday would leave no work', () => {
     await refused(own, { dayId, ...stored, nameEn: 'Renamed' });
   });
 
+  // The new values alone would pass: 30 days a year. With 2028 kept at 350 days, to 16 May 2029,
+  // the 2029 period starts the next day, and 2028-06-01 to 2029-06-15 is 380 days.
+  it('judges the new values with the changed years the entry keeps', async () => {
+    const own = await makeTenant(t.deps);
+    const entry = yearly({ startDate: '2027-06-01', lengthDays: 10 });
+    const dayId = await addCalendarDay(t.deps, adminOf(own), entry);
+    await insertChangedYear(t.deps.db, own.tenantId, dayId, {
+      repeatYear: 2028,
+      startDate: '2028-06-01',
+      lengthDays: 350,
+    });
+
+    await refused(own, { dayId, ...entry, startDate: '2027-05-17', lengthDays: 30 });
+  });
+
   it('refuses seasonal hours of 366 days made a holiday', async () => {
     const own = await makeTenant(t.deps);
     const entry = { ...season, startDate: '2026-11-15', lengthDays: 366 };

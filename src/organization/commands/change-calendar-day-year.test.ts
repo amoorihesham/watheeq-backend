@@ -501,3 +501,51 @@ describe('changeCalendarDayYear, when the year would leave no work', () => {
     ]);
   });
 });
+
+// Guard: the changed years change-calendar-day-year.ts hands to leavesNoWork.
+describe('changeCalendarDayYear, judged with the changed years of the entry', () => {
+  const NO_WORK = [{ field: 'lengthDays', code: 'invalid_value' }];
+  async function entryOf(lengthDays: number) {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), {
+      ...yearlyHoliday,
+      startDate: '2027-03-01',
+      lengthDays,
+    });
+    const change = (repeatYear: number, startDate: string, days: number) =>
+      changeCalendarDayYear(t.deps, adminOf(own), {
+        dayId,
+        repeatYear,
+        startDate,
+        lengthDays: days,
+      });
+    return { own, dayId, change };
+  }
+
+  // 366 days to 29 February 2028, and the 300 days of 2028 start the next day: 666.
+  it('takes the new values of the year over its earlier change', async () => {
+    const { own, dayId, change } = await entryOf(300);
+    await change(2027, '2027-03-01', 10);
+
+    const refusal = await refusalOf(change(2027, '2027-03-01', 366));
+
+    expect(refusal.errors).toEqual(NO_WORK);
+    expect(await changedRows(own)).toEqual([
+      { calendar_day_id: dayId, repeat_year: 2027, start_date: '2027-03-01', length_days: 10 },
+    ]);
+  });
+
+  // 337 days to 31 January 2028 meet 2028 only where it was moved to, 1 February: 637. In March,
+  // where the rule has it, February would be free.
+  it('counts another changed year of the entry', async () => {
+    const { own, dayId, change } = await entryOf(10);
+    await change(2028, '2028-02-01', 300);
+
+    const refusal = await refusalOf(change(2027, '2027-03-01', 337));
+
+    expect(refusal.errors).toEqual(NO_WORK);
+    expect(await changedRows(own)).toEqual([
+      { calendar_day_id: dayId, repeat_year: 2028, start_date: '2028-02-01', length_days: 300 },
+    ]);
+  });
+});
