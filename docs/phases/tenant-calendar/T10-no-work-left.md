@@ -4,6 +4,8 @@ Plan: [tenant-calendar.md](../tenant-calendar.md), pull request 1e.
 Needs: [T8](T8-change-one-year.md), [T11](T11-suggestions.md).
 Status: built.
 
+Superseded by [T15](T15-close-as-long-as-you-want.md) (Q10, 2026-12-30): the owner wants no limit on a closure, so the walk was fixed and this check was taken out; the reproduction below still proves the bug.
+
 ## Goal
 
 No change of the calendar can leave more than 366 days in a row without a working day.

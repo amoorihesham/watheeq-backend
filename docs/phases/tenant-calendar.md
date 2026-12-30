@@ -1,8 +1,8 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a to 1e are built and reviewed; nothing is merged; every question to the owner is answered.
-Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md), [T10](tenant-calendar/T10-no-work-left.md), [T12](tenant-calendar/T12-pause-across-a-season.md).
+Status: approved, 2026-12-30; 1a to 1e are built and reviewed, except T15 of 1e, from Q10, which is specified and not built; nothing is merged; every question to the owner is answered.
+Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md), [T10](tenant-calendar/T10-no-work-left.md), [T12](tenant-calendar/T12-pause-across-a-season.md), [T15](tenant-calendar/T15-close-as-long-as-you-want.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 
 ## Goal
@@ -85,6 +85,7 @@ The design, settled:
    What it had changed or removed among the built-in days is lost on purpose.
 10. The record of changes shows who added, changed, or removed an entry or one of its years, and never shows a name.
 11. The IT-Admin deletes Eid al-Adha, sees it among the suggestions, picks it, and it is back with its Hijri dates; until it is picked, no deadline counts it.
+12. The IT-Admin closes the company for all of 2028: it is accepted, the request pages open, and a deadline that crosses it lands after 2028.
 
 ## Root cause
 
@@ -105,7 +106,7 @@ Reproduced earlier on the e2e profile: `POST /calendar/days` with `name` is 422 
 
 Found while reading: a holiday that leaves more than 366 days in a row without work is accepted, and every clock read of that tenant then throws.
 The limit of 366 days on one entry does not stop it, because the weekends beside a holiday count too: 365 days once from a Sunday is already too long.
-T10 closes it, and starts by reproducing it on a running API.
+T10 refused such a calendar; T15 fixes the walk instead, so that every closure can be accepted.
 
 ### What Node's Hijri calendar covers
 
@@ -225,15 +226,14 @@ All are 422 `validation_failed`, with codes the contract already has.
 | `label`, `endDate`, or `builtIn` sent | that field | `unknown_field` |
 | A name missing or only spaces | the name | `required` |
 | A name empty, over 100 characters, or with a control or text-direction override character | the name | `too_short`, `too_long`, `invalid_format` |
-| A length under 1 or over 366 | `lengthDays` | `too_small`, `too_large` |
+| A length under 1, or over 84,371 (1970-01-01 to 2200-12-31) | `lengthDays` | `too_small`, `too_large` |
+| A one-time entry that ends after 2200-12-31 | `lengthDays` | `invalid_value` |
 | A yearly length that can reach the entry's own next year: over 365, or over 353 for Ramadan and the Eids | `lengthDays` | `invalid_value` |
 | Hours on a holiday, none on seasonal hours, or ending before they start | `hours` | `invalid_value` |
 | Another kind for a built-in entry | `kind` | `invalid_value` |
 | A date outside 1970 to 2200 | `startDate` | `invalid_value` |
 | Two seasons on one day in any year, Ramadan excepted | `startDate` | `overlaps` |
 | A changed year that is not between the years before and after it | `startDate` | `overlaps` |
-| A holiday, or a change of one of its years, that leaves more than 366 days in a row without work | `lengthDays` | `invalid_value` |
-| Work days that do the same, on `PUT /calendar` | `workDays` | `invalid_value` |
 
 Every key is required in `POST` and `PUT`, with `hours` null for a holiday.
 Why: `PUT` replaces the entry, so a forgotten `repeats` would silently turn a yearly holiday into a one-time one.
@@ -251,12 +251,10 @@ Why: nine years that were all changed would hide a clash in the tenth.
 Any nine years hold a leap and a common year, even around 2100, and a clash can depend on 29 February.
 On 6,000 random pairs this gave the same answer as comparing every year to 2199.
 
-A pick and a put-back that would leave no work are 409 `invalid_transition`, because those calls have no body.
-
-**The 366-day check** looks at every year from the first holiday to the end of 2202, because Hijri holidays have no short cycle to stop at.
-It compares whole holiday periods and the gaps between them, not every day.
-A rough version took 9 ms for 20 yearly entries, and the walk of the clock took 652 ms for five, with the calendar row locked meanwhile.
-It never runs on a delete, so a broken calendar can always be repaired.
+**Closing for long (Q10, T15).**
+A company may close for as long as it wants, once or every year, and no calendar is refused for how little work it leaves.
+After 2200-12-31, the last date the calendar holds, no entry counts and the normal week applies, so every clock ends and none can fail.
+The walk skips a holiday whole: a clock across 50 closed years takes 0.5 ms and not 14.
 
 ### Record of changes
 
@@ -292,8 +290,6 @@ The clock reads stored entries only, so a suggestion can never count.
 - 403 without the permission, and 404 when the tenant already has the entry, because it is then no longer a suggestion.
   A code that is not on the server's list is 404 too: the contract answers every malformed path parameter that way, before the permission is judged.
   Why 404 and not a new 409 code: a second delete of one entry also answers 404, and the client does the same thing in both cases, which is to read the list again.
-- From 1e on, 409 `invalid_transition` when the entry would leave more than 366 days in a row without work.
-  Why 409: the pick has no body and so no field to name, as with a refused put-back.
 - The event is `calendar_day.added` with its `builtIn`.
 - Two picks at once wait on the calendar row: the first gets 201, the second 404.
   A unique rule on tenant and mark in the database backs this up.
@@ -398,9 +394,9 @@ These change `prd.md`; the first two change what was promised.
   > **FR-1.12.** The system must count seasonal hours on the same work days, where a holiday wins over Ramadan hours, Ramadan hours win over other seasonal hours, and no two other seasons share a day.
   > *Check:* with summer hours of 07:00 to 14:00 from 1 July, a request accepted at 14:00 on Wednesday 30 June 2027 with one working day (9 hours) is due at 13:00 on Thursday 1 July.
 
-- **FR-1.15, new, in 1e.**
-  > **FR-1.15.** The system must refuse a change of the calendar that would leave more than 366 days in a row without a working day.
-  > *Check:* with a work week of Sunday to Thursday, a one-time holiday of 366 days from Sunday 15 November 2026 is refused, and the request lists still open.
+- **FR-1.15, new in 1e, rewritten by T15 (Q10).**
+  > **FR-1.15.** The system must let a company close for as long as it wants, once or every year, and its request pages must keep working.
+  > *Check:* with a one-time holiday for all of 2028, the request lists open, and a request accepted at 10:00 on Thursday 30 December 2027 with three working days is due at 10:00 on Wednesday 3 January 2029; a yearly holiday of 365 days is accepted too, and the lists still open.
 - **FR-1.10 does not change.**
   A tenant with a domain and an active GC is ready, picked holidays or not.
 
@@ -416,6 +412,12 @@ FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the c
   Resolution (owner, 2026-12-30): "b", it starts empty.
   See "Starting state".
 
+- **Q10 (2026-12-30). How long may a company close?**
+  Owner: no limit; any correctly typed number of days is accepted.
+  The 366-day limit was set by the plan and never asked as a question.
+  It also refused ordinary requests: a one-time holiday for all of 2028 is 367 days without work with the Friday before it.
+  See "Closing for long" and T15.
+
 None is open.
 
 ## Defaults taken
@@ -424,8 +426,8 @@ None is open.
   Why: the owner's words.
 - **A pick has no body.**
   Why: the server knows the entry, and one way to edit an entry is enough.
-- **The entry's length is at most 366 days.**
-  Why: a longer holiday breaks every clock, and a longer season is the normal week.
+- **A one-time entry ends by 2200-12-31, holidays and seasons alike.**
+  Why: technical only; it is the last date the calendar holds, and a number in a request needs a limit.
 - **A built-in entry may be set to once.**
   Why: the owner gave the choice to the pre-defined list too.
 - **Both names take any language.**
@@ -473,6 +475,9 @@ The normal day is 08:00 to 17:00, one working day is 9 hours, and each case hold
 | Q42 a season's second year, past New Year | winter | Thu 2027-12-30 14:00, 1 day | Mon 2028-01-03 11:00 |
 | Q44 a holiday early in the next year | 3 Jan, 1 day, yearly from 2026 | Thu 2027-12-30 14:00, 2 days | Tue 2028-01-04 14:00 |
 | Q43 a pause across the season's start | summer; pause from Wed 30 Jun 15:00 to Thu 1 Jul 07:30 | Wed 2027-06-30 10:00, 1 day | Thu 2027-07-01 11:30 |
+| Q45 closed for all of 2027 | 1 Jan 2027, 365 days, once | Wed 2026-12-30 10:00, 3 days | Mon 2028-01-03 10:00 |
+| Q46 closed for all of 2028 | 1 Jan 2028, 366 days, once | Thu 2027-12-30 10:00, 3 days | Wed 2029-01-03 10:00 |
+| Q47 closed for three years | 1 Jan 2027, 1,096 days, once | Wed 2026-12-30 10:00, 3 days | Wed 2030-01-02 10:00 |
 
 `test/nfr7-real-requests.test.ts` replays every case with a pause through the real commands, so Q43 waits for T12, after a season can be added by a command.
 Its pause ends at 07:30 and not at 09:00: with 09:00 the deadline is the same when the summer hours are ignored.
@@ -572,9 +577,9 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Test: one case per refusal and each 404; the walks for tenant isolation, the read-only tenant, and the outgoing GC; five races, among them a year changed while its entry is deleted (one success and one 404, or two successes with no row left, never a 500) and while the entry's start is moved.
   - Needs: T9.
 
-### 1e - the 366-day check (contract 0.31.0, minor)
+### 1e - closing for long (contract 0.31.0, minor)
 
-- [x] T10 The 366-day check
+- [x] T10 The 366-day check, superseded by T15
   - What: reproduce the 500 on the running profile, then the check in six commands: add, update, pick, change a year, put a year back, and `PUT /calendar`; its sentences in the contract, and FR-1.15 in `prd.md`.
     This is a guard: take the call out of each of the six in turn and see its test fail.
   - Done when: the reproduction is refused and the request lists answer 200; a yearly holiday of 365 days, two that fill the year together, and work days cut to one that is always off are each refused; the five built-in entries together pass.
@@ -584,6 +589,11 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - What: Q43 through the real commands, in the key and the replay test.
   - Done when: Q43 matches both on the engine and in the replay.
   - Needs: T14.
+- [ ] T15 A company may close for as long as it wants
+  - What: it replaces T10. The walk skips a holiday whole and counts no entry after 2200, so every clock ends; then the check goes from the six commands, and the limits of 366 days from the contract and the database (migration 0051).
+  - Done when: closing for all of 2028, refused today on the running profile, is accepted there, the request pages answer 200, and the deadline that crosses it is the hand-counted one.
+  - Test: six closures over HTTP, each with a deadline counted by hand, two of them in January 2201; Q45 to Q47; the triage cursor and the sweep with a deadline in 2201.
+  - Needs: T10, T12.
 
 ## Pull requests
 
@@ -596,7 +606,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 | 1c-2. Empty start | `feat/calendar-empty-start` | T14 | A new company starts empty and picks Eid | 23 | the way to pick is already below it |
 | 1d-1. Room for a changed year | `feat/calendar-years` | T7, T9 | Nothing yet: each period in the list names its year | 30 | nothing can change a year yet, and no date or deadline moves |
 | 1d-2. Change one year | `feat/calendar-change-year` | T8 | This year's Eid moves by a day and next year's stays | 24, built | the edits below it already treat a changed year right |
-| 1e. The 366-day check | `fix/calendar-without-work` | T10, T12 | A holiday that would stop every clock is refused | 27 | it only adds a refusal |
+| 1e. Closing for long | `fix/calendar-without-work` | T10, T12, T15 | The company closes for all of 2028 and the request pages keep working | 25 | a clock can no longer fail, whatever is stored |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
 - **1b-1:** the helper, 10 changed tests, `prd.md`, this plan, and the five specs of 1b.
@@ -606,7 +616,8 @@ The specs, one per task, are counted; the generated `src/platform/db/schema.ts` 
   Both are listed file by file in their specs; the first estimate of 28 for the two together missed the permission walks and the tests that lean on the default entries.
 - **1d-1:** the contract, the migration, 9 source files, 13 tests and test helpers, 3 docs (`test-profile.md`, `design.md`, this plan), and the 3 specs of 1d.
 - **1d-2:** the contract, 8 source files, 12 tests, 2 docs (`test-profile.md`, this plan), and the spec of T8.
-- **1e:** the contract, 8 source files, 9 tests beside them, the profile check, the answer key and its replay, `prd.md`, `codebase.md`, `test-profile.md`, this plan, and 2 specs: 27.
+- **1e:** the contract, the migration, 3 source files, 12 tests and answer-key files, `prd.md`, `codebase.md`, `test-profile.md`, this plan, and the specs T8, T10, T12, and T15: 25.
+  It was 29 with T10 alone; T15 takes the check out of the six commands and their tests, so those 12 files leave the diff.
 
 **Why 1b was cut in two.**
 Counted again with its specs, it came to 41.
@@ -636,6 +647,7 @@ Every commit passes `pnpm check`, and the plan's ticks go in with the task.
 6. 1d-1: `docs(plan): spec the change of one year` (this file and the three specs), `feat(calendar): store changed years (contract 0.29.0)`, `feat(calendar): keep changed years when an entry is edited`.
 7. 1d-2: `feat(calendar): change one year of an entry (contract 0.30.0)`.
 8. 1e: `fix(calendar): refuse a calendar with no work left (contract 0.31.0)`, `test(calendar): replay a pause across a season's start`.
+   Then, for T15: `docs(plan): let a company close for as long as it wants`, `fix(calendar): give every clock an end`, `feat(calendar): accept a closure of any length`.
 
 Each branch is stacked on the one before it, and 1a on `feat/user-timezone`.
 `feat/calendar-empty-start` is stacked on `feat/calendar-suggestions`.
@@ -658,7 +670,7 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
   It also says that Acme's list of 2026 is now empty, that its list of 2027 has all five, and that its record of changes starts with five more events.
 - **After the review of 1d-2, one `handoff` for 0.29.0 and 0.30.0:** the two operations, `repeatYear`, `changed`, `droppedYears`, two new events, and the 409 of a year that cannot be put back.
   Both are additions; 0.29.0 alone gives the client nothing to build.
-- **After the review of 1e, a `handoff` for 0.31.0:** the 366-day refusal, with its field on each form, and its 409 on a pick and a put-back.
+- **After the review of 1e, a `handoff` for 0.31.0:** a one-time entry may have any length up to 2200-12-31, and a deadline can be many years away.
 - **After each merge that changed the contract, once CI is green:** `contract_sha` in `.product-sync`.
 - #112 is closed after 1e is merged, with a comment that says what differs from the proposal.
 
@@ -699,12 +711,15 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
 - **Other hours in one year, or other work days in a season:** when a tenant asks.
 - **Hijri repeats for a company's own entry:** when a tenant asks; the engine can already do it, and the entry would need one more field.
 - **A limit on the number of entries:** when a tenant has more than about 100, or a calendar write takes over 100 ms.
-  The 366-day check took 219 ms for 505 yearly entries, and it holds up every other request while it runs.
-- **A stricter limit than 366 days:** when a tenant's lists get slow because its calendar has work on only a few days a year.
+  The clocks of a list are what gets slower.
+- **Faster clocks for a calendar with work on only a few days a year:** when a tenant's lists get slow because of one.
+  The worst allowed, 364 days off every year with an SLA of 260 days, takes 8 ms for one clock.
+- **A shortest working day:** when a tenant sets one of a few minutes, or before the first customer.
+  Found while measuring T15, and not caused by it: a request's working time is fixed when it is accepted, so if the hours are then cut to one minute on one day a week, an SLA of 260 long days is due in the year 9197 and one clock takes 5.5 seconds.
 
 ## Before #112 is closed
 
-1. The review of 1d-2, then 1e built and reviewed.
+1. T15 built and reviewed.
 2. Every exit criterion seen once more on the profile built from the last commit; the tests below are the standing evidence.
 3. The pushes, pull requests, handoffs, and merges, in the order above and each on the owner's ask.
 4. An issue for the reminder of FR-1.14, which is in `prd.md` and not built, so that it does not close with #112.
@@ -722,6 +737,7 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
 | 9 | `test/calendar-entries-migration.test.ts` |
 | 10 | `src/audit/list-audit-events.test.ts`; the "names" cases of the command tests |
 | 11 | `src/organization/routes.test.ts`: "offers the Eid al-Adha the IT-Admin deleted"; `test/calendar-edits.test.ts`: "a suggested Eid moves no deadline until it is picked" |
+| 12 | from T15 on: Q46 of the answer key, `src/organization/routes.test.ts`, and `test/calendar-edits.test.ts` |
 
 No lasting document still describes the old calendar.
 The old phase files do, as history, and stay as they are.
