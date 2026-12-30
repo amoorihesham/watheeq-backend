@@ -9,6 +9,7 @@ import { ACCEPT_PASSWORD, newestInviteToken } from '../../../test/support/tenant
 import { acceptInvite } from '../../auth/commands/accept-invite.ts';
 import { login } from '../../auth/commands/login.ts';
 import { signup } from '../../auth/commands/signup.ts';
+import { hashToken } from '../../auth/verification-token.ts';
 import type { Role } from '../../core/permissions.ts';
 import { Refusal } from '../../core/refusal.ts';
 import { fixedNow } from '../../platform/time/now.ts';
@@ -429,8 +430,8 @@ describe('resendInvitation', () => {
 
     it('resend first: the deactivation clears the new link and the new email too', async () => {
       const person = await invite();
-      // The deactivation deletes the resend's email before the test can read it, so the owner
-      // adds a trigger that keeps a copy of every link queued for this person.
+      // The deactivation deletes the resend's email and link before the test can read them, so
+      // the owner adds triggers that keep the queued link and the hash of the deleted one.
       await sql`create table queued_links (link_path text)`.execute(t.ownerDb);
       await sql`
         create function keep_queued_link() returns trigger language plpgsql as
@@ -440,6 +441,18 @@ describe('resendInvitation', () => {
       await sql`
         create trigger keep_queued_link after insert on outbox_emails for each row
         when (new.user_id = ${sql.lit(person.id)}) execute function keep_queued_link()`.execute(
+        t.ownerDb,
+      );
+
+      await sql`create table killed_links (token_hash bytea)`.execute(t.ownerDb);
+      await sql`
+        create function keep_killed_link() returns trigger language plpgsql as
+        $$ begin insert into killed_links values (old.token_hash); return old; end $$`.execute(
+        t.ownerDb,
+      );
+      await sql`
+        create trigger keep_killed_link after delete on invitations for each row
+        when (old.user_id = ${sql.lit(person.id)}) execute function keep_killed_link()`.execute(
         t.ownerDb,
       );
 
@@ -458,8 +471,14 @@ describe('resendInvitation', () => {
       );
       expect(rows).toHaveLength(1);
       const token = new URL(rows[0]?.link_path ?? '', 'http://x').searchParams.get('token') ?? '';
-      expect(token).not.toBe('');
       expect(await refusal(accept(token))).toMatchObject({ code: 'token_invalid' });
+      // The link the deactivation killed is the one the resend made.
+      const killed = await sql<{ token_hash: Buffer }>`select token_hash from killed_links`.execute(
+        t.ownerDb,
+      );
+      expect(killed.rows.map((row) => row.token_hash.toString('hex'))).toEqual([
+        hashToken(token).toString('hex'),
+      ]);
     });
 
     it('two resends: both succeed, and one link and one email are left (guard: cancelPendingInviteEmails in resend-invitation.ts)', async () => {

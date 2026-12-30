@@ -186,6 +186,7 @@ If 1c moved a sentence quoted here, find it by its words, not by a line number.
         For a user whose status is `invited`, whether or not the earlier invitation has run out.
         The `user_invited` email goes out again with a new link, valid 7 days from now, and the earlier link stops working (400 `token_invalid`).
         The name, the email, the roles, and `outsideDomains` stay as they are.
+        The `outsideDomains` that decides is the value stored at the invitation; the domain list is not judged again.
         The caller needs the permission to invite this person now, by the roles the user holds at this moment (see the table on the `users` tag); a user with no role counts as a requester, and one with `outsideDomains: true` needs `org.manage` as well.
         Refusals come in this order: 403 for a caller who may invite nobody (whether or not the user exists), 404 (the user is not in the caller's tenant), 409 `invalid_transition` for a user who is not `invited` (`prepared`, `pending_verification`, `active`, or `deactivated`), then 403 for a caller who may not invite someone with these roles or this address.
         There is no limit on how often it is called: each call queues a new email, an earlier one not sent yet is dropped, and only the newest link opens.
@@ -208,7 +209,7 @@ If 1c moved a sentence quoted here, find it by its words, not by a line number.
 **The operations table on the `users` tag**, after `inviteUser`:
 
 ```
-| `resendInvitation` | what `inviteUser` needs for the roles the person holds now; a person with `outsideDomains: true` needs `org.manage` as well |
+| `resendInvitation` | what `inviteUser` needs for the roles the person holds now; a person with `outsideDomains: true` needs `org.manage` as well (the value stored at the invitation; the domain list is not judged again) |
 ```
 
 **The email links in `info.description`**: "sent by `POST /users/invitations` for an `invited` account" becomes "sent by `POST /users/invitations` and `POST /users/{id}/invitation/resend` for an `invited` account".
@@ -216,10 +217,13 @@ If 1c moved a sentence quoted here, find it by its words, not by a line number.
 **`inviteUser`**, before "Writes `user.invited`":
 
 ```
-Inviting an address that is already invited is 409 `email_taken`; `resendInvitation` sends that person a new link.
+409 `email_taken` means the address already has an account.
+If that person is `invited` in this tenant, `resendInvitation` sends them a new link.
+The same 409 also covers an account in another status or in another tenant, where a resend does not help; the answer does not say which it is.
 ```
 
 **`acceptInvite`**:
+- "the invitation email of `POST /users/invitations` (for an invited account)" becomes "the invitation email of `POST /users/invitations` or `POST /users/{id}/invitation/resend` (for an invited account)".
 - "each newer logging for the same address replaces it, so only the newest email's link works" becomes "each newer logging for the same address, and each `resendInvitation`, replaces it, so only the newest email's link works".
 - "with nothing changed; the person signs up instead." becomes "with nothing changed; the person signs up instead, or, while the account is still `invited`, gets a new link through `resendInvitation`."
 
@@ -234,7 +238,7 @@ Written again by `resendInvitation`, where `actor` is who sent it again and `rol
 **`docs/prd.md`**, after FR-2.2, the exact words:
 
 ```
-**FR-2.2a.** The system must let anyone who may invite a person send that person's invitation again until it is accepted, with a new link that works for 7 days and replaces the earlier one, and must record who sent it.
+**FR-2.2a.** The system must let anyone who may invite a person send that person's invitation again while the person is still invited (not accepted, signed up, or deactivated), with a new link that works for 7 days and replaces the earlier one, and must record who sent it.
 *Check:* on day 9 the IT-Admin sends a contractor's invitation again; the new link completes sign-up, and the earlier link is refused.
 ```
 
@@ -319,6 +323,7 @@ Park both sides as `resend-tenant-admin-invite.test.ts` does, by holding the per
 11. **Resend first, then accept of the old link:** the resend succeeds, the accept is `token_invalid`, and the new link is accepted.
 12. **Deactivate first:** the resend is `invalid_transition`; the erased account has no invitation, no email, and one `user.invited`.
 13. **Resend first, then deactivate:** both succeed; the account is erased, with no invitation and no pending email, and the new link is `token_invalid`.
+    The invitation the deactivation deleted holds the hash of the token the resend queued.
 14. **Two resends:** both succeed; one invitation, one pending email whose link is accepted, and three `user.invited`.
 15. **A role granted while the GC resends:**
     hold the Tenant-Admin's user row `FOR UPDATE`, so `grantRole` of `it_admin` waits on its `granted_by` key while it holds the invited person's row.
@@ -357,10 +362,11 @@ Fill in each result from a run that was made, with its count.
 | roles read after the lock | read them before `lockInvitedAccount` | 15 | 1 of 31 failed: 15 |
 | `cancelPendingInviteEmails` | remove the call | 2 and 14 | 2 of 31 failed: 2 and 14 |
 | the read-only gate | mark the operation `x-when-read-only: allowed` in the contract | `test/tenant-read-only.test.ts` | 3 of 31 failed: the classification and the suspended and ended walks |
+| the queued token is the stored one | queue a wrong token (`${issued.token}x`) | 13 | 4 of 31 failed: 1, 11, 13 (on the hash comparison), and 14 |
 
 Tests 11 and 14 pass without the lock, because replacing the one invitation row already makes the calls queue; they prove the outcome, not the lock.
 Test 13 was expected to pass too, but fails: without the lock the resend and the deactivation deadlock.
-The results are from 2026-12-30, one run each: of `resend-invitation.test.ts` with the guard removed, and for the last row of `test/tenant-read-only.test.ts`.
+The results are from 2026-12-30, one run each: of `resend-invitation.test.ts` with the guard removed, and for the read-only gate row of `test/tenant-read-only.test.ts`.
 
 ## Acceptance criteria
 
@@ -465,6 +471,7 @@ One pull request, 17 files; every commit passes `pnpm check`.
 2. `docs(prd): let an invitation be sent again` - FR-2.2a.
 3. `feat(users): send an invitation again (contract 0.28.0)` - the contract, policy, command, route, tests, walks, `design.md`, and `codebase.md` together, because the contract tests and the walks fail on a half.
 4. `test(e2e): resend an expired invitation on the moved clock` - `check-profile.ts`, `test-profile.md`, and this file's status line and guard proof.
+5. `docs(contract): say exactly when an invitation can be resent` - the review's gaps: the contract, FR-2.2a, and test 13.
 
 ## Waits for the owner's explicit ask
 

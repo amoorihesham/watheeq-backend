@@ -137,7 +137,7 @@ tags:
       |---|---|
       | `listUsers` | `team.manage`, `users.status`, or `roles.manage_admin` |
       | `inviteUser` | by the roles it carries (table above); no roles is a requester invite and needs `team.manage` or `org.manage`; an address off every registered domain needs `org.manage` |
-      | `resendInvitation` | what `inviteUser` needs for the roles the person holds now; a person with `outsideDomains: true` needs `org.manage` as well |
+      | `resendInvitation` | what `inviteUser` needs for the roles the person holds now; a person with `outsideDomains: true` needs `org.manage` as well (the value stored at the invitation; the domain list is not judged again) |
       | `grantRole`, `removeRole` | by the role (table above) |
       | `appointGc`, `endOutgoingGc` | `roles.manage_admin` (Tenant-Admin) |
       | `deactivateUser`, `reactivateUser` | `users.status` (IT-Admin, Tenant-Admin) |
@@ -192,7 +192,7 @@ paths:
       summary: Complete an invited or prepared account (FR-2.2, FR-3.4, J3)
       description: |
         Completes an account that has a live invitation and is `prepared` or `invited`; any other status is 400 `token_invalid`.
-        The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` (for an invited account).
+        The token comes from the link (`/accept-invite?token=<token>`) in one of two emails: "request logged for you" (`request_logged`, for a prepared account) and the invitation email of `POST /users/invitations` or `POST /users/{id}/invitation/resend` (for an invited account).
         An account has one live invitation at a time, valid 7 days; each newer logging for the same address, and each `resendInvitation`, replaces it, so only the newest email's link works.
         Newer means the later submit instant: when two loggings overlap, the earlier one never replaces the later one's invitation, and its email links to `/requests/<id>` instead of a token.
         A link that has been replaced, expired, or used, an unknown token, and a token whose account is neither `prepared` nor `invited` any more (for example it signed up meanwhile) are all 400 `token_invalid`, with nothing changed; the person signs up instead, or, while the account is still `invited`, gets a new link through `resendInvitation`.
@@ -2059,7 +2059,9 @@ paths:
         An address on no registered domain (FR-2.2) needs `org.manage` in addition to the permission of the roles it carries, and the user is returned with `outsideDomains: true`.
         An address on a domain another tenant registered is 422 with the field code `domain_not_registered` on `email`, so people of tenant B never land in tenant A; the same rule as logging on behalf.
         When someone other than the GC invites a person with `handler` or `section_manager`, the GC is told as for `grantRole` (FR-R7).
-        Inviting an address that is already invited is 409 `email_taken`; `resendInvitation` sends that person a new link.
+        409 `email_taken` means the address already has an account.
+        If that person is `invited` in this tenant, `resendInvitation` sends them a new link.
+        The same 409 also covers an account in another status or in another tenant, where a resend does not help; the answer does not say which it is.
         Writes `user.invited` to the record of changes.
       requestBody:
         required: true
@@ -2176,6 +2178,7 @@ paths:
         For a user whose status is `invited`, whether or not the earlier invitation has run out.
         The `user_invited` email goes out again with a new link, valid 7 days from now, and the earlier link stops working (400 `token_invalid`).
         The name, the email, the roles, and `outsideDomains` stay as they are.
+        The `outsideDomains` that decides is the value stored at the invitation; the domain list is not judged again.
         The caller needs the permission to invite this person now, by the roles the user holds at this moment (see the table on the `users` tag); a user with no role counts as a requester, and one with `outsideDomains: true` needs `org.manage` as well.
         Refusals come in this order: 403 for a caller who may invite nobody (whether or not the user exists), 404 (the user is not in the caller's tenant), 409 `invalid_transition` for a user who is not `invited` (`prepared`, `pending_verification`, `active`, or `deactivated`), then 403 for a caller who may not invite someone with these roles or this address.
         There is no limit on how often it is called: each call queues a new email, an earlier one not sent yet is dropped, and only the newest link opens.
