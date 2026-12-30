@@ -87,6 +87,14 @@ export interface AuditEvents {
   tenant_id: string;
 }
 
+export interface CalendarDayChanges {
+  calendar_day_id: string;
+  length_days: number;
+  repeat_year: number;
+  start_date: string;
+  tenant_id: string;
+}
+
 export interface CalendarDays {
   built_in: BuiltInDay | null;
   hours_end: string | null;
@@ -459,6 +467,7 @@ export interface WorkingCalendars {
 export interface DB {
   attachments: Attachments;
   audit_events: AuditEvents;
+  calendar_day_changes: CalendarDayChanges;
   calendar_days: CalendarDays;
   clock_pauses: ClockPauses;
   contact_outbox_emails: ContactOutboxEmails;

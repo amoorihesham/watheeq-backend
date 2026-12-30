@@ -1,7 +1,13 @@
 import {
   type BuiltInDay,
   type CalendarDay,
-  periodsTouching,
+  type CalendarPeriod,
+  type ChangedYear,
+  expectedPeriod,
+  lastDayOf,
+  lengthInDays,
+  periodInYear,
+  periodsBetween,
   type Recurrence,
   repeatsByHijri,
 } from '../../core/calendar/calendar-day.ts';
@@ -51,6 +57,8 @@ const YEARLY_MAX_DAYS = 365;
 const HIJRI_YEARLY_MAX_DAYS = 353;
 /** Any nine years hold a leap and a common year, and a clash can depend on 29 February. */
 const YEARS_COMPARED = 9;
+/** A changed year moved further than this by an edit of its entry would go with another period. */
+const HALF_YEAR_DAYS = 183;
 
 /** The entry as it is stored: both names trimmed. */
 export function trimNames<T extends CalendarDayInput>(input: T): T {
@@ -60,15 +68,19 @@ export function trimNames<T extends CalendarDayInput>(input: T): T {
 /**
  * What a holiday or seasonal hours may be (FR-1.3, FR-1.12): a built-in entry keeps its kind, both
  * names are there, the first date is from 1970 to 2200, a yearly entry ends before its next year,
- * hours go with seasonal hours only, and two seasons never share a day, the built-in Ramadan
- * excepted. `builtIn` is the stored entry's mark, null when adding; `others` are the tenant's other
- * entries. Expects trimmed names. Returns every field error, in field order, or an empty list.
+ * hours go with seasonal hours only, each changed year stays between the years around it and with
+ * the period it was made for, and two seasons never share a day, the built-in Ramadan excepted.
+ * `builtIn` is the stored entry's mark, null when adding; `others` are the tenant's other entries;
+ * `stored` is the entry as it is before an edit, with its changed years, and is left out when
+ * adding, since an added entry has no changed years. Expects trimmed names. Returns every field
+ * error, in field order, or an empty list.
  * Pure. Past dates are allowed (Q5), so no clock is read.
  */
 export function checkCalendarDay(
   input: CalendarDayInput,
   builtIn: BuiltInDay | null,
   others: readonly CalendarDay[],
+  stored?: Recurrence,
 ): FieldError[] {
   const errors: FieldError[] = [];
   const ownKind = builtIn === 'ramadan' ? 'seasonal_hours' : 'holiday';
@@ -83,18 +95,25 @@ export function checkCalendarDay(
   // `YYYY-MM-DD` strings of the contract's date format compare in order as text.
   if (input.startDate < FIRST_DATE || input.startDate > LAST_DATE) {
     errors.push({ field: 'startDate', code: 'invalid_value' });
-  } else if (
-    lengthOk &&
-    input.kind === 'seasonal_hours' &&
-    builtIn !== 'ramadan' &&
-    others.some(
-      (other) =>
-        other.kind === 'seasonal_hours' &&
-        other.builtIn !== 'ramadan' &&
-        shareADay({ ...input, builtIn, changedYears: [] }, other),
-    )
-  ) {
-    errors.push({ field: 'startDate', code: 'overlaps' });
+  } else if (lengthOk) {
+    const asked = { ...input, builtIn, changedYears: stored?.changedYears ?? [] };
+    const day = { ...asked, changedYears: splitChangedYears(asked).kept };
+    const misplaced =
+      stored !== undefined &&
+      day.changedYears.some(({ repeatYear }) => {
+        const period = periodInYear(day, repeatYear);
+        return (
+          movedTooFar(stored, day, repeatYear) || (period !== null && !staysInOrder(day, period))
+        );
+      });
+    const sharesASeason =
+      input.kind === 'seasonal_hours' &&
+      builtIn !== 'ramadan' &&
+      others.some(
+        (other) =>
+          other.kind === 'seasonal_hours' && other.builtIn !== 'ramadan' && shareADay(day, other),
+      );
+    if (misplaced || sharesASeason) errors.push({ field: 'startDate', code: 'overlaps' });
   }
   if (!lengthOk) errors.push({ field: 'lengthDays', code: 'invalid_value' });
 
@@ -106,16 +125,77 @@ export function checkCalendarDay(
   return errors;
 }
 
+/**
+ * Whether one year of a yearly entry starts after the year before it has ended and ends before
+ * the year after it starts, so two years neither share a day nor change places. A neighbour is
+ * taken as it is, changed or not. The first year is judged against the year it would have had.
+ */
+export function staysInOrder(day: Recurrence, period: CalendarPeriod): boolean {
+  const { repeatYear } = period;
+  if (repeatYear === null) return true;
+  const before = periodInYear(day, repeatYear - 1) ?? expectedPeriod(day, repeatYear - 1);
+  const after = periodInYear(day, repeatYear + 1);
+  return before.endDate < period.startDate && (after === null || period.endDate < after.startDate);
+}
+
+/** Whether the rule's date for a year lies more than half a year from where it lay before. */
+function movedTooFar(before: Recurrence, after: Recurrence, repeatYear: number): boolean {
+  const from = expectedPeriod(before, repeatYear).startDate;
+  const to = expectedPeriod(after, repeatYear).startDate;
+  return Math.abs(lengthInDays(from, to) - 1) > HALF_YEAR_DAYS;
+}
+
+/**
+ * Whether a yearly entry has this year: not before its first one, and expected to start by
+ * 2200-12-31. A one-time entry has no years.
+ */
+export function yearExists(day: Recurrence, repeatYear: number): boolean {
+  return (
+    periodInYear(day, repeatYear) !== null && expectedPeriod(day, repeatYear).startDate <= LAST_DATE
+  );
+}
+
+/**
+ * The changed years an entry keeps under new values, and the years it loses because they no longer
+ * exist (`yearExists`).
+ */
+export function splitChangedYears(day: Recurrence): { kept: ChangedYear[]; dropped: number[] } {
+  const exists = (change: ChangedYear) => yearExists(day, change.repeatYear);
+  return {
+    kept: day.changedYears.filter(exists),
+    dropped: day.changedYears
+      .filter((change) => !exists(change))
+      .map((change) => change.repeatYear)
+      .sort((a, b) => a - b),
+  };
+}
+
 /** Whether two entries have a day in common in any of the years compared. */
 function shareADay(one: Recurrence, other: Recurrence): boolean {
-  // Before the later of the two first years, only one of them may have started.
-  const from = Math.max(yearOf(one.startDate), yearOf(other.startDate));
-  return Array.from({ length: YEARS_COMPARED }, (_, i) => from + i).some((year) => {
-    const theirs = periodsTouching(other, year);
-    return periodsTouching(one, year).some((mine) =>
-      theirs.some((p) => mine.startDate <= p.endDate && p.startDate <= mine.endDate),
-    );
-  });
+  // Before the later of the two first years, only one of them may have started, unless a year was
+  // changed. After the last change, both follow their rules again for all the years compared.
+  const later = Math.max(yearOf(one.startDate), yearOf(other.startDate));
+  const changes = [...one.changedYears, ...other.changedYears];
+  const from = Math.min(later, ...changes.map((change) => yearOf(change.startDate)));
+  const afterChanges = changes.map(
+    ({ repeatYear, startDate, lengthDays }) =>
+      Math.max(repeatYear, yearOf(lastDayOf(startDate, lengthDays))) + 1,
+  );
+  const to = Math.max(later, ...afterChanges) + YEARS_COMPARED - 1;
+  return anyShared(periodsBetween(one, from, to), periodsBetween(other, from, to));
+}
+
+/** Whether a period of one list has a day of a period of the other; both lists are in date order. */
+function anyShared(one: readonly CalendarPeriod[], other: readonly CalendarPeriod[]): boolean {
+  let i = 0;
+  let j = 0;
+  for (let mine = one[i], theirs = other[j]; mine && theirs; mine = one[i], theirs = other[j]) {
+    // The one that ends before the other starts can meet none that starts later either.
+    if (mine.endDate < theirs.startDate) i += 1;
+    else if (theirs.endDate < mine.startDate) j += 1;
+    else return true;
+  }
+  return false;
 }
 
 function yearOf(date: string): number {

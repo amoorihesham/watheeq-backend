@@ -41,7 +41,7 @@ Local development runs the same four pieces on one machine.
 
 ```
 Tenant ─┬─< EmailDomain              (domain unique system-wide)
-        ├── WorkingCalendar ─< CalendarDay   (holiday | seasonal hours: names, first date, length, once or yearly)
+        ├── WorkingCalendar ─< CalendarDay   (holiday | seasonal hours: names, first date, length, once or yearly) ─< CalendarDayChange (one year of a yearly entry: repeat year, start date, length)
         ├─< SlaPolicy                (service_type × priority: sla_days, notice_hours)
         ├─< Section ─< SectionMember → User   (one row per person, so at most one section, FR-1.9; one manager per section at most, none after the manager loses the role)
         ├─< User ──< RoleGrant      (role, granted_by, ends_at for outgoing GC; at most one outgoing_gc grant per tenant)

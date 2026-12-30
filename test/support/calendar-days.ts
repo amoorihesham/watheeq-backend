@@ -49,6 +49,25 @@ export async function insertDay(
   return row.id;
 }
 
+/** Writes one changed year of a yearly entry straight to the table, with no command and no event. */
+export async function insertChangedYear(
+  db: Db,
+  tenantId: string,
+  dayId: string,
+  change: { repeatYear: number; startDate: string; lengthDays: number },
+): Promise<void> {
+  await db
+    .insertInto('calendar_day_changes')
+    .values({
+      tenant_id: tenantId,
+      calendar_day_id: dayId,
+      repeat_year: change.repeatYear,
+      start_date: change.startDate,
+      length_days: change.lengthDays,
+    })
+    .execute();
+}
+
 type BuiltIn = 'ramadan' | 'eid_al_fitr' | 'eid_al_adha' | 'founding_day' | 'national_day';
 type Tenant = { tenantId: string; tenantAdmin: { id: string } };
 

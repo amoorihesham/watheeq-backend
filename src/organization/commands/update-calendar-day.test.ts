@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
-import { builtInDay } from '../../../test/support/calendar-days.ts';
+import { builtInDay, insertChangedYear } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -87,7 +87,15 @@ describe('updateCalendarDay', () => {
       nameEn: 'Moved day',
       startDate: '2031-05-05',
       lengthDays: 2,
-      occurrences: [{ startDate: '2031-05-05', endDate: '2031-05-06', lengthDays: 2 }],
+      occurrences: [
+        {
+          repeatYear: null,
+          startDate: '2031-05-05',
+          endDate: '2031-05-06',
+          lengthDays: 2,
+          changed: false,
+        },
+      ],
     });
     expect(await updateEvents(own)).toEqual([
       {
@@ -109,6 +117,7 @@ describe('updateCalendarDay', () => {
           fromEndTime: null,
           toEndTime: null,
           namesChanged: true,
+          droppedYears: [],
         },
       },
     ]);
@@ -141,6 +150,7 @@ describe('updateCalendarDay', () => {
       fromEndTime: null,
       toEndTime: null,
       namesChanged: true,
+      droppedYears: [],
     });
     const text = JSON.stringify(event);
     for (const name of ['إجازة الشركة', 'Company holiday', 'ذكرى التأسيس', 'Company anniversary']) {
@@ -385,5 +395,208 @@ describe('updateCalendarDay', () => {
           (stored[i] as { startDate: string }).startDate,
       ).toBe(true);
     }
+  });
+});
+
+describe('updateCalendarDay on an entry with changed years', () => {
+  /** The built-in Eid al-Fitr as it is stored, to send back with a change. */
+  const eid = {
+    kind: 'holiday' as const,
+    nameAr: 'عيد الفطر',
+    nameEn: 'Eid al-Fitr',
+    startDate: '2027-03-09',
+    lengthDays: 4,
+    repeats: 'yearly' as const,
+    hours: null,
+  };
+  const yearlyHoliday = { ...holiday, startDate: '2027-05-10', repeats: 'yearly' as const };
+
+  /** A tenant with Eid al-Fitr picked and 1448 moved to 10 March. */
+  async function tenantWithMovedEid() {
+    const own = await makeTenant(t.deps);
+    const dayId = await builtInDay(t.deps, own, 'eid_al_fitr');
+    await change(own, dayId, 1448, '2027-03-10');
+    return { own, dayId };
+  }
+  const change = (
+    tenant: Tenant,
+    dayId: string,
+    repeatYear: number,
+    startDate: string,
+    lengthDays = 4,
+  ) => insertChangedYear(t.deps.db, tenant.tenantId, dayId, { repeatYear, startDate, lengthDays });
+
+  const periodsOf = async (tenant: Tenant, dayId: string, year: number) =>
+    (await daysOf(tenant, year)).find((day) => day.id === dayId)?.occurrences;
+  const changedRows = (tenant: Tenant) =>
+    t.deps.db
+      .selectFrom('calendar_day_changes')
+      .select(['calendar_day_id', 'repeat_year', 'start_date', 'length_days'])
+      .where('tenant_id', '=', tenant.tenantId)
+      .orderBy('calendar_day_id')
+      .orderBy('repeat_year')
+      .execute();
+  const droppedOf = async (tenant: Tenant) =>
+    (await updateEvents(tenant)).map(
+      (event) => (event.data as { droppedYears: number[] }).droppedYears,
+    );
+  const period = (
+    repeatYear: number | null,
+    startDate: string,
+    endDate: string,
+    lengthDays: number,
+    changed = false,
+  ) => ({ repeatYear, startDate, endDate, lengthDays, changed });
+
+  it('keeps the length of a changed year and gives the others the new one', async () => {
+    const { own, dayId } = await tenantWithMovedEid();
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, lengthDays: 6 });
+
+    expect(await periodsOf(own, dayId, 2027)).toEqual([
+      period(1448, '2027-03-10', '2027-03-13', 4, true),
+    ]);
+    expect(await periodsOf(own, dayId, 2028)).toEqual([
+      period(1449, '2028-02-26', '2028-03-02', 6),
+    ]);
+    expect(await droppedOf(own)).toEqual([[]]);
+  });
+
+  it('drops the changed year of an entry made once, which does not come back', async () => {
+    const { own, dayId } = await tenantWithMovedEid();
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, repeats: 'once' });
+
+    expect(await periodsOf(own, dayId, 2027)).toEqual([
+      period(null, '2027-03-09', '2027-03-12', 4),
+    ]);
+    expect(await changedRows(own)).toEqual([]);
+    expect(await droppedOf(own)).toEqual([[1448]]);
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid });
+
+    expect(await periodsOf(own, dayId, 2027)).toEqual([
+      period(1448, '2027-03-09', '2027-03-12', 4),
+    ]);
+  });
+
+  it('drops only the years before a later start', async () => {
+    const { own, dayId } = await tenantWithMovedEid();
+    await change(own, dayId, 1455, '2033-12-24');
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, startDate: '2028-02-26' });
+
+    expect(await droppedOf(own)).toEqual([[1448]]);
+    expect(await changedRows(own)).toEqual([
+      { calendar_day_id: dayId, repeat_year: 1455, start_date: '2033-12-24', length_days: 4 },
+    ]);
+    expect(await periodsOf(own, dayId, 2033)).toContainEqual(
+      period(1455, '2033-12-24', '2033-12-27', 4, true),
+    );
+  });
+
+  it('refuses an edit that would put a year over a changed one, and writes nothing', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), yearlyHoliday);
+    await change(own, dayId, 2027, '2028-05-01', 1);
+    const before = await rowOf(dayId);
+
+    const refusal = await refusalOf(
+      updateCalendarDay(t.deps, adminOf(own), {
+        dayId,
+        ...yearlyHoliday,
+        startDate: '2027-04-20',
+      }),
+    );
+
+    expect(refusal).toMatchObject({ kind: 'invalid', code: 'validation_failed' });
+    expect(refusal.errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    expect(await rowOf(dayId)).toEqual(before);
+    expect(await changedRows(own)).toHaveLength(1);
+    expect(await updateEvents(own)).toEqual([]);
+  });
+
+  // Guard: the kept changes update-calendar-day.ts passes to checkCalendarDay, for its season check.
+  it('refuses to make a holiday a season when its changed year is on another season', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), yearlyHoliday);
+    await change(own, dayId, 2028, '2028-10-01', 30);
+    await addCalendarDay(t.deps, adminOf(own), {
+      ...season,
+      startDate: '2028-10-10',
+      lengthDays: 3,
+    });
+
+    const refusal = await refusalOf(
+      updateCalendarDay(t.deps, adminOf(own), {
+        dayId,
+        ...yearlyHoliday,
+        kind: 'seasonal_hours',
+        hours: season.hours,
+      }),
+    );
+
+    expect(refusal.errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    expect(await updateEvents(own)).toEqual([]);
+  });
+
+  it.each([
+    ['2028-01-01', '2028-01-02', '2027-12-30'],
+    ['2027-12-30', '2028-12-28', '2028-01-01'],
+  ])(
+    'refuses to move a holiday of %s so far that its changed year on %s goes with another period',
+    async (from, changedTo, to) => {
+      const own = await makeTenant(t.deps);
+      const entry = { ...yearlyHoliday, startDate: from };
+      const dayId = await addCalendarDay(t.deps, adminOf(own), entry);
+      await change(own, dayId, 2028, changedTo, 1);
+      const before = await rowOf(dayId);
+
+      const refusal = await refusalOf(
+        updateCalendarDay(t.deps, adminOf(own), { dayId, ...entry, startDate: to }),
+      );
+
+      expect(refusal.errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+      expect(await rowOf(dayId)).toEqual(before);
+      expect(await changedRows(own)).toEqual([
+        { calendar_day_id: dayId, repeat_year: 2028, start_date: changedTo, length_days: 1 },
+      ]);
+      expect(await updateEvents(own)).toEqual([]);
+    },
+  );
+
+  it('drops and names a changed year that the new start moves past 2200', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await builtInDay(t.deps, own, 'eid_al_fitr');
+    await change(own, dayId, 1627, '2200-11-10');
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, startDate: '2027-05-16' });
+
+    expect(await droppedOf(own)).toEqual([[1627]]);
+    expect(await changedRows(own)).toEqual([]);
+  });
+
+  it('drops nothing when the edit that would drop a year is refused', async () => {
+    const { own, dayId } = await tenantWithMovedEid();
+
+    const refusal = await refusalOf(
+      updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, repeats: 'once', nameAr: ' ' }),
+    );
+
+    expect(refusal.errors).toEqual([{ field: 'nameAr', code: 'required' }]);
+    expect(await changedRows(own)).toHaveLength(1);
+    expect(await updateEvents(own)).toEqual([]);
+  });
+
+  it("leaves another entry's changes when one entry drops its own", async () => {
+    const { own, dayId } = await tenantWithMovedEid();
+    const adha = await builtInDay(t.deps, own, 'eid_al_adha');
+    await change(own, adha, 1448, '2027-05-17');
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...eid, repeats: 'once' });
+
+    expect(await changedRows(own)).toEqual([
+      { calendar_day_id: adha, repeat_year: 1448, start_date: '2027-05-17', length_days: 4 },
+    ]);
   });
 });

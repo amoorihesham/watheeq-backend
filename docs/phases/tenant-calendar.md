@@ -1,8 +1,8 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a, 1b-1, and 1b-2 are built and reviewed; every question to the owner is answered.
-Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md).
+Status: approved, 2026-12-30; 1a, 1b-1, and 1b-2 are built and reviewed; 1c-1 and 1c-2 are built; every question to the owner is answered.
+Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md), [T7](tenant-calendar/T7-changed-years.md), [T9](tenant-calendar/T9-edit-keeps-changed-years.md), [T8](tenant-calendar/T8-change-one-year.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 
 ## Goal
@@ -153,19 +153,24 @@ It costs no more than a Hijri-only one, since only the number's meaning differs,
 ### Changing one year
 
 - `PUT /calendar/days/{id}/years/{repeatYear}` with `startDate` and `lengthDays`: 200 with that year's period.
-- `DELETE` on the same path: 204, and the year follows the rule again.
+- `DELETE` on the same path: 204, and the year follows the rule again; 204 too when it was not changed.
+  409 `invalid_transition` when its expected dates were taken meanwhile, by another season or by a changed neighbour.
+  Why it can be refused: letting it through would put two seasons on one day, or two years of one entry out of order; changing the other one first always helps.
 - Both need `org.manage`, like the other calendar writes, and are refused in a read-only tenant.
 - 404 when the entry is not the tenant's, is one-time, or has no such year.
-- The new period may not touch the same entry's year before or after it, so a year can never be mixed up with its neighbour, and a season's year may not touch another season: 422 `overlaps` on `startDate`.
+- The new period must start after the year before it ends, and end before the year after it starts, so two years can neither overlap nor change places; and a season's year may not share a day with another season: 422 `overlaps` on `startDate`.
+  For the entry's first year, the year before is the one it would have had.
+  The first year may therefore start before the entry's own first date, since the moon can be seen a day early.
 - Names and hours are the entry's and cannot differ in one year.
 
 The changes live in a new table, `calendar_day_changes`: tenant, entry, repeat year, start date, and length, with the first three as its key.
 
 **When the whole entry is edited later:**
 - A changed year keeps its own start date and length, because the tenant decided that year on its own.
-- A change is dropped when its year no longer exists: the entry became one-time, or now starts later.
+- A change is dropped when its year no longer exists: the entry became one-time, now starts later, or would now expect that year after 2200.
   The event lists the dropped years.
-- When the new rule would touch a year the tenant changed, the edit is refused with `overlaps` on `startDate`, so a correction never disappears silently.
+- When the edit would move the expected start of a changed year by more than 183 days, it is refused with `overlaps` on `startDate`: the change would go with another period.
+- When the new rule would run into or past a year the tenant changed, the edit is refused with `overlaps` on `startDate`, so a correction never disappears silently.
 - Deleting the entry deletes its changes.
 
 ### What the year list returns
@@ -225,6 +230,7 @@ All are 422 `validation_failed`, with codes the contract already has.
 | Another kind for a built-in entry | `kind` | `invalid_value` |
 | A date outside 1970 to 2200 | `startDate` | `invalid_value` |
 | Two seasons on one day in any year, Ramadan excepted | `startDate` | `overlaps` |
+| A changed year that is not between the years before and after it | `startDate` | `overlaps` |
 | A holiday that leaves more than 366 days in a row without work | `lengthDays` | `invalid_value` |
 | Work days that do the same, on `PUT /calendar` | `workDays` | `invalid_value` |
 
@@ -238,7 +244,9 @@ That was checked for every Hijri day from 1389 to 1625; the 353 comes from a 30t
 The database holds the same limit.
 
 **Seasons in any year.**
-Both seasons repeat by the Gregorian calendar, so nine years from the later of the two first years are compared, plus every changed year.
+Both seasons repeat by the Gregorian calendar, so nine years from the later of the two first years are compared when no year was changed.
+With changed years the range starts at the earliest change if that is earlier, and its nine years are counted from after the last change.
+Why: nine years that were all changed would hide a clash in the tenth.
 Any nine years hold a leap and a common year, even around 2100, and a clash can depend on 29 February.
 On 6,000 random pairs this gave the same answer as comparing every year to 2199.
 
@@ -252,7 +260,7 @@ Names never enter an event (ADR 0005).
 | Event | Keys |
 |---|---|
 | `calendar_day.added`, `calendar_day.removed` | `kind`, `builtIn`, `repeats`, `startDate`, `lengthDays`, `startTime`, `endTime` |
-| `calendar_day.updated` | `builtIn`, the from and to pair of each other key above, `namesChanged` (true or false), and from 1d on `droppedYears` |
+| `calendar_day.updated` | `builtIn`, the from and to pair of each other key above, `namesChanged` (true or false), and from 1d-1 on `droppedYears` |
 | `calendar_day.year_changed`, `calendar_day.year_reset` (new) | `builtIn`, `repeatYear`, and the from and to pairs of the start date and the length |
 
 Older events keep `label`, `endDate`, and the kind `ramadan`, because the table is append-only; the contract says so.
@@ -417,6 +425,10 @@ None is open.
   Why: both are allowed today, and a day off twice is one day off.
 - **Changing a year to the date it already had is stored as a change.**
   Why: it keeps that year in place if the entry is edited later.
+- **Putting back a year that was not changed is 204 and writes nothing.**
+  Why: the year already is as asked, and a repeated click is no error.
+- **A refused put-back is 409, not 422.**
+  Why: the call has no body, so no field can be named; the state of the calendar stops it.
 - **The two year operations are not in the contract before they are built.**
   Why: a planned operation already has to be classified in the permission walks, which would push 1b-2 further over 30 files.
 - **The demo company picks all five.**
@@ -527,26 +539,30 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Test: a new tenant has no entry and five suggestions at the pinned instant, dates by hand: Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16, National Day 2027-09-23; a tenant with no entry takes a request to a deadline.
   - Needs: T11.
 
-### 1d - change one year (contract 0.29.0, minor)
+### 1d-1 - room for a changed year (contract 0.29.0, minor)
 
-- [ ] T7 Store changed years
+- [x] T7 Store changed years ([spec](tenant-calendar/T7-changed-years.md))
   - What: migration 0050, the loader, the deletion list, and `repeatYear` and `changed` in the list.
   - Done when: a changed year written directly to the table moves the deadline and shows in the list as changed, and deleting the tenant removes it.
   - Test: the loader and list tests, with 2030 and 2033 written by hand.
   - Needs: T14.
-- [ ] T8 The two operations
-  - What: change and reset a year, with their events.
-    This task adds a guard, the neighbour and season check, to the new command, and the calendar lock to both.
-  - Done when: exit criteria 4 and 5 hold over HTTP, and a reset gives the expected date back.
-  - Test: one case per refusal and each 404; the walks for tenant isolation, the read-only tenant, and the outgoing GC; a year changed while its entry is deleted ends in one success and one 404, or two successes with no row left, never a 500.
-  - Needs: T7.
-- [ ] T9 Edits of an entry that has changed years
-  - What: the rules under "When the whole entry is edited later", for update and remove, with `droppedYears` in the event, and the data model line in `design.md`.
+- [x] T9 Edits of an entry that has changed years ([spec](tenant-calendar/T9-edit-keeps-changed-years.md))
+  - What: the rules under "When the whole entry is edited later", for update and remove, with `droppedYears` in the event, the season check with changed years, and the data model line in `design.md`.
+    This task adds the order of years to the update command, and extends the season check of the add and update commands.
   - Done when: a longer Eid keeps the length of the changed year, an entry made one-time lists the dropped years in its event, and an edit that would run into a changed year is refused.
-  - Test: those cases; and a year changed while the entry's start is moved, where the loser is judged on what the winner stored.
-  - Needs: T8.
+  - Test: those cases, with changed years written directly to the table.
+  - Needs: T7.
 
-### 1e - the 366-day check (contract 0.30.0, minor)
+### 1d-2 - change one year (contract 0.30.0, minor)
+
+- [ ] T8 The two operations ([spec](tenant-calendar/T8-change-one-year.md))
+  - What: change a year and put it back, with their events, and whole numbers in a path, which the server cannot read yet.
+    This task adds a guard, the neighbour and season check, to both new commands, and the calendar lock to both.
+  - Done when: exit criteria 4 and 5 hold over HTTP, and putting a year back gives the expected date.
+  - Test: one case per refusal and each 404; the walks for tenant isolation, the read-only tenant, and the outgoing GC; five races, among them a year changed while its entry is deleted (one success and one 404, or two successes with no row left, never a 500) and while the entry's start is moved.
+  - Needs: T9.
+
+### 1e - the 366-day check (contract 0.31.0, minor)
 
 - [ ] T10 The 366-day check
   - What: the check in the add, update, pick, change-a-year, and `PUT /calendar` commands, and its sentences in the contract.
@@ -569,7 +585,8 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 | 1b-2. Entries | `feat/calendar-entries` | T3 to T6 | The IT-Admin adds a named yearly holiday and a season | 36, built | a new tenant still gets the five days, now every year |
 | 1c-1. Suggestions | `feat/calendar-suggestions` | T11 | A deleted Eid is offered again and comes back | 21 | a new tenant still gets the five days, and a removed one can be picked |
 | 1c-2. Empty start | `feat/calendar-empty-start` | T14 | A new company starts empty and picks Eid | 23 | the way to pick is already below it |
-| 1d. One year | `feat/calendar-years` | T7 to T9 | This year's Eid moves by a day and next year's stays | about 33 | it only adds a way to correct one year |
+| 1d-1. Room for a changed year | `feat/calendar-years` | T7, T9 | Nothing yet: each period in the list names its year | 30 | nothing can change a year yet, and no date or deadline moves |
+| 1d-2. Change one year | `feat/calendar-change-year` | T8 | This year's Eid moves by a day and next year's stays | 24 | the edits below it already treat a changed year right |
 | 1e. The 366-day check | `fix/calendar-without-work` | T10, T12 | A holiday that would stop every clock is refused | about 20 | it only adds a refusal |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
@@ -578,7 +595,8 @@ The specs, one per task, are counted; the generated `src/platform/db/schema.ts` 
 - **1c-1:** the contract, 8 source files, 10 tests and test helpers, this plan, and the spec of T11.
 - **1c-2:** 4 source files, 14 tests and test helpers, the profile check, 3 docs (`prd.md`, `test-profile.md`, this plan), and the spec of T14.
   Both are listed file by file in their specs; the first estimate of 28 for the two together missed the permission walks and the tests that lean on the default entries.
-- **1d:** the contract, the migration, 11 source files, 14 tests, 3 docs, and 3 specs.
+- **1d-1:** the contract, the migration, 9 source files, 13 tests and test helpers, 3 docs (`test-profile.md`, `design.md`, this plan), and the 3 specs of 1d.
+- **1d-2:** the contract, 8 source files, 12 tests, 2 docs (`test-profile.md`, this plan), and the spec of T8.
 - **1e:** the contract, 6 source files, 9 tests or answer-key files, this plan, and 2 specs.
 
 **Why 1b was cut in two.**
@@ -586,12 +604,17 @@ Counted again with its specs, it came to 41.
 The table, the contract, and the commands change shape together, and half of that would not pass `pnpm check`.
 What can go first is every test that only happens to write a calendar day, so 1b-1 moves those behind one helper, and 1b-2 changes the helper alone.
 1b-2 is still over the 30 where the rule says to cut; stop at 38 and report before going on.
-Count 1d again before its specs, and cut it at T9 if it is over 35.
 
 **Why 1c was cut in two.**
 At 36 files it was over the 30 where the rule says to cut, so it is cut between its two tasks: 1c-1 is T11 and 1c-2 is T14, stacked on it.
 Eight files are in both.
 No commit has an empty tenant that cannot pick, because 1c-2 builds on 1c-1.
+
+**Why 1d was cut in two, and why T9 comes before T8.**
+Counted again from its specs, the whole of 1d is 42 files, over the limit of 40.
+The plan first said to cut at T9, after the operations.
+Then the first half would let the IT-Admin change a year that the next edit of the entry overlaps, hides, or leaves behind, so the edits go first and the operations last.
+Each half changes the contract, so each has its own version: 0.29.0 and 0.30.0, and 1e becomes 0.31.0.
 
 ## Commits
 
@@ -601,16 +624,17 @@ Every commit passes `pnpm check`, and the plan's ticks go in with the task.
 3. 1b-2: `feat(calendar)!: name, length, and repeats per entry (contract 0.26.0)` with T3, T4, and T5, `docs: describe calendar entries and the yearly profile days`.
 4. 1c-1: `docs(plan): spec the calendar suggestions and the empty start` (this file and the two specs), `feat(calendar): suggest missing built-in entries (contract 0.27.0)`.
 5. 1c-2: `feat(calendar): start a new tenant with no holidays`.
-6. 1d: `feat(calendar): store changed years`, `feat(calendar): change one year of an entry (contract 0.29.0)`, `feat(calendar): keep changed years when an entry is edited`.
-7. 1e: `fix(calendar): refuse a calendar with no work left (contract 0.30.0)`, `test(calendar): replay a pause across a season's start`.
+6. 1d-1: `docs(plan): spec the change of one year` (this file and the three specs), `feat(calendar): store changed years (contract 0.29.0)`, `feat(calendar): keep changed years when an entry is edited`.
+7. 1d-2: `feat(calendar): change one year of an entry (contract 0.30.0)`.
+8. 1e: `fix(calendar): refuse a calendar with no work left (contract 0.31.0)`, `test(calendar): replay a pause across a season's start`.
 
 Each branch is stacked on the one before it, and 1a on `feat/user-timezone`.
 `feat/calendar-empty-start` is stacked on `feat/calendar-suggestions`.
-One other branch sits in between: `feat/resend-invitation` (issue #113, contract 0.28.0) is stacked on `feat/calendar-empty-start`, and `feat/calendar-years` is stacked on `feat/resend-invitation`.
+One other branch sits in between: `feat/resend-invitation` (issue #113, contract 0.28.0) is stacked on `feat/calendar-empty-start`, `feat/calendar-years` is stacked on `feat/resend-invitation`, and `feat/calendar-change-year` on `feat/calendar-years`.
 1b-1's branch starts at the tip of 1a, and `feat/calendar-entries` will be created from the tip of 1b-1.
 Each pull request opens against the branch below it and moves to `dev` when that one is merged.
 If a migration number is taken by then, use the next free one.
-1b-2 to 1e ship in one release: before 1c-1 a deleted built-in entry cannot come back, and before 1d one year of an Eid cannot be corrected.
+1b-2 to 1e ship in one release: before 1c-1 a deleted built-in entry cannot come back, and before 1d-2 one year of an Eid cannot be corrected.
 
 ## What the frontend is told, and when
 
@@ -623,8 +647,9 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
   The name of a built-in day now comes from the API, not from the frontend's translations.
 - **After the review of 1c-2, a `handoff` for 0.27.0:** the two suggestion operations, that a suggestion counts nowhere until it is picked, and that a new company has no day off until someone picks, so the calendar screen needs an empty state that leads to the suggestions.
   It also says that Acme's list of 2026 is now empty, that its list of 2027 has all five, and that its record of changes starts with five more events.
-- **After the review of 1d, a `handoff` for 0.29.0:** the two operations, `repeatYear`, `changed`, `droppedYears`, and two new events.
-- **After the review of 1e, a `handoff` for 0.30.0:** the 366-day refusal.
+- **After the review of 1d-2, one `handoff` for 0.29.0 and 0.30.0:** the two operations, `repeatYear`, `changed`, `droppedYears`, two new events, and the 409 of a year that cannot be put back.
+  Both are additions; 0.29.0 alone gives the client nothing to build.
+- **After the review of 1e, a `handoff` for 0.31.0:** the 366-day refusal.
 - **After each merge that changed the contract, once CI is green:** `contract_sha` in `.product-sync`.
 - #112 is closed after 1e is merged, with a comment that says what differs from the proposal.
 
@@ -652,7 +677,7 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
   The owner chose this knowingly; the handoff for 0.27.0 asks for an empty state that leads to the suggestions, and picking late moves the open deadlines at once.
 - **Editing or deleting a yearly entry changes its past years too,** so an open request that crossed one gets another deadline at once.
   That is the settled rule and follows FR-1.6.
-- **A long stack:** six more pull requests wait on three that are not merged yet.
+- **A long stack:** the later pull requests wait on three that are not merged yet.
   Merging the two below first keeps the later moves small.
 
 ## Deferred

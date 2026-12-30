@@ -237,7 +237,15 @@ describe('calendar day routes', () => {
       id,
       builtIn: null,
       ...holiday,
-      occurrences: [{ startDate: '2031-05-04', endDate: '2031-05-04', lengthDays: 1 }],
+      occurrences: [
+        {
+          repeatYear: null,
+          startDate: '2031-05-04',
+          endDate: '2031-05-04',
+          lengthDays: 1,
+          changed: false,
+        },
+      ],
     });
     assertMatchesContract('listCalendarDays', listed);
     const defaultYear = await call('GET', '/calendar/days', admin);
@@ -288,6 +296,42 @@ describe('calendar day routes', () => {
     expect(await datesIn(2027)).toEqual({ yearly: ['2027-02-20'], once: ['2027-02-20'] });
     expect(await datesIn(2028)).toEqual({ yearly: ['2028-02-20'], once: [] });
     expect(await datesIn(2040)).toEqual({ yearly: ['2040-02-20'], once: [] });
+  });
+
+  it('names each period of a yearly holiday across New Year by the year it starts in', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const added = await call('POST', '/calendar/days', admin, {
+      ...holiday,
+      startDate: '2026-12-30',
+      lengthDays: 4,
+      repeats: 'yearly',
+    });
+
+    const listed = await call('GET', '/calendar/days?year=2027', admin);
+
+    assertMatchesContract('listCalendarDays', listed);
+    expect(listed.json().items).toEqual([
+      expect.objectContaining({
+        id: added.json().id,
+        occurrences: [
+          {
+            repeatYear: 2026,
+            startDate: '2026-12-30',
+            endDate: '2027-01-02',
+            lengthDays: 4,
+            changed: false,
+          },
+          {
+            repeatYear: 2027,
+            startDate: '2027-12-30',
+            endDate: '2028-01-02',
+            lengthDays: 4,
+            changed: false,
+          },
+        ],
+      }),
+    ]);
   });
 
   it('answers 422 with the field code for hours and for an overlap, and accepts a season over Ramadan', async () => {
@@ -442,10 +486,26 @@ describe('calendar suggestion routes', () => {
     expect(picked.statusCode).toBe(201);
 
     expect(await occurrencesOf(2027)).toEqual([
-      [{ startDate: '2027-03-09', endDate: '2027-03-12', lengthDays: 4 }],
+      [
+        {
+          repeatYear: 1448,
+          startDate: '2027-03-09',
+          endDate: '2027-03-12',
+          lengthDays: 4,
+          changed: false,
+        },
+      ],
     ]);
     expect(await occurrencesOf(2028)).toEqual([
-      [{ startDate: '2028-02-26', endDate: '2028-02-29', lengthDays: 4 }],
+      [
+        {
+          repeatYear: 1449,
+          startDate: '2028-02-26',
+          endDate: '2028-02-29',
+          lengthDays: 4,
+          changed: false,
+        },
+      ],
     ]);
   });
 
@@ -495,14 +555,14 @@ describe('calendar suggestion routes', () => {
       201,
     );
 
-    for (const [year, startDate, endDate] of [
-      [2027, '2027-05-16', '2027-05-19'],
-      [2028, '2028-05-05', '2028-05-08'],
+    for (const [year, repeatYear, startDate, endDate] of [
+      [2027, 1448, '2027-05-16', '2027-05-19'],
+      [2028, 1449, '2028-05-05', '2028-05-08'],
     ]) {
       const listed = await call('GET', `/calendar/days?year=${year}`, admin);
       const items: { builtIn: string | null; occurrences: object[] }[] = listed.json().items;
       expect(items.find((item) => item.builtIn === 'eid_al_adha')?.occurrences).toEqual([
-        { startDate, endDate, lengthDays: 4 },
+        { repeatYear, startDate, endDate, lengthDays: 4, changed: false },
       ]);
     }
   });
