@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { testActor } from '../../test/support/actors.ts';
+import { companyHoliday } from '../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../test/support/deps.ts';
 import { submitRequest } from '../../test/support/requests.ts';
 import {
@@ -38,20 +39,16 @@ const ref = (user: { id: string; name: string }): PersonShown => ({
 
 type PersonShown = { id: string; name: string; erased: false };
 
-const RAMADAN = {
-  kind: 'ramadan' as const,
-  label: 'ramadan',
+const RAMADAN_HOURS = {
+  kind: 'seasonal_hours' as const,
+  nameAr: 'دوام الشتاء',
+  nameEn: 'Winter hours',
   startDate: '2031-01-01',
-  endDate: '2031-01-30',
+  lengthDays: 30,
+  repeats: 'once' as const,
   hours: { start: '10:00', end: '16:00' },
 };
-const HOLIDAY = {
-  kind: 'holiday' as const,
-  label: 'company_day',
-  startDate: '2031-05-04',
-  endDate: '2031-05-04',
-  hours: null,
-};
+const HOLIDAY = companyHoliday('2031-05-04');
 
 async function refusalOf(work: Promise<unknown>) {
   const error = await work.then(
@@ -89,7 +86,7 @@ describe('listAuditEvents', () => {
       workingHours: { start: '09:00', end: '15:00' },
     });
     const dayId = await addCalendarDay(t.deps, admin, HOLIDAY);
-    await updateCalendarDay(t.deps, admin, { dayId, ...RAMADAN });
+    await updateCalendarDay(t.deps, admin, { dayId, ...RAMADAN_HOURS });
     await removeCalendarDay(t.deps, admin, { dayId });
     await updateSlaPolicy(t.deps, admin, {
       serviceType: 'legal_opinion',
@@ -127,7 +124,15 @@ describe('listAuditEvents', () => {
   });
 
   it('lists every code once with its actor and the data keys the contract lists', () => {
-    const dayKeys = ['kind', 'label', 'startDate', 'endDate', 'startTime', 'endTime'];
+    const dayKeys = [
+      'kind',
+      'builtIn',
+      'repeats',
+      'startDate',
+      'lengthDays',
+      'startTime',
+      'endTime',
+    ];
     const pair = (names: string[]) => names.flatMap((n) => [`from${n}`, `to${n}`]);
     const expected: Record<string, string[]> = {
       'email_domain.added': ['domain'],
@@ -135,14 +140,11 @@ describe('listAuditEvents', () => {
       'calendar.updated': pair(['Timezone', 'WorkDays', 'StartTime', 'EndTime']),
       'calendar_day.added': dayKeys,
       'calendar_day.removed': dayKeys,
-      'calendar_day.updated': pair([
-        'Kind',
-        'Label',
-        'StartDate',
-        'EndDate',
-        'StartTime',
-        'EndTime',
-      ]),
+      'calendar_day.updated': [
+        'builtIn',
+        'namesChanged',
+        ...pair(['Kind', 'Repeats', 'StartDate', 'LengthDays', 'StartTime', 'EndTime']),
+      ],
       'sla_policy.updated': [
         'serviceType',
         'priority',
@@ -191,7 +193,7 @@ describe('listAuditEvents', () => {
     });
     expect(by('calendar_day.updated')?.data).toMatchObject({
       fromKind: 'holiday',
-      toKind: 'ramadan',
+      toKind: 'seasonal_hours',
       fromStartTime: null,
       toStartTime: '10:00',
     });
@@ -310,6 +312,37 @@ describe('listAuditEvents of an old gc.appointed', () => {
       user: { id: own.handlerOne.id, name: stored.name, erased: false },
       previousGc: null,
     });
+  });
+});
+
+describe('listAuditEvents of calendar events written before 0.26.0', () => {
+  it('lists an old event with its label, endDate, and kind ramadan as they were', async () => {
+    const own = await makeTenantWithoutSection(t.deps);
+    const data = {
+      kind: 'ramadan',
+      label: 'ramadan',
+      startDate: '2027-02-08',
+      endDate: '2027-03-09',
+      startTime: '10:00',
+      endTime: '16:00',
+    };
+    await t.deps.db.transaction().execute((tx) =>
+      recordAuditEvent(
+        { db: tx, now: t.deps.now },
+        {
+          tenantId: own.tenantId,
+          actorId: own.tenantAdmin.id,
+          action: 'calendar_day.added',
+          targetType: 'calendar_day',
+          targetId: '01933b71-0000-7000-8000-0000000000c1',
+          data,
+        },
+      ),
+    );
+
+    const { items } = await listAuditEvents(t.deps, adminOf(own), { limit: 100 });
+
+    expect(items.find((event) => event.action === 'calendar_day.added')?.data).toEqual(data);
   });
 });
 

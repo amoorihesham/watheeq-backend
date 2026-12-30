@@ -8,7 +8,7 @@ import { deleteCalendarDay, findCalendarDay, findWorkingCalendarForUpdate } from
 import { toCalendarDayView } from '../settings.ts';
 
 /**
- * Removes a holiday or Ramadan range, a past one too (FR-1.3); every clock recomputes and an
+ * Removes a holiday or seasonal hours, a past one too (FR-1.3); every clock recomputes and an
  * alert already sent stays sent. Another tenant's ID is `not_found` (404 before 403, codebase.md
  * section 5). Only an allowed caller locks the calendar row, like every calendar write, and reads
  * the day again under it, so the event holds the values that were really removed.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addCalendarDay } from '../src/organization/commands/add-calendar-day.ts';
 import { removeCalendarDay } from '../src/organization/commands/remove-calendar-day.ts';
+import { updateCalendarDay } from '../src/organization/commands/update-calendar-day.ts';
 import { fixedNow } from '../src/platform/time/now.ts';
 import { acceptRequest } from '../src/requests/commands/accept-request.ts';
 import {
@@ -40,6 +41,13 @@ import { makeTenant } from './support/tenant.ts';
  * Thursday 12 Nov 14:00: 180 minutes remain on the Thursday (14:00 to 17:00), and the other 300
  * run Sunday 15 Nov from 08:00 to 13:00, so the notice deadline is 2026-11-15T10:00:00Z. With a
  * holiday on Sunday 15 the 300 minutes run on Monday 16 Nov: 13:00, 2026-11-16T10:00:00Z.
+ *
+ * Summer hours of 07:00 to 14:00 (420 minutes) from Thursday 2027-07-01 for 62 days, and the same
+ * request accepted Wednesday 2027-06-30 14:00, 5400 minutes to count:
+ *   without the season: Wednesday gives 180 (5220 left); nine days of 540, Thu 1 Jul to Tue 13,
+ *   give 4860 (360 left); Wednesday 14 from 08:00 ends at 14:00, 2027-07-14T11:00:00Z.
+ *   with it: Wednesday gives 180 (5220 left); twelve days of 420, Thu 1 to Sun 18 Jul, give 5040
+ *   (180 left); Monday 19 from 07:00 ends at 10:00, 2027-07-19T07:00:00Z.
  */
 const SUN_8_0800 = '2026-11-08T08:00:00+03:00'; // accepted here, the clock's start
 const SUN_8_1000 = '2026-11-08T10:00:00+03:00'; // a reading, before the sweep has anything to fire
@@ -218,6 +226,49 @@ describe('calendar edits against running clocks and alerts', () => {
     });
     expect(await levelsAt(tenant, id, FRI_20_1200)).toEqual([]);
     expect(await escalationRows(id)).toEqual([]);
+  });
+
+  it('a one-time holiday made yearly takes the same date off in its second year, and back again', async () => {
+    const tenant = await newTenant();
+    const admin = adminOf(tenant);
+    const holiday = companyHoliday('2025-11-15');
+    const dayId = await addCalendarDay(depsAt(SUN_8_1000), admin, holiday);
+    const id = await openAt(tenant, SUN_8_0800);
+
+    // A holiday of 2025 alone changes nothing: due Thursday 19 17:00, and 70% Monday 16 17:00.
+    expect((await clockOf(tenant, id, SUN_8_1000))?.deadlineAt).toBe('2026-11-19T14:00:00.000Z');
+    expect(await levelsAt(tenant, id, MON_16_1701)).toEqual(['sla_at_risk']);
+    const firedRows = await escalationRows(id);
+
+    // Yearly, it takes Sunday 2026-11-15 off.
+    await updateCalendarDay(depsAt(MON_16_1701), admin, { dayId, ...holiday, repeats: 'yearly' });
+    expect((await clockOf(tenant, id, MON_16_1701))?.deadlineAt).toBe('2026-11-22T14:00:00.000Z');
+    expect(await levelsAt(tenant, id, MON_16_1701)).toEqual([]);
+    expect(await escalationRows(id)).toEqual(firedRows);
+
+    await updateCalendarDay(depsAt(MON_16_1701), admin, { dayId, ...holiday });
+    expect((await clockOf(tenant, id, MON_16_1701))?.deadlineAt).toBe('2026-11-19T14:00:00.000Z');
+    expect(await levelsAt(tenant, id, MON_16_1701)).toEqual([]);
+    expect(await escalationRows(id)).toEqual(firedRows);
+  });
+
+  it('a season added across a running clock counts each of its days as its own hours', async () => {
+    const tenant = await newTenant();
+    const wed = '2027-06-30T14:00:00+03:00';
+    const id = await openAt(tenant, wed);
+    expect((await clockOf(tenant, id, wed))?.deadlineAt).toBe('2027-07-14T11:00:00.000Z');
+
+    await addCalendarDay(depsAt(wed), adminOf(tenant), {
+      kind: 'seasonal_hours',
+      nameAr: 'دوام الصيف',
+      nameEn: 'Summer hours',
+      startDate: '2027-07-01',
+      lengthDays: 62,
+      repeats: 'once',
+      hours: { start: '07:00', end: '14:00' },
+    });
+
+    expect((await clockOf(tenant, id, wed))?.deadlineAt).toBe('2027-07-19T07:00:00.000Z');
   });
 
   it('the sweep pass after a calendar edit logs info under one second, with no warning', async () => {

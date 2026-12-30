@@ -105,6 +105,17 @@ describe('createTenant', () => {
     });
     // The same rows a provisioned tenant holds: both come from one builder.
     expect(created).toEqual(await rowsOf(reference.tenantId));
+    // The working calendar carries no names, so the stored rows are compared for them.
+    const namesOf = (id: string) =>
+      t.deps.db
+        .selectFrom('calendar_days')
+        .select(['built_in', 'name_ar', 'name_en'])
+        .where('tenant_id', '=', id)
+        .orderBy('built_in')
+        .execute();
+    const names = await namesOf(tenantId);
+    expect(names).toHaveLength(5);
+    expect(names).toEqual(await namesOf(reference.tenantId));
 
     expect(
       await t.deps.db.selectFrom('tenants').select('name').where('id', '=', tenantId).execute(),

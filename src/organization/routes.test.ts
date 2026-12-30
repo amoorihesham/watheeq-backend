@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { builtInDay } from '../../test/support/calendar-days.ts';
 import { assertMatchesContract } from '../../test/support/contract-response.ts';
 import { DEMO_INSTANT, liveDay, useTestDeps } from '../../test/support/deps.ts';
 import { addActiveOperator } from '../../test/support/operators.ts';
@@ -203,10 +204,21 @@ describe('calendar routes', () => {
 describe('calendar day routes', () => {
   const holiday = {
     kind: 'holiday',
-    label: 'company_day',
+    nameAr: 'إجازة الشركة',
+    nameEn: 'Company holiday',
     startDate: '2031-05-04',
-    endDate: '2031-05-04',
+    lengthDays: 1,
+    repeats: 'once',
     hours: null,
+  };
+  const season = {
+    ...holiday,
+    kind: 'seasonal_hours',
+    nameAr: 'دوام الشتاء',
+    nameEn: 'Winter hours',
+    startDate: '2031-01-01',
+    lengthDays: 30,
+    hours: { start: '10:00', end: '16:00' },
   };
 
   it('adds, lists, changes, and removes a day, each reply valid to the contract', async () => {
@@ -215,22 +227,27 @@ describe('calendar day routes', () => {
 
     const added = await call('POST', '/calendar/days', admin, holiday);
     expect(added.statusCode).toBe(201);
-    expect(added.json()).toEqual({ id: expect.any(String), ...holiday });
+    expect(added.json()).toEqual({ id: expect.any(String), builtIn: null, ...holiday });
     assertMatchesContract('addCalendarDay', added);
     const id = added.json().id;
 
     const listed = await call('GET', '/calendar/days?year=2031', admin);
     expect(listed.statusCode).toBe(200);
-    expect(listed.json().items).toContainEqual({ id, ...holiday });
+    expect(listed.json().items).toContainEqual({
+      id,
+      builtIn: null,
+      ...holiday,
+      occurrences: [{ startDate: '2031-05-04', endDate: '2031-05-04', lengthDays: 1 }],
+    });
     assertMatchesContract('listCalendarDays', listed);
     const defaultYear = await call('GET', '/calendar/days', admin);
     expect(defaultYear.statusCode).toBe(200);
     assertMatchesContract('listCalendarDays', defaultYear);
 
-    const changed = { ...holiday, label: 'moved_day', endDate: '2031-05-05' };
+    const changed = { ...holiday, nameEn: 'Moved day', lengthDays: 2 };
     const put = await call('PUT', `/calendar/days/${id}`, admin, changed);
     expect(put.statusCode).toBe(200);
-    expect(put.json()).toEqual({ id, ...changed });
+    expect(put.json()).toEqual({ id, builtIn: null, ...changed });
     assertMatchesContract('updateCalendarDay', put);
 
     const removed = await call('DELETE', `/calendar/days/${id}`, admin);
@@ -244,7 +261,36 @@ describe('calendar day routes', () => {
     assertMatchesContract('updateCalendarDay', missing);
   });
 
-  it('answers 422 with the field code for hours and for an overlap', async () => {
+  it('lists a yearly anniversary in 2027, 2028, and 2040 but not 2026, and a once one in 2027 only', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const anniversary = {
+      ...holiday,
+      nameAr: 'ذكرى التأسيس',
+      nameEn: 'Company anniversary',
+      startDate: '2027-02-20',
+    };
+    const add = async (repeats: string) =>
+      (await call('POST', '/calendar/days', admin, { ...anniversary, repeats })).json().id;
+    const yearly = await add('yearly');
+    const once = await add('once');
+
+    const datesIn = async (year: number) => {
+      const res = await call('GET', `/calendar/days?year=${year}`, admin);
+      assertMatchesContract('listCalendarDays', res);
+      const items: { id: string; occurrences: { startDate: string }[] }[] = res.json().items;
+      const of = (id: string) =>
+        items.filter((i) => i.id === id).flatMap((i) => i.occurrences.map((o) => o.startDate));
+      return { yearly: of(yearly), once: of(once) };
+    };
+
+    expect(await datesIn(2026)).toEqual({ yearly: [], once: [] });
+    expect(await datesIn(2027)).toEqual({ yearly: ['2027-02-20'], once: ['2027-02-20'] });
+    expect(await datesIn(2028)).toEqual({ yearly: ['2028-02-20'], once: [] });
+    expect(await datesIn(2040)).toEqual({ yearly: ['2040-02-20'], once: [] });
+  });
+
+  it('answers 422 with the field code for hours and for an overlap, and accepts a season over Ramadan', async () => {
     const own = await makeTenant(t.deps);
     const admin = own.tenantAdmin.email;
 
@@ -256,22 +302,64 @@ describe('calendar day routes', () => {
     expect(hours.json().errors).toEqual([{ field: 'hours', code: 'invalid_value' }]);
     assertMatchesContract('addCalendarDay', hours);
 
-    const ramadan = {
-      kind: 'ramadan',
-      label: 'ramadan',
-      startDate: '2031-01-01',
-      endDate: '2031-01-30',
-      hours: { start: '10:00', end: '16:00' },
-    };
-    expect((await call('POST', '/calendar/days', admin, ramadan)).statusCode).toBe(201);
+    expect((await call('POST', '/calendar/days', admin, season)).statusCode).toBe(201);
     const overlap = await call('POST', '/calendar/days', admin, {
-      ...ramadan,
+      ...season,
       startDate: '2031-01-30',
-      endDate: '2031-02-02',
+      lengthDays: 4,
     });
     expect(overlap.statusCode).toBe(422);
     expect(overlap.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
     assertMatchesContract('addCalendarDay', overlap);
+
+    // The built-in Ramadan starts on 2027-02-08, and a season may run over it.
+    await builtInDay(t.deps.db, own.tenantId, 'ramadan');
+    const over = await call('POST', '/calendar/days', admin, {
+      ...season,
+      startDate: '2027-02-01',
+    });
+    expect(over.statusCode).toBe(201);
+  });
+
+  /** The 422 errors of adding the holiday with `change`; an `undefined` value leaves the key out. */
+  async function errorsOf(email: string, change: object) {
+    const res = await call('POST', '/calendar/days', email, { ...holiday, ...change });
+    expect(res.statusCode).toBe(422);
+    assertMatchesContract('addCalendarDay', res);
+    return res.json().errors;
+  }
+
+  it.each([
+    ['label', 'company_day'],
+    ['endDate', '2031-05-04'],
+    ['builtIn', 'national_day'],
+    ['occurrences', []],
+  ])('answers unknown_field when %s is sent', async (field, value) => {
+    expect(await errorsOf(tenant.tenantAdmin.email, { [field]: value })).toEqual([
+      { field, code: 'unknown_field' },
+    ]);
+  });
+
+  it.each(['kind', 'nameAr', 'nameEn', 'startDate', 'lengthDays', 'repeats', 'hours'])(
+    'answers required when %s is left out',
+    async (field) => {
+      expect(await errorsOf(tenant.tenantAdmin.email, { [field]: undefined })).toEqual([
+        { field, code: 'required' },
+      ]);
+    },
+  );
+
+  it.each([
+    ['nameEn', '', 'too_short'],
+    ['nameEn', 'a'.repeat(101), 'too_long'],
+    ['nameEn', 'Eid\u202eDay', 'invalid_format'],
+    ['nameAr', '   ', 'required'],
+    ['lengthDays', 0, 'too_small'],
+    ['lengthDays', 367, 'too_large'],
+    ['kind', 'ramadan', 'invalid_value'],
+    ['repeats', 'monthly', 'invalid_value'],
+  ])('answers 422 on %s = %j with %s', async (field, value, code) => {
+    expect(await errorsOf(tenant.tenantAdmin.email, { [field]: value })).toEqual([{ field, code }]);
   });
 
   it('answers 422, not 500, for a year outside 1970 to 2200', async () => {
@@ -283,18 +371,6 @@ describe('calendar day routes', () => {
     }
     const ok = await call('GET', '/calendar/days?year=2200', tenant.tenantAdmin.email);
     expect(ok.statusCode).toBe(200);
-  });
-
-  it('answers 422 for a label that is not a lowercase code', async () => {
-    const own = await makeTenant(t.deps);
-
-    const res = await call('POST', '/calendar/days', own.tenantAdmin.email, {
-      ...holiday,
-      label: 'Eid Day',
-    });
-
-    expect(res.statusCode).toBe(422);
-    assertMatchesContract('addCalendarDay', res);
   });
 
   it('answers 403 to the GC and a handler, and 401 without a session', async () => {

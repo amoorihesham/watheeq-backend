@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../../../test/support/actors.ts';
+import { builtInDay } from '../../../test/support/calendar-days.ts';
 import { useTestDeps } from '../../../test/support/deps.ts';
 import { heldOpen, waitForLockWaiters } from '../../../test/support/lock-waiters.ts';
 import { makeTenant } from '../../../test/support/tenant.ts';
@@ -16,16 +17,30 @@ const adminOf = (tenant: Tenant) =>
 
 const holiday = {
   kind: 'holiday' as const,
-  label: 'company_day',
+  nameAr: 'إجازة الشركة',
+  nameEn: 'Company holiday',
   startDate: '2031-05-04',
-  endDate: '2031-05-04',
+  lengthDays: 1,
+  repeats: 'once' as const,
   hours: null,
 };
-const ramadan = {
-  kind: 'ramadan' as const,
-  label: 'ramadan',
+const season = {
+  kind: 'seasonal_hours' as const,
+  nameAr: 'دوام الشتاء',
+  nameEn: 'Winter hours',
   startDate: '2031-01-01',
-  endDate: '2031-01-30',
+  lengthDays: 30,
+  repeats: 'once' as const,
+  hours: { start: '10:00', end: '16:00' },
+};
+/** The built-in Ramadan as it is stored, to send back with a change. */
+const ramadan = {
+  kind: 'seasonal_hours' as const,
+  nameAr: 'رمضان',
+  nameEn: 'Ramadan',
+  startDate: '2027-02-08',
+  lengthDays: 30,
+  repeats: 'yearly' as const,
   hours: { start: '10:00', end: '16:00' },
 };
 
@@ -39,6 +54,9 @@ const updateEvents = (tenant: Tenant) =>
     .where('tenant_id', '=', tenant.tenantId)
     .where('action', '=', 'calendar_day.updated')
     .execute();
+
+const rowOf = (id: string) =>
+  t.deps.db.selectFrom('calendar_days').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
 
 async function refusalOf(work: Promise<unknown>) {
   const error = await work.then(
@@ -57,17 +75,19 @@ describe('updateCalendarDay', () => {
     await updateCalendarDay(t.deps, adminOf(own), {
       dayId,
       ...holiday,
-      label: 'moved_day',
+      nameEn: ' Moved day ',
       startDate: '2031-05-05',
-      endDate: '2031-05-06',
+      lengthDays: 2,
     });
 
     expect((await daysOf(own)).find((d) => d.id === dayId)).toEqual({
       id: dayId,
+      builtIn: null,
       ...holiday,
-      label: 'moved_day',
+      nameEn: 'Moved day',
       startDate: '2031-05-05',
-      endDate: '2031-05-06',
+      lengthDays: 2,
+      occurrences: [{ startDate: '2031-05-05', endDate: '2031-05-06', lengthDays: 2 }],
     });
     expect(await updateEvents(own)).toEqual([
       {
@@ -75,43 +95,142 @@ describe('updateCalendarDay', () => {
         target_type: 'calendar_day',
         target_id: dayId,
         data: {
+          builtIn: null,
           fromKind: 'holiday',
           toKind: 'holiday',
-          fromLabel: 'company_day',
-          toLabel: 'moved_day',
+          fromRepeats: 'once',
+          toRepeats: 'once',
           fromStartDate: '2031-05-04',
           toStartDate: '2031-05-05',
-          fromEndDate: '2031-05-04',
-          toEndDate: '2031-05-06',
+          fromLengthDays: 1,
+          toLengthDays: 2,
           fromStartTime: null,
           toStartTime: null,
           fromEndTime: null,
           toEndTime: null,
+          namesChanged: true,
         },
       },
     ]);
   });
 
-  it('does not count the Ramadan range as overlapping itself', async () => {
+  it('records a new name only as namesChanged, with neither name in the event', async () => {
     const own = await makeTenant(t.deps);
-    const dayId = await addCalendarDay(t.deps, adminOf(own), ramadan);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), holiday);
 
     await updateCalendarDay(t.deps, adminOf(own), {
       dayId,
-      ...ramadan,
-      endDate: '2031-01-31',
+      ...holiday,
+      nameAr: 'ذكرى التأسيس',
+      nameEn: 'Company anniversary',
+    });
+
+    const [event] = await updateEvents(own);
+    expect(event?.data).toEqual({
+      builtIn: null,
+      fromKind: 'holiday',
+      toKind: 'holiday',
+      fromRepeats: 'once',
+      toRepeats: 'once',
+      fromStartDate: '2031-05-04',
+      toStartDate: '2031-05-04',
+      fromLengthDays: 1,
+      toLengthDays: 1,
+      fromStartTime: null,
+      toStartTime: null,
+      fromEndTime: null,
+      toEndTime: null,
+      namesChanged: true,
+    });
+    const text = JSON.stringify(event);
+    for (const name of ['إجازة الشركة', 'Company holiday', 'ذكرى التأسيس', 'Company anniversary']) {
+      expect(text).not.toContain(name);
+    }
+  });
+
+  it('records a change of length with namesChanged false', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), holiday);
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...holiday, lengthDays: 3 });
+
+    expect((await updateEvents(own))[0]?.data).toMatchObject({
+      toLengthDays: 3,
+      namesChanged: false,
+    });
+  });
+
+  it('leaves the row as it was when an item of a later year is sent back', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), {
+      ...holiday,
+      startDate: '2027-02-20',
+      repeats: 'yearly',
+    });
+    const before = await rowOf(dayId);
+    const item = (await daysOf(own, 2028)).find((d) => d.id === dayId);
+    if (!item) throw new Error('The entry is not in the list of 2028');
+    const { id: _, builtIn: __, occurrences, ...sent } = item;
+    expect(occurrences.map((o) => o.startDate)).toEqual(['2028-02-20']);
+
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...sent });
+
+    expect(await rowOf(dayId)).toEqual(before);
+    expect((await daysOf(own, 2027)).map((d) => d.id)).toContain(dayId);
+  });
+
+  it('does not count a season as overlapping itself', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await addCalendarDay(t.deps, adminOf(own), season);
+
+    await updateCalendarDay(t.deps, adminOf(own), {
+      dayId,
+      ...season,
+      lengthDays: 31,
       hours: { start: '09:00', end: '15:00' },
     });
 
     expect((await daysOf(own)).find((d) => d.id === dayId)).toMatchObject({
-      endDate: '2031-01-31',
+      lengthDays: 31,
       hours: { start: '09:00', end: '15:00' },
+    });
+  });
+
+  it('refuses the built-in Ramadan as a holiday, and lets it have 29 days, keeping its mark', async () => {
+    const own = await makeTenant(t.deps);
+    const dayId = await builtInDay(t.deps.db, own.tenantId, 'ramadan');
+
+    const refusal = await refusalOf(
+      updateCalendarDay(t.deps, adminOf(own), {
+        dayId,
+        ...ramadan,
+        kind: 'holiday',
+        hours: null,
+      }),
+    );
+    await updateCalendarDay(t.deps, adminOf(own), { dayId, ...ramadan, lengthDays: 29 });
+
+    expect(refusal.errors).toEqual([{ field: 'kind', code: 'invalid_value' }]);
+    expect(await rowOf(dayId)).toMatchObject({
+      kind: 'seasonal_hours',
+      built_in: 'ramadan',
+      length_days: 29,
+    });
+    expect((await updateEvents(own))[0]?.data).toMatchObject({
+      builtIn: 'ramadan',
+      namesChanged: false,
     });
   });
 
   it.each([
     ['hours on a holiday', { hours: { start: '09:00', end: '12:00' } }, 'hours', 'invalid_value'],
-    ['an end date before the start', { endDate: '2031-05-03' }, 'endDate', 'invalid_value'],
+    [
+      'a once entry of 366 days made yearly',
+      { lengthDays: 366, repeats: 'yearly' as const },
+      'lengthDays',
+      'invalid_value',
+    ],
+    ['a name of only spaces', { nameEn: '  ' }, 'nameEn', 'required'],
   ])('refuses %s with 422 and leaves the day as it was', async (_name, change, field, code) => {
     const own = await makeTenant(t.deps);
     const dayId = await addCalendarDay(t.deps, adminOf(own), holiday);
@@ -125,21 +244,20 @@ describe('updateCalendarDay', () => {
     expect(await updateEvents(own)).toEqual([]);
   });
 
-  it('refuses a Ramadan range moved onto another one with 422 overlaps', async () => {
+  it('refuses a season moved onto another one with 422 overlaps', async () => {
     const own = await makeTenant(t.deps);
-    await addCalendarDay(t.deps, adminOf(own), ramadan);
+    await addCalendarDay(t.deps, adminOf(own), season);
     const second = await addCalendarDay(t.deps, adminOf(own), {
-      ...ramadan,
+      ...season,
       startDate: '2031-03-01',
-      endDate: '2031-03-30',
     });
 
     const refusal = await refusalOf(
       updateCalendarDay(t.deps, adminOf(own), {
         dayId: second,
-        ...ramadan,
+        ...season,
         startDate: '2031-01-30',
-        endDate: '2031-02-02',
+        lengthDays: 4,
       }),
     );
 
@@ -154,7 +272,7 @@ describe('updateCalendarDay', () => {
     const mine = await addCalendarDay(t.deps, adminOf(own), holiday);
 
     const crossed = await refusalOf(
-      updateCalendarDay(t.deps, adminOf(own), { dayId: theirs, ...holiday, label: 'taken' }),
+      updateCalendarDay(t.deps, adminOf(own), { dayId: theirs, ...holiday, nameEn: 'taken' }),
     );
     const unknown = await refusalOf(
       updateCalendarDay(t.deps, adminOf(own), {
@@ -172,7 +290,7 @@ describe('updateCalendarDay', () => {
     expect(crossed).toMatchObject({ kind: 'not_found' });
     expect(unknown).toMatchObject({ kind: 'not_found' });
     expect(gc).toMatchObject({ kind: 'forbidden' });
-    expect((await daysOf(other)).find((d) => d.id === theirs)?.label).toBe('company_day');
+    expect((await daysOf(other)).find((d) => d.id === theirs)?.nameEn).toBe('Company holiday');
   });
 
   // Guard: the unlocked findCalendarDay read before the permission check in update-calendar-day.ts.
@@ -190,7 +308,7 @@ describe('updateCalendarDay', () => {
     const call = updateCalendarDay(t.deps, testActor(own.tenantId, own.gc.id, ['gc']), {
       dayId,
       ...holiday,
-      label: 'taken',
+      nameEn: 'taken',
     });
     let timer: NodeJS.Timeout | undefined;
     const gaveUp = new Promise<never>((_, reject) => {
@@ -210,17 +328,16 @@ describe('updateCalendarDay', () => {
     await held.done;
 
     expect(refusal).toMatchObject({ kind: 'forbidden', code: 'forbidden' });
-    expect((await daysOf(own)).find((d) => d.id === dayId)?.label).toBe('company_day');
+    expect((await daysOf(own)).find((d) => d.id === dayId)?.nameEn).toBe('Company holiday');
   });
 
   // Guard: the findWorkingCalendarForUpdate call in update-calendar-day.ts (a lock the other
   // calendar commands also take in their own files; this test removes only this command's call).
-  it('ends with one success and one 422 when a range is moved onto one being added', async () => {
+  it('ends with one success and one 422 when a season is moved onto one being added', async () => {
     const own = await makeTenant(t.deps);
     const moved = await addCalendarDay(t.deps, adminOf(own), {
-      ...ramadan,
+      ...season,
       startDate: '2031-03-01',
-      endDate: '2031-03-30',
     });
     const held = await heldOpen(t.deps.db, (tx) =>
       tx
@@ -230,14 +347,14 @@ describe('updateCalendarDay', () => {
         .forUpdate()
         .execute(),
     );
-    // Alone, either call would succeed; together their ranges overlap on 2031-01-20 to 01-30.
+    // Alone, either call would succeed; together their seasons share 2031-01-20 to 01-30.
     const move = updateCalendarDay(t.deps, adminOf(own), {
       dayId: moved,
-      ...ramadan,
+      ...season,
       startDate: '2031-01-20',
-      endDate: '2031-02-10',
+      lengthDays: 22,
     });
-    const add = addCalendarDay(t.deps, adminOf(own), ramadan);
+    const add = addCalendarDay(t.deps, adminOf(own), season);
     const settled = Promise.allSettled([move, add]);
     try {
       // Without the lock nobody waits there, and the wait fails with "never waited on a lock".
@@ -256,16 +373,17 @@ describe('updateCalendarDay', () => {
       kind: 'invalid',
       errors: [{ field: 'startDate', code: 'overlaps' }],
     });
-    // Add first leaves two ranges (the move is refused); the move first leaves one (the add is).
-    const ranges = (await daysOf(own))
-      .filter((d) => d.kind === 'ramadan')
-      .map((d) => ({ start: d.startDate, end: d.endDate }))
-      .sort((x, y) => x.start.localeCompare(y.start));
-    expect([1, 2]).toContain(ranges.length);
-    for (let i = 1; i < ranges.length; i++) {
-      expect((ranges[i - 1] as { end: string }).end < (ranges[i] as { start: string }).start).toBe(
-        true,
-      );
+    // Add first leaves two seasons (the move is refused); the move first leaves one (the add is).
+    const stored = (await daysOf(own))
+      .filter((d) => d.kind === 'seasonal_hours' && d.builtIn === null)
+      .flatMap((d) => d.occurrences)
+      .sort((x, y) => x.startDate.localeCompare(y.startDate));
+    expect([1, 2]).toContain(stored.length);
+    for (let i = 1; i < stored.length; i++) {
+      expect(
+        (stored[i - 1] as { endDate: string }).endDate <
+          (stored[i] as { startDate: string }).startDate,
+      ).toBe(true);
     }
   });
 });

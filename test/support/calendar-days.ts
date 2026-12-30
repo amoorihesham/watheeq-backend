@@ -1,4 +1,3 @@
-import { lastDayOf } from '../../src/core/calendar/calendar-day.ts';
 import type { Db } from '../../src/platform/db/db.ts';
 
 /*
@@ -9,14 +8,19 @@ import type { Db } from '../../src/platform/db/db.ts';
 export function companyHoliday(startDate: string, lengthDays = 1) {
   return {
     kind: 'holiday' as const,
-    label: 'company_day',
+    nameAr: 'إجازة الشركة',
+    nameEn: 'Company holiday',
     startDate,
-    endDate: lastDayOf(startDate, lengthDays),
+    lengthDays,
+    repeats: 'once' as const,
     hours: null,
   };
 }
 
-/** Writes an entry straight to the table, with no command and no event, and returns its ID. */
+/**
+ * Writes a one-time entry of the company's own straight to the table, with no command and no event,
+ * and returns its ID. With `hours` it is seasonal hours.
+ */
 export async function insertDay(
   db: Db,
   tenantId: string,
@@ -27,14 +31,32 @@ export async function insertDay(
     .insertInto('calendar_days')
     .values({
       tenant_id: tenantId,
-      kind: hours ? 'ramadan' : 'holiday',
-      label: hours ? 'ramadan' : 'company_day',
+      kind: hours ? 'seasonal_hours' : 'holiday',
+      built_in: null,
+      name_ar: hours ? 'ساعات عمل موسمية' : 'إجازة الشركة',
+      name_en: hours ? 'Seasonal hours' : 'Company holiday',
       start_date: startDate,
-      end_date: lastDayOf(startDate, lengthDays),
+      length_days: lengthDays,
+      repeats: 'once',
       hours_start: hours?.start ?? null,
       hours_end: hours?.end ?? null,
     })
     .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/** The ID of the tenant's stored entry with that built-in mark. */
+export async function builtInDay(
+  db: Db,
+  tenantId: string,
+  builtIn: 'ramadan' | 'eid_al_fitr' | 'eid_al_adha' | 'founding_day' | 'national_day',
+): Promise<string> {
+  const row = await db
+    .selectFrom('calendar_days')
+    .select('id')
+    .where('tenant_id', '=', tenantId)
+    .where('built_in', '=', builtIn)
     .executeTakeFirstOrThrow();
   return row.id;
 }

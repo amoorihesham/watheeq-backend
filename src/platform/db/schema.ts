@@ -5,7 +5,11 @@
 
 import type { ColumnType } from "kysely";
 
-export type CalendarDayKind = "holiday" | "ramadan";
+export type BuiltInDay = "eid_al_adha" | "eid_al_fitr" | "founding_day" | "national_day" | "ramadan";
+
+export type CalendarDayKind = "holiday" | "seasonal_hours";
+
+export type CalendarDayRepeats = "once" | "yearly";
 
 export type ClockPauseKind = "court" | "requester";
 
@@ -84,12 +88,15 @@ export interface AuditEvents {
 }
 
 export interface CalendarDays {
-  end_date: string;
+  built_in: BuiltInDay | null;
   hours_end: string | null;
   hours_start: string | null;
   id: Generated<string>;
   kind: CalendarDayKind;
-  label: string;
+  length_days: number;
+  name_ar: string;
+  name_en: string;
+  repeats: CalendarDayRepeats;
   start_date: string;
   tenant_id: string;
 }

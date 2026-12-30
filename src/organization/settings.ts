@@ -1,16 +1,20 @@
 import type { Actor } from '../core/actor.ts';
+import { lengthInDays, periodsTouching } from '../core/calendar/calendar-day.ts';
 import { type HoursRange, toWeekdays, type Weekday } from '../core/calendar/working-calendar.ts';
 import { Refusal } from '../core/refusal.ts';
 import type { Deps } from '../deps.ts';
 import type { SlaPolicy } from './core/default-sla-policies.ts';
 import { canManageOrg, canReadSla } from './core/policies.ts';
+import type { CalendarDayValues } from './core/settings-events.ts';
 import {
+  type CalendarDayRow,
   findCalendarDay,
-  findCalendarDaysTouching,
+  findCalendarDays,
   findEmailDomains,
   findSlaPolicies,
   findWorkingCalendar,
 } from './queries.ts';
+import { toCalendarDay } from './working-calendar.ts';
 
 export type EmailDomainView = { id: string; domain: string; createdAt: string };
 
@@ -60,25 +64,23 @@ export async function getCalendar({ db }: Pick<Deps, 'db'>, actor: Actor): Promi
   };
 }
 
-export type CalendarDayView = {
-  id: string;
-  kind: 'holiday' | 'ramadan';
-  label: string;
-  startDate: string;
-  endDate: string;
-  hours: HoursRange | null;
+export type CalendarDayView = CalendarDayValues;
+
+export type ListedCalendarDayView = CalendarDayView & {
+  occurrences: { startDate: string; endDate: string; lengthDays: number }[];
 };
 
-type CalendarDayRow = NonNullable<Awaited<ReturnType<typeof findCalendarDay>>>;
-
-/** A stored day as the contract's `CalendarDay` and the event builders show it. */
+/** A stored entry as the contract's `CalendarDay` and the event builders show it. */
 export function toCalendarDayView(row: CalendarDayRow): CalendarDayView {
   return {
     id: row.id,
     kind: row.kind,
-    label: row.label,
+    builtIn: row.built_in,
+    nameAr: row.name_ar,
+    nameEn: row.name_en,
     startDate: row.start_date,
-    endDate: row.end_date,
+    lengthDays: row.length_days,
+    repeats: row.repeats,
     hours:
       row.hours_start !== null && row.hours_end !== null
         ? { start: row.hours_start, end: row.hours_end }
@@ -87,19 +89,32 @@ export function toCalendarDayView(row: CalendarDayRow): CalendarDayView {
 }
 
 /**
- * The tenant's holidays and Ramadan ranges that touch a Gregorian year, for
- * `GET /calendar/days` (FR-1.3). A range from 30 Dec to 2 Jan is listed under both years.
- * Without `year`, the year is the current one in the tenant's time zone.
+ * The tenant's entries with a period that touches a Gregorian year, for `GET /calendar/days`
+ * (FR-1.3), each once with those periods whole, ordered by the first one's start, then the ID.
+ * The periods come from the same function the clock walks, so a list and a deadline cannot
+ * disagree. Without `year`, the year is the current one in the tenant's time zone.
  */
 export async function listCalendarDays(
   { db, now }: Pick<Deps, 'db' | 'now'>,
   actor: Actor,
   query: { year?: number },
-): Promise<{ items: CalendarDayView[] }> {
+): Promise<{ items: ListedCalendarDayView[] }> {
   if (!canManageOrg(actor.permissions)) throw new Refusal('forbidden', 'forbidden');
   const year = query.year ?? (await currentYear({ db, now }, actor.tenantId));
-  const rows = await findCalendarDaysTouching(db, actor.tenantId, year);
-  return { items: rows.map(toCalendarDayView) };
+  const rows = await findCalendarDays(db, actor.tenantId);
+  const listed = rows.flatMap((row) => {
+    const periods = periodsTouching(toCalendarDay(row), year);
+    const [first] = periods;
+    if (!first) return [];
+    const occurrences = periods.map(({ startDate, endDate }) => ({
+      startDate,
+      endDate,
+      lengthDays: lengthInDays(startDate, endDate),
+    }));
+    return [{ start: first.startDate, item: { ...toCalendarDayView(row), occurrences } }];
+  });
+  listed.sort((a, b) => a.start.localeCompare(b.start) || a.item.id.localeCompare(b.item.id));
+  return { items: listed.map(({ item }) => item) };
 }
 
 async function currentYear({ db, now }: Pick<Deps, 'db' | 'now'>, tenantId: string) {

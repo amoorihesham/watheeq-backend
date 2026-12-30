@@ -1,7 +1,7 @@
-import { type CalendarDay, isBuiltInDay, lengthInDays } from '../core/calendar/calendar-day.ts';
+import type { CalendarDay } from '../core/calendar/calendar-day.ts';
 import { toWeekdays, type WorkingCalendar } from '../core/calendar/working-calendar.ts';
 import type { Db } from '../platform/db/db.ts';
-import { findCalendarDays, findWorkingCalendar } from './queries.ts';
+import { type CalendarDayRow, findCalendarDays, findWorkingCalendar } from './queries.ts';
 
 /**
  * The tenant's working calendar as it is now (FR-1.2, FR-1.3). Clocks read it on every request
@@ -19,26 +19,27 @@ export async function getWorkingCalendar(db: Db, tenantId: string): Promise<Work
     timeZone: calendar.time_zone,
     workDays: toWeekdays(calendar.work_days),
     workingHours: { start: calendar.working_start, end: calendar.working_end },
-    // The table holds one-time rows: seasonal hours are stored as `ramadan`, and a built-in mark
-    // as the label.
-    days: days.map((day): CalendarDay => {
-      const entry = {
-        builtIn: isBuiltInDay(day.label) ? day.label : null,
-        startDate: day.start_date,
-        lengthDays: lengthInDays(day.start_date, day.end_date),
-        repeats: 'once' as const,
-        changedYears: [],
-      };
-      if (day.kind === 'holiday') return { ...entry, kind: 'holiday' };
-      // The table's check guarantees Ramadan rows carry both hours.
-      if (day.hours_start === null || day.hours_end === null) {
-        throw new Error(`Ramadan range ${day.start_date} has no hours`);
-      }
-      return {
-        ...entry,
-        kind: 'seasonal_hours',
-        hours: { start: day.hours_start, end: day.hours_end },
-      };
-    }),
+    days: days.map(toCalendarDay),
+  };
+}
+
+/** A stored entry as the calendar's pure rules read it. */
+export function toCalendarDay(row: CalendarDayRow): CalendarDay {
+  const entry = {
+    builtIn: row.built_in,
+    startDate: row.start_date,
+    lengthDays: row.length_days,
+    repeats: row.repeats,
+    changedYears: [],
+  };
+  if (row.kind === 'holiday') return { ...entry, kind: 'holiday' };
+  // The table's check guarantees seasonal rows carry both hours.
+  if (row.hours_start === null || row.hours_end === null) {
+    throw new Error(`Seasonal hours from ${row.start_date} have no hours`);
+  }
+  return {
+    ...entry,
+    kind: 'seasonal_hours',
+    hours: { start: row.hours_start, end: row.hours_end },
   };
 }

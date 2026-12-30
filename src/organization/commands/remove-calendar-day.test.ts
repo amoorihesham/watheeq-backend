@@ -16,9 +16,11 @@ const adminOf = (tenant: Tenant) =>
 
 const past = {
   kind: 'holiday' as const,
-  label: 'old_day',
+  nameAr: 'يوم قديم',
+  nameEn: 'Old day',
   startDate: '2001-03-05',
-  endDate: '2001-03-06',
+  lengthDays: 2,
+  repeats: 'once' as const,
   hours: null,
 };
 
@@ -54,9 +56,10 @@ describe('removeCalendarDay', () => {
         target_id: dayId,
         data: {
           kind: 'holiday',
-          label: 'old_day',
+          builtIn: null,
+          repeats: 'once',
           startDate: '2001-03-05',
-          endDate: '2001-03-06',
+          lengthDays: 2,
           startTime: null,
           endTime: null,
         },

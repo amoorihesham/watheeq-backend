@@ -42,10 +42,19 @@ function calendarOf(db: Db, tenantId: string) {
 function calendarDaysOf(db: Db, tenantId: string) {
   return db
     .selectFrom('calendar_days')
-    .select(['kind', 'label', 'start_date', 'end_date', 'hours_start', 'hours_end'])
+    .select([
+      'kind',
+      'built_in',
+      'name_ar',
+      'name_en',
+      'start_date',
+      'length_days',
+      'repeats',
+      'hours_start',
+      'hours_end',
+    ])
     .where('tenant_id', '=', tenantId)
     .orderBy('start_date')
-    .orderBy('label')
     .execute();
 }
 
@@ -90,34 +99,35 @@ describe('provisionTenant with the Acme seed', () => {
     });
   });
 
-  it('stores Ramadan at 10:00 to 16:00, both 4-day Eids, Founding Day, and National Day for 1448 and 1449', async () => {
-    const holiday = (label: string, start_date: string, end_date: string) => ({
+  it('stores Ramadan at 10:00 to 16:00, both 4-day Eids, Founding Day, and National Day, every year', async () => {
+    const entry = (
+      built_in: string,
+      name_ar: string,
+      name_en: string,
+      start_date: string,
+      length_days: number,
+    ) => ({
       kind: 'holiday',
-      label,
+      built_in,
+      name_ar,
+      name_en,
       start_date,
-      end_date,
+      length_days,
+      repeats: 'yearly',
       hours_start: null,
       hours_end: null,
     });
-    const ramadan = (start_date: string, end_date: string) => ({
-      kind: 'ramadan',
-      label: 'ramadan',
-      start_date,
-      end_date,
-      hours_start: '10:00',
-      hours_end: '16:00',
-    });
     expect(await calendarDaysOf(t.deps.db, acmeId)).toEqual([
-      holiday('national_day', '2026-09-23', '2026-09-23'),
-      ramadan('2027-02-08', '2027-03-08'),
-      holiday('founding_day', '2027-02-22', '2027-02-22'),
-      holiday('eid_al_fitr', '2027-03-09', '2027-03-12'),
-      holiday('eid_al_adha', '2027-05-16', '2027-05-19'),
-      holiday('national_day', '2027-09-23', '2027-09-23'),
-      ramadan('2028-01-28', '2028-02-25'),
-      holiday('founding_day', '2028-02-22', '2028-02-22'),
-      holiday('eid_al_fitr', '2028-02-26', '2028-02-29'),
-      holiday('eid_al_adha', '2028-05-05', '2028-05-08'),
+      entry('national_day', 'اليوم الوطني', 'National Day', '2026-09-23', 1),
+      {
+        ...entry('ramadan', 'رمضان', 'Ramadan', '2027-02-08', 30),
+        kind: 'seasonal_hours',
+        hours_start: '10:00',
+        hours_end: '16:00',
+      },
+      entry('founding_day', 'يوم التأسيس', 'Founding Day', '2027-02-22', 1),
+      entry('eid_al_fitr', 'عيد الفطر', 'Eid al-Fitr', '2027-03-09', 4),
+      entry('eid_al_adha', 'عيد الأضحى', 'Eid al-Adha', '2027-05-16', 4),
     ]);
   });
 

@@ -29,7 +29,8 @@ export const ERASURE_COLUMNS: Readonly<Record<string, ErasureClass>> = {
   'audit_events.target_type': 'never_personal',
   'calendar_days.hours_end': 'never_personal',
   'calendar_days.hours_start': 'never_personal',
-  'calendar_days.label': 'never_personal',
+  'calendar_days.name_ar': 'never_personal',
+  'calendar_days.name_en': 'never_personal',
   // The customer's chosen contacts for notices: the contract record, kept after the tenant is
   // deleted (FR-O6.6), and not a tenant user's own data.
   // The queued notices keep the contact's address and language, apart from the contacts list, so

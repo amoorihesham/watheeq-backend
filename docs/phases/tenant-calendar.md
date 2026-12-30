@@ -386,7 +386,7 @@ These change `prd.md`; the first two change what was promised.
 - **FR-1.10 does not change.**
   A tenant with a domain and an active GC is ready, picked holidays or not.
 
-FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the code; FR-1.2, FR-1.13, and J1 go in with 1c.
+FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the code; FR-1.2, FR-1.13, J1, and the reworded check of FR-1.11 (T14) go in with 1c.
 
 ## Open questions
 
@@ -484,20 +484,20 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 
 ### 1b-2 - the new entry (contract 0.26.0, breaking)
 
-- [ ] T3 The new shape ([spec](tenant-calendar/T3-entry-table.md))
+- [x] T3 The new shape ([spec](tenant-calendar/T3-entry-table.md))
   - What: migration 0049, the generated types, the erasure list, and the rule of one entry per tenant and mark.
   - Done when: a database filled at 0048 with a moved Eid, a Ramadan, a `company_day`, a `year_end`, a Ramadan range labelled `summer_hours`, and a holiday labelled `ramadan` holds after it the five yearly entries and the last four as one-time entries, and nothing else.
   - Test: a new migration test with hand-written rows before and after, for that tenant, for one that had removed every built-in day, and for a deleted tenant, which gets nothing.
     Each new check refuses one bad row written directly.
   - Needs: T13.
   - Commit: T3, T4, and T5 go in one commit, because the old commands and the old default calendar cannot write the new shape.
-- [ ] T4 Add, change, list, and remove ([spec](tenant-calendar/T4-entry-commands.md))
+- [x] T4 Add, change, list, and remove ([spec](tenant-calendar/T4-entry-commands.md))
   - What: the contract, the commands, the refusals except the 366-day one, `occurrences` with `startDate`, `endDate`, and `lengthDays`, and the event keys.
     This task adds two guards, the season overlap and the yearly length limit, to the add and update commands: for each, take the call out, see its test fail, and put it back.
   - Done when: exit criteria 1, 2, 6, 7, and 8 hold over HTTP, and an entry sent back as the 2028 list returned it changes nothing.
   - Test: one case per row of the refusal table, the season pairs asked in both orders, a name-only edit, two races, and a yearly holiday that moves a deadline in its second year.
   - Needs: T3.
-- [ ] T5 The default entries, yearly ([spec](tenant-calendar/T5-default-entries.md))
+- [x] T5 The default entries, yearly ([spec](tenant-calendar/T5-default-entries.md))
   - What: a new tenant gets the five yearly entries, each first falling in the Hijri year of its creation or right after that year's first day, as today.
     This holds until T14.
   - Done when: a new tenant's lists show Eid al-Fitr on 9 March 2027 and 26 February 2028, and exit criterion 9 holds for a database upgraded by T3.
@@ -518,6 +518,8 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Needs: T5.
 - [ ] T14 The empty start
   - What: `buildTenant` writes no entry; the demo seed picks the five as `it@acme.sa` through the real command, only those missing; the tests in the table under "Starting state"; FR-1.2, FR-1.13, and J1 in `prd.md`; the page and check of the profile, with a "Changes" entry.
+    FR-1.11 is among the `prd.md` edits, because its check says a tenant created in 1448 shows the Eid al-Fitr of 1450, which an empty start makes untrue.
+    Its check becomes: a tenant created in 1448 that picked Eid al-Fitr shows the Eid al-Fitr of 1450 on 14 February 2029; moving it by one day leaves the Eid of 1451 on 4 February 2030.
   - Done when: exit criterion 3 holds over HTTP for a tenant made by `provisionTenant` and one made by the operator's endpoint; a second run of the seed changes nothing; `check-profile.ts` passes with no deadline of the page moved.
   - Test: a new tenant has no entry and five suggestions at the pinned instant, dates by hand: Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16, National Day 2027-09-23; a tenant with no entry takes a request to a deadline.
   - Needs: T11.

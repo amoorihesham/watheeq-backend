@@ -30,18 +30,24 @@ const weekAfter: CalendarSettings = {
 
 const holiday: CalendarDayValues = {
   id: DAY_ID,
+  builtIn: 'eid_al_fitr',
   kind: 'holiday',
-  label: 'eid_al_fitr',
+  nameAr: 'عيد الفطر',
+  nameEn: 'Company anniversary',
   startDate: '2027-03-10',
-  endDate: '2027-03-13',
+  lengthDays: 4,
+  repeats: 'once',
   hours: null,
 };
 const ramadan: CalendarDayValues = {
   id: DAY_ID,
-  kind: 'ramadan',
-  label: 'ramadan',
+  builtIn: 'ramadan',
+  kind: 'seasonal_hours',
+  nameAr: 'رمضان',
+  nameEn: 'Ramadan',
   startDate: '2027-02-08',
-  endDate: '2027-03-09',
+  lengthDays: 30,
+  repeats: 'yearly',
   hours: { start: '10:00', end: '16:00' },
 };
 
@@ -109,49 +115,53 @@ const TABLE: [string, SettingsEvent][] = [
       targetId: DAY_ID,
       data: {
         kind: 'holiday',
-        label: 'eid_al_fitr',
+        builtIn: 'eid_al_fitr',
+        repeats: 'once',
         startDate: '2027-03-10',
-        endDate: '2027-03-13',
+        lengthDays: 4,
         startTime: null,
         endTime: null,
       },
     },
   ],
   [
-    'calendar_day.removed (a ramadan range keeps its times)',
+    'calendar_day.removed (seasonal hours keep their times)',
     {
       action: 'calendar_day.removed',
       targetType: 'calendar_day',
       targetId: DAY_ID,
       data: {
-        kind: 'ramadan',
-        label: 'ramadan',
+        kind: 'seasonal_hours',
+        builtIn: 'ramadan',
+        repeats: 'yearly',
         startDate: '2027-02-08',
-        endDate: '2027-03-09',
+        lengthDays: 30,
         startTime: '10:00',
         endTime: '16:00',
       },
     },
   ],
   [
-    'calendar_day.updated (ramadan to holiday: old times kept, new times null)',
+    'calendar_day.updated (seasonal hours to holiday: old times kept, new times null)',
     {
       action: 'calendar_day.updated',
       targetType: 'calendar_day',
       targetId: DAY_ID,
       data: {
-        fromKind: 'ramadan',
+        builtIn: 'eid_al_fitr',
+        fromKind: 'seasonal_hours',
         toKind: 'holiday',
-        fromLabel: 'ramadan',
-        toLabel: 'eid_al_fitr',
+        fromRepeats: 'yearly',
+        toRepeats: 'once',
         fromStartDate: '2027-02-08',
         toStartDate: '2027-03-10',
-        fromEndDate: '2027-03-09',
-        toEndDate: '2027-03-13',
+        fromLengthDays: 30,
+        toLengthDays: 4,
         fromStartTime: '10:00',
         toStartTime: null,
         fromEndTime: '16:00',
         toEndTime: null,
+        namesChanged: true,
       },
     },
   ],
@@ -188,6 +198,12 @@ describe('settings events', () => {
     });
   });
 
+  it('says that the names changed when either one did', () => {
+    expect(calendarDayUpdated(holiday, holiday).data.namesChanged).toBe(false);
+    expect(calendarDayUpdated(holiday, { ...holiday, nameAr: 'عيد' }).data.namesChanged).toBe(true);
+    expect(calendarDayUpdated(holiday, { ...holiday, nameEn: 'Eid' }).data.namesChanged).toBe(true);
+  });
+
   it('refuses to compare two different SLA policy rows', () => {
     expect(() =>
       slaPolicyUpdated(TENANT, policyBefore, { ...policyAfter, priority: 'urgent' }),
@@ -198,11 +214,14 @@ describe('settings events', () => {
     const DATE = /^\d{4}-\d{2}-\d{2}$/;
     const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
     const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-    const CODE = /^[a-z0-9_]+$/;
     const ZONE = /^[A-Za-z_]+\/[A-Za-z_]+$/;
     const KNOWN = new Set([
       'holiday',
       'ramadan',
+      'seasonal_hours',
+      'once',
+      'yearly',
+      'eid_al_fitr',
       'normal',
       'urgent',
       'contract_review',
@@ -224,8 +243,6 @@ describe('settings events', () => {
       if (typeof value !== 'string') return false;
       if (key === 'domain') return DOMAIN.test(value);
       if (key.endsWith('Timezone')) return ZONE.test(value);
-      if (key.endsWith('Label')) return CODE.test(value);
-      if (key === 'label') return CODE.test(value);
       return DATE.test(value) || TIME.test(value) || KNOWN.has(value);
     };
 
@@ -241,6 +258,9 @@ describe('settings events', () => {
     it('catches a value that is a name or an email', () => {
       expect(isAllowed('domain', 'sara@acme.sa')).toBe(false);
       expect(isAllowed('kind', 'Sara Ali')).toBe(false);
+      for (const key of ['kind', 'builtIn', 'repeats', 'nameEn', 'label']) {
+        expect(isAllowed(key, 'Company anniversary'), key).toBe(false);
+      }
     });
   });
 });
