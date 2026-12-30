@@ -1,8 +1,8 @@
 # Tenant calendar: named holidays, seasonal hours, and yearly repeats (backend)
 
 Inputs: issue [#112](https://github.com/amoorihesham/watheeq-backend/issues/112) as the owner widened it, [prd.md](../prd.md) FR-1.2, FR-1.3, FR-1.6, FR-1.7, and FR-1.11, [ADR 0005](../decisions/0005-audit-ids-only.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.25.0.
-Status: approved, 2026-12-30; 1a is built and reviewed; every question to the owner is answered.
-Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md).
+Status: approved, 2026-12-30; 1a, 1b-1, and 1b-2 are built and reviewed; every question to the owner is answered.
+Specs: [T1](tenant-calendar/T1-hijri-dates.md), [T2](tenant-calendar/T2-periods-and-clock.md), [T13](tenant-calendar/T13-calendar-test-helper.md), [T3](tenant-calendar/T3-entry-table.md), [T4](tenant-calendar/T4-entry-commands.md), [T5](tenant-calendar/T5-default-entries.md), [T6](tenant-calendar/T6-profile-and-design.md), [T11](tenant-calendar/T11-suggestions.md), [T14](tenant-calendar/T14-empty-start.md).
 Needs: branch `feat/user-timezone` (contract 0.25.0, migration 0048), which is stacked on `docs/tenant-admin-submit`.
 
 ## Goal
@@ -276,7 +276,8 @@ The clock reads stored entries only, so a suggestion can never count.
   To change its names, length, or hours, the tenant edits it afterwards.
 - Both need `org.manage`.
   In a read-only tenant the list answers and the pick is refused.
-- 403 without the permission; 422 `invalid_value` for a code that is not on the server's list; 404 when the tenant already has the entry, because it is then no longer a suggestion.
+- 403 without the permission, and 404 when the tenant already has the entry, because it is then no longer a suggestion.
+  A code that is not on the server's list is 404 too: the contract answers every malformed path parameter that way, before the permission is judged.
   Why 404 and not a new 409 code: a second delete of one entry also answers 404, and the client does the same thing in both cases, which is to read the list again.
 - From 1e on, 422 `invalid_value` on the field `""` when the entry would leave more than 366 days without work.
 - The event is `calendar_day.added` with its `builtIn`.
@@ -292,9 +293,9 @@ A new tenant gets its time zone, work days, working hours, and SLA table as toda
 All five built-in entries are therefore suggestions from its first minute, with nothing extra to build.
 Until the IT-Admin picks them, Eid counts as working days, and Ramadan has normal hours.
 
-**The empty start ships in the same pull request as the suggestions, 1c, and after them in it.**
+**The empty start ships in the same release as the suggestions, and after them: 1c-2 is stacked on 1c-1.**
 Before that, a new tenant gets the five entries as yearly ones, which is what it gets today without the end after two years.
-So no state of the code has an empty tenant that cannot pick, and 1b-2 is right on its own.
+So no commit has an empty tenant that cannot pick, and 1b-2 is right on its own.
 Rejected: the empty start in 1b-2, which would need a promise about the order of releases instead of a property of the code.
 
 **A tenant is ready without any entry (FR-1.10 does not change).**
@@ -303,7 +304,7 @@ The screens can tell that nothing was picked, because the suggestions list has f
 
 **What relied on the default entries:**
 
-| Where | After 1c |
+| Where | After 1c-2 |
 |---|---|
 | `buildTenant`, so `provisionTenant` and `createTenant` | writes the calendar row and no entry |
 | `src/organization/core/default-calendar.ts` | keeps the zone, the week, and the hours, and no longer needs the date; the five definitions and their next expected date move to a new `core/built-in-days.ts` |
@@ -365,15 +366,15 @@ These change `prd.md`; the first two change what was promised.
   It moves from 1 Muharram, about eight months before Ramadan, to a week before each date, when the IT-Admin can act on it.
   > **FR-1.14.** The system must remind the IT-Admin 7 days before the expected first day of Ramadan, Eid al-Fitr, and Eid al-Adha to check it against the official announcement.
   > *Check:* 7 days before 9 March 2027 the IT-Admin is notified once, and a tenant that removed Eid al-Fitr is not.
-- **FR-1.2, three lines replaced by one, in 1c.**
+- **FR-1.2, three lines replaced by one, in 1c-2.**
   The lines on Ramadan hours, on Founding Day and National Day, and on the two Eids become:
   > - no holidays and no Ramadan hours; the known ones are offered as suggestions (FR-1.13).
   >
   > *Check:* a new tenant shows exactly these values, its list of holidays and seasonal hours is empty, and the IT-Admin can change each value.
 
   Journey J1 step 3 becomes "The IT-Admin registers the company's email domains, adjusts the working calendar from its defaults, and picks the holidays the company keeps."
-  Until 1c the old lines stay true, because a new tenant still gets those days.
-- **FR-1.13, new, in 1c.**
+  Until 1c-2 the old lines stay true, because a new tenant still gets those days.
+- **FR-1.13, new, in 1c-2.**
   > **FR-1.13.** The system must offer the IT-Admin every known holiday and Ramadan that the tenant's calendar does not have as a suggestion with its next expected date, all of them for a new tenant, and must count each one only once it is picked.
   > *Check:* a new tenant is offered Ramadan, both Eids, Founding Day, and National Day, and no deadline counts one before it is picked; after Eid al-Adha is removed it is offered as a suggestion and moves no deadline; picking it brings back its date in every year from the next one on.
 - **FR-1.3, widened.**
@@ -386,7 +387,7 @@ These change `prd.md`; the first two change what was promised.
 - **FR-1.10 does not change.**
   A tenant with a domain and an active GC is ready, picked holidays or not.
 
-FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the code; FR-1.2, FR-1.13, J1, and the reworded check of FR-1.11 (T14) go in with 1c.
+FR-1.3, FR-1.11, FR-1.12, and FR-1.14 go into `prd.md` with 1b-1, ahead of the code; FR-1.2, FR-1.13, J1, and the reworded check of FR-1.11 (T14) go in with 1c-2.
 
 ## Open questions
 
@@ -508,23 +509,25 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Done when: `node test/profile/check-profile.ts before-restart` passes on a clean profile, with no deadline of the page moved.
   - Needs: T5.
 
-### 1c - suggestions and the empty start (contract 0.27.0, minor)
+### 1c-1 - suggestions (contract 0.27.0, minor)
 
-- [ ] T11 Suggestions
+- [ ] T11 Suggestions ([spec](tenant-calendar/T11-suggestions.md))
   - What: the two operations under "Suggestions"; the five definitions and their next expected date in `core/built-in-days.ts`.
     This task adds the calendar lock to the pick: take it out, see the race test fail, and put it back.
   - Done when: exit criterion 11 holds over HTTP.
   - Test: at the pinned instant (8 November 2026), a deleted National Day is offered on 2027-09-23 and a deleted Eid al-Adha on 2027-05-16; on 20 February 2027 a deleted Ramadan is offered from 2027-02-08; one case per refusal; a deadline that is the same with the entry suggested and moves once it is picked; the walks for permission, isolation, the read-only tenant, and the outgoing GC; and two picks at once, which leave one entry, one 201, and one 404.
   - Needs: T5.
-- [ ] T14 The empty start
+### 1c-2 - the empty start (no contract change)
+
+- [ ] T14 The empty start ([spec](tenant-calendar/T14-empty-start.md))
   - What: `buildTenant` writes no entry; the demo seed picks the five as `it@acme.sa` through the real command, only those missing; the tests in the table under "Starting state"; FR-1.2, FR-1.13, and J1 in `prd.md`; the page and check of the profile, with a "Changes" entry.
     FR-1.11 is among the `prd.md` edits, because its check says a tenant created in 1448 shows the Eid al-Fitr of 1450, which an empty start makes untrue.
     Its check becomes: a tenant created in 1448 that picked Eid al-Fitr shows the Eid al-Fitr of 1450 on 14 February 2029; moving it by one day leaves the Eid of 1451 on 4 February 2030.
-  - Done when: exit criterion 3 holds over HTTP for a tenant made by `provisionTenant` and one made by the operator's endpoint; a second run of the seed changes nothing; `check-profile.ts` passes with no deadline of the page moved.
+  - Done when: exit criterion 3 holds over HTTP for a tenant made by `provisionTenant` and one made by the operator's endpoint; a second run of the seed changes nothing, which a new test shows; `check-profile.ts` passes with no deadline of the page moved.
   - Test: a new tenant has no entry and five suggestions at the pinned instant, dates by hand: Ramadan 2027-02-08, Founding Day 2027-02-22, Eid al-Fitr 2027-03-09, Eid al-Adha 2027-05-16, National Day 2027-09-23; a tenant with no entry takes a request to a deadline.
   - Needs: T11.
 
-### 1d - change one year (contract 0.28.0, minor)
+### 1d - change one year (contract 0.29.0, minor)
 
 - [ ] T7 Store changed years
   - What: migration 0050, the loader, the deletion list, and `repeatYear` and `changed` in the list.
@@ -543,7 +546,7 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
   - Test: those cases; and a year changed while the entry's start is moved, where the loser is judged on what the winner stored.
   - Needs: T8.
 
-### 1e - the 366-day check (contract 0.29.0, minor)
+### 1e - the 366-day check (contract 0.30.0, minor)
 
 - [ ] T10 The 366-day check
   - What: the check in the add, update, pick, change-a-year, and `PUT /calendar` commands, and its sentences in the contract.
@@ -564,14 +567,17 @@ Tasks keep their first numbers, so the order here is by pull request and not by 
 | 1a. Engine | `feat/tenant-calendar` | T1, T2 | Seventeen new hand-counted deadlines pass | 19, built | nothing creates a yearly entry |
 | 1b-1. Room | `test/calendar-day-helper` | T13 | Nothing: tests and requirements only | 18 | no product code changes |
 | 1b-2. Entries | `feat/calendar-entries` | T3 to T6 | The IT-Admin adds a named yearly holiday and a season | 36, built | a new tenant still gets the five days, now every year |
-| 1c. Suggestions | `feat/calendar-suggestions` | T11, T14 | A new company starts empty and picks Eid; a deleted Eid comes back | about 28 | the empty start arrives with the way to pick |
+| 1c-1. Suggestions | `feat/calendar-suggestions` | T11 | A deleted Eid is offered again and comes back | 21 | a new tenant still gets the five days, and a removed one can be picked |
+| 1c-2. Empty start | `feat/calendar-empty-start` | T14 | A new company starts empty and picks Eid | 23 | the way to pick is already below it |
 | 1d. One year | `feat/calendar-years` | T7 to T9 | This year's Eid moves by a day and next year's stays | about 33 | it only adds a way to correct one year |
 | 1e. The 366-day check | `fix/calendar-without-work` | T10, T12 | A holiday that would stop every clock is refused | about 20 | it only adds a refusal |
 
 The specs, one per task, are counted; the generated `src/platform/db/schema.ts` is not.
 - **1b-1:** the helper, 10 changed tests, `prd.md`, this plan, and the five specs of 1b.
 - **1b-2:** the contract, the migration, 11 source files, 14 tests and test helpers, the profile check, 4 docs (`test-profile.md`, `design.md`, `operator-prd.md`, this plan), and the 4 specs, whose result lines are filled in.
-- **1c:** the contract, 8 source files, 12 tests, the profile check, 4 docs (`prd.md`, `test-profile.md`, this plan, and a comment in `test/support/tenant.ts`), and 2 specs.
+- **1c-1:** the contract, 8 source files, 10 tests and test helpers, this plan, and the spec of T11.
+- **1c-2:** 4 source files, 14 tests and test helpers, the profile check, 3 docs (`prd.md`, `test-profile.md`, this plan), and the spec of T14.
+  Both are listed file by file in their specs; the first estimate of 28 for the two together missed the permission walks and the tests that lean on the default entries.
 - **1d:** the contract, the migration, 11 source files, 14 tests, 3 docs, and 3 specs.
 - **1e:** the contract, 6 source files, 9 tests or answer-key files, this plan, and 2 specs.
 
@@ -582,21 +588,29 @@ What can go first is every test that only happens to write a calendar day, so 1b
 1b-2 is still over the 30 where the rule says to cut; stop at 38 and report before going on.
 Count 1d again before its specs, and cut it at T9 if it is over 35.
 
+**Why 1c was cut in two.**
+At 36 files it was over the 30 where the rule says to cut, so it is cut between its two tasks: 1c-1 is T11 and 1c-2 is T14, stacked on it.
+Eight files are in both.
+No commit has an empty tenant that cannot pick, because 1c-2 builds on 1c-1.
+
 ## Commits
 
 Every commit passes `pnpm check`, and the plan's ticks go in with the task.
 1. 1a: built.
 2. 1b-1: `docs(plan): start tenants empty and spec the calendar entries` (this file and the five specs), `docs(prd): describe named, yearly, and seasonal calendar entries`, `test(calendar): write calendar days through one helper`.
 3. 1b-2: `feat(calendar)!: name, length, and repeats per entry (contract 0.26.0)` with T3, T4, and T5, `docs: describe calendar entries and the yearly profile days`.
-4. 1c: `feat(calendar): suggest missing built-in entries (contract 0.27.0)`, `feat(calendar): start a new tenant with no holidays`.
-5. 1d: `feat(calendar): store changed years`, `feat(calendar): change one year of an entry (contract 0.28.0)`, `feat(calendar): keep changed years when an entry is edited`.
-6. 1e: `fix(calendar): refuse a calendar with no work left (contract 0.29.0)`, `test(calendar): replay a pause across a season's start`.
+4. 1c-1: `docs(plan): spec the calendar suggestions and the empty start` (this file and the two specs), `feat(calendar): suggest missing built-in entries (contract 0.27.0)`.
+5. 1c-2: `feat(calendar): start a new tenant with no holidays`.
+6. 1d: `feat(calendar): store changed years`, `feat(calendar): change one year of an entry (contract 0.29.0)`, `feat(calendar): keep changed years when an entry is edited`.
+7. 1e: `fix(calendar): refuse a calendar with no work left (contract 0.30.0)`, `test(calendar): replay a pause across a season's start`.
 
 Each branch is stacked on the one before it, and 1a on `feat/user-timezone`.
+`feat/calendar-empty-start` is stacked on `feat/calendar-suggestions`.
+One other branch sits in between: `feat/resend-invitation` (issue #113, contract 0.28.0) is stacked on `feat/calendar-empty-start`, and `feat/calendar-years` is stacked on `feat/resend-invitation`.
 1b-1's branch starts at the tip of 1a, and `feat/calendar-entries` will be created from the tip of 1b-1.
 Each pull request opens against the branch below it and moves to `dev` when that one is merged.
 If a migration number is taken by then, use the next free one.
-1b-2 to 1e ship in one release: before 1c a deleted built-in entry cannot come back, and before 1d one year of an Eid cannot be corrected.
+1b-2 to 1e ship in one release: before 1c-1 a deleted built-in entry cannot come back, and before 1d one year of an Eid cannot be corrected.
 
 ## What the frontend is told, and when
 
@@ -607,10 +621,10 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
   It says in bold: show `occurrences`, send back the entry's own `startDate`.
   It also says that National Day is yearly in the test profile, and that no deadline there moved.
   The name of a built-in day now comes from the API, not from the frontend's translations.
-- **After the review of 1c, a `handoff` for 0.27.0:** the two suggestion operations, that a suggestion counts nowhere until it is picked, and that a new company has no day off until someone picks, so the calendar screen needs an empty state that leads to the suggestions.
+- **After the review of 1c-2, a `handoff` for 0.27.0:** the two suggestion operations, that a suggestion counts nowhere until it is picked, and that a new company has no day off until someone picks, so the calendar screen needs an empty state that leads to the suggestions.
   It also says that Acme's list of 2026 is now empty, that its list of 2027 has all five, and that its record of changes starts with five more events.
-- **After the review of 1d, a `handoff` for 0.28.0:** the two operations, `repeatYear`, `changed`, `droppedYears`, and two new events.
-- **After the review of 1e, a `handoff` for 0.29.0:** the 366-day refusal.
+- **After the review of 1d, a `handoff` for 0.29.0:** the two operations, `repeatYear`, `changed`, `droppedYears`, and two new events.
+- **After the review of 1e, a `handoff` for 0.30.0:** the 366-day refusal.
 - **After each merge that changed the contract, once CI is green:** `contract_sha` in `.product-sync`.
 - #112 is closed after 1e is merged, with a comment that says what differs from the proposal.
 
@@ -635,10 +649,10 @@ Each of these waits for the owner's explicit ask, as do every push, pull request
   Check before the release, and stop and ask the owner if there is one.
 - **Nobody picks the holidays.**
   A new company's deadlines then run through Eid, and handlers are told they are late on a day off.
-  The owner chose this knowingly; the handoff of 1c asks for an empty state that leads to the suggestions, and picking late moves the open deadlines at once.
+  The owner chose this knowingly; the handoff for 0.27.0 asks for an empty state that leads to the suggestions, and picking late moves the open deadlines at once.
 - **Editing or deleting a yearly entry changes its past years too,** so an open request that crossed one gets another deadline at once.
   That is the settled rule and follows FR-1.6.
-- **A long stack:** five more pull requests wait on three that are not merged yet.
+- **A long stack:** six more pull requests wait on three that are not merged yet.
   Merging the two below first keeps the later moves small.
 
 ## Deferred
