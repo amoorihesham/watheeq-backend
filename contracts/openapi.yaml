@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.24.1
+  version: 0.25.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -15,7 +15,9 @@ info:
     - 409 means the action breaks a state rule.
     - Errors are RFC 9457 problem details with a stable `code`; the API never sends display text.
     - Every response key is always present; an absent value is `null`, never omitted.
-    - Times are ISO 8601 UTC; calendar dates are `YYYY-MM-DD`.
+    - Times are ISO 8601 UTC in every request and answer, whatever the user's time zone; a client shows them in the zone of `Me.user.timezone`.
+    - Calendar dates (`format: date`) are `YYYY-MM-DD` and have no time zone: a client shows the date as sent and never shifts it by the user's zone.
+      The `HH:MM` hours of the working calendar are in the company's zone (`Calendar.timezone`) and are not shifted either; deadlines are computed in that zone.
     - Requester responses never contain deadlines (`clock` is null); `clock` is also null for every caller once a request is rejected or closed.
     - While a request is paused, a legal caller's `clock.deadlineAt` is null and `clock.pause` says why; the requester learns of a question waiting on them from `openQuestion` on `RequestSummary` and `RequestDetail`, never from `clock`.
     - A problem's `code` is always one of `ProblemCode`, and field errors inside `validation_failed` use only the codes in `FieldErrorCode`; the frontend translates each one.
@@ -389,13 +391,13 @@ paths:
     patch:
       tags: [me]
       operationId: updateMe
-      summary: Change own name or language (NFR-5)
+      summary: Change own name, language, or time zone (NFR-5)
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateMeInput' }
-            example: { name: Sara Al-Qahtani, locale: en }
+            example: { name: Sara Al-Qahtani, locale: en, timezone: Asia/Dubai }
       responses:
         '200':
           description: Updated.
@@ -2774,12 +2776,16 @@ components:
       properties:
         user:
           type: object
-          required: [id, name, email, locale]
+          required: [id, name, email, locale, timezone]
           properties:
             id: { $ref: '#/components/schemas/Id' }
             name: { type: string }
             email: { type: string, format: email }
             locale: { $ref: '#/components/schemas/Locale' }
+            timezone:
+              type: string
+              description: The user's own IANA time zone, for display only; `Asia/Riyadh` until they choose one. It changes no time in any answer and no deadline.
+              example: Asia/Riyadh
         tenant:
           type: object
           required: [id, name, state, deletesOn]
@@ -2894,6 +2900,12 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         locale: { $ref: '#/components/schemas/Locale' }
+        timezone:
+          type: string
+          maxLength: 64
+          pattern: '^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]*$'
+          description: An IANA time zone name. Left out, the saved zone stays. An unknown name or a bare offset such as `+03:00` is 422 `invalid_value`, and nothing is changed.
+          example: Asia/Dubai
     InviteInput:
       type: object
       required: [email, name, roles]
@@ -3571,14 +3583,14 @@ components:
           fromActiveAccounts: 1
     MeRequester:
       value:
-        user: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, email: sara@acme.sa, locale: ar }
+        user: { id: 01933b6e-0000-7000-8000-00000000a001, name: Sara Al-Qahtani, email: sara@acme.sa, locale: ar, timezone: Asia/Riyadh }
         tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading, state: active, deletesOn: null }
         roles: [requester]
         permissions: [request.submit, request.withdraw_own]
         sectionId: null
     MeGc:
       value:
-        user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar }
+        user: { id: 01933b6e-0000-7000-8000-00000000a005, name: Huda Al-Mutairi, email: huda@acme.sa, locale: ar, timezone: Asia/Riyadh }
         tenant: { id: 01933b6d-0000-7000-8000-000000000d01, name: Acme Trading, state: active, deletesOn: null }
         roles: [gc, tenant_admin, handler]
         permissions: [request.submit, request.withdraw_own, request.log_on_behalf, request.work, request.approve, request.approve_any, request.triage, request.read_all, request.delete, oversight.tenant, team.manage, org.manage, users.status, roles.manage_admin, privacy.erasure, audit.read, tenant.export]

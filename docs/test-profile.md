@@ -174,6 +174,7 @@ It is seeded open, and `DELETE /requests/{id}` answers 409 `invalid_transition` 
 The Acme tenant is shared by every test of a run, and its settings are editable.
 A test that changes the calendar (working week, hours, time zone), a holiday or Ramadan range, an SLA policy, or an email domain must put it back before it ends, even when it fails (an `afterEach` or a `finally`).
 A deadline in another test moves with any of them.
+The same holds for a seeded user's own `timezone`, which `PATCH /me` changes: put it back to `Asia/Riyadh`, or use a fresh sign-up.
 Prefer a test that does not touch them: build the state in a tenant of its own when the suite can, and restart the profile when it cannot.
 
 ## Seed
@@ -194,6 +195,7 @@ Every user has the password `16734950TestUser!`.
 | `former@acme.sa` | Handler | `Acme Former` | `ar` | already deactivated: `GET /users` shows its `status` as `deactivated`, and it cannot sign in (401 `invalid_credentials`); a disposable account for reactivation tests |
 
 Name and locale are `user.name` and `user.locale` as `GET /me` returns them at the start of a run.
+Every account's `user.timezone` is `Asia/Riyadh` at the start of a run.
 
 - One section, "Commercial" (`GET /sections`), has `manager@acme.sa` as its manager and `commercial@acme.sa` as its only handler.
   `handler1@acme.sa` and `handler2@acme.sa` stay in no section, so every deadline, alert, and email on this page for them is unchanged.
@@ -279,3 +281,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-25: one origin split by path (ADR 0018): the API is called at `/api/...` and a path without it is 404, the proxy no longer strips `/api`, any `Host` header is accepted, and the session cookie has `Path=/api`.
 - 2026-12-28: the suite can move the clock forward during a run, what a move does to the rest of the run, and the emails of passed deadlines; nothing changes for a run that never moves it (issue #106).
 - 2026-12-28: attachment downloads work from the host: storage is published on `127.0.0.1:58433` (`E2E_S3_PORT`), and download links point there (issue #101).
+- 2026-12-30: `GET /me` returns `user.timezone`, `Asia/Riyadh` for every seeded account (issue #111).

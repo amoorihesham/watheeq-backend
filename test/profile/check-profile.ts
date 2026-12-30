@@ -678,9 +678,11 @@ async function beforeRestart() {
     check(signedIn.status === 200, `${account.email} signs in`, signedIn.status);
     const { user } = (await call('GET', '/me')).body ?? {};
     check(
-      user?.name === account.name && user?.locale === account.locale,
-      `${account.email} is named "${account.name}" with locale ${account.locale}`,
-      { name: user?.name, locale: user?.locale },
+      user?.name === account.name &&
+        user?.locale === account.locale &&
+        user?.timezone === 'Asia/Riyadh',
+      `${account.email} is named "${account.name}" with locale ${account.locale} in Asia/Riyadh`,
+      { name: user?.name, locale: user?.locale, timezone: user?.timezone },
     );
     ids.set(account.email, user?.id);
     sectionIds.set(account.email, (await call('GET', '/me')).body?.sectionId);

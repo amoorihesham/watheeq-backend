@@ -576,6 +576,87 @@ describe('PATCH /me', () => {
     assertMatchesContract('getMe', again);
   });
 
+  const rowOf = async (id: string) =>
+    await t.deps.db
+      .selectFrom('users')
+      .select(['name', 'locale', 'time_zone'])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+
+  it('saves the zone, and every Me answer shows it', async () => {
+    const requester = await activeRequester();
+    const bystander = await activeRequester();
+    const cookie = sessionCookieOf(await logIn(requester.email));
+
+    const res = await patch(cookie, {
+      name: 'Sara Al-Qahtani',
+      locale: 'en',
+      timezone: 'Asia/Dubai',
+    });
+
+    const user = {
+      id: requester.id,
+      name: 'Sara Al-Qahtani',
+      email: requester.email,
+      locale: 'en',
+      timezone: 'Asia/Dubai',
+    };
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user).toEqual(user);
+    assertMatchesContract('updateMe', res);
+    const again = await getMe(cookie);
+    expect(again.json().user).toEqual(user);
+    assertMatchesContract('getMe', again);
+    const signedInAgain = await logIn(requester.email);
+    expect(signedInAgain.json().user).toEqual(user);
+    assertMatchesContract('login', signedInAgain);
+    expect((await rowOf(bystander.id)).time_zone).toBe('Asia/Riyadh');
+  });
+
+  it('keeps the saved zone when it is left out', async () => {
+    const requester = await activeRequester();
+    const cookie = sessionCookieOf(await logIn(requester.email));
+    const saved = await patch(cookie, { name: 'Sara', locale: 'en', timezone: 'Asia/Dubai' });
+    expect(saved.statusCode).toBe(200);
+
+    const res = await patch(cookie, { name: 'Sara Two', locale: 'ar' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user).toMatchObject({
+      name: 'Sara Two',
+      locale: 'ar',
+      timezone: 'Asia/Dubai',
+    });
+  });
+
+  // The `invalid_value` rows prove `isTimeZone` (src/core/calendar/time-zone.ts) in `updateMe`.
+  it.each([
+    ['an unknown name', 'Mars/Olympus', 'invalid_value'],
+    ['an empty string', '', 'invalid_value'],
+    ['a bare offset', '+03:00', 'invalid_value'],
+    ['an offset with a Unicode minus', '\u221203:00', 'invalid_value'],
+    ['65 characters', 'a'.repeat(65), 'too_long'],
+    ['a control character', 'Asia/Dubai\u0000', 'invalid_format'],
+    ['null', null, 'invalid_type'],
+  ])('refuses %s as the zone and changes nothing', async (_, timezone, code) => {
+    const requester = await activeRequester();
+    const cookie = sessionCookieOf(await logIn(requester.email));
+    const saved = await patch(cookie, { name: 'Before', locale: 'ar', timezone: 'Asia/Dubai' });
+    expect(saved.statusCode).toBe(200);
+
+    const res = await patch(cookie, { name: 'After', locale: 'en', timezone });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json().code).toBe('validation_failed');
+    expect(res.json().errors).toEqual([{ field: 'timezone', code }]);
+    assertMatchesContract('updateMe', res);
+    expect(await rowOf(requester.id)).toEqual({
+      name: 'Before',
+      locale: 'ar',
+      time_zone: 'Asia/Dubai',
+    });
+  });
+
   it('answers the GC with their Me', async () => {
     const cookie = sessionCookieOf(await logIn(tenant.gc.email));
 
