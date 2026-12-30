@@ -97,6 +97,7 @@ A move affects the whole run, so the specs that move the clock run last.
 
 - **Sessions:** a session ends after 30 minutes without use, and after 12 hours in any case, so sign in again after each move.
 - **Links in emails:** a password reset link works for 1 hour, an email verification link for 24 hours, and an invitation link for 7 days, all counted on the profile's clock.
+  An invitation that ran out can be sent again with `POST /users/{id}/invitation/resend`; the new link works for 7 days from the moved clock, and the old one stays refused.
 - **Limits:** the lockout after five wrong passwords ends after 15 minutes, and the budget of 60 lookups and loggings refills after an hour.
 - **Promised deadlines:** a deadline already promised stays the same, except that a pause moves it later by the paused working time.
   The deadlines in the table below are for a request accepted at the pinned instant; one accepted after a move counts from the new instant.
@@ -238,7 +239,7 @@ Every email carries one link, `E2E_APP_BASE_URL` followed by one of these paths:
 | Approval waits for you (`approval_requested`, to the stamped section's manager; to the GC for an investigation, a request with no section, a section with no manager, or a request the manager handles or filed) | `/requests/<request id>` |
 | Request logged for you, to a `prepared` account (every logging until the person completes it; the first logging to an address makes the account) | `/accept-invite?token=<token>` |
 | Request logged for you, to an account in any other status | `/requests/<request id>` |
-| Invitation (`POST /users/invitations`): you are invited | `/accept-invite?token=<token>` |
+| Invitation (`POST /users/invitations`, or sent again with `POST /users/{id}/invitation/resend`): you are invited | `/accept-invite?token=<token>` |
 | A GC replaced by an appointment (`gc_replaced`), to the old GC | `/requests` |
 | An approval inherited by a new GC (`approval_inherited`), once per request in Approval whose approver is now the new GC | `/requests/<request id>` |
 | A request moved to you as its requester (`requester_changed`), to the new requester; a prepared account gets `/accept-invite?token=<token>` instead | `/requests/<request id>` |
@@ -290,3 +291,4 @@ Its constants are this page's values; a change to either is a change to both.
 - 2026-12-30: `GET /me` returns `user.timezone`, `Asia/Riyadh` for every seeded account (issue #111).
 - 2026-12-30: the entries of `GET /calendar/days` have names, a length, `repeats`, `builtIn`, and `occurrences`, and no `label` or `endDate`; the kind `ramadan` is now `seasonal_hours`; a start date outside 1970-01-01 to 2200-12-31 is refused, and so is a length over 366 days; National Day is yearly; no deadline moved (issue #112).
 - 2026-12-30: the seeded Acme picks the five known days through the new `GET /calendar/suggestions` and `POST /calendar/suggestions/{builtIn}/accept`, so `GET /calendar/days?year=2026` is now empty, National Day starts in 2027, and the record of changes has five `calendar_day.added` events by `it@acme.sa`; no deadline moved (issue #112).
+- 2026-12-30: an invitation can be sent again, and only its newest link works (issue #113).

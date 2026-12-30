@@ -350,15 +350,17 @@ Fill in each result from a run that was made, with its count.
 
 | Guard | Mutation | Should fail | Result |
 |---|---|---|---|
-| `canInviteSomeone` before the transaction | remove the check | 4, unknown ID (404 instead of 403) | |
-| `lockInvitedAccount` | read the same columns without a lock | 10 and 12 | |
-| `invited` is required | remove the check | 6 and 7 | |
-| `canInvite` after the lock | remove the check | the 403 rows of 3, 8, and 15 | |
-| roles read after the lock | read them before `lockInvitedAccount` | 15 | |
-| `cancelPendingInviteEmails` | remove the call | 2 and 14 | |
-| the read-only gate | mark the operation `x-when-read-only: allowed` in the contract | `test/tenant-read-only.test.ts` | |
+| `canInviteSomeone` before the transaction | remove the check | 4, unknown ID (404 instead of 403) | 4 of 31 failed: the four callers who may invite nobody |
+| `lockInvitedAccount` | read the same columns without a lock | 10 and 12 | 4 of 31 failed: 10, 12, 13 (deadlock, 40P01), and 15 |
+| `invited` is required | remove the check | 6 and 7 | 8 of 31 failed: the five cases of 6, 7, 10, and 12 |
+| `canInvite` after the lock | remove the check | the 403 rows of 3, 8, and 15 | 6 of 31 failed: the four 403 rows of 3, 8, and 15 |
+| roles read after the lock | read them before `lockInvitedAccount` | 15 | 1 of 31 failed: 15 |
+| `cancelPendingInviteEmails` | remove the call | 2 and 14 | 2 of 31 failed: 2 and 14 |
+| the read-only gate | mark the operation `x-when-read-only: allowed` in the contract | `test/tenant-read-only.test.ts` | 3 of 31 failed: the classification and the suspended and ended walks |
 
-Tests 11, 13, and 14 are expected to pass without the lock, because replacing the one invitation row already makes the calls queue; they prove the outcome, not the lock.
+Tests 11 and 14 pass without the lock, because replacing the one invitation row already makes the calls queue; they prove the outcome, not the lock.
+Test 13 was expected to pass too, but fails: without the lock the resend and the deactivation deadlock.
+The results are from 2026-12-30, one run each: of `resend-invitation.test.ts` with the guard removed, and for the last row of `test/tenant-read-only.test.ts`.
 
 ## Acceptance criteria
 
