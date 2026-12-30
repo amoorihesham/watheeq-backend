@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Watheeq API
-  version: 0.24.0
+  version: 0.24.1
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -539,7 +539,7 @@ paths:
         |---|---|---|
         | `canBeLogged: true`, an account or a new address on a registered domain | 201 | none |
         | `{ account: null, canBeLogged: false }`: a domain the tenant has not registered, or an address another tenant holds (NFR-3) | 422 | `domain_not_registered` |
-        | `{ account: { ... }, canBeLogged: false }`: a deactivated account, or one that cannot submit requests (an IT-Admin and nothing else) | 422 | `requester_not_eligible` |
+        | `{ account: { ... }, canBeLogged: false }`: a deactivated account, or one that cannot submit requests (it holds none of `requester`, `handler`, `section_manager`, and `gc`; for example, only `it_admin`, `tenant_admin`, or `outgoing_gc`) | 422 | `requester_not_eligible` |
 
         A tenant with no GC cannot take requests (FR-1.10): while it has none, submitting and logging on behalf both answer 409 `tenant_not_ready`, and sign-up still works.
         The 409 does not wait for the lookup limit and does not count against it.
@@ -627,7 +627,7 @@ paths:
         `canBeLogged` says whether `POST /requests` with this `onBehalfOf.email` is accepted as far as the address goes; `POST /requests` applies this same rule, and refuses with `domain_not_registered` or `requester_not_eligible` where it answers false (see `createRequest`):
         - true for an account of the tenant that is not deactivated and may submit requests (any role holding `request.submit`);
         - true for a new address on one of the tenant's registered domains, which gets a prepared account (FR-3.4); an IT-Admin exception (FR-2.2) is an invited account, so it is answered as an account;
-        - false otherwise: a deactivated account, an account that cannot submit requests (an IT-Admin and nothing else), or a new address on a domain the tenant has not registered.
+        - false otherwise: a deactivated account, an account that cannot submit requests (it holds none of `requester`, `handler`, `section_manager`, and `gc`; for example, only `it_admin`, `tenant_admin`, or `outgoing_gc`), or a new address on a domain the tenant has not registered.
         An address that belongs to a user of another tenant answers exactly like an unknown address on an unregistered domain (NFR-3): `{ account: null, canBeLogged: false }`.
         Limited to 60 calls per user per hour, counted whatever the answer; past the limit the answer is 429 with `Retry-After` in seconds.
         A refused call (403, 422, 429) is not counted.
@@ -1957,7 +1957,8 @@ paths:
       summary: Invite a person, optionally with roles (FR-2.2, FR-R6)
       description: |
         The invited account is `invited`, holds one live invitation valid 7 days, and completes through `POST /auth/accept-invite`; the invitation email (`user_invited`, in Arabic) carries the link.
-        `roles` empty means the person is a requester; otherwise the account gets exactly the roles listed (every role but IT-Admin includes `request.submit`).
+        `roles` empty means the person is a requester; otherwise the account gets exactly the roles listed.
+        `requester`, `handler`, and `section_manager` include `request.submit`; `it_admin` and `tenant_admin` do not, so a person invited with only those two, or one of them, cannot submit requests.
         The permission needed follows the roles carried (see the table on the `users` tag); with no roles it is what `requester` needs, `team.manage` or `org.manage`.
         An address on a domain registered by this tenant is invited with that permission.
         An address on no registered domain (FR-2.2) needs `org.manage` in addition to the permission of the roles it carries, and the user is returned with `outsideDomains: true`.

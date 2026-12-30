@@ -1,7 +1,7 @@
 # A Tenant-Admin alone cannot submit requests: correct the contract (backend)
 
 Inputs: issue [#114](https://github.com/amoorihesham/watheeq-backend/issues/114), [prd.md](../prd.md) FR-R2, FR-R3, FR-R5, [ADR 0008](../decisions/0008-permissions-and-policy-functions.md), contract [openapi.yaml](../../contracts/openapi.yaml) v0.24.0.
-Status: specified 2026-12-30, not built.
+Status: built 2026-12-30.
 Plan: none, this is one small fix.
 
 ## Goal
