@@ -364,7 +364,7 @@ After the review of 1d-2, in contract text and tests only; the product code did 
 - **An alert already sent for a deadline that then moves:** it stays sent (FR-1.6).
 - **A past year:** allowed, as past dates are everywhere in the calendar.
 - **A length up to 366 where the rule stops at 353 or 365:** the neighbours decide, so a year has room only when they leave it.
-- **A changed holiday that leaves more than 366 days without work:** possible until T10, as it is with a new entry today; both ship in one release.
+- **A changed holiday that leaves more than 366 days without work:** allowed for good, as it is with a new entry, since every clock now ends; see [T15](T15-close-as-long-as-you-want.md).
 - **The entry removed right after a successful change, before the reply is read:** the reply is 404, as it is for `updateCalendarDay` today.
 
 ## Acceptance criteria

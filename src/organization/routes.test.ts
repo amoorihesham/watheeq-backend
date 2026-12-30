@@ -647,6 +647,25 @@ describe('calendar year routes', () => {
     expect(back.json().code).toBe('invalid_transition');
   });
 
+  // From 2027-01-02, 730 days end on 2028-12-31; one more reaches 1 January 2029.
+  it('lets one year run for longer than a year, up to the year after it', async () => {
+    const own = await makeTenant(t.deps);
+    const admin = own.tenantAdmin.email;
+    const newYear = { ...holiday, startDate: '2027-01-01' };
+    const id = (await call('POST', '/calendar/days', admin, newYear)).json().id;
+    const run = (lengthDays: number) =>
+      changeYear(admin, id, 2028, { startDate: '2027-01-02', lengthDays });
+
+    const fits = await run(730);
+    const over = await run(731);
+
+    expect(fits.statusCode).toBe(200);
+    assertMatchesContract('changeCalendarDayYear', fits);
+    expect(over.statusCode).toBe(422);
+    expect(over.json().errors).toEqual([{ field: 'startDate', code: 'overlaps' }]);
+    assertMatchesContract('changeCalendarDayYear', over);
+  });
+
   it('answers 403 to the GC and a handler, and 401 without a session', async () => {
     const own = await makeTenant(t.deps);
     const id = (await call('POST', '/calendar/days', own.tenantAdmin.email, holiday)).json().id;

@@ -120,7 +120,7 @@ Read and found right as it is, each with a test below:
 ### Contract, still 0.31.0
 
 Compared with 0.30.0 it only accepts more, so it is a minor version, and the frontend gets one `handoff` for it.
-- `CalendarDayInput.lengthDays`: `maximum: 84371`, "Calendar days, weekends included. A one-time entry may have any length whose last day is not after 2200-12-31. At most 365 for a yearly entry, and 353 for a yearly Ramadan or Eid, so that it ends before its next year. Otherwise 422 `invalid_value`."
+- `CalendarDayInput.lengthDays`: `maximum: 84371`, "Calendar days, weekends included. A one-time entry may have any length whose last day is not after 2200-12-31. At most 365 for a yearly entry, and 353 for a yearly Ramadan or Eid, so that it ends before its next year. A length from 1 to 84,371 that breaks these limits is 422 `invalid_value`."
 - `CalendarDayYearInput.lengthDays`: `maximum: 84371`, "Calendar days, weekends included. The entry's next year sets the limit, see `changeCalendarDayYear`."
 - `addCalendarDay`, in place of the sentences on 366 days: "A company may close for as long as it wants, every year too; deadlines then fall after the closure. After 2200-12-31 no entry counts."
 - Remove the 366-day sentences of `updateCalendar`, `updateCalendarDay`, `changeCalendarDayYear`, and `acceptCalendarSuggestion`, and "Never refused for what it leaves" from `removeCalendarDay`.
