@@ -6,6 +6,7 @@
 import {
   type CalendarDay,
   type CalendarPeriod,
+  LAST_DATE,
   periodsBetween,
   periodsTouching,
 } from './calendar-day.ts';
@@ -80,6 +81,8 @@ export function rangeMinutes(hours: HoursRange): number {
 /**
  * The working windows from the day that holds `from` onwards, in order.
  * A window may start before `from`; the caller clips it.
+ * A holiday is skipped whole, however long it is. After `LAST_DATE` no entry counts, so every walk
+ * comes to the normal week, which always has a work day: no calendar can stop a clock (FR-1.15).
  */
 export function* workingWindows(
   calendar: WorkingCalendar,
@@ -89,7 +92,7 @@ export function* workingWindows(
   const offsetOf = offsetReader(calendar.timeZone);
   // Days are counted as UTC midnights of the local date: plain date arithmetic, no zone.
   let day = Date.parse(new Date(from + offsetOf(from)).toISOString().slice(0, 10));
-  let daysWithoutWork = 0;
+  const lastDay = Date.parse(LAST_DATE);
   // The periods of the calendar year the walk is in, worked out again only when it enters another.
   let year: number | null = null;
   let periods: EntryPeriod[] = [];
@@ -99,15 +102,25 @@ export function* workingWindows(
       year = dayYear;
       periods = periodsOfYear(calendar.days, year);
     }
-    const hours = hoursOn(calendar, periods, day);
+    const date = new Date(day).toISOString().slice(0, 10);
+    const covering =
+      day <= lastDay ? periods.filter((p) => p.startDate <= date && date <= p.endDate) : [];
+    const holiday = covering.find((p) => p.entry.kind === 'holiday');
+    if (holiday) {
+      // A holiday may run past the last date: the walk goes on the day after it at the latest.
+      day = Math.min(Date.parse(holiday.endDate), lastDay) + DAY_MS;
+      continue;
+    }
+    const hours = hoursOn(
+      calendar,
+      covering.map((p) => p.entry),
+      day,
+    );
     if (hours) {
-      daysWithoutWork = 0;
       yield {
         start: localToInstant(day + minuteOfDay(hours.start) * MINUTE_MS, offsetOf),
         end: localToInstant(day + minuteOfDay(hours.end) * MINUTE_MS, offsetOf),
       };
-    } else if (++daysWithoutWork > MAX_DAYS_WITHOUT_WORK) {
-      throw new Error(`The working calendar has no working day for ${MAX_DAYS_WITHOUT_WORK} days`);
     }
     day += DAY_MS;
   }
@@ -178,21 +191,17 @@ function periodsOfYear(days: readonly CalendarDay[], year: number): EntryPeriod[
 }
 
 /**
- * The working hours of a local date, or null when it is not a working day.
- * One winner per day: a holiday, then Ramadan, then other seasonal hours, then normal hours.
+ * The working hours of a local date that no holiday covers, or null when its weekday is no work
+ * day. `covering` are the entries on that date. One winner per day: a holiday, which the walk
+ * skips, then Ramadan, then other seasonal hours, then normal hours.
  */
 function hoursOn(
   calendar: WorkingCalendar,
-  periods: readonly EntryPeriod[],
+  covering: readonly CalendarDay[],
   day: number,
 ): HoursRange | null {
   const weekday = WEEKDAYS[new Date(day).getUTCDay()];
   if (!weekday || !calendar.workDays.includes(weekday)) return null;
-  const date = new Date(day).toISOString().slice(0, 10);
-  const covering = periods
-    .filter((p) => p.startDate <= date && date <= p.endDate)
-    .map((p) => p.entry);
-  if (covering.some((entry) => entry.kind === 'holiday')) return null;
   const seasons = covering.filter((entry) => entry.kind === 'seasonal_hours');
   const season = seasons.find((entry) => entry.builtIn === 'ramadan') ?? seasons[0];
   return season ? season.hours : calendar.workingHours;

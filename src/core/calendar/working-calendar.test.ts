@@ -174,10 +174,49 @@ describe('hasWorkLeft', () => {
     expect(hasWorkLeft({ workDays: WEEK, days })).toBe(true);
   });
 
-  it('refuses the calendar the walk gives up on, 365 days once', () => {
+  it('has a deadline after 367 days without work, 365 days once', () => {
     const days = [once('2026-11-15', 365)];
 
-    expect(() => clockAcross(days)).toThrow('no working day for 366 days');
+    // Sunday 2027-11-14 is the last day of the holiday; 47 hours from Monday the 15th.
+    expect(clockAcross(days).toISOString()).toBe('2027-11-22T07:00:00.000Z');
     expect(hasWorkLeft({ workDays: WEEK, days })).toBe(false);
+  });
+});
+
+/*
+ * The walk comes to an end whatever is stored (FR-1.15). Each deadline was counted by hand, from
+ * 10:00 in Riyadh: a working day is 9 hours and 1 January 2201 is a Thursday.
+ */
+describe('a clock across a closure of any length', () => {
+  const due = (start: string, hours: number, days: CalendarDay[]) =>
+    addWorkingMinutes(new Date(`${start}T10:00+03:00`), hours * 60, {
+      timeZone: 'Asia/Riyadh',
+      workDays: WEEK,
+      workingHours: { start: '08:00', end: '17:00' },
+      days,
+    }).toISOString();
+
+  // Wed 7h, Thu 9h; Wednesday 2200-12-31 9h; Thursday 2h.
+  it('ends a closure one day short of the last date', () => {
+    expect(due('2026-12-30', 27, [once('2027-01-01', 63551)])).toBe('2201-01-01T07:00:00.000Z');
+  });
+
+  // To 2028-12-31: Wed 7h, Thu 9h; Monday 1 January 2029 9h; Tuesday 2h.
+  it('skips two closures that overlap', () => {
+    const days = [once('2027-01-01', 400), once('2027-06-01', 580)];
+
+    expect(due('2026-12-30', 27, days)).toBe('2029-01-02T07:00:00.000Z');
+  });
+
+  // Wednesday 2200-12-31 is inside the holiday, which stops there; Thursday 08:00 to 10:00.
+  it('counts no entry after 2200, also the rest of a period that began in it', () => {
+    expect(due('2200-12-31', 2, [yearly('2026-12-30', 4)])).toBe('2201-01-01T07:00:00.000Z');
+  });
+
+  // 47 hours are left on 14 November 2026; the first free day is 1 January 2201.
+  it('ends when every day of every year is closed', () => {
+    const days = [yearly('2026-11-15', 365), yearly('2026-11-14', 1)];
+
+    expect(due('2026-11-08', 90, days)).toBe('2201-01-08T07:00:00.000Z');
   });
 });

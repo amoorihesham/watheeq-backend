@@ -95,7 +95,8 @@ For a list of 1,000 requests that is 14 seconds against half a second, on the th
 The rough version gave all 44 deadlines of the answer key, and the same deadline as today's walk on 4,000 random calendars and clocks.
 An SLA of 260 days took 3 to 5 ms with the whole range closed or 365 days off every year, and 8 ms with 364 days off every year, the slowest found.
 The builder writes the times of the real code for the 50-year row, for one clock and for 1,000.
-Time:
+Time: one clock 0.33 to 0.46 ms, and 1,000 clocks 339 ms (none closed 315 ms, 10 years 365 ms); an SLA of 260 days 3 to 4 ms with the whole range closed or 364 or 365 days off every year (Node 26, 12 cores, load average about 4).
+The real walk gave the same deadline as the walk before it on 3,989 random calendars and clocks, with no difference; the old one gave up on 11 others.
 
 ### A deadline in 2201
 
@@ -161,7 +162,8 @@ Compared with 0.30.0 it only accepts more, so it is a minor version, and the fro
    ```
 
    Expected from the code, not yet seen: 422 `validation_failed`, `invalid_value` on `lengthDays`, since Friday 31 December 2027 to Sunday 31 December 2028 are 367 days without work.
-   Seen:
+   Seen (profile built from e477c44):
+   the `POST` was 422 `validation_failed` with `invalid_value` on `lengthDays`, as expected.
 2. The walk: its tests and Q45 to Q47 first; write the times.
 3. Only then take the check away: the six commands and their tests back to `cd39ecd`, the rules, the contract, with the HTTP tests below first.
    Why in this order: without the new walk, taking the check away brings the 500 back.

@@ -4,6 +4,7 @@ import {
   type CalendarPeriod,
   type ChangedYear,
   expectedPeriod,
+  LAST_DATE,
   lastDayOf,
   lengthInDays,
   periodInYear,
@@ -55,7 +56,6 @@ export type CalendarDayInput = {
 };
 
 const FIRST_DATE = '1970-01-01';
-const LAST_DATE = '2200-12-31';
 /** A yearly period ends before the next one starts; a Hijri year can be 11 days shorter. */
 const YEARLY_MAX_DAYS = 365;
 const HIJRI_YEARLY_MAX_DAYS = 353;
