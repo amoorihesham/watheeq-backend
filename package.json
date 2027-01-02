@@ -16,7 +16,7 @@
     "seed:demo": "node --env-file-if-exists=.env src/scripts/seed-demo.ts",
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
-    "infra:reset": "docker compose down --volumes && docker compose up -d --wait",
+    "infra:reset": "docker compose down --volumes && docker compose up -d --wait && pnpm db:migrate",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
