@@ -108,69 +108,121 @@ The other folders support all the features:
 Most feature folders look the same inside: `routes.ts`, `commands/`, `core/`, and `queries.ts`.
 Once you know one feature, you can find your way around the others.
 
-### One action, file by file
+### One action, step by step
 
-Let's follow step 2 of Sara's story: the General Counsel accepts her request and gives it to Omar.
-These are the files inside `requests/` that take part:
+Let's follow step 2 of Sara's story: the General Counsel picks Omar and clicks Accept.
+Each box below is one step, and the names inside it are the functions that run, in order.
 
+```mermaid
+flowchart TD
+    subgraph s1["1. Receive the call"]
+        direction LR
+        a1["actorOf"] --> a2["acceptRequest"]
+    end
+    subgraph s2["2. Find Sara's request"]
+        direction LR
+        b1["findVisibleRequestForUpdate"] --> b2["visibleRequests"]
+    end
+    subgraph s3["3. Check the person"]
+        direction LR
+        c1["findManagerOfStamp"] --> c2["canAccept"]
+    end
+    subgraph s4["4. Check Omar"]
+        direction LR
+        d1["isEligibleHandler"] --> d2["findAssignableUser"]
+    end
+    subgraph s5["5. Work out the details"]
+        direction LR
+        e1["slaMinutesFor"] --> e2["findSectionStampFor"]
+    end
+    subgraph s6["6. Save everything together"]
+        direction LR
+        f1["updateAcceptedRequest"] --> f2["recordAuditEvent"] --> f3["notifyUser"] --> f4["queueEmail"]
+    end
+    subgraph s7["7. Reply"]
+        direction LR
+        g1["getRequestDetail"]
+    end
+    stop(["Stop and say why.<br/>Nothing is saved."])
+
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7
+    s2 -. "not found" .-> stop
+    s3 -. "not allowed" .-> stop
+    s4 -. "wrong person" .-> stop
 ```
-requests/
-  routes.ts                 1. receives the call
-  commands/
-    accept-request.ts       2. runs the whole action
-  visibility.ts             3. finds the request, if this person may see it
-  core/
-    policies.ts             4. says whether this person may accept it
-  handler-eligibility.ts    5. says whether Omar may be given the work
-  queries.ts                6. saves the result
-  request-detail.ts         7. builds the reply
-```
 
-1. **The call arrives.**
-   The General Counsel picks Omar and clicks Accept.
-   [routes.ts](src/requests/routes.ts) receives two facts, which request and which handler, and passes them to the command.
-   It makes no decisions itself.
-2. **The command takes over.**
-   [accept-request.ts](src/requests/commands/accept-request.ts) runs the steps below in order.
-   If any check fails, it stops and nothing is saved.
-3. **Find Sara's request.**
-   [visibility.ts](src/requests/visibility.ts) looks for it among the requests this person may see.
-   For anyone else, the answer is "not found", so they never learn that it exists.
-   The command also holds the request until it finishes, so two people cannot accept it at the same moment.
-4. **Check the person.**
-   The request must still be waiting for a decision, and [policies.ts](src/requests/core/policies.ts) must agree that this person may accept it.
-   Omar cannot accept Sara's request himself; only the General Counsel can.
-5. **Check Omar.**
-   [handler-eligibility.ts](src/requests/handler-eligibility.ts) makes sure Omar is an active member of the legal team, and that he is not the one who asked for the help.
-   Nobody handles their own request.
-6. **Save it.**
-   [queries.ts](src/requests/queries.ts) writes the result: Omar is the handler, the request is open, and the deadline clock has started.
-7. **Reply.**
-   [request-detail.ts](src/requests/request-detail.ts) reads the updated request, and the page shows it with Omar's name on it.
+**Step 1. Receive the call.**
+This is the route, the door of the feature.
+It learns who is calling and what they want, then hands over. It decides nothing itself.
 
-Before it finishes, the command also asks four other features for help:
-
-| Feature | What it does here |
+| Function | Its role |
 |---|---|
-| `organization/` | Says how much time the company allows for this type of request and its priority |
-| `legal-team/` | Says which section of the legal team the request now belongs to, if any |
-| `audit/` | Records who accepted the request, and when |
-| `notifications/` | Alerts Omar in the app, and prepares an email to Sara |
+| `actorOf` | Says who is signed in and what they may do. Here, the General Counsel. |
+| `acceptRequest` | The command. It runs steps 2 to 6 from start to finish. |
 
-All of this is saved together or not at all.
-Omar can never be given a request while its record is missing.
-Sara's email leaves a little later, when the every-minute check in `sweep/` sends it.
+**Step 2. Find Sara's request.**
+A person who may not see the request gets "not found", so they never learn that it exists.
 
-The other steps of the story work the same way, each with its own file in `requests/commands/`:
-
-| In the story | File |
+| Function | Its role |
 |---|---|
-| Sara submits a request | [create-request.ts](src/requests/commands/create-request.ts) |
-| The General Counsel accepts it | [accept-request.ts](src/requests/commands/accept-request.ts) |
-| Omar moves it to the next stage | [move-request-stage.ts](src/requests/commands/move-request-stage.ts) |
-| Omar asks a question, and Sara answers | [post-message.ts](src/requests/commands/post-message.ts) |
-| The work is approved | [approve-request.ts](src/requests/commands/approve-request.ts) |
-| Omar closes the request | [close-request.ts](src/requests/commands/close-request.ts) |
+| `findVisibleRequestForUpdate` | Fetches the request and holds it, so two people cannot accept it at the same moment. |
+| `visibleRequests` | Used by the function above. Limits the search to the requests this person may see. |
+
+**Step 3. Check the person.**
+The command first makes sure the request is still waiting for a decision.
+Then it gathers the facts and asks the rule.
+
+| Function | Its role |
+|---|---|
+| `findManagerOfStamp` | Finds the manager of the request's section, if it has one. This is one of the facts handed to every rule. |
+| `canAccept` | The rule. Answers yes or no: may this person accept this request? Sara can see her own request, but she would get a no. |
+
+**Step 4. Check Omar.**
+The person is allowed to accept, but is Omar a valid choice?
+
+| Function | Its role |
+|---|---|
+| `isEligibleHandler` | Answers yes or no: may Omar do this work? It says no if he is the one who asked for the help. |
+| `findAssignableUser` | Used by the function above. Checks that Omar's account is active and that his role lets him work on requests. |
+
+**Step 5. Work out the details.**
+Every check has passed. Two facts are still needed before saving.
+
+| Function | Its role |
+|---|---|
+| `slaMinutesFor` | Says how much working time the company allows for this type of request and its priority. |
+| `findSectionStampFor` | Says which section of the legal team the request now belongs to, based on Omar's section. |
+
+**Step 6. Save everything together.**
+These four are saved as one: either all of them happen or none do.
+So Omar can never be given a request with no record of who gave it to him.
+
+| Function | Its role |
+|---|---|
+| `updateAcceptedRequest` | Makes Omar the handler, opens the request, and starts the deadline clock. |
+| `recordAuditEvent` | Writes down who accepted the request, and when. |
+| `notifyUser` | Tells Omar, inside the app, that he has new work. |
+| `queueEmail` | Puts an email to Sara in the waiting list. The every-minute check sends it. |
+
+**Step 7. Reply.**
+The command is done, and the route takes over again.
+
+| Function | Its role |
+|---|---|
+| `getRequestDetail` | Reads the updated request and builds the reply, so the page can show Omar's name on it. |
+
+The other steps of the story follow the same pattern: receive, find, check, save, reply.
+Each one has its own command:
+
+| In the story | Command |
+|---|---|
+| Sara submits a request | `createRequest` |
+| Omar moves it to the next stage | `moveRequestStage` |
+| Omar asks a question, and Sara answers | `postMessage` |
+| The work is approved | `approveRequest` |
+| Omar closes the request | `closeRequest` |
+
+To read any of these functions, search the code for its name.
 
 ## Run it on your computer
 
